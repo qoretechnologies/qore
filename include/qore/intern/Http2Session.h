@@ -193,7 +193,8 @@ struct Http2StreamInfo {
         tells whether the peer sent its complete message body.
     */
     bool end_stream_received = false;
-    bool streaming = false;        //!< True for streaming requests (bidi/client-streaming) on client side
+    //! True if a client's response is delivered in parts as it arrives; false if it is returned whole
+    bool streaming = false;
     //! The stream credit of the stream's data is granted when the data is consumed, not when it is received
     /** Set by setStreamCreditOnConsume(): on a client once a consume hook reports the stream's consumption (issue
         #5820), or once a stream queue is registered for it; on a server once a bounded stream queue is registered
@@ -388,12 +389,14 @@ public:
         @param body_len Length of request body
         @param xsink Exception sink for error reporting
         @param streaming if true, the request body will be sent in streaming mode
+        @param whole_response if true, the response to a request with \a streaming set is returned whole, as that of
+        a request without it, and not delivered in parts as it arrives (qore#9779)
         @return stream ID on success, -1 on error
     */
     DLLLOCAL int32_t submitRequest(const char* method, const char* path,
         const strcase_str_map_t& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming = false);
+        bool streaming = false, bool whole_response = false);
 
     //! Submit a request with support for duplicate header names (client-side)
     /** Uses a vector of pairs to allow multiple entries with the same header name,
@@ -405,12 +408,14 @@ public:
         @param body_len Length of request body
         @param xsink Exception sink for error reporting
         @param streaming If true, keep the stream open for subsequent sendStreamData() calls
+        @param whole_response if true, the response to a request with \a streaming set is returned whole, as that of
+        a request without it, and not delivered in parts as it arrives (qore#9779)
         @return stream ID on success, -1 on error
     */
     DLLLOCAL int32_t submitRequest(const char* method, const char* path,
         const std::vector<std::pair<std::string, std::string>>& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming = false);
+        bool streaming = false, bool whole_response = false);
 
     //! Submit a response (server-side)
     /** @param stream_id Stream ID for the response
@@ -1445,7 +1450,7 @@ private:
     template<typename HeaderRange>
     DLLLOCAL int32_t submitRequestImpl(const char* method, const char* path,
         const HeaderRange& headers, const void* body, size_t body_len,
-        ExceptionSink* xsink, bool streaming);
+        ExceptionSink* xsink, bool streaming, bool whole_response);
     //! Answers a request with a fast route of the socket, if one qualifies (see design/http-server-fast-routes.md)
     /** Called from onFrameRecvCallback() for a server session when the HEADERS frame of a request without a body has
         been received, on the thread that is reading the connection, with the session lock held.  Nothing here runs

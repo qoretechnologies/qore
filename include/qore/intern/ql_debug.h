@@ -847,6 +847,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! response (the response header or a part of its body) and released its lock, before it delivers it; armed for
     //! the operation's object (qore#8552)
     Http2IoDispatch,
+    //! raise an exception instead of delivering a response or a part of it; armed for the operation's object
+    //! (qore#9779)
+    Http2DeliveryError,
     //! a streamed request's action delivered its error to the request's Channel, which is closed with it, and has
     //! not released its lock yet (the thread that delivered the error); armed for the Channel's object (qore#8675)
     ChannelErrorDelivered,

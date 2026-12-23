@@ -768,22 +768,22 @@ static void buildRegularHeaders(std::vector<nghttp2_nv>& nva,
 int32_t Http2Session::submitRequest(const char* method, const char* path,
         const strcase_str_map_t& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming) {
-    return submitRequestImpl(method, path, headers, body, body_len, xsink, streaming);
+        bool streaming, bool whole_response) {
+    return submitRequestImpl(method, path, headers, body, body_len, xsink, streaming, whole_response);
 }
 
 int32_t Http2Session::submitRequest(const char* method, const char* path,
         const std::vector<std::pair<std::string, std::string>>& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming) {
-    return submitRequestImpl(method, path, headers, body, body_len, xsink, streaming);
+        bool streaming, bool whole_response) {
+    return submitRequestImpl(method, path, headers, body, body_len, xsink, streaming, whole_response);
 }
 
 template<typename HeaderRange>
 int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         const HeaderRange& headers,
         const void* body, size_t body_len, ExceptionSink* xsink,
-        bool streaming) {
+        bool streaming, bool whole_response) {
     // Build headers outside the lock - no session state access needed here
     // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
     if (q_check_http_fields(headers, true, xsink)) {
@@ -965,7 +965,9 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
     Http2StreamInfo* stream = getOrCreateStream(stream_id);
     if (stream) {
         stream->is_connect = (method_str == "CONNECT");
-        stream->streaming = streaming;
+        // a request body sent as a stream does not make the response a streamed one: the caller can wait for the whole
+        // response (qore#9779)
+        stream->streaming = streaming && !whole_response;
         if (!protocol.empty()) {
             stream->connect_protocol = protocol;
         }

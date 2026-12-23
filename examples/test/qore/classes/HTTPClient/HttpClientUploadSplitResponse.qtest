@@ -1,0 +1,970 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpClientUploadSplitResponse.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+/** A request whose body is sent as a stream gets the body of its response also when it arrives after the header,
+    unless its caller takes the response as a stream, and does not affect the other requests on its connection
+    (qore#9779)
+
+    The HTTP/2 server sends each step of a response with a PING frame after it and sends the next step when the client
+    has acknowledged the PING, so the client has read the steps separately; no case depends on time.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClient
+%requires DataStreamClient
+%requires ../../../RawHttp2TestServer.qm
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientUploadSplitResponseTest
+
+#! The limit of every wait; no case waits for it when it passes
+const Guard = 30s;
+
+const FrameData = RawHttp2TestServer::FrameData;
+const FrameHeaders = RawHttp2TestServer::FrameHeaders;
+const FramePing = RawHttp2TestServer::FramePing;
+const FrameRstStream = RawHttp2TestServer::FrameRstStream;
+const FrameWindowUpdate = 8;
+const EndStream = RawHttp2TestServer::FlagEndStream;
+const EndHeaders = RawHttp2TestServer::FlagEndHeaders;
+
+#! HPACK: the status codes, and the trailer field "x-t: 1"
+const Status200 = <88>;
+const Status204 = <89>;
+const Status404 = <8d>;
+const Trailer = <0003782d740131>;
+
+#! More than the initial flow control window of a stream (64 KiB)
+const BigSize = 1024 * 1024;
+
+#! A frame of a response, without its stream
+hash<auto> sub frame(int type, int flags, binary payload = binary()) {
+    return {"type": type, "flags": flags, "payload": payload};
+}
+
+hash<auto> sub header(binary status = Status200, int flags = 0, string type = "text/plain") {
+    return frame(FrameHeaders, EndHeaders | flags,
+        status + parse_hex_string(sprintf("0f10%02x", type.size())) + binary(type));
+}
+
+hash<auto> sub body(data text, int flags = 0) {
+    return frame(FrameData, flags, binary(text));
+}
+
+#! The steps of a response that arrives in two parts
+const Split = ((header(),), (body("body", EndStream),));
+
+#! A request as the server answers it
+/** - \c name: "A" is the request under test, "B" one that is in progress when A is answered
+    - \c steps: the frames sent in each step
+    - \c hold: the number of steps sent before A is done; no value: all
+    - \c early: answer the request before its body has ended
+    - \c gate: reaches zero when the client has given the first step to its caller; the second step is sent then
+*/
+hash<auto> sub plan(string name, list<auto> steps, *int hold, bool early = False) {
+    return {"name": name, "steps": steps, "hold": hold, "early": early, "pos": 0, "busy": False, "ended": False};
+}
+
+#! Answers the requests in the order in which they arrive as given by the plans
+class Server {
+    public {
+        #! the events: the connection of each request, and the requests that the client reset
+        Queue log();
+        #! B is in the state that the case needs
+        Counter b_ready(1);
+        #! the client has read the whole response of A, or has reset A
+        Counter a_done(1);
+        #! the requests whose body has ended
+        Queue uploaded();
+        #! the stream of each step that the client has read
+        Queue read_steps();
+        string url;
+    }
+
+    private {
+        RawHttp2TestServer::RawHttp2Listener listener();
+        list<hash<auto>> plans;
+        Mutex lock();
+        Counter threads();
+    }
+
+    constructor(list<hash<auto>> plans) {
+        self.plans = plans;
+        url = listener.getUrl();
+        threads.inc();
+        background acceptAll();
+    }
+
+    #! To be called when the clients have closed their connections
+    stop() {
+        listener.close();
+        threads.waitForZero(Guard);
+    }
+
+    #! Returns the events so far
+    list<string> events() {
+        list<string> rv = ();
+        while (!log.empty()) {
+            rv += log.get();
+        }
+        return rv;
+    }
+
+    private acceptAll() {
+        on_exit threads.dec();
+        int cid = 0;
+        try {
+            while (True) {
+                RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+                ++cid;
+                threads.inc();
+                background serve(conn, cid);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the listener was closed
+        }
+    }
+
+    private serve(RawHttp2TestServer::RawHttp2Connection conn, int cid) {
+        on_exit threads.dec();
+        hash<string, hash<auto>> streams;
+        try {
+            # only the window of the connection is opened: a big body of B stays in progress until A is done
+            conn.sendFrame(FrameWindowUpdate, 0, 0, <00800000>);
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                string id = string(f.stream_id);
+                switch (f.type) {
+                    case FrameHeaders:
+                        if (!streams{id}) {
+                            {
+                                AutoLock al(lock);
+                                streams{id} = shift plans ?? plan("unexpected", ((header(), body("?", EndStream)),));
+                            }
+                            log.push(sprintf("%s on %d", streams{id}.name, cid));
+                            if (streams{id}.hold === 0) {
+                                b_ready.dec();
+                            }
+                        }
+                        break;
+                    case FrameRstStream:
+                        log.push(streams{id}.name + " reset");
+                        streams{id}.steps = ();
+                        finished(conn, \streams, id);
+                        break;
+                    case FramePing:
+                        if (f.flags & RawHttp2TestServer::FlagAck) {
+                            id = string(f.payload.toString().toInt());
+                            read_steps.push(id.toInt());
+                            streams{id}.busy = False;
+                            ++streams{id}.pos;
+                            if (streams{id}.hold && streams{id}.pos == streams{id}.hold) {
+                                b_ready.dec();
+                            }
+                            finished(conn, \streams, id);
+                        }
+                        break;
+                }
+                if ((f.type == FrameHeaders || f.type == FrameData) && (f.flags & EndStream)) {
+                    streams{id}.ended = True;
+                    uploaded.push(streams{id}.name);
+                }
+                if (streams{id}) {
+                    if (streams{id}.gate && streams{id}.pos == 1 && streams{id}.gate.waitForZero(Guard)) {
+                        log.push("the first part was not delivered");
+                    }
+                    answer(conn, \streams, id);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+        conn.close();
+    }
+
+    #! If the response of A has been read, B goes on
+    private finished(RawHttp2TestServer::RawHttp2Connection conn, reference<hash<string, hash<auto>>> streams,
+            string id) {
+        if (streams{id}.name != "A" || streams{id}.pos < streams{id}.steps.size() || !a_done.getCount()) {
+            return;
+        }
+        a_done.dec();
+        foreach string other in (keys streams) {
+            if (streams{other}.name == "B") {
+                conn.sendFrame(FrameWindowUpdate, 0, other.toInt(), <00800000>);
+                answer(conn, \streams, other);
+            }
+        }
+    }
+
+    #! Sends the next step of a response, if it is due
+    private answer(RawHttp2TestServer::RawHttp2Connection conn, reference<hash<string, hash<auto>>> streams,
+            string id) {
+        hash<auto> s = streams{id};
+        if (s.busy || s.pos >= s.steps.size() || (!s.ended && !s.early)
+            || (exists s.hold && s.pos >= s.hold && a_done.getCount())) {
+            return;
+        }
+        streams{id}.busy = True;
+        list<binary> frames = map RawHttp2TestServer::RawHttp2Connection::makeFrame($1.type, $1.flags, id.toInt(),
+            $1.payload), s.steps[s.pos];
+        frames += RawHttp2TestServer::RawHttp2Connection::makeFrame(FramePing, 0, 0,
+            binary(sprintf("%08d", id.toInt())));
+        conn.sendFrames(frames);
+    }
+}
+
+#! Reports the first data written to it
+class ReportingStream inherits OutputStream {
+    public {
+        binary data = binary();
+    }
+
+    private {
+        code report;
+    }
+
+    constructor(code report) {
+        self.report = report;
+    }
+
+    nothing close() {
+    }
+
+    nothing write(binary b) {
+        data += b;
+        report();
+    }
+}
+
+#! Answers the requests of the cases that run with every protocol
+class PartsHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter waiting;
+        Counter go;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (cx.raw_path == "/wait") {
+            waiting.dec();
+            go.waitForZero(Guard);
+            return makeResponse(200, "waited", {"Content-Type": "text/plain"});
+        }
+        list<string> parts = ("bo", "dy");
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/plain"},
+            "send_callback": *string sub () {
+                return shift parts;
+            },
+        };
+    }
+}
+
+class HttpClientUploadSplitResponseTest inherits QUnit::Test {
+    private {
+        const ExResult = "HTTP-CLIENT-RECEIVE-ERROR";
+    }
+
+    constructor() : Test("HttpClientUploadSplitResponse", "1.0", \ARGV) {
+        addTestCase("the response arrives in parts", \responseTest(), ("parts", Split,
+            {"status": 200, "body": "body"}));
+        addTestCase("the response arrives at once", \responseTest(), ("at once",
+            ((header(), body("body", EndStream)),), {"status": 200, "body": "body"}));
+        addTestCase("the body arrives in parts", \responseTest(), ("body in parts",
+            ((header(),), (body("bo"),), (body("dy", EndStream),)), {"status": 200, "body": "body"}));
+        addTestCase("a character of the body arrives in parts", \responseTest(), ("character in parts",
+            ((header(type: "text/plain;charset=utf-8"),), (body(<c3>),), (body(<a4>, EndStream),)),
+            {"status": 200, "body": "ä"}));
+        addTestCase("trailer fields after the body", \responseTest(), ("trailers",
+            ((header(),), (body("body"),), (frame(FrameHeaders, EndHeaders | EndStream, Trailer),)),
+            {"status": 200, "body": "body"}));
+        addTestCase("an empty body", \responseTest(), ("empty",
+            ((header(),), (body("", EndStream),)), {"status": 200}));
+        addTestCase("a response without a body", \responseTest(), ("204",
+            ((frame(FrameHeaders, EndHeaders | EndStream, Status204),),), {"status": 204}));
+        addTestCase("an error response", \responseTest(), ("404",
+            ((header(Status404),), (body("body", EndStream),)), {"err": ExResult, "status": 404, "body": "body"}));
+        addTestCase("the server resets the stream after the header", \responseTest(), ("reset",
+            ((header(),), (frame(FrameRstStream, 0, <00000002>),)), {"err": "HTTP2-STREAM-RESET"}));
+        addTestCase("the body is larger than the limit", \responseTest(), ("limit", Split,
+            {"err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"}, {"max_response_body_size": 3}));
+        addTestCase("the response arrives before the upload has ended", \earlyTest());
+
+        list<auto> rest = ((header(), body("part-rest", EndStream)),);
+        list<auto> parts = ((header(), body("part-")), (body("rest", EndStream),));
+        addTestCase("another GET waits for its response", \otherTest(), ("get", plan("B", rest, 0)));
+        addTestCase("another POST waits for its response", \otherTest(), ("post", plan("B", rest, 0)));
+        addTestCase("another GET with a poll operation waits", \otherTest(), ("poll", plan("B", rest, 0)));
+        addTestCase("another POST is being sent", \otherTest(), ("big", plan("B", rest, 0)));
+        addTestCase("another GET has a part of its body", \otherTest(), ("get", plan("B", parts, 1)));
+        addTestCase("another GET with a poll operation has a part", \otherTest(), ("poll", plan("B", parts, 1)));
+        addTestCase("another GET with a receive callback has a part", \otherTest(), ("recv", plan("B", parts, 1)));
+        addTestCase("another GET is read as a stream", \otherTest(), ("stream", plan("B", parts, 1)));
+        addTestCase("another upload is being sent", \otherTest(), ("callback", plan("B", rest, 0), 2));
+
+        # the ways to make an upload that gets its whole response
+        map addTestCase("an upload with " + $1, \otherTest(), ("post", plan("B", rest, 0), 1, $1)),
+            ("RestClient", "DataStreamClient", "a poll operation", "sandboxed code");
+        # the response of these is given to the caller as it arrives
+        map addTestCase("a streamed response with " + $1, \streamedTest(), ($1,)),
+            ("callbacks", "sendChunked()", "a connection manager");
+
+        addTestCase("an upload with a connection manager's Future", \asyncTest());
+
+        map addTestCase($1 + ": an upload and another request", \protocolTest(), ($1,)), ("h1", "h2", "h3");
+
+        addTestCase("a response that cannot be delivered ends its request only", \resolvedPromiseTest());
+        addTestCase("a part that cannot be delivered ends its request only", \deliveryErrorTest());
+        addTestCase("a request cancelled during such a delivery", \deliveryErrorTest(), (True,));
+        addTestCase("a whole response that cannot be delivered", \lastDeliveryErrorTest(), (False,));
+        addTestCase("an end of a response that cannot be delivered", \lastDeliveryErrorTest(), (True,));
+        addTestCase("the end of a streamed response", \endMarkerTest());
+        addTestCase("a whole response that cannot be delivered before the upload has ended", \earlyErrorTest(),
+            (False,));
+        addTestCase("a part that cannot be delivered before the upload has ended", \earlyErrorTest(), (True,));
+        addTestCase("the data of streams that were given up does not use the window up", \windowTest());
+        set_return_value(main());
+    }
+
+    private static HTTPClient getClient(Server server, *hash<auto> opts, *string way) {
+        opts = {"url": server.url, "timeout": Guard, "connect_timeout": Guard} + opts;
+        HTTPClient rv;
+        switch (way) {
+            case "RestClient": rv = new RestClient(opts, True); break;
+            case "DataStreamClient": rv = new DataStreamClient(opts, True); break;
+            default: rv = new HTTPClient(opts); break;
+        }
+        rv.setHttp2Mode("h2c");
+        return rv;
+    }
+
+    #! Returns the result of a request: the error, the status, and the body
+    private static hash<auto> result(code request) {
+        hash<auto> rv;
+        try {
+            hash<auto> h = request();
+            rv = {"status": h.status_code, "body": h.body};
+        } catch (hash<ExceptionInfo> ex) {
+            rv = {};
+            rv.err = ex.err;
+            if (ex.arg.typeCode() == NT_HASH && ex.arg.status_code) {
+                rv.status = ex.arg.status_code;
+                rv.body = ex.arg.body;
+            }
+        }
+        if (!exists rv.body) {
+            remove rv.body;
+        }
+        return rv;
+    }
+
+    #! Sends an upload in the given way
+    private static hash<auto> uploadWith(string way, HTTPClient hc) {
+        switch (way) {
+            case "DataStreamClient":
+                return HttpClientUploadSplitResponseTest::result(hash<auto> sub () {
+                    list<string> parts = ("one", "two");
+                    return cast<DataStreamClient>(hc).sendRawStream(*string sub () { return shift parts; }, "POST",
+                        "/a");
+                });
+            case "a poll operation":
+                return HttpClientUploadSplitResponseTest::result(hash<auto> sub () {
+                    return {
+                        "status_code": 200,
+                        "body": HttpClientUploadSplitResponseTest::poll(hc, "POST", "/a", "onetwo"),
+                    };
+                });
+            case "sandboxed code": {
+                SandboxManager sm();
+                sm.setNetworkDefaultPolicy(True);
+                Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+                p.setSandboxManager(sm);
+                p.parse("hash<auto> sub upload(HTTPClient hc) { list<string> parts = ('one', 'two'); "
+                    "return hc.sendWithSendCallback(*string sub () { return shift parts; }, 'POST', '/a'); }",
+                    "upload");
+                return HttpClientUploadSplitResponseTest::result(hash<auto> sub () {
+                    return p.callFunction("upload", hc);
+                });
+            }
+        }
+        return HttpClientUploadSplitResponseTest::upload(hc);
+    }
+
+    #! Sends a request with a poll operation, and returns the response body
+    private static string poll(HTTPClient hc, string method, string path, *string body) {
+        AbstractPollOperation op = hc.startPollSendRecv(method, path, body);
+        hash<auto> h = AsyncIoController::exec(<SocketPollOperationInfo>{
+            "sock": hc,
+            "spop": op,
+            "owner": "upload-split-response",
+            "to": Guard,
+        });
+        if (h.ex) {
+            throw h.ex.err, h.ex.desc, h.ex.arg;
+        }
+        hash<auto> resp = op.getOutput();
+        auto b = resp.body ?? resp."response-body";
+        return b.typeCode() == NT_BINARY ? b.toString() : b;
+    }
+
+    #! Sends an upload with a send callback
+    private static hash<auto> upload(HTTPClient hc, string path = "/a") {
+        list<string> parts = ("one", "two");
+        return HttpClientUploadSplitResponseTest::result(hash<auto> sub () {
+            return hc.sendWithSendCallback(*string sub () { return shift parts; }, "POST", path);
+        });
+    }
+
+    private static hash<auto> next(HTTPClient hc) {
+        return HttpClientUploadSplitResponseTest::result(hash<auto> sub () {
+            return hc.send(NOTHING, "GET", "/next");
+        });
+    }
+
+    private static hash<auto> nextPlan() {
+        return plan("next", ((header(), body("next", EndStream)),));
+    }
+
+    #! An upload gets the response that a request with its whole body gets, and the connection can be used after it
+    responseTest(string label, list<auto> steps, hash<auto> expected, *hash<auto> opts) {
+        Server server((plan("whole", steps), plan("A", steps), nextPlan()));
+        HTTPClient hc = getClient(server, opts);
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+        assertEq(expected, result(hash<auto> sub () { return hc.send("onetwo", "POST", "/whole"); }),
+            label + ": a request with its whole body");
+        assertEq(expected, upload(hc), label + ": an upload");
+        # the next request is sent when the client has the rest of the response
+        assertEq(0, server.a_done.waitForZero(Guard), label + ": the response was read");
+        # the limit of the client applies to the next response too
+        if (!opts) {
+            assertEq({"status": 200, "body": "next"}, next(hc), label + ": the next request");
+        } else {
+            assertEq(expected, next(hc), label + ": the next request");
+        }
+        list<string> events = select server.events(), $1 !~ /reset/;
+        assertEq(("whole on 1", "A on 1", "next on 1"), events, label + ": one connection, no repetition");
+    }
+
+    earlyTest() {
+        Server server((plan("A", Split, NOTHING, True), nextPlan()));
+        HTTPClient hc = getClient(server);
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+        int calls = 0;
+        hash<auto> rv = result(hash<auto> sub () {
+            return hc.sendWithSendCallback(*string sub () {
+                if (++calls == 1) {
+                    return "one";
+                }
+                # the client has read the whole response before it sends the rest
+                server.a_done.waitForZero(Guard);
+                return calls == 2 ? "two" : NOTHING;
+            }, "POST", "/a");
+        });
+        assertEq({"status": 200, "body": "body"}, rv);
+        assertEq({"status": 200, "body": "next"}, next(hc), "the next request");
+        assertEq(("A on 1", "next on 1"), (select server.events(), $1 !~ /reset/), "one connection, no repetition");
+    }
+
+    #! Sends request B in the given way, and returns its body
+    private static string getBody(HTTPClient hc, string kind, Server server) {
+        switch (kind) {
+            case "get":
+                return hc.get("/b");
+            case "post":
+                return hc.send("small", "POST", "/b").body;
+            case "big":
+                return hc.send(strmul("x", BigSize), "POST", "/b").body;
+            case "poll":
+                return HttpClientUploadSplitResponseTest::poll(hc, "GET", "/b");
+            case "recv": {
+                string rv;
+                hc.sendWithRecvCallback(sub (hash<auto> h) {
+                    if (exists h.data) {
+                        rv += h.data.typeCode() == NT_BINARY ? h.data.toString() : h.data;
+                    }
+                }, NOTHING, "GET", "/b");
+                return rv;
+            }
+            case "stream": {
+                hc.sendAndStream("GET", "/b");
+                binary rv = binary();
+                while (True) {
+                    hash<auto> h = hc.readHTTPChunk(Guard);
+                    if (!h.body) {
+                        return rv.toString();
+                    }
+                    rv += binary(h.body);
+                }
+            }
+            case "callback": {
+                bool sent = False;
+                return hc.sendWithSendCallback(*string sub () {
+                    if (!sent) {
+                        sent = True;
+                        return "one";
+                    }
+                    # the upload is in progress until A is done
+                    server.a_done.waitForZero(Guard);
+                    return NOTHING;
+                }, "POST", "/b").body;
+            }
+        }
+        throw "TEST-ERROR", sprintf("unknown request %y", kind);
+    }
+
+    #! Another request of the client is in progress when the upload gets its response in parts
+    otherTest(string kind, hash<auto> b, int upload_connection = 1, string way = "HTTPClient") {
+        Server server((b, plan("A", Split), nextPlan()));
+        HTTPClient hc = getClient(server, NOTHING, way);
+        Queue results();
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+        background sub () {
+            try {
+                results.push(getBody(hc, kind, server));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, server.b_ready.waitForZero(Guard), "the other request is in progress");
+        assertEq({"status": 200, "body": "body"}, uploadWith(way, hc), "the upload");
+        assertEq("part-rest", results.get(Guard), "the other request");
+        assertEq(("B on 1", sprintf("A on %d", upload_connection)), server.events(),
+            "the connections of the requests, no repetition");
+        assertEq({"status": 200, "body": "next"}, next(hc), "the next request");
+        if (upload_connection == 1) {
+            assertEq(("next on 1",), server.events(), "the connection is used again");
+        }
+    }
+
+    #! An upload whose response is given to the caller as it arrives, with another request in progress
+    streamedTest(string way) {
+        Counter first(1);
+        code report = sub () {
+            if (first.getCount()) {
+                first.dec();
+            }
+        };
+        hash<auto> a = plan("A", ((header(), body("bo")), (body("dy", EndStream),))) + {"gate": first};
+        Server server((plan("B", ((header(), body("part-rest", EndStream)),), 0), a, nextPlan()));
+        HTTPClient hc = getClient(server);
+        HttpClientConnectionManager mgr = getManager();
+        on_exit {
+            hc.disconnect();
+            mgr.closeAll();
+            server.stop();
+        }
+        *HttpClientStreamHandle stream;
+        Queue results();
+        if (way == "a connection manager") {
+            stream = mgr.acquireStream(server.url);
+            results = startOther(stream, server);
+        } else {
+            background sub () {
+                results.push(result(hash<auto> sub () { return hc.send(NOTHING, "GET", "/b"); }));
+            }();
+            assertEq(0, server.b_ready.waitForZero(Guard), "the other request is in progress");
+        }
+        binary received = binary();
+        switch (way) {
+            case "callbacks": {
+                list<string> parts = ("one", "two");
+                hc.sendWithCallbacks(*string sub () { return shift parts; }, sub (hash<auto> h) {
+                    if (exists h.data) {
+                        received += binary(h.data);
+                        report();
+                    }
+                }, "POST", "/a");
+                break;
+            }
+            case "sendChunked()": {
+                ReportingStream os(report);
+                hc.sendChunked(os, new StringInputStream("one two"), "POST", 4, "/a");
+                received = os.data;
+                break;
+            }
+            case "a connection manager": {
+                stream = mgr.acquireStream(server.url);
+                stream.startStreaming("POST", "/a", NOTHING, True);
+                stream.sendData("one");
+                stream.writesDone();
+                while (True) {
+                    auto data = stream.readData(Guard);
+                    if (data.typeCode() == NT_HASH) {
+                        if (data.end_stream) {
+                            break;
+                        }
+                        data = data.body;
+                    }
+                    if (exists data) {
+                        received += binary(data);
+                        report();
+                    }
+                }
+                break;
+            }
+        }
+        assertEq("body", received.toString(), "the upload");
+        assertEq({"status": 200, "body": "part-rest"}, results.get(Guard), "the other request");
+        # the first part was delivered before the second one was sent
+        assertEq(("B on 1", "A on 1"), server.events());
+        assertEq({"status": 200, "body": "next"}, stream
+            ? result(hash<auto> sub () { return mgr.request(server.url, "GET", "/next"); })
+            : next(hc), "the next request");
+        assertEq(("next on 1",), server.events(), "the connection is used again");
+    }
+
+    #! With each protocol: the whole response of an upload and of another request on the same client
+    protocolTest(string proto) {
+        PartsHandler handler();
+        handler.waiting = new Counter(1);
+        handler.go = new Counter(1);
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("upload-split", LoggerLevel::getLevelFatal()),
+        });
+        on_exit delete server;
+        server.setDefaultHandler("parts", handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": proto == "h3",
+        }).port;
+        server.waitForAsyncIo();
+        HTTPClient hc({
+            "url": sprintf("https://127.0.0.1:%d", port),
+            "ssl_verify_cert": False,
+            "timeout": Guard,
+            "connect_timeout": Guard,
+            "http3_mode": proto == "h3" ? "required" : "disabled",
+        });
+        if (proto == "h1") {
+            hc.setHttp2Mode("disabled");
+        }
+        on_exit hc.disconnect();
+        Queue results();
+        background sub () {
+            results.push(result(hash<auto> sub () { return hc.send(NOTHING, "GET", "/wait"); }));
+        }();
+        on_error {
+            if (handler.go.getCount()) {
+                handler.go.dec();
+            }
+        }
+        assertEq(0, handler.waiting.waitForZero(Guard), "the other request is in progress");
+        assertEq({"status": 200, "body": "body"}, upload(hc), "with a send callback");
+        StringOutputStream os();
+        hash<auto> info;
+        hc.sendChunked(os, new StringInputStream("one two"), "POST", 4, "/a", NOTHING, Guard, False, \info);
+        assertEq("body", os.getData(), "with streams");
+        assertRegex({"h1": "^HTTP/1.1 ", "h2": "^HTTP/2 ", "h3": "^HTTP/3 "}{proto}, info."response-uri",
+            "the protocol");
+        handler.go.dec();
+        assertEq({"status": 200, "body": "waited"}, results.get(Guard), "the other request");
+    }
+
+    private static HttpClientConnectionManager getManager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": Guard,
+            "request_timeout": Guard,
+        });
+    }
+
+    #! Starts B with a connection manager, and returns the queue for its result
+    private Queue startOther(HttpClientStreamHandle stream, Server server) {
+        Queue results();
+        background sub () {
+            results.push(result(hash<auto> sub () { return stream.request("GET", "/b"); }));
+        }();
+        assertEq(0, server.b_ready.waitForZero(Guard), "the other request is in progress");
+        return results;
+    }
+
+    #! An upload whose response is awaited with a Future
+    asyncTest() {
+        Server server((plan("B", ((header(), body("part-rest", EndStream)),), 0), plan("A", Split), nextPlan()));
+        HttpClientConnectionManager mgr = getManager();
+        on_exit {
+            mgr.closeAll();
+            server.stop();
+        }
+        HttpClientStreamHandle stream = mgr.acquireStream(server.url);
+        Queue results = startOther(stream, server);
+        stream = mgr.acquireStream(server.url);
+        Future f = stream.submitAsync("POST", "/a", NOTHING, "onetwo").future;
+        assertEq({"status": 200, "body": "body"}, result(hash<auto> sub () { return f.get(Guard); }), "the upload");
+        assertEq({"status": 200, "body": "part-rest"}, results.get(Guard), "the other request");
+        assertEq({"status": 200, "body": "next"}, result(hash<auto> sub () {
+            return mgr.request(server.url, "GET", "/next");
+        }), "the next request");
+        assertEq(("B on 1", "A on 1", "next on 1"), server.events(), "one connection");
+    }
+
+    #! The owner of a request's Promise resolved it: the response cannot be delivered
+    resolvedPromiseTest() {
+        Server server((plan("B", ((header(), body("part-rest", EndStream)),), 0), plan("A", Split), nextPlan()));
+        HttpClientConnectionManager mgr = getManager();
+        on_exit {
+            mgr.closeAll();
+            server.stop();
+        }
+        HttpClientStreamHandle stream = mgr.acquireStream(server.url);
+        Queue results = startOther(stream, server);
+        Promise p();
+        Future f = p.getFuture();
+        p.set("set by its owner");
+        cast<Http2ClientPollOperation>(cast<Http2ClientConnection>(stream.getConnection()).getPollOperation())
+            .submitRequest("GET", "/a", {":scheme": "http", ":authority": "localhost"}, NOTHING, p, 0);
+        assertEq({"status": 200, "body": "part-rest"}, results.get(Guard), "the other request");
+        assertEq("set by its owner", f.get(Guard));
+        assertEq({"status": 200, "body": "next"}, result(hash<auto> sub () {
+            return mgr.request(server.url, "GET", "/next");
+        }), "the next request");
+        assertEq(("B on 1", "A on 1", "next on 1"), server.events(), "one connection");
+    }
+
+    #! The delivery of the response header raises an exception
+    deliveryErrorTest(bool cancel = False) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("library debugging support is required");
+        }
+        Server server((plan("B", ((header(), body("part-rest", EndStream)),), 0), plan("A", Split), nextPlan()));
+        HttpClientConnectionManager mgr = getManager();
+        Counter release(1);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            if (release.getCount()) {
+                release.dec();
+            }
+            mgr.closeAll();
+            server.stop();
+        }
+        HttpClientStreamHandle stream = mgr.acquireStream(server.url);
+        Http2ClientConnection conn = cast<Http2ClientConnection>(stream.getConnection());
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(conn.getPollOperation());
+        Queue results = startOther(stream, server);
+
+        Counter held(1);
+        if (cancel) {
+            call_function("dbg_http_hold_at", "h2-io-dispatch", held, release, op);
+        }
+        Counter raised(1);
+        call_function("dbg_http_hold_at", "h2-delivery-error", raised, new Counter(), op);
+        Channel ch(-1);
+        int id = conn.submitRequestStreaming("GET", "/a", NOTHING, NOTHING, ch);
+        if (cancel) {
+            assertEq(0, held.waitForZero(Guard), "the header is being delivered");
+            assertTrue(op.cancelStream(id), "the request is cancelled");
+            release.dec();
+        }
+        assertEq(0, raised.waitForZero(Guard), "the delivery raised an exception");
+        assertEq(cancel ? "HTTP2-CANCELLED" : "HTTP2-DELIVERY-ERROR", ch.recv(Guard).err, "the end of the request");
+        assertTrue(ch.isClosed() && ch.empty(), "nothing follows the end");
+
+        assertEq({"status": 200, "body": "part-rest"}, results.get(Guard), "the other request");
+        assertEq({"status": 200, "body": "next"}, result(hash<auto> sub () {
+            return mgr.request(server.url, "GET", "/next");
+        }), "the next request");
+        assertEq(0, op.getActiveStreamCount(), "no request is left");
+        # the caller resets a stream that it cancelled itself
+        assertEq(("B on 1", "A on 1") + (cancel ? () : ("A reset",)) + ("next on 1",), server.events());
+    }
+
+    #! The last delivery to a request raises an exception: the request gets it, and no regular end
+    lastDeliveryErrorTest(bool streamed) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("library debugging support is required");
+        }
+        Counter header_read(1);
+        hash<auto> a = plan("A", ((header(),), (body(streamed ? "" : "body", EndStream),)))
+            + (streamed ? {"gate": header_read} : {});
+        Server server((plan("B", ((header(), body("part-rest", EndStream)),), 0), a, nextPlan()));
+        HttpClientConnectionManager mgr = getManager();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            mgr.closeAll();
+            server.stop();
+        }
+        HttpClientStreamHandle stream = mgr.acquireStream(server.url);
+        Http2ClientConnection conn = cast<Http2ClientConnection>(stream.getConnection());
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(conn.getPollOperation());
+        Queue results = startOther(stream, server);
+
+        Counter raised(1);
+        if (streamed) {
+            Channel ch(-1);
+            conn.submitRequestStreaming("GET", "/a", NOTHING, NOTHING, ch);
+            assertEq(200, ch.recv(Guard).status_code, "the header");
+            call_function("dbg_http_hold_at", "h2-delivery-error", raised, new Counter(), op);
+            header_read.dec();
+            assertEq("HTTP2-DELIVERY-ERROR", ch.recv(Guard).err, "the end of the request");
+            assertTrue(ch.isClosed() && ch.empty(), "nothing follows the end");
+        } else {
+            call_function("dbg_http_hold_at", "h2-delivery-error", raised, new Counter(), op);
+            Promise p();
+            Future f = p.getFuture();
+            op.submitRequest("GET", "/a", {":scheme": "http", ":authority": "localhost"}, NOTHING, p, 0);
+            assertThrows("HTTP2-DELIVERY-ERROR", \f.get(), Guard, "the end of the request");
+        }
+        assertEq(0, raised.waitForZero(Guard), "the delivery raised an exception");
+
+        assertEq({"status": 200, "body": "part-rest"}, results.get(Guard), "the other request");
+        assertEq({"status": 200, "body": "next"}, result(hash<auto> sub () {
+            return mgr.request(server.url, "GET", "/next");
+        }), "the next request");
+        assertEq(0, op.getActiveStreamCount(), "no request is left");
+        # the response had ended: there is no stream to reset
+        assertEq(("B on 1", "A on 1", "next on 1"), server.events());
+    }
+
+    #! Returns the manager's connection to the server after a request, which the server answers as "next"
+    private Http2ClientConnection getReadyConnection(HttpClientConnectionManager mgr, Server server) {
+        HttpClientStreamHandle stream = mgr.acquireStream(server.url);
+        assertEq({"status": 200, "body": "next"}, result(hash<auto> sub () { return stream.request("GET", "/next"); }));
+        return cast<Http2ClientConnection>(stream.getConnection());
+    }
+
+    #! The body and the end of a streamed response arrive together: the end is an item of its own, with its keys
+    endMarkerTest() {
+        Server server((nextPlan(), plan("A", ((header(), body("body"),
+            frame(FrameHeaders, EndHeaders | EndStream, Trailer)),))));
+        HttpClientConnectionManager mgr = getManager();
+        on_exit {
+            mgr.closeAll();
+            server.stop();
+        }
+        Http2ClientConnection conn = getReadyConnection(mgr, server);
+        Channel ch(-1);
+        int id = conn.submitRequestStreaming("GET", "/a", NOTHING, NOTHING, ch);
+        hash<auto> h = ch.recv(Guard);
+        # one item has the header and the body, so the end was taken from the same response
+        assertEq({"status_code": 200, "body": "body", "end_stream": NOTHING},
+            {"status_code": h.status_code, "body": binary(h.body).toString(), "end_stream": h.end_stream}, "the body");
+        assertEq({"end_stream": True, "stream_id": id, "protocol": "h2", "trailers": {"x-t": "1"}}, ch.recv(Guard),
+            "the end");
+        assertTrue(ch.isClosed() && ch.empty(), "nothing follows the end");
+    }
+
+    #! The server has answered an upload that is still being sent, and the response cannot be delivered
+    earlyErrorTest(bool streamed) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("library debugging support is required");
+        }
+        Server server((plan("A", Split, NOTHING, True), nextPlan()));
+        HTTPClient hc = getClient(server);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            hc.disconnect();
+            server.stop();
+        }
+        call_function("dbg_http_hold_at", "h2-delivery-error", new Counter(1), new Counter());
+        int calls = 0;
+        code send = *string sub () {
+            if (++calls == 1) {
+                return "one";
+            }
+            # the client has read the whole response, or has reset the stream, before it sends the rest
+            server.a_done.waitForZero(Guard);
+            return calls == 2 ? "two" : NOTHING;
+        };
+        if (streamed) {
+            hash<auto> rv = result(hash<auto> sub () {
+                hc.sendWithCallbacks(send, sub (hash<auto> h) {}, "POST", "/a");
+                return {};
+            });
+            assertTrue(exists rv.err, "the upload fails");
+        } else {
+            assertEq({"err": "HTTP2-DELIVERY-ERROR"}, result(hash<auto> sub () {
+                return hc.sendWithSendCallback(send, "POST", "/a");
+            }), "the upload fails when it has been sent");
+            assertEq(3, calls, "the whole body was sent");
+        }
+        assertEq({"status": 200, "body": "next"}, next(hc), "the next request");
+        assertEq(("A on 1",) + (streamed ? ("A reset",) : ()) + ("next on 1",), server.events(), "one connection");
+        # the server gets the regular end of the body only if the stream was not reset
+        assertEq(streamed ? "next" : "A", server.uploaded.get(Guard));
+    }
+
+    #! With a connection window of 64 KiB: without the credit of the data of the streams that were given up, the second
+    #! response would exceed it, which is an error of the connection
+    windowTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("library debugging support is required");
+        }
+        int rounds = 5;
+        data chunk = strmul("x", 16000);
+        list<auto> steps = ((header(), body(chunk), body(chunk), body(chunk)),);
+        list<hash<auto>> plans = map plan("A", steps), xrange(rounds);
+        plans = (nextPlan(),) + plans + (nextPlan(),);
+        call_function("dbg_http2_default_connection_window", True);
+        on_exit call_function("dbg_http2_default_connection_window", False);
+        Server server(plans);
+        HttpClientConnectionManager mgr = getManager();
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            mgr.closeAll();
+            server.stop();
+        }
+        Http2ClientConnection conn = getReadyConnection(mgr, server);
+        server.read_steps.get(Guard);
+        # not read: the data that was delivered is not consumed
+        list<Channel> channels = ();
+        for (int i = 0; i < rounds; ++i) {
+            call_function("dbg_http_hold_at", "h2-delivery-error", new Counter(1), new Counter(),
+                conn.getPollOperation());
+            Channel ch(-1);
+            channels += ch;
+            int id = conn.submitRequestStreaming("GET", "/a", NOTHING, NOTHING, ch);
+            assertEq(id, server.read_steps.get(Guard), "the client has read the data");
+            assertEq("HTTP2-DELIVERY-ERROR", ch.recv(Guard).err, "the request failed");
+        }
+        assertEq({"status": 200, "body": "next"}, result(hash<auto> sub () {
+            return mgr.request(server.url, "GET", "/next");
+        }), "the next request");
+        assertEq(("next on 1",) + (map "A on 1", xrange(rounds)) + ("next on 1",), (select server.events(), $1 !~ /reset/),
+            "one connection");
+    }
+}

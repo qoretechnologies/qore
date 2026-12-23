@@ -968,6 +968,21 @@ private:
     //! Ends a delivery of the I/O thread that did not end its request's response, and delivers the end of the request
     //! that was handed to it during the delivery, if any (the I/O thread; qore#8552)
     DLLLOCAL void endIoDispatch(const std::string& sid, int32_t stream_id, ExceptionSink* xsink);
+    //! Delivers a response, or a part of it, to the action of its request (the I/O thread; no lock held)
+    /** After an exception, nothing more is delivered, and a streaming action does not get the end of the stream: the
+        caller ends the request with the exception, so that a response that was cut does not look complete (qore#9779)
+    */
+    DLLLOCAL void deliverResponse(AbstractAsyncAction* action, const QoreHashNode* output,
+        int64_t stream_id_val, bool is_end, ExceptionSink& delivery_xsink);
+    //! Gives a request the exception of the delivery of the end of its response (the I/O thread; qore#9779)
+    DLLLOCAL void failDelivery(AbstractAsyncAction* action, ExceptionSink& delivery_xsink);
+    //! Ends a request with the exception of the delivery of a part of its response (the I/O thread)
+    /** Called before endIoDispatch(), which delivers the end; does nothing if the request was ended meanwhile
+        (qore#9779)
+
+        @return true if this call ended the request: its stream must be reset, as nobody takes the rest of the response
+    */
+    DLLLOCAL bool failIoDispatch(const std::string& sid, ExceptionSink& delivery_xsink);
     DLLLOCAL void fireReadyCallback(ExceptionSink* xsink);
 
     //! Returns a referenced snapshot of the current inner operation

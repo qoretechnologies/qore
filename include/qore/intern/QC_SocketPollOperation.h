@@ -2104,6 +2104,15 @@ public:
         return h2_session && h2_session->isGoawayReceived();
     }
 
+    //! Resets a stream whose response nobody takes any more; the next pass sends the RST_STREAM frame
+    /** I/O thread only
+    */
+    DLLLOCAL void resetStream(int32_t stream_id) {
+        if (h2_session) {
+            h2_session->submitRstStream(stream_id, NGHTTP2_CANCEL, nullptr);
+        }
+    }
+
     //! Releases the records of a stream that the application is done with; see Http2Session::releaseStream()
     /** I/O thread only
     */
