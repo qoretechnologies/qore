@@ -1046,6 +1046,7 @@ while (i.next) {}  # parse exception: the call is i.next()
     When a value in a member of a nested object is assigned (\c a.b.c \c = \c 1), every object on the path is
     notified, from the first one to the last one, also one that the notification of another one removed from the path,
     if it is still used elsewhere; an object that is destroyed before its turn, as its last reference is gone, is not
+    notified.  An object that native code called by the assignment itself takes off the path is kept until it was
     notified.  An object that was deleted explicitly cannot be notified: the assignment raises an
     \c OBJECT-ALREADY-DELETED exception.  After an exception, also of a notification, the notifications that are left
     are not guaranteed to run.

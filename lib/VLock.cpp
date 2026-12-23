@@ -47,7 +47,9 @@ struct qore_obj_notification_s {
     //! held with a weak reference from the time that the write is noted until all the notifications have run
     /** The weak reference keeps the object, its class and its Program allocated, not the object alive: a strong one
         would make its release decide on the collection of the object's recursive set, for each object of the path of
-        each write, in addition to the release that ends the call of the notification (qore#9791)
+        each write, in addition to the release that ends the call of the notification (qore#9791).
+
+        Those noted before a lock handoff are held with a strong reference as well (see LValueLockHandoffHelper)
     */
     QoreObject* obj;
     std::string member;
@@ -59,7 +61,8 @@ typedef std::vector<qore_obj_notification_s> qore_notify_list_t;
 
 struct qore_avl_private {
     qore_notify_list_t *notify_list;
-    //! the notifications that were noted before a lock handoff: a store that is made again does not note them again
+    //! the notifications that were noted before a lock handoff: a store that is made again does not note them again;
+    //! their receivers are held with a strong reference as well
     size_t handed_off = 0;
     //! the notifications dropped for a store that is made again; they are not run, and their weak references are
     //! released with the others, after the lock: the last one frees the object with the lock that is held
@@ -103,8 +106,9 @@ struct qore_avl_private {
 
         notify_list->push_back(qore_obj_notification_s(obj, mem));
         // the caller holds the object, which it has just written: once the lock is released, a notification of another
-        // receiver, a native callback, or another thread can release the last reference to it and destroy it; it is
-        // not notified then (see qore_object_ops::execMemberNotification())
+        // receiver or another thread can release the last reference to it and destroy it; it is not notified then (see
+        // qore_object_ops::execMemberNotification()).  A native callback of the operation itself does not destroy it
+        // (see LValueLockHandoffHelper)
         obj->tRef();
     }
 
@@ -129,7 +133,14 @@ class LValueLockHandoffHelper {
 public:
     DLLLOCAL explicit LValueLockHandoffHelper(AutoVLock& lock) : lock(lock), notifications(lock.priv) {
         if (notifications && notifications->notify_list) {
-            notifications->handed_off = notifications->notify_list->size();
+            // the native callback that follows can release the last reference to a receiver before the operation that
+            // the notification reports has been made: the receiver is kept alive, so that it is still notified
+            // (qore#6010); only this path pays for it
+            const qore_notify_list_t& list = *notifications->notify_list;
+            for (size_t i = notifications->handed_off, e = list.size(); i < e; ++i) {
+                list[i].obj->refSelf();
+            }
+            notifications->handed_off = list.size();
         }
         lock.priv = nullptr;
     }
@@ -180,6 +191,11 @@ AutoVLock::~AutoVLock() {
             // run member notifications regardless of exception status
             //printd(5, "posting notification to object %p, member %s\n", i->obj, i->member.c_str());
             qore_object_ops(i->obj).execMemberNotification(i->member.c_str(), &xsink2);
+        }
+        // receivers that were kept alive over a native callback: their release can destroy them, after all of them have
+        // been notified
+        for (size_t i = 0; i < priv->handed_off; ++i) {
+            (*priv->notify_list)[i].obj->deref(&xsink2);
         }
         // see add(); this runs no code
         for (const auto& notification : *priv->notify_list) {
