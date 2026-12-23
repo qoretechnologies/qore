@@ -328,8 +328,59 @@ do not invoke member gates. These remain value access: object/call-reference val
 `AbstractVariant::getDefaultArgs()` returns stored default expressions/values, not just parameter types, and likewise
 requires full access. Enum member values, in contrast, are already-fixed scalar declarations and use structural
 access. `Type::getDefaultValue()` returns the type's intrinsic empty/zero default, not a hashdecl member initializer.
-`Type::acceptsValue()` checks/converts the supplied value; it does not construct missing hashdecl members as
-`TypedHash::doCast*()` does. `TypedHashMember::getValue(h)` reads the caller-supplied hash, not Program state.
+`TypedHashMember::getValue(h)` reads the caller-supplied hash, not Program state.
+
+#### Conversions to a type are not checked (qore#9726)
+
+`Type::acceptsValue()` converts the supplied value as an assignment does. A hash that is an element of a container is
+converted to the container's hashdecl element type, and the members that it does not give are initialized
+(`typed_hash_decl_private::newHashFromType()`), so the conversion can evaluate member initializers. A hash that is not
+in a container is not converted to a hashdecl; it is refused.
+
+The rule: code that is given a type, a data provider type, or a typed value or object of a hashdecl can have the
+member initializers of the hashdecl run and can see their values. A check in the reflection API would not define a
+boundary, because the language makes the same conversion without reflection (a store into a typed member of a host
+object, an argument of a host method), and because a type can be kept and converted to later:
+
+|!Operation|!Evaluates initializers|!Keeps the type for later conversions|!Check of the caller
+|`Type::acceptsValue()`|Yes, of hashdecls in containers|Yes, if the result is a typed container|None
+|`AbstractDataProviderType::acceptsValue()`|Yes, as the type implements it|Yes, in the data provider type|None for the type itself; `HashDeclDataType` converts the values given for the members, which can evaluate initializers of hashdecls in containers in them, and then uses `TypedHash::doCast()`, which checks
+|`Type::getDefaultValue()`|No|Yes, if the result is a typed container|None
+|`TypedHash::create()`|No|Yes, as the types of the members|None
+|`Class::callConstructor()` with type arguments|Only as the constructor converts values|Yes, as the type arguments of the object|Access to the class, none for the type arguments
+|`TypedHash::doCast*()`|Yes, of the hashdecl and of those that its members contain|Yes, as the types of the members|`MemberDefault` access to the hashdecl of the handle
+|`AbstractMember::getDefaultValue()`|Yes, of the member|No|`MemberDefault` access
+
+The policy in force where the conversion is made governs the initializers while they run (filesystem and network
+policy, limits). This is the policy of the sandboxed code for its own conversions and for those of the host code that
+it calls, but not in these cases:
+
+|!Conversion|!Policy of the initializers
+|Code and return value of a `createSystemPolicyCall()` capability (both variants)|The system policy
+|Code and return value of a trusted callback called with `callWithSystemPolicy()`|The system policy; a callback with sandbox provenance keeps its policy
+|Code and return value of a `createTrustedBuildCall()` capability|Those of the trusted build: no sandbox of the caller, and no charge to its memory limit; its wall time limit applies
+|The initialization of a library module that sandboxed code causes to be loaded|No sandbox (module initialization barrier); the limits of the loading call count the work. A module that is not library code is initialized under the sandbox of the code that loads it
+|A value of sandboxed code that the host's code converts later, with no sandbox on the stack|None; the value decides which members are missing
+
+Open gap (qore#9731): the arguments of these three elevated calls are converted inside the barrier as well. An argument
+expression is evaluated by the caller, under its policy, but the value is converted to the parameter type when the
+variant is called, before the first statement of the callback.
+
+Elevated code has parameters without a type or with simple types, validates the arguments and converts them after that.
+`callWithFilesystemRoot()`, `callGoverned()`, `callGovernedComposed()`, `callDetached()` and `bindCall()` convert the
+arguments under the policy that they apply to the call, and a `createSystemThreadCall()` capability takes no arguments.
+
+The restricting parse options of the calling Program do not govern the initializers, as an initializer runs with the
+options of the Program that declares the hashdecl. Restrictions that must hold there need a SandboxManager.
+
+`TypedHash::doCast*()` and `AbstractMember::getDefaultValue()` keep their checks: they are not conversions of the
+language but evaluate the initializers of a declaration that the caller selects through reflection, so the rules for
+access to that declaration and its Program apply. They protect the declaration; a host must not rely on them to keep the
+value of an initializer confidential once it hands over a type, value or object of the hashdecl.
+
+The user documentation is in `doxygen/lang/222_sandboxing.dox.tmpl` (`sandbox_hashdecl_initializers`);
+`examples/test/qore/security/hashdecl-initializer-sandbox.qtest` checks the rule and which policy governs the
+initializers.
 
 Separately (**N1**), a class, typed hash or enum declared in one Program and inherited by or imported into another
 keeps referring to the namespace where it was declared, which belongs to the declaring Program. `getNamespace()` on
@@ -390,7 +441,8 @@ encode declaration paths and resolve them in the deserializing Program, without 
   Normal/copy/destructor calls also check the object's Program.
 - **Cast:** member-default access before constructing a typed hash or evaluating any missing-member initializer;
   the same trusted-module exception preserves DataProvider record conversion.
-- **Input value:** operates on a supplied value, not foreign Program state; does not evaluate member defaults.
+- **Input value:** operates on a supplied value, not foreign Program state.  A conversion to a type is that of an
+  assignment and can evaluate the member initializers of the hashdecls in the type, without a check (see above).
 
 |!Class (source file `QC_<Class>.qpp`)|!Entry points (all overloads)|!Class of operation
 |AbstractClass|`constructor`, `getName`, `getLanguage`, `isEqual`, `getModifiers`, `getModifierList`, `isBuiltin`, `isUser`, `isAbstract`, `isInjected`, `isModulePublic`, `isPseudoClass`, `getId`, `getHash`, `hasMemberGate`, `hasMethodGate`, `hasMemberNotification`, `getDomain`, `getDomainStringList`, `getVariant`, `getVariantArgs`, `getMethod`, `getMethods`, `getVariants`, `getParentClasses`|Structural

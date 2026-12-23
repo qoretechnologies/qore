@@ -83,6 +83,7 @@
     |Reading constants, globals, object/static members or parameter defaults; writing values|Full Program access, including explicitly-allowed domains
     |Calling functions or methods, constructing, copying or destroying objects|Program access plus the caller's and target's functional-domain checks; public module classes also permit the exact imported-class rule below; object calls also check the object's Program
     |Reading member defaults or constructing typed hashes with <tt>doCast*</tt>|Full Program access, retaining a narrow exception for trusted user-module code that lacks the target's injection or debugger capability
+    |Converting a value to a type, as with @ref Qore::Reflection::Type::acceptsValue() "Type::acceptsValue()"|Not checked: the conversion is that of an assignment in the language (see @ref sandbox_hashdecl_initializers)
 
     Full Program access is allowed from the target @ref Qore::Program "Program", from a Program that created it
     directly or transitively (including independent Programs), or from code at least as privileged as it. The latter
@@ -140,6 +141,13 @@
     Restricting domains and sandbox-manager checks still apply. Other callers need full access to evaluate defaults.
     @ref Qore::Reflection::Type::getDefaultValue() "Type::getDefaultValue()" returns intrinsic empty/zero type
     defaults and does not evaluate member initializers.
+
+    A conversion of a value to a type is not checked: it initializes the missing members of the typed hashes in a
+    container as an assignment does, so code that is given a type can have their member initializers run and can see
+    their values.  The same applies to values that are converted later to a type that was given to
+    @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" or
+    @ref Qore::Reflection::Class::callConstructor() "Class::callConstructor()", and to values stored in a container
+    that has such a type.  See @ref sandbox_hashdecl_initializers for the rule and for what it means for a host.
 
     A class, typed hash or enum inherited or imported from another Program provides no namespace path into its
     declaring Program: reflection returns the namespace with the same path in the reflection object's own Program.

@@ -611,6 +611,12 @@ auto v1 = t1.acceptsValue(v0);
     @return the value to be assigned; can be converted by the type
 
     @throw RUNTIME-TYPE-ERROR if the value cannot be assigned to the type
+
+    @note The conversion is that of an assignment in the language: a hash that is an element of a container of a
+    @ref hashdecl "hashdecl" type is converted to the hashdecl, and the members that it does not give are initialized.
+    The calling code is not checked: code that is given a type can have the member initializers of its hashdecls run
+    and can see their values.  They run under the policy that is in force for this code (see
+    @ref sandbox_hashdecl_initializers).
 */
 auto Type::acceptsValue(auto value) {
     return qore_type_assign_value(t->typeInfo, value, xsink);

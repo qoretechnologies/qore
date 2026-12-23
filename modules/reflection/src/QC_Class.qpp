@@ -1749,8 +1749,11 @@ object q = cls.callConstructor((), (IntType,));
     @throw MISSING-TYPE-ARGUMENTS thrown if the class is generic and explicit type arguments are required
     @throw TYPE-ARGUMENT-ERROR thrown if \a type_args does not match the class's formal type parameters
 
-    @note see the class documentation for the class to be instantiated for a list of additional exceptions that can be
-    thrown
+    @note
+    - see the class documentation for the class to be instantiated for a list of additional exceptions that can be
+      thrown
+    - values are converted to a type argument as in an assignment when the object is used, which can run the member
+      initializers of the @ref hashdecl "hashdecls" that the type contains (see @ref sandbox_hashdecl_initializers)
 
     @since %Qore 3.0
 

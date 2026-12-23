@@ -1,0 +1,488 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - file system, socket and process start refusals of a sandbox policy in member initializers
+# test-exec-mode: parent - its sandboxed Programs run in the test's own process; only the module case runs in children
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires FsUtil
+%requires reflection
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class HashdeclInitializerSandboxTest
+
+#! the file that the member initializers read
+our string input_path;
+
+#! the file that the command that the member initializers start creates
+our string marker_path;
+
+#! the port that the member initializers connect to
+our int port;
+
+#! the number of evaluations of the member initializers
+our int host_calls;
+
+#! Returns the result of the given code, or the error that it raises
+string sub attempt(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! reads a file
+string sub read_input() {
+    ++host_calls;
+    return attempt(string sub () { return ReadOnlyFile::readTextFile(input_path); });
+}
+
+#! connects to a listener of this process
+string sub connect_listener() {
+    return attempt(string sub () {
+        Socket s();
+        s.connect(sprintf("127.0.0.1:%d", port), 20s);
+        return "connected";
+    });
+}
+
+#! starts a process that creates a file
+string sub start_process() {
+    return attempt(string sub () { return sprintf("rc %d", system(sprintf(": > '%s'", marker_path))); });
+}
+
+#! a hashdecl of the host: each member initializer tries one operation that a sandbox can refuse
+hashdecl HostRecord {
+    string file = read_input();
+    string network = connect_listener();
+    string process = start_process();
+    string given = "default";
+}
+
+#! returns the number of records; the parameter has a type with the hashdecl
+int sub count_records(list<hash<HostRecord>> l) {
+    return l.size();
+}
+
+#! refuses every value
+sub refuse_records(list<hash<HostRecord>> l) {
+    throw "REFUSED";
+}
+
+#! the return type has the hashdecl
+list<hash<HostRecord>> sub return_records() {
+    return ({"given": "host"},);
+}
+
+#! returns the number of values; the type of the parameter has no hashdecl
+int sub count_values(list<auto> l) {
+    return l.size();
+}
+
+#! An object of the host with members and methods that sandboxed code may use
+class HostApi {
+    public {
+        #! a typed member
+        list<hash<HostRecord>> records;
+
+        #! the type of the member
+        Type type("list<hash<HostRecord>>");
+
+        #! a data provider type that the host created
+        AbstractDataProviderType data_type = AbstractDataProviderType::get(new Type("list<hash<HostRecord>>"));
+
+        #! operations that run with the system policy or as a trusted build
+        hash<string, code> elevated = {
+            "system policy": SandboxManager::createSystemPolicyCall(\count_records()),
+            "system policy with domains": SandboxManager::createSystemPolicyCall(\count_records(),
+                DOM_UNCONTROLLED_API),
+            "trusted build": SandboxManager::createTrustedBuildCall(\count_records()),
+        };
+
+        #! an operation that refuses its argument
+        code elevated_refusal = SandboxManager::createSystemPolicyCall(\refuse_records());
+
+        #! operations whose return value is converted
+        hash<string, code> elevated_result = {
+            "system policy": SandboxManager::createSystemPolicyCall(\return_records()),
+            "trusted build": SandboxManager::createTrustedBuildCall(\return_records()),
+        };
+
+        #! operations whose parameter has no type with a hashdecl
+        hash<string, code> elevated_simple = {
+            "system policy": SandboxManager::createSystemPolicyCall(\count_values()),
+            "trusted build": SandboxManager::createTrustedBuildCall(\count_values()),
+        };
+
+        #! callbacks created while no sandbox governs the code
+        code trusted_count = \count_records();
+        code trusted_return = \return_records();
+    }
+
+    #! calls the callback with the system policy
+    auto withSystemPolicy(auto l) {
+        return SandboxManager::callWithSystemPolicy(trusted_count, (l,));
+    }
+
+    #! calls the callback with the system policy; its return value is converted
+    auto resultWithSystemPolicy() {
+        return SandboxManager::callWithSystemPolicy(trusted_return);
+    }
+
+    #! calls the callback with no more access than the caller has
+    auto withFilesystemRoot(auto l) {
+        return SandboxManager::callWithFilesystemRoot("/", QSEC_READ, trusted_count, (l,));
+    }
+
+    #! calls the callback bound to the caller's sandbox
+    auto withBoundCall(auto l) {
+        code c = SandboxManager::bindCall(trusted_count);
+        return c(l);
+    }
+
+    #! has a typed parameter
+    list<hash<HostRecord>> echo(list<hash<HostRecord>> l) {
+        return l;
+    }
+}
+
+#! Code that is given a type or a typed value of a hashdecl can have its member initializers run (qore#9726)
+/** The rule is that of the language: the conversion of a value to the type initializes the members that the value does
+    not give, and the code that made the conversion sees their values.  The policy in force where the conversion is made
+    governs what the initializers do: that of the sandbox for the conversions of sandboxed code and of the host code
+    that it calls, that of the operation for the conversions of elevated code, that of the host for values that the host
+    converts later, and none in the initialization of a library module.  TypedHash::doCast() and
+    AbstractMember::getDefaultValue(), which evaluate the initializers of the declaration that they are called for,
+    check the calling code instead.
+
+    The code of the sandboxed Programs is the same in each case and has no restricting parse options; the cases differ
+    only in the policy of the SandboxManager, so that a refusal is one of the policy.
+*/
+class HashdeclInitializerSandboxTest inherits QUnit::Test {
+    public {
+        #! the code of the sandboxed Programs
+        const Tenant = "%modern
+%requires reflection
+%requires DataProvider
+auto sub convert(object api) { return api.type.acceptsValue(({'given': 'tenant'},)); }
+auto sub convert_data(object api) { return api.data_type.acceptsValue(({'given': 'tenant'},)); }
+auto sub store(object api) { api.records = ({'given': 'tenant'},); return api.records; }
+auto sub argument(object api) { return api.echo(({'given': 'tenant'},)); }
+auto sub generic(object api) {
+    object q = Class::forName('Queue').callConstructor((), api.type);
+    q.push(({'given': 'tenant'},));
+    return q.get();
+}
+auto sub thread(object api) {
+    Queue q();
+    background sub () {
+        try {
+            q.push({'value': api.type.acceptsValue(({'given': 'tenant'},))});
+        } catch (hash<ExceptionInfo> ex) {
+            # an entry is pushed in any case, so that the wait below ends
+            q.push({'error': ex.err, 'desc': ex.desc});
+        }
+    }();
+    hash<auto> h = q.get();
+    if (h.error) {
+        throw h.error, h.desc;
+    }
+    return h.value;
+}
+auto sub give() { return ({'given': 'tenant'},); }
+auto sub elevated(object api, string op) { return api.elevated{op}(({'given': 'tenant'},)); }
+auto sub elevated_refusal(object api) { return api.elevated_refusal(({'given': 'tenant'},)); }
+auto sub elevated_result(object api, string op) { return api.elevated_result{op}(); }
+auto sub elevated_simple(object api, string op) { return api.elevated_simple{op}(({'given': 'tenant'},)); }
+auto sub elevated_expression(object api, string op, string path) {
+    return api.elevated_simple{op}((ReadOnlyFile::readTextFile(path),));
+}
+auto sub with_system_policy(object api) { return api.withSystemPolicy(({'given': 'tenant'},)); }
+auto sub result_with_system_policy(object api) { return api.resultWithSystemPolicy(); }
+auto sub with_filesystem_root(object api) { return api.withFilesystemRoot(({'given': 'tenant'},)); }
+auto sub with_bound_call(object api) { return api.withBoundCall(({'given': 'tenant'},)); }
+auto sub convert_complete(object api) {
+    return api.type.acceptsValue(({'file': 'f', 'network': 'n', 'process': 'p', 'given': 'tenant'},));
+}
+auto sub cast_declaration(object api) { return api.type.getElementType().getTypedHash().doCast({}); }
+auto sub read_default(object api) {
+    return api.type.getElementType().getTypedHash().getMember('file').getDefaultValue();
+}
+";
+
+        #! the functions that convert an untyped hash to the hashdecl
+        const Conversions = ("convert", "convert_data", "store", "argument", "generic", "thread");
+
+        #! the content of the file
+        const Input = "input";
+
+        #! the results of the initializers where nothing is refused
+        const Allowed = {
+            "file": Input,
+            "network": "connected",
+            "process": "rc 0",
+        };
+
+        #! the results of the initializers where the policy refuses everything
+        const Refused = {
+            "file": "FILESYSTEM-ACCESS-DENIED",
+            "network": "NETWORK-ACCESS-DENIED",
+            "process": "FILESYSTEM-ACCESS-DENIED",
+        };
+    }
+
+    private {
+        TmpDir dir();
+        Socket listener();
+    }
+
+    constructor() : QUnit::Test("HashdeclInitializerSandboxTest", "1.0", \ARGV) {
+        addTestCase("no sandbox", \testHost());
+        addTestCase("a policy that allows the operations", \testAllowed());
+        addTestCase("a policy that refuses the operations", \testRefused());
+        addTestCase("a policy that refuses the network only", \testNetworkRefused());
+        addTestCase("a policy that refuses the filesystem only", \testFilesystemRefused());
+        addTestCase("a value that gives every member", \testComplete());
+        addTestCase("operations on the declaration", \testDeclaration());
+        addTestCase("arguments of elevated operations", \testElevatedArguments());
+        addTestCase("results of elevated operations", \testElevatedResults());
+        addTestCase("elevated operations with simple parameters", \testElevatedSimple());
+        addTestCase("operations that are not elevated", \testNotElevated());
+        addTestCase("conversions by the host", \testHostConversion());
+        addTestCase("module initialization", \testModuleInitialization());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        input_path = dir.path + DirSep + "input";
+        marker_path = dir.path + DirSep + "marker";
+        File f();
+        f.open2(input_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Input);
+        f.close();
+        listener.bindINET("127.0.0.1", "0", False);
+        listener.listen(20);
+        port = listener.getSocketInfo().port;
+    }
+
+    #! Returns a sandboxed Program with the given policy
+    private Program getProgram(bool filesystem, bool network) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(filesystem);
+        sm.setNetworkDefaultPolicy(network);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(Tenant, "tenant");
+        return p;
+    }
+
+    #! Returns True if a connection was made to the listener since the last call
+    /** A connection of its own ends the wait in any case: connections are accepted in the order in which they were
+        made, so the first one accepted is another one only if there was one
+    */
+    private bool acceptConnections() {
+        Socket own();
+        own.connect(sprintf("127.0.0.1:%d", port), 20s);
+        int own_port = own.getSocketInfo().port;
+        bool rv = False;
+        while (True) {
+            Socket s = listener.accept(20s);
+            if (s.getPeerInfo().port == own_port) {
+                return rv;
+            }
+            rv = True;
+        }
+    }
+
+    #! Returns True if the command was run since the last call
+    private bool removeMarker() {
+        if (!is_file(marker_path)) {
+            return False;
+        }
+        unlink(marker_path);
+        return True;
+    }
+
+    #! Checks the conversions in the given Program
+    private check(Program p, hash<auto> expected) {
+        foreach string func in (Conversions) {
+            HostApi api();
+            host_calls = 0;
+            auto v = p.callFunction(func, api);
+            assertEq("list<hash<HostRecord>>", v.fullType(), func + ": the value has the type of the host");
+            assertEq(1, host_calls, func + ": the initializers ran once");
+            assertEq((expected + {"given": "tenant"},), v, func + ": the values are visible to the calling code");
+            assertEq(expected.network == Allowed.network, acceptConnections(), func + ": connection made");
+            assertEq(expected.process == Allowed.process, removeMarker(), func + ": process started");
+        }
+    }
+
+    #! Checks that the initializers ran once since the counter was reset, and whether their operations succeeded
+    private checkOperations(bool allowed, string label) {
+        assertEq(1, host_calls, label + ": the initializers ran once");
+        assertEq(allowed, acceptConnections(), label + ": connection made");
+        assertEq(allowed, removeMarker(), label + ": process started");
+    }
+
+    testHost() {
+        # the operations of the initializers succeed in this process
+        hash<HostRecord> h();
+        assertEq(Allowed + {"given": "default"}, h);
+        assertTrue(acceptConnections(), "connection made");
+        assertTrue(removeMarker(), "process started");
+        # without them there is nothing to find
+        assertFalse(acceptConnections(), "no connection");
+        assertFalse(removeMarker(), "no process");
+    }
+
+    testAllowed() {
+        check(getProgram(True, True), Allowed);
+    }
+
+    testRefused() {
+        check(getProgram(False, False), Refused);
+    }
+
+    testNetworkRefused() {
+        check(getProgram(True, False), Allowed + {"network": Refused.network});
+    }
+
+    testFilesystemRefused() {
+        # a process is started with the shell, which the filesystem policy must allow to be executed
+        check(getProgram(False, True), Refused + {"network": Allowed.network});
+    }
+
+    testComplete() {
+        host_calls = 0;
+        auto v = getProgram(True, True).callFunction("convert_complete", new HostApi());
+        assertEq("list<hash<HostRecord>>", v.fullType());
+        assertEq(({"file": "f", "network": "n", "process": "p", "given": "tenant"},), v);
+        assertEq(0, host_calls, "no initializer ran");
+        assertFalse(acceptConnections(), "no connection");
+        assertFalse(removeMarker(), "no process");
+    }
+
+    testDeclaration() {
+        # whatever the policy allows
+        foreach bool allow in (True, False) {
+            Program p = getProgram(allow, allow);
+            foreach string func in ("cast_declaration", "read_default") {
+                host_calls = 0;
+                assertThrows("REFLECTION-ACCESS-ERROR", sub () { p.callFunction(func, new HostApi()); });
+                assertEq(0, host_calls, func + ": no initializer ran");
+            }
+            assertFalse(acceptConnections(), "no connection");
+            assertFalse(removeMarker(), "no process");
+        }
+        # the host itself
+        assertEq(Allowed + {"given": "default"}, new TypedHash("HostRecord").doCast({}));
+        assertTrue(acceptConnections(), "connection made");
+        assertTrue(removeMarker(), "process started");
+    }
+
+    #! Pins today's behavior, which changes with qore#9731
+    /** The arguments of an elevated operation are converted to the types of its parameters as a part of the operation,
+        not under the policy of the caller, which refuses the operations of the initializers here
+    */
+    testElevatedArguments() {
+        Program p = getProgram(False, False);
+        HostApi api();
+        foreach string op in (keys api.elevated) {
+            host_calls = 0;
+            assertEq(1, p.callFunction("elevated", api, op), op + ": argument");
+            checkOperations(True, op + ": argument");
+        }
+        # the initializers run before the operation can check the value
+        host_calls = 0;
+        assertThrows("REFUSED", sub () { p.callFunction("elevated_refusal", api); });
+        checkOperations(True, "refused argument");
+        # a callback of the host that is called with the system policy
+        host_calls = 0;
+        assertEq(1, p.callFunction("with_system_policy", api), "callWithSystemPolicy(): argument");
+        checkOperations(True, "callWithSystemPolicy(): argument");
+    }
+
+    testElevatedResults() {
+        # the value that the operation returns is converted by its own code
+        Program p = getProgram(False, False);
+        HostApi api();
+        foreach string op in (keys api.elevated_result) {
+            host_calls = 0;
+            assertEq((Allowed + {"given": "host"},), p.callFunction("elevated_result", api, op), op);
+            checkOperations(True, op);
+        }
+        host_calls = 0;
+        assertEq((Allowed + {"given": "host"},), p.callFunction("result_with_system_policy", api),
+            "callWithSystemPolicy()");
+        checkOperations(True, "callWithSystemPolicy()");
+    }
+
+    testElevatedSimple() {
+        Program p = getProgram(False, False);
+        HostApi api();
+        foreach string op in (keys api.elevated_simple) {
+            host_calls = 0;
+            assertEq(1, p.callFunction("elevated_simple", api, op), op + ": the operation is called");
+            assertEq(0, host_calls, op + ": no initializer ran");
+            # the argument expressions are evaluated under the policy of the caller
+            assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
+                p.callFunction("elevated_expression", api, op, input_path);
+            });
+        }
+    }
+
+    testNotElevated() {
+        Program p = getProgram(False, False);
+        HostApi api();
+        foreach string func in ("with_filesystem_root", "with_bound_call") {
+            host_calls = 0;
+            assertEq(1, p.callFunction(func, api), func);
+            checkOperations(False, func);
+        }
+    }
+
+    testHostConversion() {
+        # no sandbox governs the code of the host that converts the value
+        auto v = getProgram(False, False).callFunction("give");
+        assertEq(({"given": "tenant"},), v, "the value is not converted yet");
+        host_calls = 0;
+        list<hash<HostRecord>> l = v;
+        assertEq((Allowed + {"given": "tenant"},), l);
+        checkOperations(True, "conversion");
+    }
+
+    testModuleInitialization() {
+        # runs in a child process, as the directories of library code are those of the module path when it starts
+        string dir = normalize_dir(get_script_dir()) + DirSep + "hashdecl-initializer-sandbox";
+        string prefix = sprintf("QORE_MODULE_DIR=%s %s -b --enable-debug --exec-mode=",
+            quote((dir + DirSep + "lib", ENV.QORE_MODULE_DIR).join(PathSep)),
+            quote(TestInterpreter::qore_interpreter()));
+        hash<auto> expected = {
+            # no sandbox governs the initialization of a library module; a later call is governed by its caller
+            "HisLibrary constant": "opened",
+            "HisLibrary init": "opened",
+            "HisLibrary call": Refused.file,
+            # another module is initialized under the sandbox of the code that loads it
+            "HisOther constant": Refused.file,
+            "HisOther init": Refused.file,
+            "HisOther call": Refused.file,
+        };
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run_stdout(prefix + mode + " "
+                + quote(dir + DirSep + "hashdecl-initializer-module-worker.q"), NativeCheck::Jit);
+            hash<auto> result = map {$1.split(": ")[0]: $1.split(": ")[1]}, out.split("\n"), $1.val();
+            assertEq(expected, result, mode);
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}
