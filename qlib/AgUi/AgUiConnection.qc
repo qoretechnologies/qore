@@ -231,7 +231,12 @@ public class AgUiHttpAgent {
         on_exit stream.cancel();
 
         HttpClientStreamingIo::SseStreamReader reader(stream);
-        while (True) {
+        # an error response has no events: it is not a stream that ended (qore#9770)
+        *int status = reader.waitForResponse(event_timeout);
+        if (exists status && status != 200) {
+            throw "AGUI-RUN-ERROR", sprintf("the AG-UI endpoint answered with HTTP status %d", status);
+        }
+        while (exists status) {
             *hash<SseMessageInfo> evt = reader.readEvent(event_timeout);
             if (!evt) {
                 break;

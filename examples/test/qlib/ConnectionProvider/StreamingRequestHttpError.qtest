@@ -1,0 +1,301 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The clients that stream raise an exception with the HTTP status of an error response (qore#9770)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../TestCertificates.qm
+%requires QUnit
+%requires Logger
+%requires json
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires A2aClient
+%requires AgUi
+
+%exec-class StreamingRequestHttpErrorTest
+
+#! Answers every request with the response set
+class ErrorHandler inherits AbstractHttpRequestHandler {
+    public {
+        int code = 200;
+        *string content_type;
+        *string body;
+        int count = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data request_body) {
+        ++count;
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": content_type ? {"Content-Type": content_type} : {},
+            "body": body,
+        };
+    }
+}
+
+class StreamingRequestHttpErrorTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ErrorHandler handler();
+        int port;
+        *int tls_port;
+
+        const SseType = "text/event-stream";
+        #! text of an error response, which no exception gives
+        const Secret = "body-secret";
+        #! the password of the URL and a token, which no exception gives
+        const Password = "url-secret";
+        const Token = "token-secret";
+    }
+
+    constructor() : Test("StreamingRequestHttpErrorTest", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("error", LoggerLevel::getLevelFatal()),
+        });
+        server.setHandler("error", "", NOTHING, handler);
+        server.setDefaultHandler("error", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hash<HttpListenerOptionInfo> tls = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        };
+        try {
+            tls_port = server.addListener(tls).port;
+        } catch (hash<ExceptionInfo> ex) {
+            # without HTTP/3 support
+        }
+        server.waitForAsyncIo();
+
+        addTestCase("A2aClient", \a2aTest());
+        addTestCase("AgUiHttpAgent", \agUiTest());
+        addTestCase("waitForResponse()", \waitForResponseTest());
+        addTestCase("HTTP/2 and HTTP/3", \protocolTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private string getUrl() {
+        return sprintf("http://user:%s@127.0.0.1:%d/agent?token=%s", Password, port, Token);
+    }
+
+    private setResponse(int code, *string content_type, *string body) {
+        handler.code = code;
+        handler.content_type = content_type;
+        handler.body = body;
+        handler.count = 0;
+    }
+
+    #! Makes a call that must fail and checks its exception
+    private checkError(string err, string desc, code<nothing()> call, string label) {
+        *hash<ExceptionInfo> ex;
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq(err, ex.err, label);
+        assertEq(desc, ex.desc, label);
+        assertNothing(ex.arg, label);
+        assertEq(1, handler.count, label);
+    }
+
+    private static list<hash<auto>> getErrors() {
+        return map ("code": $1[0], "type": $1[1], "body": $1[2]), (
+            (401, NOTHING, NOTHING),
+            (401, "text/plain", Secret),
+            (407, NOTHING, NOTHING),
+            (407, "text/html", Secret),
+            (500, NOTHING, NOTHING),
+            (500, "application/json", "{\"error\":\"" + Secret + "\"}"),
+            # the events of an error response are not given to the caller
+            (500, SseType, "data: {\"kind\":\"" + Secret + "\"}\n\n"),
+            (300, NOTHING, NOTHING),
+            (404, NOTHING, NOTHING),
+        );
+    }
+
+    a2aTest() {
+        foreach string version in ("0.3", "1.0") {
+            A2aClient client(getUrl(), {"http_version": "1.1"});
+            on_exit client.close();
+            client.setProtocolVersion(version);
+            list<string> events = ();
+            code<auto(string, hash<auto>)> on_event = auto sub (string type, hash<auto> data) { push events, type; };
+            hash<string, code<nothing()>> calls = {
+                "message/stream": sub () { client.sendMessageStream({"role": "user", "parts": ()}, on_event); },
+                "tasks/resubscribe": sub () { client.resubscribe("t1", on_event); },
+            };
+            foreach hash<auto> row in (getErrors()) {
+                foreach hash<auto> call in (calls.pairIterator()) {
+                    setResponse(row.code, row.type, row.body);
+                    checkError("A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", row.code, call.key), call.value,
+                        sprintf("%s %y", version, row));
+                    assertEq((), events);
+                }
+                # the calls that do not stream raise the same exception
+                setResponse(row.code, row.type, row.body);
+                checkError("A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", row.code, "tasks/get"),
+                    sub () { client.getTask("t1"); }, sprintf("%s %y", version, row));
+            }
+
+            # a stream that is no error
+            foreach int code in (200, 202) {
+                foreach hash<auto> call in (calls.pairIterator()) {
+                    setResponse(code, SseType, "event: e1\ndata: {\"a\":1}\n\nevent: e2\ndata: {\"a\":2}\n\n");
+                    events = ();
+                    call.value();
+                    assertEq(2, events.size(), sprintf("%s %d %s", version, code, call.key));
+                }
+            }
+            # a stream without events ends without an error
+            setResponse(200, SseType, "");
+            events = ();
+            calls."message/stream"();
+            assertEq((), events);
+        }
+    }
+
+    agUiTest() {
+        AgUiHttpAgent agent(getUrl(), {"http_version": "1.1"});
+        hash<AgUiRunAgentInput> input = <AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"};
+        list<string> events = ();
+        code<nothing(hash<auto>)> on_event = sub (hash<auto> event) { push events, event.type; };
+        string run = "data: {\"type\":\"RUN_STARTED\",\"threadId\":\"t1\",\"runId\":\"r1\"}\n\n"
+            "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"t1\",\"runId\":\"r1\"}\n\n";
+        foreach hash<auto> row in (getErrors() + (
+            {"code": 202},
+            {"code": 500, "type": SseType, "body": run},
+        )) {
+            setResponse(row.code, row.type, row.body);
+            checkError("AGUI-RUN-ERROR", sprintf("the AG-UI endpoint answered with HTTP status %d", row.code),
+                sub () { agent.run(input, on_event); }, sprintf("%y", row));
+            assertEq((), events);
+        }
+
+        # a run that is no error, and a stream that ends before the run does
+        setResponse(200, SseType, run);
+        agent.run(input, on_event);
+        assertEq(("RUN_STARTED", "RUN_FINISHED"), events);
+        setResponse(200, SseType, "");
+        string desc = getEndedError(sub () { agent.run(input, on_event); });
+        assertRegex("ended before the run did", desc);
+        assertNRegex(Password, desc);
+    }
+
+    private static *string getEndedError(code<nothing()> call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "AGUI-RUN-ERROR" ? ex.desc : NOTHING;
+        }
+    }
+
+    waitForResponseTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        setResponse(200, SseType, "data: 1\n\ndata: 2\n\n");
+        SseStreamReader reader(mgr.acquireAndStartStreaming(getUrl(), "GET", "/x"));
+        assertEq(200, reader.waitForResponse(30s));
+        # a second call returns the same status, and no event is lost
+        assertEq(200, reader.waitForResponse(30s));
+        assertEq("1", reader.readEvent(30s).data);
+        assertEq(200, reader.waitForResponse());
+        assertEq("2", reader.readEvent(30s).data);
+        assertNothing(reader.readEvent(30s));
+        assertTrue(reader.isDone());
+        assertEq(200, reader.waitForResponse(30s));
+
+        # a server that does not answer, and one that closes the connection without an answer
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        string url = sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port);
+        SseStreamReader reader1(mgr.acquireAndStartStreaming(url, "GET", "/x"));
+        Socket sock = listener.accept(30s);
+        sock.readHTTPHeader(30s);
+        assertNothing(reader1.waitForResponse(10ms));
+        assertFalse(reader1.isDone());
+        sock.close();
+        assertThrows("SSE-STREAM-ERROR", sub () { reader1.waitForResponse(30s); });
+        assertTrue(reader1.isDone());
+        assertNothing(reader1.waitForResponse(30s));
+
+        # a response without events so far: the status is known and stays known; an interim response is not the response
+        SseStreamReader reader2(mgr.acquireAndStartStreaming(url, "GET", "/x"));
+        sock = listener.accept(30s);
+        sock.readHTTPHeader(30s);
+        sock.send("HTTP/1.1 103 Early Hints\r\nX-Early: 1\r\n\r\n");
+        assertNothing(reader2.waitForResponse(50ms));
+        sock.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+        assertEq(200, reader2.waitForResponse(30s));
+        assertEq(200, reader2.waitForResponse(10ms));
+        sock.send("data: 1\n\n");
+        assertEq("1", reader2.readEvent(30s).data);
+        sock.close();
+        assertNothing(reader2.readEvent(30s));
+    }
+
+    protocolTest() {
+        if (!tls_port) {
+            testSkip("HTTP/3 not available");
+        }
+        foreach string version in ("2.0", "3.0") {
+            string url = sprintf("https://127.0.0.1:%d/", tls_port);
+            hash<auto> opts = {"http_version": version, "ssl_verify_cert": False};
+            A2aClient client(url, opts);
+            on_exit client.close();
+            list<string> events = ();
+            code<nothing()> call = sub () {
+                client.resubscribe("t1", auto sub (string type, hash<auto> data) { push events, type; });
+            };
+            foreach *string body in (NOTHING, Secret) {
+                setResponse(401, "text/plain", body);
+                checkError("A2A-HTTP-ERROR", "HTTP 401 calling \"tasks/resubscribe\"", call, version);
+            }
+            setResponse(200, SseType, "data: {\"a\":1}\n\n");
+            call();
+            assertEq(1, events.size(), version);
+
+            AgUiHttpAgent agent(url, opts);
+            setResponse(500, "text/plain", Secret);
+            checkError("AGUI-RUN-ERROR", "the AG-UI endpoint answered with HTTP status 500", sub () {
+                agent.run(<AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"});
+            }, version);
+        }
+    }
+}

@@ -270,6 +270,55 @@ public class SseStreamReader {
         return NOTHING;
     }
 
+    #! Waits for the response of the request and returns its HTTP status code
+    /** An error response has no events, so a caller of @ref readEvent() cannot tell it from a stream that ended: check
+        the status with this method before reading events.  Data received with the response are kept for
+        @ref readEvent().
+
+        @param timeout_ms timeout for the response; blocks indefinitely if not specified
+
+        @return the status code, or @ref nothing on timeout or if the stream ended without a response (see
+        @ref isDone())
+
+        @throw SSE-STREAM-ERROR the stream reported an error
+
+        @par Example:
+        @code{.py}
+*int status = reader.waitForResponse(30s);
+if (exists status && status != 200) {
+    throw "MY-ERROR", sprintf("the server answered with HTTP status %d", status);
+}
+        @endcode
+
+        @since %HttpClientStreamingIo 1.3
+    */
+    *int waitForResponse(*timeout timeout_ms) {
+        *int status = stream.getResponse().status_code;
+        if (exists status || done) {
+            return status;
+        }
+        auto data;
+        try {
+            data = stream.readData(timeout_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTPCLIENT-STREAM-CLOSED") {
+                done = True;
+                return NOTHING;
+            }
+            rethrow;
+        }
+        if (!exists data) {
+            return NOTHING;
+        }
+        if (data.typeCode() == NT_HASH && data.error) {
+            done = True;
+            throw "SSE-STREAM-ERROR", sprintf("stream error: %y", data.error);
+        }
+        push pending_data, data;
+        # the response headers can be delivered with the first body data, so the status is taken from the stream
+        return stream.getResponse().status_code;
+    }
+
     #! Returns True if the stream has ended
     bool isDone() {
         return done;

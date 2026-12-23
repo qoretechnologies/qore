@@ -849,6 +849,8 @@ public class A2aClient {
         @param config optional configuration
 
         @throw A2A-ERROR if the request fails
+        @throw A2A-HTTP-ERROR the response has an HTTP status other than 2xx, also for a redirect, which streaming calls
+        do not follow (since A2aClient 1.4)
     */
     sendMessageStream(hash<auto> msg, code<auto (string, hash<auto>)> on_event, *hash<auto> config) {
         # Ensure messageId is set
@@ -906,6 +908,8 @@ public class A2aClient {
         @param on_event callback for SSE events
 
         @throw A2A-ERROR if the resubscription fails
+        @throw A2A-HTTP-ERROR the response has an HTTP status other than 2xx, also for a redirect, which streaming calls
+        do not follow (since A2aClient 1.4)
     */
     resubscribe(string id, code<auto (string, hash<auto>)> on_event) {
         doRpcStream("tasks/resubscribe", {"id": id}, on_event);
@@ -1317,6 +1321,15 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
         try {
             HttpClientStreamingIo::SseStreamReader reader(stream);
 
+            # an error response has no events: it is not a stream that ended (qore#9770)
+            *int status;
+            while (!closing.getCount() && !exists status && !reader.isDone()) {
+                status = reader.waitForResponse(timeout);
+            }
+            if (exists status && (status < 200 || status >= 300)) {
+                throw "A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", status, method);
+            }
+
             while (!closing.getCount()) {
                 *hash<SseMessageInfo> evt = reader.readEvent(timeout);
                 if (!evt) {
@@ -1347,7 +1360,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-ERROR"
-                    || ex.err == "SOCKET-CLOSED" || ex.err == "HTTPCLIENT-STREAM-CLOSED") {
+                    || ex.err == "SOCKET-CLOSED" || ex.err == "HTTPCLIENT-STREAM-CLOSED"
+                    || ex.err == "A2A-HTTP-ERROR") {
                 rethrow;
             }
             throw "A2A-ERROR", sprintf("Stream request failed for %y: %s: %s", method, ex.err, ex.desc);
