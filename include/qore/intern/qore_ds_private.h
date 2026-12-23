@@ -1515,13 +1515,49 @@ struct qore_ds_private : public QoreDbiForkObject {
     }
 
     //! raises the exception for a commit that failed or lost the connection without an exception from the driver
-    /** @return -1 in every case
+    /** the argument has the key that DBI drivers set as well when the server may have committed (qore#9575)
+
+        @return -1 in every case
     */
     DLLLOCAL static int raiseCommitOutcomeUnknown(ExceptionSink* xsink) {
-        xsink->raiseException("DATASOURCE-COMMIT-OUTCOME-UNKNOWN",
+        QoreHashNode* arg = new QoreHashNode(autoTypeInfo);
+        arg->setKeyValue("commit_outcome_unknown", true, xsink);
+        xsink->raiseExceptionArg("DATASOURCE-COMMIT-OUTCOME-UNKNOWN", arg,
             "commit failed or the connection was aborted during commit; the transaction outcome is unknown");
         return -1;
     }
+
+    //! clears the flags of a transaction once, when the driver has ended it
+    /** The driver sees the flags until its commit or rollback returns (qore#9575).  They are cleared before the outcome is
+        reported to an observer, whose code can use the datasource and start another transaction, and at the latest when
+        the object is destroyed, also if an exception is thrown
+    */
+    class TransactionEnd {
+    public:
+        DLLLOCAL TransactionEnd(qore_ds_private& ds) : ds(ds) {
+        }
+
+        DLLLOCAL ~TransactionEnd() {
+            end();
+        }
+
+        DLLLOCAL void end() {
+            if (ended) {
+                return;
+            }
+            ended = true;
+            ds.setInTransaction(false);
+            ds.active_transaction = false;
+            ds.commit_in_progress = false;
+        }
+
+        TransactionEnd(const TransactionEnd&) = delete;
+        TransactionEnd& operator=(const TransactionEnd&) = delete;
+
+    private:
+        qore_ds_private& ds;
+        bool ended = false;
+    };
 
     //! rolls the transaction back on the server, and closes the connection if the driver cannot do that (qore#9799)
     /** The connection has no transaction open afterwards, so somebody else can use it.
@@ -1633,11 +1669,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         // keep in_transaction / active_transaction visible to the driver until commit() returns so drivers that check
         // ds->activeTransaction() / ds->isInTransaction() on a lost connection never mistake a commit for an
         // outside-transaction statement and retry it on a new session (qore#9575)
-        ON_BLOCK_EXIT([this]() {
-            setInTransaction(false);
-            active_transaction = false;
-            commit_in_progress = false;
-        });
+        TransactionEnd tx(*this);
         // the flag is what makes commit ambiguity structural: any failure or connection loss while
         // it is set means the core cannot know whether the server applied the commit
         commit_in_progress = true;
@@ -1674,7 +1706,6 @@ struct qore_ds_private : public QoreDbiForkObject {
 #else
         int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
 #endif
-        commit_in_progress = false;
         if (rc || connection_aborted || (*xsink && !had_error)) {
             // before the outcome is reported, as the code of an observer can repeat the work
             qore_thread_set_failed_commit(identity);
@@ -1686,6 +1717,7 @@ struct qore_ds_private : public QoreDbiForkObject {
             // before the outcome is reported, as the code of an observer can use the connection
             discardTransaction(xsink);
         }
+        tx.end();
         // a commit that did not demonstrably succeed is always ambiguous and is never reported as a
         // rollback: the server may have applied it
         const bool known = !rc && !*xsink && !connection_aborted;
@@ -1699,10 +1731,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         //printd(5, "qore_ds_private::rollbackIntern() this: %p in_transaction: %d active_transaction: %d\n", this, in_transaction, active_transaction);
         assert(isopen);
         // keep in_transaction / active_transaction visible to the driver until rollback() returns (qore#9575)
-        ON_BLOCK_EXIT([this]() {
-            setInTransaction(false);
-            active_transaction = false;
-        });
+        TransactionEnd tx(*this);
         // a request to stop the thread does not refuse the rollback; if the driver cannot roll the transaction back, the
         // server ends it with the connection (qore#9799)
         const int rc = rollbackServer(xsink, xsink);
@@ -1710,6 +1739,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         if (!getMutationCtx()) {
             return rc;
         }
+        tx.end();
         // no commit was attempted either way, so the operation can always be replayed
         dispatchMutationOutcome(SQL_STMT_CLASS_ROLLBACK,
             known ? SQL_MUTATION_OUTCOME_ROLLBACK : SQL_MUTATION_OUTCOME_ROLLBACK_ERROR, 1, xsink, xsink);

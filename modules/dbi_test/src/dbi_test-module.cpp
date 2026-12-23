@@ -730,11 +730,23 @@ static QoreValue dbitest_execraw(Datasource* ds, const QoreString* str, Exceptio
     return dbitest_exec_intern(ds, str, xsink);
 }
 
+//! with the fault "tx-state", a commit or a rollback fails if the driver does not see the transaction that it ends
+static int dbitest_check_tx_state(Datasource* ds, const DbiTestConn* conn, ExceptionSink* xsink) {
+    if (!conn->faultIs("tx-state") || ds->isInTransaction()) {
+        return 0;
+    }
+    xsink->raiseException("DBI-TEST-STATE-ERROR", "the datasource is not in a transaction");
+    return -1;
+}
+
 static int dbitest_commit(Datasource* ds, ExceptionSink* xsink) {
     ++dbitest_calls.commits;
     DbiTestConn* conn = get_conn(ds);
     ++conn->commits;
     ++conn->calls;
+    if (dbitest_check_tx_state(ds, conn, xsink)) {
+        return -1;
+    }
     if (conn->faultIs("abort-on-commit")) {
         xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss while committing");
         ds->connectionAborted(xsink);
@@ -786,6 +798,9 @@ static int dbitest_rollback(Datasource* ds, ExceptionSink* xsink) {
     ++dbitest_calls.rollbacks;
     DbiTestConn* conn = get_conn(ds);
     ++conn->calls;
+    if (dbitest_check_tx_state(ds, conn, xsink)) {
+        return -1;
+    }
     if (conn->faultIs("rollback")) {
         xsink->raiseException("DBI-TEST-ROLLBACK-ERROR", "injected rollback failure");
         return -1;
@@ -1314,7 +1329,9 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
     methods.add(QDBI_METHOD_OPT_GET, dbitest_opt_get);
 
     methods.registerOption(DBITEST_OPT_FAULT, "the faults to inject, separated by commas: \"select\", \"exec\", "
-        "\"commit\", \"commit-silent\" (the commit fails without an exception), \"rollback\", \"abort-on-exec\", \"abort-on-commit\", \"stmt-exec\", \"stream\", "
+        "\"commit\", \"commit-silent\" (the commit fails without an exception), \"rollback\", \"tx-state\" (a "
+        "commit or a rollback fails if the driver does not see a transaction), \"abort-on-exec\", "
+        "\"abort-on-commit\", \"stmt-exec\", \"stream\", "
         "\"bulk-unavailable\", \"bulk-begin\", \"bulk-rows\", \"commit-done\" (the commit fails "
         "after the server has committed), \"commit-rc0\" (the commit fails with an exception and the return value "
         "0), \"rollback-rc0\" (the same for a rollback), \"rollback-once\" (the first rollback on the connection "
@@ -1515,6 +1532,8 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     dbitest_add_methods(select_rows_methods, false, true, false);
     DBID_DBITEST_SELECT_ROWS = DBI.registerDriver("dbitestselectrows", select_rows_methods,
         DBI_CAP_TRANSACTION_MANAGEMENT | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_DESCRIBE);
+    dbitest_shared_rows = new QoreListNode(autoTypeInfo);
+    dbitest_shared_rows->push(dbitest_row(0), nullptr);
 
     // a driver that starts transactions with its begin method, as the PostgreSQL driver does: the simulated server
     // commits a statement outside a transaction at once
@@ -1523,8 +1542,6 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     tx_methods.add(QDBI_METHOD_BEGIN_TRANSACTION, dbitest_begin_transaction);
     DBID_DBITEST_TX = DBI.registerDriver("dbitesttx", tx_methods, DBI_CAP_TRANSACTION_MANAGEMENT
         | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
-    dbitest_shared_rows = new QoreListNode(autoTypeInfo);
-    dbitest_shared_rows->push(dbitest_row(0), nullptr);
 }
 
 static void dbitest_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
