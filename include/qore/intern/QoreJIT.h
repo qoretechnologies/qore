@@ -979,8 +979,12 @@ public:
     JitFunctionPtr lookupFunction(const std::string& name) const;
 
     //! Compile and execute, falling back to IR interpreter on failure.
+    /** @param pgm the Program that the function runs in, the current Program of the thread, which the IR interpreter
+        runs it with
+    */
     bool executeWithFallback(const QoreIRFunction& func, QoreValue& return_value, ExceptionSink* xsink,
-            std::string& error, const std::unordered_set<const LocalVar*>* pre_instantiated = nullptr);
+            std::string& error, QoreProgram* pgm,
+            const std::unordered_set<const LocalVar*>* pre_instantiated = nullptr);
     //! Permanently stop and drain the background compiler without releasing executable code.
     /** Shutdown callbacks can still execute hot Qore functions after compilation must stop.  This
         phase makes queued IR safe for Program teardown while keeping every published native entry

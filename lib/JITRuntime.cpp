@@ -33677,7 +33677,10 @@ QoreValue qore_run_background_helper(const QoreBackgroundHelperCode& code, Excep
 
     assert(code.ir);
     QoreValue rv;
-    QoreIRInterpreter::execute(*code.ir, rv, xsink, nullptr, nullptr, nullptr, &code.ir->pre_instantiated_cache);
+    // the expression runs with the current Program, as in native code and with the AST interpreter (qore#9827); without
+    // the block of a function, the frame makes no debugger events
+    QoreIRInterpreter::execute(*code.ir, rv, xsink, nullptr, nullptr, nullptr, &code.ir->pre_instantiated_cache,
+        nullptr, nullptr, getProgram());
     return rv;
 }
 
