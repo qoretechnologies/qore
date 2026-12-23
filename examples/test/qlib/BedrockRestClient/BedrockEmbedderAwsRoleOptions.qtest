@@ -11,6 +11,7 @@
 %requires Logger
 %requires json
 %requires BedrockRestClient
+%requires BedrockDataProvider
 %requires QoreLlmUtils
 %requires QoreRagUtils
 
@@ -118,6 +119,9 @@ class BedrockEmbedderAwsRoleOptionsTest inherits QUnit::Test {
         const RoleArn = "arn:aws:iam::123456789012:role/invented-test-role";
         const SessionName = "qore-test-session-9924";
         const ExternalId = "qore-test-external-id-9924";
+        const StsRegion = "eu-west-1";
+        const DurationSeconds = 1800;
+        const ImdsTimeout = 2500;
         const InventedKey = "AKIAEXAMPLEBASE12345";
         const InventedSecret = "invented-base-secret-key-for-test";
     }
@@ -154,12 +158,13 @@ class BedrockEmbedderAwsRoleOptionsTest inherits QUnit::Test {
 
         Program p(PO_NEW_STYLE);
         p.loadModule("BedrockRestClient");
+        p.loadModule("BedrockDataProvider");
         p.loadModule("QoreLlmUtils");
         p.loadModule("QoreRagUtils");
         p.setSandboxManager(sm);
         p.parse("%modern
 list<float> sub run_embedder(string base_url, string role_arn, string session_name, string ext_id,
-        string key_id, string secret) {
+        string sts_region, int duration_s, int imds_timeout, string key_id, string secret) {
     BedrockRestClient::BedrockEmbedder emb(<QoreRagUtils::EmbedderConfig>{
         \"model\": \"amazon.titan-embed-text-v2:0\",
         \"url\": base_url,
@@ -171,6 +176,9 @@ list<float> sub run_embedder(string base_url, string role_arn, string session_na
             \"aws_role_session_name\": session_name,
             \"aws_external_id\": ext_id,
             \"aws_sts_endpoint\": base_url,
+            \"aws_sts_region\": sts_region,
+            \"aws_duration_seconds\": duration_s,
+            \"aws_imds_timeout\": imds_timeout,
             \"aws_imds_disabled\": True,
         },
     });
@@ -178,7 +186,7 @@ list<float> sub run_embedder(string base_url, string role_arn, string session_na
 }
 
 string sub run_llm(string base_url, string role_arn, string session_name, string ext_id,
-        string key_id, string secret) {
+        string sts_region, int duration_s, int imds_timeout, string key_id, string secret) {
     BedrockRestClient::BedrockLlmProvider llm(<QoreLlmUtils::LlmBackendConfig>{
         \"model\": \"anthropic.claude-3-5-sonnet-20240620-v1:0\",
         \"url\": base_url,
@@ -190,6 +198,9 @@ string sub run_llm(string base_url, string role_arn, string session_name, string
             \"aws_role_session_name\": session_name,
             \"aws_external_id\": ext_id,
             \"aws_sts_endpoint\": base_url,
+            \"aws_sts_region\": sts_region,
+            \"aws_duration_seconds\": duration_s,
+            \"aws_imds_timeout\": imds_timeout,
             \"aws_imds_disabled\": True,
         },
     });
@@ -198,18 +209,46 @@ string sub run_llm(string base_url, string role_arn, string session_name, string
     ));
     return resp.content;
 }
+
+string sub run_dp(string base_url, string role_arn, string session_name, string ext_id,
+        string sts_region, int duration_s, int imds_timeout, string key_id, string secret) {
+    BedrockDataProvider::BedrockDataProvider dp({
+        \"aws_region\": \"us-east-1\",
+        \"runtime_url\": base_url,
+        \"control_url\": base_url,
+        \"aws_keyid\": key_id,
+        \"aws_secret\": secret,
+        \"aws_role_arn\": role_arn,
+        \"aws_role_session_name\": session_name,
+        \"aws_external_id\": ext_id,
+        \"aws_sts_endpoint\": base_url,
+        \"aws_sts_region\": sts_region,
+        \"aws_duration_seconds\": duration_s,
+        \"aws_imds_timeout\": imds_timeout,
+        \"aws_imds_disabled\": True,
+    });
+    return dp.getName();
+}
 ", "bedrock-sts-sandbox");
 
-        # 1. BedrockLlmProvider: control — local STS receives RoleArn, RoleSessionName, ExternalId
+        # Verify shared option list includes all 12 AWS credential/STS/IMDS options
+        assertTrue(inlist("aws_sts_region", BedrockRestClient::BedrockAwsCredentialOptions));
+        assertTrue(inlist("aws_duration_seconds", BedrockRestClient::BedrockAwsCredentialOptions));
+        assertTrue(inlist("aws_imds_timeout", BedrockRestClient::BedrockAwsCredentialOptions));
+
+        # 1. BedrockLlmProvider: local STS receives RoleArn, RoleSessionName, ExternalId, DurationSeconds, StsRegion
         handler.reset();
         string chat_reply = p.callFunction("run_llm", base_url, RoleArn, SessionName, ExternalId,
-            InventedKey, InventedSecret);
+            StsRegion, DurationSeconds, ImdsTimeout, InventedKey, InventedSecret);
         assertEq("ok", chat_reply, "BedrockLlmProvider completed chat against local runtime");
         assertEq(1, handler.sts_requests.size(), "BedrockLlmProvider sent 1 STS AssumeRole request");
         assertEq("AssumeRole", handler.sts_requests[0].params.Action);
         assertEq(RoleArn, handler.sts_requests[0].params.RoleArn);
         assertEq(SessionName, handler.sts_requests[0].params.RoleSessionName);
         assertEq(ExternalId, handler.sts_requests[0].params.ExternalId);
+        assertEq(string(DurationSeconds), handler.sts_requests[0].params.DurationSeconds);
+        assertRegex("/" + StsRegion + "/sts/aws4_request", handler.sts_requests[0].headers.authorization,
+            "BedrockLlmProvider signed STS request with aws_sts_region");
         assertEq(1, handler.runtime_requests.size(), "BedrockLlmProvider sent 1 runtime request");
         assertEq("invented-temp-session-token-9924", handler.runtime_requests[0].security_token,
             "BedrockLlmProvider signed runtime request with assumed STS session token");
@@ -217,15 +256,32 @@ string sub run_llm(string base_url, string role_arn, string session_name, string
         # 2. BedrockEmbedder: must send the exact same STS AssumeRole request to the local STS endpoint
         handler.reset();
         list<float> vec = p.callFunction("run_embedder", base_url, RoleArn, SessionName, ExternalId,
-            InventedKey, InventedSecret);
+            StsRegion, DurationSeconds, ImdsTimeout, InventedKey, InventedSecret);
         assertEq((0.25, 0.5, 0.75), vec, "BedrockEmbedder returned embedding from local runtime");
         assertEq(1, handler.sts_requests.size(), "BedrockEmbedder sent 1 STS AssumeRole request");
         assertEq("AssumeRole", handler.sts_requests[0].params.Action);
         assertEq(RoleArn, handler.sts_requests[0].params.RoleArn);
         assertEq(SessionName, handler.sts_requests[0].params.RoleSessionName);
         assertEq(ExternalId, handler.sts_requests[0].params.ExternalId);
+        assertEq(string(DurationSeconds), handler.sts_requests[0].params.DurationSeconds);
+        assertRegex("/" + StsRegion + "/sts/aws4_request", handler.sts_requests[0].headers.authorization,
+            "BedrockEmbedder signed STS request with aws_sts_region");
         assertEq(1, handler.runtime_requests.size(), "BedrockEmbedder sent 1 runtime request");
         assertEq("invented-temp-session-token-9924", handler.runtime_requests[0].security_token,
             "BedrockEmbedder signed runtime request with assumed STS session token");
+
+        # 3. BedrockDataProvider: must send the exact same STS AssumeRole request from the shared list
+        handler.reset();
+        string dp_name = p.callFunction("run_dp", base_url, RoleArn, SessionName, ExternalId,
+            StsRegion, DurationSeconds, ImdsTimeout, InventedKey, InventedSecret);
+        assertEq("bedrock", dp_name, "BedrockDataProvider constructed against local STS");
+        assertEq(1, handler.sts_requests.size(), "BedrockDataProvider sent 1 STS AssumeRole request");
+        assertEq("AssumeRole", handler.sts_requests[0].params.Action);
+        assertEq(RoleArn, handler.sts_requests[0].params.RoleArn);
+        assertEq(SessionName, handler.sts_requests[0].params.RoleSessionName);
+        assertEq(ExternalId, handler.sts_requests[0].params.ExternalId);
+        assertEq(string(DurationSeconds), handler.sts_requests[0].params.DurationSeconds);
+        assertRegex("/" + StsRegion + "/sts/aws4_request", handler.sts_requests[0].headers.authorization,
+            "BedrockDataProvider signed STS request with aws_sts_region");
     }
 }

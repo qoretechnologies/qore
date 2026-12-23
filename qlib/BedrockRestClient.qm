@@ -186,11 +186,12 @@ hash<ChatResponse> r = p.chat((
     @section bedrockrestclientrelnotes Release Notes
 
     @subsection bedrockrestclient_v1_7_0 BedrockRestClient v1.7.0
-    - @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" now forwards all AWS credential and STS AssumeRole
-      options (\c aws_role_session_name, \c aws_external_id, and \c aws_sts_endpoint in addition to \c aws_keyid,
-      \c aws_secret, \c aws_token, \c aws_role_arn, \c aws_imds_disabled, and \c aws_imds_url) from a common
-      @ref BedrockRestClient::BedrockAwsCredentialOptions "BedrockAwsCredentialOptions" list shared with
-      @ref BedrockRestClient::BedrockLlmProvider "BedrockLlmProvider"
+    - @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" and
+      @ref BedrockRestClient::BedrockLlmProvider "BedrockLlmProvider" now forward all AWS credential, IMDS, and STS
+      AssumeRole options (\c aws_role_session_name, \c aws_external_id, \c aws_sts_endpoint, \c aws_sts_region,
+      \c aws_duration_seconds, and \c aws_imds_timeout in addition to \c aws_keyid, \c aws_secret, \c aws_token,
+      \c aws_role_arn, \c aws_imds_disabled, and \c aws_imds_url) from a single shared
+      @ref BedrockRestClient::BedrockAwsCredentialOptions "BedrockAwsCredentialOptions" list
       (<a href="https://github.com/qoretechnologies/qore/issues/9924">issue 9924</a>)
 
     @subsection bedrockrestclient_v1_6_0 BedrockRestClient v1.6.0
@@ -300,7 +301,10 @@ public const BedrockAwsCredentialOptions = (
     "aws_external_id",
     "aws_imds_disabled",
     "aws_imds_url",
+    "aws_imds_timeout",
     "aws_sts_endpoint",
+    "aws_sts_region",
+    "aws_duration_seconds",
 );
 
 #! Bedrock runtime client with native response and bidirectional event streams
