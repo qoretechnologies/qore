@@ -161,6 +161,10 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
         addTestCase("shown targets", \shownTest());
         addTestCase("masks what the safe URL masks", \parityTest());
         addTestCase("masking modes and added names", \modeTest());
+        addTestCase("repeated names", \repeatedTest());
+        addTestCase("known names", \knownTest());
+        addTestCase("known names in threads", \knownThreadsTest());
+        addTestCase("known names and restricted code", \knownRestrictedTest());
         addTestCase("encodings", \encodingTest());
         addTestCase("the checker", \checkerTest());
         addTestCase("limits", \limitTest());
@@ -261,6 +265,122 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
         assertGt(total * 9 / 10, masked, "targets that the safe URL masks");
         assertEq((), leaks[0..9], sprintf("%d leaks", leaks.size()));
         assertEq((), plain_changed[0..9], sprintf("%d targets with plain names changed", plain_changed.size()));
+    }
+
+    #! Each value is checked, also if its name was found to be shown before
+    repeatedTest() {
+        foreach hash<auto> i in ({
+            "/p?a[]=1&a[]=2&a[]=3": "/p?a[]=1&a[]=2&a[]=3",
+            "/p?a[]=1&a[]=%3Fpwd%3DZQX&a[]=2": "/p?a[]=1&a[]=<masked>&a[]=2",
+            "/p?a[]=1&a[]=u:ZQX@h&a[]=2": "/p?a[]=1&a[]=<masked>&a[]=2",
+            "/p?a[]=1&a[]=x=y;pwd=ZQX": "/p?a[]=1&a[]=x=y;pwd=<masked>",
+            "/p?a[]=1&a[]=pwd=ZQX": "/p?a[]=1&a[]=<masked>",
+            "/p?a[]=1&a[]=/cb/pwd&ZQX": "/p?a[]=1&a[]=<masked>&<masked>",
+            "/p?a[]=1&a[]=/cb?pwd&ZQX=1": "/p?a[]=1&a[]=<masked>&<masked>",
+            "/p?a[]=1&a[]&a[]=2": "/p?a[]=1&a[]&a[]=2",
+            "/p?a[]=1&pwd[]=ZQX&a[]=2&pwd[]=ZQX": "/p?a[]=1&pwd[]=<masked>&a[]=2&pwd[]=<masked>",
+            "/p?pwd[]=ZQX&pwd[]=ZQX": "/p?pwd[]=<masked>&pwd[]=<masked>",
+            "/p?a%5B%5D=1&a%5B%5D=%3Fpwd%3DZQX": "/p?a%5B%5D=1&a%5B%5D=<masked>",
+            "/p;a.b=1;a.b=u:ZQX@h;c=1/x?a.b=1": "/p;a.b=1;a.b=<masked>;<masked>?<masked>",
+        }.pairIterator()) {
+            assertEq(i.value, log_mask_url_query_values(i.key), i.key);
+        }
+    }
+
+    #! The results for the names are kept for later targets: they do not depend on the targets before, on added names or
+    #! on the number of names
+    knownTest() {
+        # an added name is masked only where it is added
+        string path = "/p?kn_ref=ZQX&kn[ref]=ZQX&page=2";
+        string shown = path;
+        string masked = "/p?kn_ref=<masked>&kn[ref]=<masked>&page=2";
+        for (int i = 0; i < 2; ++i) {
+            assertEq(shown, log_mask_url_query_values(path), "not added");
+            assertEq(masked, log_mask_url_query_values(path, LogQueryMasking::NameMasked, "kn_ref"), "added");
+            assertEq(False, log_is_sensitive_query_param("kn_ref"));
+            assertEq(True, log_is_sensitive_query_param("kn_ref", "kn_ref"));
+            assertEq(True, log_is_sensitive_query_param("kn_token", "kn_ref"));
+            assertEq(True, log_is_sensitive_query_param("kn_token"));
+        }
+        # names in different encodings, and names that cannot be kept
+        foreach string name in (("kn_é", convert_encoding("kn_é", "ISO-8859-1"), "kn" + chr(0) + "x",
+                force_encoding(binary_to_string(<6b6eff>), "UTF-8"), strmul("kn_", 50))) {
+            for (int i = 0; i < 2; ++i) {
+                assertEq(False, log_is_sensitive_query_param(name), name.size().toString());
+                assertEq(True, log_is_sensitive_query_param(name + "_token"), name.size().toString());
+            }
+        }
+        # more names than are kept
+        int wrong = 0;
+        for (int i = 0; i < 2; ++i) {
+            for (int n = 0; n < 1500; ++n) {
+                if (log_is_sensitive_query_param("kn" + n) || !log_is_sensitive_query_param("kn" + n + "_pwd")) {
+                    ++wrong;
+                }
+            }
+        }
+        assertEq(0, wrong, "many names");
+    }
+
+    #! Threads use and drop the kept results at the same time
+    knownThreadsTest() {
+        Counter done();
+        Queue errors();
+        code check = sub (int t) {
+            on_exit done.dec();
+            try {
+                for (int n = 0; n < 1000; ++n) {
+                    string name = "kt" + ((n * (t + 1)) % 700);
+                    string log = log_mask_url_query_values("/p?" + name + "[x]=1&" + name + "[pwd]=ZQX");
+                    if (log != "/p?" + name + "[x]=1&" + name + "[pwd]=<masked>") {
+                        errors.push(log);
+                        return;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex.err + ": " + ex.desc);
+            }
+        };
+        for (int t = 0; t < 6; ++t) {
+            done.inc();
+            on_error done.dec();
+            background check(t);
+        }
+        done.waitForZero();
+        assertEq(0, errors.size(), errors.empty() ? "no errors" : errors.get());
+    }
+
+    #! Restricted code gets the same results, but does not use or change those kept for other code
+    knownRestrictedTest() {
+        string code = "string sub mask(string path) { return log_mask_url_query_values(path); }
+            bool sub check(string name) { return log_is_sensitive_query_param(name); }";
+        hash<string, Program> programs;
+        # a sandbox
+        programs."sandbox" = new Program(PO_NEW_STYLE);
+        programs."sandbox".loadModule("Logger");
+        programs."sandbox".setSandboxManager(new SandboxManager());
+        # no external information
+        programs."info" = new Program(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        programs."info".loadModule("Logger");
+        foreach hash<auto> i in (programs.pairIterator()) {
+            i.value.parse(code, "restricted");
+            string name = "kr_" + i.key;
+            assertEq("/p?" + name + "[a]=1&" + name + "[pwd]=<masked>",
+                i.value.callFunction("mask", "/p?" + name + "[a]=1&" + name + "[pwd]=ZQX"), i.key);
+            assertEq(False, i.value.callFunction("check", name), i.key);
+            assertEq(True, i.value.callFunction("check", name + "_pwd"), i.key);
+%ifdef QoreDebug
+            assertEq((False, False, False), map log_dbg_is_known_name($1), (name, name + "[a]", name + "_pwd"),
+                i.key + ": not kept");
+%endif
+            assertEq(False, log_is_sensitive_query_param(name), i.key);
+            assertEq(True, log_is_sensitive_query_param(name + "_pwd"), i.key);
+%ifdef QoreDebug
+            assertEq((True, True), map log_dbg_is_known_name($1), (name, name + "_pwd"), i.key + ": kept");
+%endif
+            assertEq(False, i.value.callFunction("check", name), i.key);
+            assertEq(True, i.value.callFunction("check", name + "_pwd"), i.key);
+        }
     }
 
     modeTest() {

@@ -701,6 +701,7 @@ entry never-handed-out+code qlib/HuggingFaceDataProvider/HuggingFaceDataProvider
 entry never-handed-out+code qlib/JinaDataProvider/JinaDataProvider.qc JinaDataProvider::registerChild
 entry never-handed-out+code qlib/LinkedInDataProvider/LinkedInDataProvider.qc LinkedInDataProvider::registerChild
 entry never-handed-out+code qlib/LinkedInOrganizationsDataProvider/LinkedInOrganizationsDataProvider.qc LinkedInOrganizationsDataProvider::registerChild
+entry data-only qlib/Logger.qm log_is_sensitive_name_intern logged-name-results
 gate - qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::callerIsRestricted
 entry never-handed-out+code qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::dbgSetMaskHook
 gate - qlib/Mapper.qm Mapper::getInputFromHashIntern
