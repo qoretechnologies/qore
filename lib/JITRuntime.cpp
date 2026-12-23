@@ -25367,6 +25367,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_ternary(
         uint64_t rv;
         if (!qore_rt_lv_path_ternary_round(inst, path_copy, offset_val, length_val, replacement_val, retry, rv,
                 xsink)) {
+            // ~LValueHelper() (memberNotification()) and ~ReferenceHolder() (removed element destructors) in
+            // qore_rt_lv_path_ternary_round() run AFTER its return value is evaluated (qore#9825).
+            if (*xsink) {
+                fromBits(rv).discard(xsink);
+                return toBits(QoreValue());
+            }
             return rv;
         }
     } while (retry.again());
@@ -25398,7 +25404,7 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
     // a weak reference to a list: its list is changed; a value removed or inserted that needs a scan starts the scan
     // of the lvalue's object (qore#7297)
     if (lvh.getType() == NT_WEAKREF_LIST && lvh.viewWeakContainer()) {
-        return toBits(QoreValue());
+        return -1;
     }
     if (lvh.getType() == NT_LIST) {
         lvh.changedScannedValue(lvh.getValue());

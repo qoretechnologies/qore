@@ -1,0 +1,294 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+
+%exec-class LValueWriteExceptionInTryTest
+
+class ThrowOnNotify {
+    public {
+        int x = 1;
+        list<auto> l = (1, 2, 3);
+        hash<auto> h = {"a": 1, "b": 2};
+        string s = "abc\n";
+        *ThrowOnNotify next;
+        bool armed = True;
+    }
+
+    memberNotification(string mem) {
+        if (armed && mem != "armed") {
+            throw "NOTIFY-ERR", mem;
+        }
+    }
+}
+
+class ThrowOnDestruct {
+    public {
+        string tag;
+    }
+
+    constructor(string t) {
+        tag = t;
+    }
+
+    destructor() {
+        throw "DTOR-ERR", tag;
+    }
+}
+
+class Holder {
+    public {
+        list<auto> l = ();
+        hash<auto> h = {};
+        auto v;
+    }
+}
+
+#! Tests that exceptions raised during lvalue writes (memberNotification or element destructors)
+#! inside a try block are caught rather than escaping the try block (qore#9825)
+class LValueWriteExceptionInTryTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LValueWriteExceptionInTryTest", "1.0", \ARGV) {
+        addTestCase("splice and extract memberNotification exceptions caught in try",
+            \spliceExtractMemberNotificationTest());
+        addTestCase("splice and extract removed-element destructor exceptions caught in try",
+            \spliceExtractDestructorTest());
+        addTestCase("all lvalue write forms catch memberNotification exceptions in try",
+            \allWriteFormsMemberNotificationTest());
+        addTestCase("nested object path writes catch memberNotification exceptions in try",
+            \nestedPathWriteTest());
+        addTestCase("overwritten element destructor exceptions caught in try",
+            \overwrittenDestructorTest());
+        set_return_value(main());
+    }
+
+    private string runSpliceStmt(ThrowOnNotify n) {
+        try {
+            splice n.l, 0, 1;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ":" + ex.desc;
+        }
+        return "MISSED";
+    }
+
+    private string runExtractStmt(ThrowOnNotify n) {
+        try {
+            extract n.l, 0, 1;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ":" + ex.desc;
+        }
+        return "MISSED";
+    }
+
+    private string runExtractExpr(ThrowOnNotify n) {
+        try {
+            auto v = extract n.l, 0, 1;
+            delete v;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ":" + ex.desc;
+        }
+        return "MISSED";
+    }
+
+    private string runSpliceWithReplacement(ThrowOnNotify n) {
+        try {
+            splice n.l, 0, 1, (99,);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ":" + ex.desc;
+        }
+        return "MISSED";
+    }
+
+    private spliceExtractMemberNotificationTest() {
+        ThrowOnNotify n1();
+        assertEq("NOTIFY-ERR:l", runSpliceStmt(n1));
+
+        ThrowOnNotify n2();
+        assertEq("NOTIFY-ERR:l", runExtractStmt(n2));
+
+        ThrowOnNotify n3();
+        assertEq("NOTIFY-ERR:l", runExtractExpr(n3));
+
+        ThrowOnNotify n4();
+        assertEq("NOTIFY-ERR:l", runSpliceWithReplacement(n4));
+    }
+
+    private string runSpliceDtor(Holder h) {
+        try {
+            splice h.l, 0, 1;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ":" + ex.desc;
+        }
+        return "MISSED";
+    }
+
+    private string runExtractDtorStmt(Holder h) {
+        try {
+            extract h.l, 0, 1;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ":" + ex.desc;
+        }
+        return "MISSED";
+    }
+
+    private spliceExtractDestructorTest() {
+        Holder h1();
+        h1.l = (new ThrowOnDestruct("sp"),);
+        assertEq("DTOR-ERR:sp", runSpliceDtor(h1));
+
+        Holder h2();
+        h2.l = (new ThrowOnDestruct("ex"),);
+        assertEq("DTOR-ERR:ex", runExtractDtorStmt(h2));
+    }
+
+    private string runAssign(ThrowOnNotify n) {
+        try { n.x = 2; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runCompound(ThrowOnNotify n) {
+        try { n.x += 1; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runPreInc(ThrowOnNotify n) {
+        try { ++n.x; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runPostInc(ThrowOnNotify n) {
+        try { n.x++; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runPush(ThrowOnNotify n) {
+        try { push n.l, 4; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runUnshift(ThrowOnNotify n) {
+        try { unshift n.l, 0; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runPop(ThrowOnNotify n) {
+        try { pop n.l; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runShift(ThrowOnNotify n) {
+        try { shift n.l; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runChomp(ThrowOnNotify n) {
+        try { chomp n.s; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runTrim(ThrowOnNotify n) {
+        try { trim n.s; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runHashKeyAssign(ThrowOnNotify n) {
+        try { n.h.a = 9; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runListElemAssign(ThrowOnNotify n) {
+        try { n.l[0] = 9; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runRegexSubst(ThrowOnNotify n) {
+        try { n.s =~ s/a/b/; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runTranslit(ThrowOnNotify n) {
+        try { n.s =~ tr/a/b/; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runRefAssign(ThrowOnNotify n) {
+        try {
+            reference<auto> r = \n.x;
+            r = 9;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ":" + ex.desc;
+        }
+        return "MISSED";
+    }
+
+    private allWriteFormsMemberNotificationTest() {
+        assertEq("NOTIFY-ERR:x", runAssign(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:x", runCompound(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:x", runPreInc(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:x", runPostInc(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:l", runPush(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:l", runUnshift(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:l", runPop(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:l", runShift(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:s", runChomp(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:s", runTrim(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:h", runHashKeyAssign(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:l", runListElemAssign(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:s", runRegexSubst(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:s", runTranslit(new ThrowOnNotify()));
+        assertEq("NOTIFY-ERR:x", runRefAssign(new ThrowOnNotify()));
+    }
+
+    private string runNestedSplice(ThrowOnNotify p) {
+        try {
+            splice p.next.l, 0, 1;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ":" + ex.desc;
+        }
+        return "MISSED";
+    }
+
+    private nestedPathWriteTest() {
+        ThrowOnNotify parent();
+        parent.armed = False;
+        ThrowOnNotify child();
+        child.armed = False;
+        parent.next = child;
+        child.armed = True;
+        assertEq("NOTIFY-ERR:l", runNestedSplice(parent));
+    }
+
+    private string runOverwriteAssign(Holder h) {
+        try { h.v = 1; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runRemoveMember(Holder h) {
+        try { remove h.h.k; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private string runPopDtor(Holder h) {
+        try { pop h.l; } catch (hash<ExceptionInfo> ex) { return ex.err + ":" + ex.desc; }
+        return "MISSED";
+    }
+
+    private overwrittenDestructorTest() {
+        Holder h1();
+        h1.v = new ThrowOnDestruct("assign");
+        assertEq("DTOR-ERR:assign", runOverwriteAssign(h1));
+
+        Holder h2();
+        h2.h.k = new ThrowOnDestruct("remove");
+        assertEq("DTOR-ERR:remove", runRemoveMember(h2));
+
+        Holder h3();
+        h3.l = (new ThrowOnDestruct("pop"),);
+        assertEq("DTOR-ERR:pop", runPopDtor(h3));
+    }
+}
