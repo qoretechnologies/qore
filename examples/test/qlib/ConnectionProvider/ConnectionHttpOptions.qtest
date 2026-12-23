@@ -611,18 +611,21 @@ class ConnectionHttpOptionsTest inherits QUnit::Test {
         });
         assertTrue(get_duration_milliseconds(now_us() - t0) < 5000, "FTP timeout ended connect quickly");
 
-        # 2. SMTP: connect_timeout and timeout (-> read_timeout) are passed to SmtpClient and end connect() quickly
+        # 2. SMTP: connect_timeout and timeout (-> read_timeout) are passed to SmtpClient; connect_timeout ends the
+        #    wait for the greeting quickly
         SmtpConnection smtp_conn("smtp-to", "desc", sprintf("smtp://127.0.0.1:%d/", silent_port), {}, {
             "connect_timeout": 250,
             "timeout": 200,
         });
         SmtpClient sc = smtp_conn.get(False);
         assertEq(250, sc.getConnectTimeoutMs(), "SmtpConnection passes connect_timeout to SmtpClient");
+        assertEq(200, sc.getReadTimeoutMs(), "SmtpConnection passes timeout to SmtpClient as its read timeout");
         t0 = now_us();
         assertThrows("SOCKET-TIMEOUT", sub () {
             smtp_conn.get(True);
         });
-        assertTrue(get_duration_milliseconds(now_us() - t0) < 5000, "SMTP read timeout ended connect quickly");
+        assertTrue(get_duration_milliseconds(now_us() - t0) < 5000,
+            "SMTP connect timeout ended the wait for the greeting quickly");
 
         # 3. All 6 HttpClientIo-backed connection types: timeout ends request against silent peer quickly
         hash<string, code> silent_calls = {
