@@ -127,6 +127,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     private {
         #! The output file path, if any
         *string path;
+        *code<OutputStreamWrapper()> opener;
 
         #! The output stream, if any
         *Qore::OutputStream output_stream;
@@ -157,6 +158,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
                     "either one or the other");
             }
             path = copts.path;
+            opener = FileLocationHandler::prepareOutputStreamForLocation(path);
         } else if (copts.stream) {
             output_stream = copts.stream;
         }
@@ -209,9 +211,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     commit() {
         binary json_data = getJsonData();
         if (exists path) {
-            Qore::OutputStream os = FileLocationHandler::getOutputStreamForLocation(path);
-            os.write(json_data);
-            os.close();
+            ProviderOutputStream::writeAll(opener(), json_data);
         } else if (exists output_stream) {
             output_stream.write(json_data);
             output_stream.close();

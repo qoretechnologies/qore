@@ -24,6 +24,23 @@
 
 #! the CsvUtil namespace. All classes used in the CsvUtil module should be inside this namespace
 public namespace CsvUtil {
+#! Writes the lines to the output of the data provider, from any thread
+class CsvProviderWriter inherits AbstractCsvWriter {
+    private:internal {
+        ProviderOutputStream output;
+    }
+
+    #! Creates the writer; its errors are those of CsvFileWriter ("FILE") or CsvWriter ("STREAM")
+    constructor(string type, ProviderOutputStream output, *hash<auto> opts) : AbstractCsvWriter(type, opts) {
+        self.output = output;
+        writeHeaders();
+    }
+
+    private writeRawLine(list<auto> values) {
+        output.write(prepareRawLine(values).toBinary());
+    }
+}
+
 #! Provides a data provider for writing CSV files and data
 /** The records created with the data provider are written to the output location of the \c path option, to the
     output stream of the \c stream option, or, with neither option, to CSV data in memory that
@@ -39,6 +56,9 @@ prov.createRecord({"sku": "B-2", "qty": 7});
 hash<GeneratedDataInfo> csv = prov.finishCreate();
 # csv.data: the bytes of "sku,qty\nA-1,5\nB-2,7\n" in WINDOWS-1252; csv.record_count: 2
     @endcode
+
+    File options are checked at construction. The first record or finishCreate() opens the destination
+    and reports any open error. Discarding an unused provider leaves existing contents intact.
 */
 public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
     public {
@@ -260,7 +280,10 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         *string object_name;
 
         #! the stream of the output location given with the \c path option, closed by finishCreate()
-        *OutputStream location_stream;
+        *ProviderOutputStream location_stream;
+
+        #! whether the file path was given as an argument, not with the \c path option
+        bool literal_path = False;
 
         #! the stream that the CSV data is generated in if there is no \c path or \c stream option
         *BinaryOutputStream data_stream;
@@ -279,7 +302,9 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         object_name = path;
         # the path is the creator's input (qore#7806)
         check_creator_file_access("the path of a CSV write data provider");
-        writer = new CsvFileWriter(path, opts);
+        location_stream = new ProviderOutputStream(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        literal_path = True;
+        writer = new CsvProviderWriter("FILE", location_stream, opts);
     }
 
     #! Creates the CsvWriteDataProvider with the output data stream where data will be writeen and an option hash
@@ -307,8 +332,8 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                     "the other");
             }
             object_name = copts.path;
-            location_stream = FileLocationHandler::getOutputStreamForLocation(copts.path);
-            writer = new CsvWriter(location_stream, copts{CsvGenerationOptionList});
+            location_stream = new ProviderOutputStream(copts.path);
+            writer = new CsvProviderWriter("STREAM", location_stream, copts{CsvGenerationOptionList});
             return;
         }
         if (copts.stream) {
@@ -332,6 +357,9 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        if (location_stream) {
+            location_stream.start();
+        }
         writer.writeLine(rec);
         ++created;
         return rec;
@@ -358,12 +386,8 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
             };
         }
         if (location_stream) {
-            OutputStream stream = remove location_stream;
-            stream.close();
-            # an output location with background I/O reports its errors when the I/O is complete
-            if (stream instanceof FileLocationHandler::OutputStreamWrapper) {
-                cast<FileLocationHandler::OutputStreamWrapper>(stream).waitForIo();
-            }
+            # after a path given as an argument, more records can follow
+            location_stream.finish(literal_path);
         }
     }
 

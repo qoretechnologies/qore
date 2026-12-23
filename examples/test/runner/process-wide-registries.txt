@@ -577,12 +577,16 @@ gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::getCa
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::setCreatorBound
 gate - qlib/FileLocationHandler/FileLocationHandler.qc AbstractFileLocationHandler::checkCaller  # the handler's own domains for a scheme
 gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkCallerLocation  # the domains of the location's handler
+gate - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::prepareOutputStreamForLocation  # the creator must have the output handler's domains
 helper - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::checkRegistration
 getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getConnectionFilter
 getter handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandler
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlerInfo
 reader - qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::getHandlers
 gate - qlib/FileLocationHandler/FileLocationHandler.qc get_denied_domain_names  # names the domains for checkCaller, checkCallerLocation and option string errors
+gate - qlib/FileLocationHandler/OutputStramWrapper.qc ProviderOutputStream::creator_restricted  # what the creator of an output may know
+gate - qlib/FileLocationHandler/OutputStramWrapper.qc ProviderOutputStream::creator_sandboxed  # whether a sandbox governs the creator of an output
+gate - qlib/FileLocationHandler/OutputStramWrapper.qc ProviderOutputStream::isLent  # hides the host's destination from a borrower in errors
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::registerHandler
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::setConnectionFilter
 entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc FileLocationHandler::tryRegisterHandler

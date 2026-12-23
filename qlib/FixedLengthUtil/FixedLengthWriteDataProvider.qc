@@ -24,7 +24,36 @@
 
 #! Contains all public definitions in the FixedLengthUtil module
 public namespace FixedLengthUtil {
-#! Provides a data provider for reading fixed-length files
+#! Writes the lines to the output of the data provider, from any thread
+class FixedLengthProviderWriter inherits FixedLengthAbstractWriter {
+    private:internal {
+        ProviderOutputStream output;
+        string encoding;
+    }
+
+    constructor(ProviderOutputStream output, hash<auto> specs, *hash<auto> opts)
+            : FixedLengthAbstractWriter(specs, opts) {
+        self.output = output;
+        encoding = opts.encoding ?? get_default_encoding();
+    }
+
+    write(hash<auto> line) {
+        output.write(convert_encoding(formatLine(line) + m_opts.eol, encoding).toBinary());
+    }
+
+    write(list<auto> lines) {
+        map write($1), lines;
+    }
+
+    write(Qore::AbstractIterator lines) {
+        map write($1), lines;
+    }
+}
+
+#! Provides a data provider for writing fixed-length files
+/** File options are checked at construction. The first record or finishCreate() opens the destination
+    and reports any open error. Discarding an unused provider leaves existing contents intact.
+*/
 public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataProvider {
     public {
         #! Provider info
@@ -125,6 +154,8 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
     private {
         #! the writer object
         FixedLengthAbstractWriter writer;
+        *ProviderOutputStream output;
+        *string file_name;
     }
 
     #! Creates the FixedLengthWriteDataProvider with the output path and optionally an option hash
@@ -137,7 +168,9 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
     constructor(string path, hash<auto> specs, *hash<auto> opts) {
         # the path is the creator's input (qore#7806)
         check_creator_file_access("the path of a fixed-length write data provider");
-        writer = new FixedLengthFileWriter(path, specs, opts);
+        file_name = path;
+        output = new ProviderOutputStream(path, O_WRONLY | O_CREAT | (opts.file_flags ?? 0), NOTHING);
+        writer = new FixedLengthProviderWriter(output, specs, opts);
     }
 
     #! Creates the FixedLengthWriteDataProvider with the output data stream where data will be writeen and an option hash
@@ -153,9 +186,7 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
 
     #! Returns the object name
     string getName() {
-        return writer instanceof FixedLengthFileWriter
-            ? (cast<FixedLengthFileWriter>(writer).getFileName() ?? sprintf("file %s", self.uniqueHash()))
-            : sprintf("stream %s", self.uniqueHash());
+        return file_name ?? sprintf("stream %s", self.uniqueHash());
     }
 
     #! Creates the object from constructor options
@@ -165,7 +196,8 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
             if (copts.stream) {
                 error("CONSTRUCTOR-ERROR", "cannot provide both \"stream\" and \"path\" options; use either one or the other");
             }
-            writer = new FixedLengthWriter(FileLocationHandler::getOutputStreamForLocation(copts.path), copts.spec,
+            output = new ProviderOutputStream(copts.path);
+            writer = new FixedLengthProviderWriter(output, copts.spec,
                 copts{FixedLengthWriteOptionList});
             return;
         }
@@ -189,8 +221,19 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        if (output) {
+            output.start();
+        }
         writer.write(rec);
         return rec;
+    }
+
+    #! Creates the output even if the result has no records
+    private auto finishCreateImpl() {
+        if (output) {
+            # more records can follow, except after a location that is not a local file
+            output.finish(True);
+        }
     }
 
     #! Returns data provider static info

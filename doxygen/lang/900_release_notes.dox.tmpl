@@ -118,6 +118,12 @@
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
     only; see @ref error_message_paths (<a href="https://github.com/qoretechnologies/qore/issues/9181">issue 9181</a>).
 
+    @par Write Data Providers Open Their Output With the First Record
+    The CSV, fixed-length and EDIFACT write providers make or empty their file with the first record or
+    \c finishCreate(), not when they are created, so code that needs a file for an empty result must call
+    \c finishCreate(); see @ref csvutil_v1_16, @ref fixedlengthutil_v1_8 and @ref edifactutil_v1_2
+    (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>).
+
     @par File APIs Convert Path Strings to the Default Encoding
     Path-taking filesystem APIs (@ref Qore::ReadOnlyFile "ReadOnlyFile", @ref Qore::File "File",
     @ref Qore::FileInputStream "FileInputStream", @ref Qore::FileOutputStream "FileOutputStream", @ref Qore::Dir "Dir",
@@ -3620,6 +3626,7 @@
       - see @ref cdsrestdataprovider_v2_2 for all changes
 
     - @ref csvutilintro "CsvUtil" module
+      - the write provider opens its output with the first record (see @ref csvutil_v1_16)
       - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
         @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to report each record's 1-based physical starting line
         number (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
@@ -3860,6 +3867,7 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - write providers can bind and check a destination without opening it (see @ref filelocationhandler_v3_6)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;
@@ -3904,6 +3912,7 @@
       - see @ref file_poller_2_1 for all changes
 
     - @ref fixedlengthutilintro "FixedLengthUtil" module
+      - the write provider opens its output with the first record (see @ref fixedlengthutil_v1_8)
       - the iterators and the read data provider take the \c "encoding_errors" option (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - see @ref fixedlengthutil_v1_7 for all changes
