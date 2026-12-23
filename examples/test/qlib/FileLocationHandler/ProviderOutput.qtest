@@ -94,6 +94,8 @@ string sub moveLink(string root, string name, hash<auto> rec) {
         addTestCase("different threads", \threadTest());
         addTestCase("refused and later records", \recordTest());
         addTestCase("failed outputs", \failedOutputTest());
+        addTestCase("derived classes", \derivedClassTest());
+        addTestCase("providers can be serialized", \serializationTest());
         addTestCase("complete data that the receiver refuses are not sent again", \refusedDataTest());
         set_return_value(main());
     }
@@ -573,6 +575,41 @@ string sub moveLink(string root, string name, hash<auto> rec) {
         }
     }
 
+    #! A provider that has no open output can be serialized, also in a hash or list, before and after the first record
+    /** The CSV, fixed-length and EDIFACT providers have an output object, which cannot be serialized
+    */
+    serializationTest() {
+        TmpDir dir("output-serialization-");
+        foreach string name in ("json", "yaml", "hl7") {
+            foreach int count in (0, 1) {
+                foreach string container in ("none", "hash", "list") {
+                    string label = sprintf("%s %d %s", name, count, container);
+                    string path = dir.path + "/" + name;
+                    seed(path);
+                    AbstractDataProvider p = name == "hl7" ? new Hl7v2WriteDataProvider({"path": path})
+                        : provider(name, path);
+                    hash<auto> rec = name == "hl7" ? {"tag": "PID", "fields": ("first",)} : {"a": "first"};
+                    if (count && name != "hl7") {
+                        p.createRecord(rec);
+                    }
+                    auto data = container == "hash" ? {"p": p} : container == "list" ? (p,) : p;
+                    data = Serializable::deserialize(Serializable::serialize(data));
+                    AbstractDataProvider q = container == "hash" ? data.p : container == "list" ? data[0] : data;
+                    assertEq("original", ReadOnlyFile::readTextFile(path), label);
+                    q.createRecord(rec);
+                    q.finishCreate();
+                    # the original writes the same data
+                    string written = ReadOnlyFile::readTextFile(path);
+                    p.createRecord(rec);
+                    p.finishCreate();
+                    assertEq(ReadOnlyFile::readTextFile(path), written, label);
+                    assertNeq("original", written, label);
+                    assertEq(name == "hl7" ? 1 : count + 1, (written =~ x/(first)/g).size(), label);
+                }
+            }
+        }
+    }
+
     #! The error of the receiver is raised, and dropping the provider does not send the complete data once more
     /** Without a new call, the receiver gets the data once; a new call sends them again, as the caller asks for it
     */
@@ -605,6 +642,85 @@ string sub moveLink(string root, string name, hash<auto> rec) {
         p.commit();
         delete p;
         assertEq(2, handler.opened);
+    }
+
+    #! A class that inherits from a provider can have own members of any name, and can use and change inherited ones
+    derivedClassTest() {
+        TmpDir dir("output-derived-");
+        string path = dir.path + "/file";
+        hash<auto> classes = {
+            "CsvWriteDataProvider": ("csv", ("literal_path", "path_output"), NOTHING),
+            "FixedLengthWriteDataProvider": ("fixed", ("output", "file_name"), NOTHING),
+            "EdifactWriteDataProvider": ("edi", ("output",), NOTHING),
+            "JsonFileWriteDataProvider": ("json", ("opener", "prepared_path"), "path"),
+            "YamlDocumentWriteDataProvider": ("yaml", ("opener", "prepared_path"), "opts.path"),
+            "Hl7v2WriteDataProvider": ("hl7", ("output_path", "prepared_path"), "path"),
+        };
+        foreach hash<auto> i in (classes.pairIterator()) {
+            (string name, list<string> members, *string inherited) = i.value;
+            hash<auto> opts = {"path": path}
+                + (name == "csv" ? {"headers": ("a",)} : name == "fixed" ? {"spec": Spec} : {});
+            hash<auto> rec = name == "hl7" ? {"tag": "PID", "fields": ("x",)} : record(name, path);
+            foreach string access in ("private", "public", "private:internal") {
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+%%requires EdifactUtil
+%%requires JsonFileDataProvider
+%%requires YamlDocumentDataProvider
+%%requires Hl7v2Util
+class Derived inherits %s {
+    %s {
+%s
+    }
+    constructor(hash<auto> opts) : %s(opts) {
+        %s
+    }
+}
+int sub test(hash<auto> opts, hash<auto> rec) {
+    Derived d(opts);
+    d.createRecord(rec);
+    d.finishCreate();
+    return hstat(opts.path).size;
+}", i.key, access, (map sprintf("        *int %s;", $1), members).join("\n"), i.key,
+                    (map $1 + " = 1;", members).join(" ")), name);
+                assertGt(0, p.callFunction("test", opts, rec), name + " " + access);
+            }
+            if (inherited) {
+                # the path that a derived class sets is the one written to
+                seed(path);
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("
+%%requires JsonFileDataProvider
+%%requires YamlDocumentDataProvider
+%%requires Hl7v2Util
+class Derived inherits %s {
+    constructor(hash<auto> opts, string path) : %s(opts) {
+        self.%s = path;
+    }
+}
+sub test(hash<auto> opts, string path, hash<auto> rec) {
+    Derived d(opts, path);
+    d.createRecord(rec);
+    d.finishCreate();
+}", i.key, i.key, inherited), name);
+                p.callFunction("test", opts, path + "-other", rec);
+                assertEq("original", ReadOnlyFile::readTextFile(path), name);
+                assertRegex("x", ReadOnlyFile::readTextFile(path + "-other"), name);
+                unlink(path + "-other");
+            }
+        }
+        # the inherited members with the options and the path
+        Program p(PO_NEW_STYLE);
+        p.parse("
+%requires EdifactUtil
+class Derived inherits EdifactWriteDataProvider {
+    constructor(string path, hash<auto> opts) : EdifactWriteDataProvider(path, opts) {}
+    list<auto> get() { return (m_path, m_opts); }
+}
+auto sub test(string path) { Derived d(path, {'pretty_print': True}); return d.get(); }", "edifact");
+        assertEq((path, {"pretty_print": True}), p.callFunction("test", path));
     }
 
     #! A failed output never looks complete

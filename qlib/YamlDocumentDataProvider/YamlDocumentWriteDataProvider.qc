@@ -159,13 +159,23 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     private {
         #! Provider options
         hash<YamlDocumentWriteDataProviderOptions> opts;
-        *code<OutputStreamWrapper()> opener;
 
         #! Internal buffer for YAML content
         string buffer = "";
 
         #! The number of records written to the buffer
         int created = 0;
+    }
+
+    private:internal {
+        #! Opens the location of the \c path option with the access of the code that created the provider
+        /** A provider that was deserialized has none, and it is not used if a derived class has changed the path:
+            the code that writes opens the location then
+        */
+        transient *code<OutputStreamWrapper()> opener;
+
+        #! The path that @ref opener opens
+        transient *string prepared_path;
     }
 
     #! Creates the provider from typed options
@@ -181,6 +191,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         opts = options;
         if (opts.path) {
             opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path);
+            prepared_path = opts.path;
         }
     }
 
@@ -193,6 +204,7 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         }
         if (opts.path) {
             opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path);
+            prepared_path = opts.path;
         }
     }
 
@@ -254,7 +266,8 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     commit() {
         binary data = getData();
         if (opts.path) {
-            ProviderOutputStream::writeAll(opener(), data);
+            ProviderOutputStream::writeAll(prepared_path == opts.path ? opener()
+                : FileLocationHandler::getOutputStreamForLocation(opts.path), data);
         } else if (opts.stream) {
             opts.stream.write(data);
         }
