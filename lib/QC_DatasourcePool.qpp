@@ -799,6 +799,10 @@ AbstractDatasource DatasourcePool::newPool(softint min = 3, softint max = 10) [f
 db.commit();
     @endcode
 
+
+    @note When the commit fails, a transaction that is still open on the server is rolled back, or the connection is
+    closed, before the connection can be used again; the commit cannot be repeated, not even after an error such as a
+    locked database (since %Qore 3.0)
  */
 nothing DatasourcePool::commit() {
    ds->commit(xsink);
@@ -811,6 +815,10 @@ nothing DatasourcePool::commit() {
 db.rollback();
     @endcode
 
+    @note A request to stop the thread, for example by @ref Qore::cancel_thread() "cancel_thread()", an interrupt of
+    the Program or a time limit of the sandbox, does not refuse the rollback; it takes effect at the next cancellation
+    point.  If the first attempt of the driver fails, its exception is raised, and the rollback is tried once more; if
+    that fails too, the connection is closed (since %Qore 3.0)
  */
 nothing DatasourcePool::rollback() {
    ds->rollback(xsink);

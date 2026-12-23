@@ -1,0 +1,247 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A request to stop the thread that is pending when a PostgreSQL transaction ends does not leave the transaction open
+    on the server: the next user of the connection commits only its own work (qore#9799).
+
+    Every kind of request is made between the last statement of the transaction and its end, and while a statement
+    runs, which PostgreSQL answers by marking the transaction as failed.  See failed-transaction-end.qtest for the same
+    with mock drivers.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+# fixture-by-path: a test fixture that is not a module of the library
+%requires ../../../qlib/SqlUtil/PgsqlTestIsolation.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class PgsqlStoppedTransactionEndTest
+
+class PgsqlStoppedTransactionEndTest inherits QUnit::Test {
+    private {
+        const Kinds = ("Datasource", "DatasourcePool");
+        #! with "started by a statement", the execution of an SQLStatement starts the transaction (qore#9603), and the
+        #! datasource ends it
+        const Ends = ("commit", "rollback", "SQLStatement::commit", "SQLStatement::rollback",
+            "started by a statement::commit", "started by a statement::rollback");
+        #! the requests to stop the thread, with the exception that a commit raises
+        const Stops = {
+            "cancel_thread": "THREAD-CANCELLED",
+            "scope": "THREAD-CANCELLED",
+            "scope deadline": "THREAD-CANCELLED",
+            "interrupt": "PROGRAM-INTERRUPTED",
+            "time limit": "SANDBOX-TIMEOUT",
+        };
+
+        bool live = False;
+    }
+
+    constructor() : QUnit::Test("PgsqlStoppedTransactionEnd", "1.0", \ARGV) {
+        foreach string k in (Kinds) {
+            string kind = k;
+            foreach string s in (keys Stops) {
+                string stop = s;
+                addTestCase(sprintf("%s, %s", kind, stop), sub () { map stoppedTest(kind, stop, $1), Ends; });
+            }
+            addTestCase(kind + ", a statement is stopped", sub () {
+                map stoppedTest(kind, "running", $1), ("commit", "rollback");
+            });
+        }
+        addTestCase("a bulk load that fails does not end a transaction started with SQL", \sqlTransactionTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (live) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    private string connstr() {
+%ifdef NoPgsql
+        testSkip("the pgsql module is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        if (!live) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlStoppedTransactionEnd");
+            live = True;
+        }
+        return ENV.QORE_DB_CONNSTR_PGSQL;
+    }
+
+    private stoppedTest(string kind, string stop, string end) {
+        string info = sprintf("%s, %s, %s", kind, stop, end);
+        string cs = connstr();
+        Datasource adm(cs);
+        on_exit adm.rollback();
+        adm.exec("drop table if exists stopped_tx");
+        adm.exec("create table stopped_tx (who varchar(20) not null)");
+        adm.commit();
+
+        hash<auto> opts = parse_datasource(cs);
+        AbstractDatasource ds = kind == "Datasource" ? new Datasource(opts)
+            : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 1}});
+
+        Counter ready(1);
+        Counter go(1);
+        Counter done(1);
+        int pid;
+        *string err;
+        *string other;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                *SQLStatement stmt;
+                *SQLStatement first;
+                if (end =~ /started by/) {
+                    first = new SQLStatement(ds);
+                    first.prepare("insert into stopped_tx values ('statement')");
+                    first.exec();
+                    ds.exec("insert into stopped_tx values ('stopped')");
+                } else if (end =~ /SQLStatement/) {
+                    stmt = new SQLStatement(ds);
+                    stmt.beginTransaction();
+                    stmt.prepare("insert into stopped_tx values ('stopped')");
+                    stmt.exec();
+                } else {
+                    ds.beginTransaction();
+                    ds.exec("insert into stopped_tx values ('stopped')");
+                }
+                pid = ds.selectRow("select pg_backend_pid() as pid").pid;
+                code end_tx = sub () { call_object_method(stmt ?? ds, end.split("::").last()); };
+                if (stop == "running") {
+                    err = endRunning(ds, end_tx);
+                } else {
+                    err = endStopped(stop, sub () { ready.dec(); go.waitForZero(); }, end_tx);
+                }
+                clear_thread_cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                other = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }();
+        if (stop == "cancel_thread") {
+            ready.waitForZero();
+            cancel_thread(tid, "test");
+            go.dec();
+        }
+        done.waitForZero();
+        assertEq(NOTHING, other, info);
+        if (stop == "running") {
+            assertEq("THREAD-CANCELLED", err, info);
+        } else {
+            # a commit can be refused, but a rollback is made
+            assertEq(end =~ /commit/ ? Stops{stop} : NOTHING, err, info);
+        }
+
+        # the server has ended the transaction, or its session
+        *string state = adm.selectRow("select state from pg_catalog.pg_stat_activity where pid = %v", pid).state;
+        assertFalse((state ?? "") =~ /in transaction/, info + ": state " + (state ?? "none"));
+        adm.rollback();
+
+        ds.beginTransaction();
+        if (stop != "running") {
+            # the connection was not closed for the stop; the driver closes it if a statement cannot be cancelled soon
+            assertEq(pid, ds.selectRow("select pg_backend_pid() as pid").pid, info);
+        }
+        ds.exec("insert into stopped_tx values ('next')");
+        ds.commit();
+        assertEq(("next",), adm.select("select who from stopped_tx order by who").who, info);
+        if (ds instanceof Datasource) {
+            cast<Datasource>(ds).close();
+        }
+    }
+
+    #! In autocommit mode the server commits by itself, so the library ends no transaction that is open there
+    sqlTransactionTest() {
+        string cs = connstr();
+        Datasource ds(cs);
+        on_exit ds.close();
+        ds.setAutoCommit(True);
+        ds.execRaw("drop table if exists sql_tx");
+        ds.execRaw("create table sql_tx (a int not null)");
+        foreach string fail in ("begin", "end") {
+            ds.execRaw("begin");
+            ds.exec("insert into sql_tx values (1)");
+            if (fail == "begin") {
+                assertThrows("DBI", sub () {
+                    try {
+                        ds.bulkLoadBegin("no_such_table", ("a",));
+                    } catch (hash<ExceptionInfo> ex) {
+                        rethrow "DBI", ex.err + ": " + ex.desc;
+                    }
+                });
+            } else {
+                ds.bulkLoadBegin("sql_tx", ("a",));
+                ds.bulkLoadRows({"a": (2, 3)});
+                ds.bulkLoadEnd(False);
+            }
+            # the server refuses statements until the application ends the transaction
+            assertThrows("DBI:PGSQL:ERROR", "current transaction is aborted", \ds.exec(),
+                "insert into sql_tx values (4)", fail);
+            ds.execRaw("rollback");
+            assertEq((), ds.select("select a from sql_tx").a, fail);
+        }
+    }
+
+    #! Stops a statement that runs and ends the transaction then; returns the first exception
+    private *string endRunning(AbstractDatasource ds, code end_tx) {
+        try {
+            CancellationScope scope(200ms);
+            # the transaction ends while the request to stop the thread is still there
+            on_exit end_tx();
+            ds.select("select pg_sleep(30)");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Ends the transaction with a request to stop the thread pending; returns the exception, if any
+    private *string endStopped(string stop, code wait_cancelled, code end_tx) {
+        try {
+            switch (stop) {
+                case "cancel_thread": {
+                    defer_thread_cancel(wait_cancelled);
+                    end_tx();
+                    break;
+                }
+                case "scope": {
+                    CancellationScope scope();
+                    scope.cancel("test");
+                    end_tx();
+                    break;
+                }
+                case "scope deadline": {
+                    CancellationScope scope(0);
+                    end_tx();
+                    break;
+                }
+                default: {
+                    SandboxManager sm();
+                    Program p(PO_NEW_STYLE);
+                    p.setSandboxManager(sm);
+                    p.parse("nothing sub end(code arm, code end_tx) { arm(); end_tx(); }", "borrower");
+                    code arm;
+                    if (stop == "interrupt") {
+                        arm = sub () { sm.requestInterrupt(); };
+                    } else {
+                        sm.setWallTimeLimit(50);
+                        # the limit expires in this call of the host
+                        arm = sub () { defer_thread_cancel(sub () { usleep(100ms); }); };
+                    }
+                    p.callFunction("end", arm, end_tx);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

@@ -47,6 +47,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <unistd.h>
 
@@ -95,6 +96,7 @@ static DBIDriver* DBID_DBITEST_SENSITIVE_DB = nullptr;
 static DBIDriver* DBID_DBITEST_NET = nullptr;
 static DBIDriver* DBID_DBITEST_OPT_NAMES = nullptr;
 static DBIDriver* DBID_DBITEST_SELECT_ROWS = nullptr;
+static DBIDriver* DBID_DBITEST_TX = nullptr;
 
 static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 
@@ -236,6 +238,33 @@ static bool dbitest_open_fails() {
 static int dbitest_report_fd = -1;
 static int64 dbitest_report_base[6];
 
+//! the prefix of the SQL texts that the simulated server records; see DbiTestCommitted
+#define DBITEST_TX_PREFIX "tx:"
+
+//! what the simulated server has committed: the SQL texts with the prefix "tx:", in the order of their commits
+/** Never destroyed, as a thread can still commit when the process ends
+*/
+class DbiTestCommitted {
+public:
+    DLLLOCAL void add(const std::vector<std::string>& v) {
+        std::lock_guard<std::mutex> lck(m);
+        texts.insert(texts.end(), v.begin(), v.end());
+    }
+
+    //! returns the texts committed so far and forgets them
+    DLLLOCAL std::vector<std::string> take() {
+        std::lock_guard<std::mutex> lck(m);
+        std::vector<std::string> rv;
+        rv.swap(texts);
+        return rv;
+    }
+
+private:
+    std::mutex m;
+    std::vector<std::string> texts;
+};
+static DbiTestCommitted& dbitest_committed = *new DbiTestCommitted;
+
 class DbiTestConn {
 public:
     DLLLOCAL DbiTestConn() {
@@ -295,6 +324,46 @@ public:
     //! the number of driver calls on the connection; deliberately not atomic, as a real driver's connection state is
     //! used only by the thread that holds the connection, so a call from another thread is a data race
     int64 calls = 0;
+    //! true if a transaction is open on the simulated server; closing the connection ends it
+    bool tx_open = false;
+    //! the recorded SQL texts of the open transaction; see DbiTestCommitted
+    std::vector<std::string> tx_texts;
+    //! the table of the active bulk load, which is recorded like an SQL text with each block of rows
+    std::string bulk_table;
+    //! true if the fault "rollback-once" has made a rollback fail
+    bool rollback_failed = false;
+
+    //! executes a statement on the simulated server
+    /** @param str the SQL text
+        @param has_begin if the driver starts transactions with its begin method: then the server commits a statement
+        outside a transaction at once, otherwise the statement starts one
+    */
+    DLLLOCAL void serverExec(const QoreString* str, bool has_begin) {
+        if (!tx_open && !has_begin) {
+            tx_open = true;
+        }
+        if (str && !strncmp(str->c_str(), DBITEST_TX_PREFIX, strlen(DBITEST_TX_PREFIX))) {
+            if (tx_open) {
+                tx_texts.push_back(str->c_str());
+            } else {
+                dbitest_committed.add({str->c_str()});
+            }
+        }
+    }
+
+    //! ends the transaction on the simulated server
+    DLLLOCAL void serverEnd(bool commit) {
+        if (commit && !tx_texts.empty()) {
+            dbitest_committed.add(tx_texts);
+        }
+        tx_texts.clear();
+        tx_open = false;
+    }
+
+    //! returns true if a request to stop the thread refuses the call before anything is sent (fault "stop-check")
+    DLLLOCAL bool refused(const char* what, ExceptionSink* xsink) const {
+        return faultIs("stop-check") && qore_check_cancel(xsink, what);
+    }
 
     //! returns true if the given fault is one of the armed faults
     DLLLOCAL bool faultIs(const char* f) const {
@@ -572,6 +641,11 @@ static QoreHashNode* dbitest_describe_meth(Datasource* ds, const QoreString* str
     return dbitest_describe();
 }
 
+//! returns true if the driver of the datasource has a begin method
+static bool dbitest_has_begin(const Datasource* ds) {
+    return !strcmp(ds->getDriverName(), "dbitesttx");
+}
+
 //! shared implementation for exec and execRaw
 static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, ExceptionSink* xsink) {
     DbiTestConn* conn = get_conn(ds);
@@ -629,6 +703,10 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
         xsink->raiseException("DBI-TEST-EXEC-ERROR", "injected exec failure");
         return QoreValue();
     }
+    if (conn->refused("executing a statement", xsink)) {
+        return QoreValue();
+    }
+    conn->serverExec(str, dbitest_has_begin(ds));
     return conn->rows;
 }
 
@@ -651,8 +729,43 @@ static int dbitest_commit(Datasource* ds, ExceptionSink* xsink) {
         ds->connectionAborted(xsink);
         return -1;
     }
+    if (conn->faultIs("commit-silent")) {
+        // a driver that reports a failed commit without an exception; the core raises one for it
+        return -1;
+    }
     if (conn->faultIs("commit")) {
+        // nothing is sent: the transaction stays open on the server
         xsink->raiseException("DBI-TEST-COMMIT-ERROR", "injected commit failure");
+        return -1;
+    }
+    if (conn->faultIs("commit-rc0")) {
+        // as "commit", but only the exception reports the error
+        xsink->raiseException("DBI-TEST-COMMIT-ERROR", "injected commit failure with the return value 0");
+        return 0;
+    }
+    if (conn->refused("committing", xsink)) {
+        return -1;
+    }
+    conn->serverEnd(true);
+    if (conn->faultIs("commit-done")) {
+        xsink->raiseException("DBI-TEST-COMMIT-ERROR", "injected failure after the server has committed");
+        return -1;
+    }
+    return 0;
+}
+
+static int dbitest_begin_transaction(Datasource* ds, ExceptionSink* xsink) {
+    DbiTestConn* conn = get_conn(ds);
+    ++conn->calls;
+    if (conn->tx_open) {
+        return 0;
+    }
+    if (conn->refused("starting a transaction", xsink)) {
+        return -1;
+    }
+    conn->tx_open = true;
+    if (conn->faultIs("begin")) {
+        xsink->raiseException("DBI-TEST-BEGIN-ERROR", "injected failure after the server has started the transaction");
         return -1;
     }
     return 0;
@@ -666,6 +779,20 @@ static int dbitest_rollback(Datasource* ds, ExceptionSink* xsink) {
         xsink->raiseException("DBI-TEST-ROLLBACK-ERROR", "injected rollback failure");
         return -1;
     }
+    if (conn->faultIs("rollback-rc0")) {
+        // as "rollback", but only the exception reports the error
+        xsink->raiseException("DBI-TEST-ROLLBACK-ERROR", "injected rollback failure with the return value 0");
+        return 0;
+    }
+    if (conn->faultIs("rollback-once") && !conn->rollback_failed) {
+        conn->rollback_failed = true;
+        xsink->raiseException("DBI-TEST-ROLLBACK-ERROR", "injected failure of the first rollback");
+        return -1;
+    }
+    if (conn->refused("rolling back", xsink)) {
+        return -1;
+    }
+    conn->serverEnd(false);
     return 0;
 }
 
@@ -726,6 +853,10 @@ static int dbitest_bulk_load_begin(Datasource* ds, const QoreString* table, cons
     if (conn->faultIs("bulk-unavailable")) {
         return 1;
     }
+    if (conn->faultIs("bulk-begin")) {
+        xsink->raiseException("DBI-TEST-BULK-LOAD-ERROR", "injected native bulk-load begin failure");
+        return -1;
+    }
     if (conn->bulk_load_active) {
         xsink->raiseException("DBI-TEST-BULK-LOAD-ERROR", "a native bulk-load operation is already active");
         return -1;
@@ -750,6 +881,7 @@ static int dbitest_bulk_load_begin(Datasource* ds, const QoreString* table, cons
         }
         conn->bulk_stream_started = true;
     }
+    conn->bulk_table = table->c_str();
     conn->bulk_load_active = true;
     ++conn->bulk_begins;
     return 0;
@@ -803,6 +935,10 @@ static int dbitest_bulk_load_rows(Datasource* ds, const QoreHashNode* rows, Exce
     ++conn->bulk_blocks;
     conn->bulk_rows += row_count;
     conn->bulk_consumed += bytes;
+    {
+        QoreString table(conn->bulk_table);
+        conn->serverExec(&table, dbitest_has_begin(ds));
+    }
     if (conn->faultIs("bulk-rows")) {
         xsink->raiseException("DBI-TEST-BULK-LOAD-ERROR", "injected native bulk-load row failure");
         return -1;
@@ -999,6 +1135,12 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
             xsink->raiseException("DBI-TEST-STMT-EXEC-ERROR", "injected statement exec failure");
             return -1;
         }
+        if (conn->refused("executing a statement", xsink)) {
+            return -1;
+        }
+        if (s) {
+            conn->serverExec(&s->sql, dbitest_has_begin(ds));
+        }
     }
     return 0;
 }
@@ -1161,8 +1303,14 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
     methods.add(QDBI_METHOD_OPT_GET, dbitest_opt_get);
 
     methods.registerOption(DBITEST_OPT_FAULT, "the faults to inject, separated by commas: \"select\", \"exec\", "
-        "\"commit\", \"rollback\", \"abort-on-exec\", \"abort-on-commit\", \"stmt-exec\", \"stream\", "
-        "\"bulk-unavailable\", \"bulk-rows\", \"close\" (closing the connection reports an error), or \"stmt-close\" "
+        "\"commit\", \"commit-silent\" (the commit fails without an exception), \"rollback\", \"abort-on-exec\", \"abort-on-commit\", \"stmt-exec\", \"stream\", "
+        "\"bulk-unavailable\", \"bulk-begin\", \"bulk-rows\", \"commit-done\" (the commit fails "
+        "after the server has committed), \"commit-rc0\" (the commit fails with an exception and the return value "
+        "0), \"rollback-rc0\" (the same for a rollback), \"rollback-once\" (the first rollback on the connection "
+        "fails), "
+        "\"begin\" (the begin of the dbitesttx driver fails after the server has started the transaction), "
+        "\"stop-check\" (begin, exec, commit and rollback are refused before anything is sent when the thread is to "
+        "stop), \"close\" (closing the connection reports an error), or \"stmt-close\" "
         "(closing a statement prepared afterwards reports an error); an empty string clears them", stringTypeInfo, 0);
     methods.registerOption(DBITEST_OPT_SECRET, "a string kept on the connection, declared sensitive as a credential "
         "would be", stringTypeInfo, QDBI_OPT_SENSITIVE);
@@ -1265,6 +1413,16 @@ static QoreValue f_dbitest_fail_open(const QoreListNode* args, RuntimeConfig& rc
     return QoreValue();
 }
 
+//! Qore::DbiTest::take_committed(): returns the SQL texts with the prefix "tx:" that the simulated server has
+//! committed in the process since the last call
+static QoreValue f_dbitest_take_committed(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& t : dbitest_committed.take()) {
+        rv->push(new QoreStringNode(t), xsink);
+    }
+    return rv.release();
+}
+
 static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     DbiTestNS.addBuiltinVariant("get_call_stats", f_dbitest_get_call_stats, QCF_NO_FLAGS, QDOM_DATABASE,
         hashTypeInfo);
@@ -1280,6 +1438,8 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
         nothingTypeInfo, 1, boolTypeInfo, QoreValue(true), "fail");
     DbiTestNS.addBuiltinVariant("fail_open", f_dbitest_fail_open, QCF_NO_FLAGS, QDOM_DATABASE,
         nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    DbiTestNS.addBuiltinVariant("take_committed", f_dbitest_take_committed, QCF_NO_FLAGS, QDOM_DATABASE,
+        listTypeInfo);
 
     qore_dbi_method_list methods;
     dbitest_add_methods(methods, true, true);
@@ -1344,6 +1504,14 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     dbitest_add_methods(select_rows_methods, false, true, false);
     DBID_DBITEST_SELECT_ROWS = DBI.registerDriver("dbitestselectrows", select_rows_methods,
         DBI_CAP_TRANSACTION_MANAGEMENT | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_DESCRIBE);
+
+    // a driver that starts transactions with its begin method, as the PostgreSQL driver does: the simulated server
+    // commits a statement outside a transaction at once
+    qore_dbi_method_list tx_methods;
+    dbitest_add_methods(tx_methods, true, true);
+    tx_methods.add(QDBI_METHOD_BEGIN_TRANSACTION, dbitest_begin_transaction);
+    DBID_DBITEST_TX = DBI.registerDriver("dbitesttx", tx_methods, DBI_CAP_TRANSACTION_MANAGEMENT
+        | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
     dbitest_shared_rows = new QoreListNode(autoTypeInfo);
     dbitest_shared_rows->push(dbitest_row(0), nullptr);
 }

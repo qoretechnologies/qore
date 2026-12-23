@@ -2758,7 +2758,7 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
         if (b->priv->getMutationCtx()) {
             b->priv->commit_in_progress = true;
         }
-        qore_dbi_private::get(*b->priv->dsl)->autoCommit(b, xsink);
+        b->priv->autoCommit(xsink);
         if (b->priv->getMutationCtx()) {
             b->priv->commit_in_progress = false;
             int outcome;
@@ -2786,9 +2786,10 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
 }
 
 int Datasource::autoCommit(ExceptionSink* xsink) {
-    if (priv->getAutoCommit() && !priv->connection_aborted)
-        return qore_dbi_private::get(*priv->dsl)->autoCommit(this, xsink);
-    return 0;
+    if (!priv->getAutoCommit() || priv->connection_aborted) {
+        return 0;
+    }
+    return priv->autoCommit(xsink);
 }
 
 QoreValue Datasource::exec(const QoreString* query_str, const QoreListNode* args, ExceptionSink* xsink) {
@@ -2858,6 +2859,9 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
     // fallback in that same transaction.
     if (tx_begin) {
         priv->statementExecuted(rc < 0 ? -1 : 0);
+    } else if (rc < 0 && priv->getAutoCommit()) {
+        // the driver can have started a transaction before it failed
+        priv->discardBulkLoad(xsink);
     }
     return rc;
 }
@@ -2904,8 +2908,12 @@ int Datasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
             getDriverName());
         rc = -1;
     }
-    if (success && !rc && !*xsink && priv->getAutoCommit()) {
-        autoCommit(xsink);
+    if (priv->getAutoCommit()) {
+        if (success && !rc && !*xsink) {
+            autoCommit(xsink);
+        } else {
+            priv->discardBulkLoad(xsink);
+        }
     }
     return *xsink ? -1 : rc;
 }
@@ -2945,7 +2953,12 @@ int Datasource::beginImplicitTransaction(ExceptionSink* xsink) {
             "autocommit is enabled for this Datasource", desc.c_str());
         return -1;
     }
-    return qore_dbi_private::get(*priv->dsl)->beginTransaction(this, xsink);
+    int rc = qore_dbi_private::get(*priv->dsl)->beginTransaction(this, xsink);
+    if (rc && !priv->inTransaction()) {
+        // the server can have started it, or have one open that the datasource does not know (qore#9799)
+        priv->discardTransaction(xsink);
+    }
+    return rc;
 }
 
 int Datasource::beginTransaction(ExceptionSink* xsink) {
@@ -2980,8 +2993,13 @@ int Datasource::rollback(ExceptionSink* xsink) {
     if (priv->forkCheck(xsink)) {
         return -1;
     }
-    if (!priv->inTransaction() && beginImplicitTransaction(xsink))
-        return -1;
+    if (!priv->inTransaction()) {
+        // a request to stop the thread does not refuse a rollback (qore#9799); no code of the application runs here
+        QoreCancelDeferralHelper cdh;
+        if (beginImplicitTransaction(xsink)) {
+            return -1;
+        }
+    }
 
     return priv->rollback(xsink);
 }
