@@ -3020,6 +3020,7 @@ conn.checkSandboxAccess(True);
     */
     final private HttpClientIo::HttpClientConnectionManager getProxyPingConnectionManager(string base_url,
             *hash<auto> http_opts, *Logger::LoggerInterface logger) {
+        checkLentTarget();
         *HttpClientIo::HttpClientCreatorProofGrant grant;
         if (isRestrictedBorrower()) {
             checkLentAsyncTarget();

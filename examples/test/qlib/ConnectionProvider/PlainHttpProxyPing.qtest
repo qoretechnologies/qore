@@ -428,6 +428,37 @@ string sub do_poll(AbstractConnection c, code wait_fn, *string new_proxy, *strin
             assertEq(0, proxy.takeRequests().size(), scheme + ": no request sent on refused target/proxy");
         }
         assertNothing(other_proxy.accept(0), "no connection reached the other proxy");
+
+        # 4. Borrower restricted from FILESYSTEM (and NETWORK) cannot inject local file options via polling ping
+        Program pfs(PO_NEW_STYLE | PO_NO_NETWORK | PO_NO_FILESYSTEM);
+        pfs.loadModule("ConnectionProvider");
+        pfs.parse("
+string sub poll_with_opt(AbstractConnection c, string opt_name, string opt_val) {
+    c.opts{opt_name} = opt_val;
+    try {
+        AbstractPollOperation op = c.startPollConnect();
+        op.abort();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "sandbox-fs-borrower");
+        foreach string scheme in ("http", "rest", "jsonrpc") {
+            AbstractConnection cf1 = makeConn(scheme);
+            assertEq("PERMISSION-DENIED", pfs.callFunction("poll_with_opt", cf1, "ssl_cert_path", "/etc/hosts"),
+                scheme + ": borrower ssl_cert_path existing file refused on poll");
+            AbstractConnection cf2 = makeConn(scheme);
+            assertEq("PERMISSION-DENIED", pfs.callFunction("poll_with_opt", cf2, "ssl_cert_path",
+                "/nonexistent-qore-9757-cert"),
+                scheme + ": borrower ssl_cert_path missing file refused on poll");
+            if (scheme != "rest") {
+                AbstractConnection cf3 = makeConn(scheme);
+                assertEq("PERMISSION-DENIED", pfs.callFunction("poll_with_opt", cf3, "ssl_ca_file",
+                    "file:///etc/hosts"),
+                    scheme + ": borrower ssl_ca_file file:// refused on poll");
+            }
+        }
     }
 
     #! Credentials in proxy URL, target URL, and headers must never appear in error text or arg
