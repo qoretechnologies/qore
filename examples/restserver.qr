@@ -3,7 +3,7 @@
 
 # @file restserver.qr example program using the RestHandler and HttpServer modules
 
-/*  restserver.qr Copyright (C) 2013 - 2023 David Nichols
+/*  restserver.qr Copyright (C) 2013 - 2026 David Nichols
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -71,6 +71,14 @@
 
     POST /dirs/
     {'name': 'subdir', 'mode': 0755}
+
+    a name is always a name in the directory that is served, without a path
+
+    to try it, for example:
+
+        restserver.qr --bind=127.0.0.1:8080 --dir=/tmp
+        curl -s -H 'Accept: application/json' localhost:8080/files
+        curl -s -H 'Content-Type: application/json' localhost:8080/files -d '{"name": "newfile.txt", "contents": "text"}'
 */
 
 
@@ -128,7 +136,7 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
         if (!exists cx.body.newPath)
             return RestHandler::make400("missing 'newPath' parameter for rename(%y)", h.path);
         try {
-            rename(h.path, cx.body.newPath);
+            rename(h.path, ExampleRestHandler::getPath(cx.body.newPath));
         }
         catch (hash ex) {
             return RestHandler::make400("rename (%y): %s: %s", h.path, ex.err, ex.desc);
@@ -153,7 +161,7 @@ class ExampleFileInstanceClass inherits AbstractExampleInstanceBaseClass {
 
 class ExampleFilesClass inherits AbstractRestClass {
     *AbstractRestClass subClass(string name, hash cx, *hash args) {
-        string path = ExampleRestHandler::Dir.path() + "/" + name;
+        string path = ExampleRestHandler::getPath(name);
         *hash h = hstat(path);
         if (!h)
             return;
@@ -176,10 +184,14 @@ class ExampleFilesClass inherits AbstractRestClass {
         if (!cx.body.name)
             return RestHandler::make400("missing 'name' parameter for new file");
 
-        File f();
-        f.open2(cx.body.name, O_CREAT | O_WRONLY | O_TRUNC, cx.body.mode);
-        if (cx.body.content)
-            f.write(cx.body.content);
+        try {
+            File f();
+            f.open2(ExampleRestHandler::getPath(cx.body.name), O_CREAT | O_WRONLY | O_TRUNC, cx.body.mode ?? 0644);
+            if (cx.body.contents)
+                f.write(cx.body.contents);
+        } catch (hash ex) {
+            return RestHandler::make400("create %y: %s: %s", cx.body.name, ex.err, ex.desc);
+        }
         return RestHandler::makeResponse(200, "OK");
     }
 }
@@ -200,7 +212,7 @@ class ExampleDirInstanceClass inherits AbstractExampleInstanceBaseClass {
 
 class ExampleDirsClass inherits AbstractRestClass {
     *AbstractRestClass subClass(string name, hash cx, *hash args) {
-        string path = ExampleRestHandler::Dir.path() + "/" + name;
+        string path = ExampleRestHandler::getPath(name);
         *hash h = hstat(path);
         if (!h)
             return;
@@ -208,7 +220,7 @@ class ExampleDirsClass inherits AbstractRestClass {
         # make sure it's a directory
         if (h.type != "DIRECTORY")
             throw "DIR-ERROR", sprintf("%s: is not a directory", path);
-        return new ExampleFileInstanceClass(("path": path) + h);
+        return new ExampleDirInstanceClass(("path": path) + h);
     }
 
     string name() {
@@ -224,7 +236,7 @@ class ExampleDirsClass inherits AbstractRestClass {
             return RestHandler::make400("missing 'name' parameter for new directory");
 
         try {
-            ExampleRestHandler::Dir.mkdir(cx.body.name, cx.body.mode);
+            ExampleRestHandler::Dir.mkdir(basename(ExampleRestHandler::getPath(cx.body.name)), cx.body.mode ?? 0755);
             return RestHandler::makeResponse(200, "OK");
         }
         catch (hash ex) {
@@ -257,6 +269,14 @@ class ExampleRestHandler inherits RestHandler {
         addClass(new ExampleSystemClass());
         addClass(new ExampleFilesClass());
         addClass(new ExampleDirsClass());
+    }
+
+    # returns the path of a file or directory of the directory that is served; a name that would lead out of it is
+    # refused
+    static string getPath(string name) {
+        if (name == "" || name == "." || name == ".." || name =~ /[\/\0]/)
+            throw "NAME-ERROR", sprintf("%y is not the name of a file or directory", name);
+        return Dir.path() + "/" + name;
     }
 
     hash get(*hash cx, *hash ah) {
@@ -352,7 +372,7 @@ class restServer {
 
             # start a listener on each bind address
             foreach *string listener in (opt.bind) {
-                foreach hash h in (hs.addListeners(listener)) {
+                foreach hash h in (hs.addListeners(listener, <HttpListenerOptionInfo>{})) {
                     log("HTTP listener %s started on %s", listener, h.address_desc);
                 }
             }

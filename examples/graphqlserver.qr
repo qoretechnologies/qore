@@ -7,7 +7,7 @@
     This example starts an HTTP server exposing a small GraphQL API. Run it and then issue a
     query, for example:
 
-        curl -s localhost:8088/graphql -d '{"query": "{ hero { name friends { name } } }"}'
+        curl -s localhost:8088/graphql -d '{"query": "{ human(id: 1000) { name friends { name } } }"}'
 
     or an introspection query:
 
