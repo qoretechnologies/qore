@@ -7,8 +7,9 @@
 # raises THREAD-CREATION-FAILURE; a pool cannot start more workers than the sandbox has free thread slots, so its
 # queued tasks wait for its busy workers; a pool that has no worker and cannot start one refuses a task with
 # THREAD-CREATION-FAILURE in the submitting code; a worker stops counting when it leaves the pool, and the pool's own
-# thread when the pool stops.  A pool created by a Program without a sandbox manager is not limited; a module loaded by
-# a sandboxed Program has the loader's sandbox, so its pools are counted.
+# thread when the pool has stopped and the cancel callbacks of the queued tasks, which it runs, have ended.  A pool
+# created by a Program without a sandbox manager is not limited; a module loaded by a sandboxed Program has the
+# loader's sandbox, so its pools are counted.
 #
 # Whether a worker holds a slot is checked deterministically with a probe: a Program that shares the SandboxManager
 # and starts threads with the background operator, which the sandbox refuses when all of its slots are held.
@@ -145,6 +146,8 @@ list<auto> sub start_blocked(int n, Queue gate) {
         addTestCase("a sandbox whose OS threads are at the limit gives no slot to a waiting pool",
             \testOsThreadLimitTakesNothing());
         addTestCase("waiting tasks are not looked at again for each new task", \testWaitingTasksNotRepeated());
+        addTestCase("the cancel callbacks of a stopped pool can start threads up to the limit",
+            \testCancelCallbackStarts());
         set_return_value(main());
     }
 
@@ -605,6 +608,74 @@ list<auto> sub start_blocked(int n, Queue gate) {
 %endif
     }
 
+    #! the code of a Program whose tasks start a thread in their cancel callbacks; the threads end with the counter
+    /** The stop of a pool with a task cancel callback returns when its own thread has run every cancel callback and has
+        released its slot
+    */
+    const CancelSource = "
+ThreadPool sub make_pool() {
+    ThreadPool tp(1);
+    tp.setTaskCancelCallback(sub (auto data) {});
+    return tp;
+}
+
+
+sub submit_canceled(ThreadPool tp, Queue result, Counter hold, int n) {
+    for (int i = 0; i < n; ++i) {
+        tp.submit(sub () {
+            result.push(\"ran\");
+        }, sub () {
+            try {
+                background hold.waitForZero();
+                result.push(\"started\");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        });
+    }
+}
+";
+
+    testCancelCallbackStarts() {
+%ifndef QoreDebug
+        testSkip("requires a debug build");
+%else
+        # with a limit of 1, the limit is lowered when the pool exists, as submitting the first task takes a second slot
+        foreach int limit in (1, 2, 4, 16) {
+            SandboxManager sm();
+            sm.setMaxThreads(max(limit, 2));
+            Program p(PO_NEW_STYLE);
+            p.parse(CancelSource, "cancel");
+            p.setSandboxManager(sm);
+            Program probe = getProbe(sm);
+            ThreadPool tp = p.callFunction("make_pool");
+            Queue result();
+            Counter hold(1);
+            # the tasks stay queued, so that they are canceled when the pool stops
+            qore_test_thread_pool_hold_dispatch(tp, True);
+            p.callFunction("submit_canceled", tp, result, hold, limit);
+            sm.setMaxThreads(limit);
+            int tid = background tp.stop();
+            {
+                on_exit {
+                    hold.dec();
+                    thread_join(tid);
+                }
+                # ends a start that waits, so that the test fails instead of not ending
+                on_error sm.setMaxThreads(0);
+                # the pool's own thread runs the callbacks and holds a slot; the start that exceeds the limit is refused
+                # while the threads that fill it run
+                for (int i = 1; i <= limit; ++i) {
+                    assertEq(i < limit ? "started" : "THREAD-CREATION-FAILURE", result.get(20s),
+                        sprintf("limit %d, start %d", limit, i));
+                }
+            }
+            assertEq(0, dbg_sandbox_os_thread_wait(sm, 0, 60000), "every thread is joined");
+            assertEq(limit, freeSlots(probe, limit + 1), "the slot of the pool's own thread is released once");
+        }
+%endif
+    }
+
     testWaitingTasksNotRepeated() {
 %ifndef QoreDebug
         testSkip("requires a debug build");
@@ -995,7 +1066,13 @@ auto sub run(ThreadPool tp, Queue result, int i) { tp.submit(sub () { result.pus
         SandboxManager sm();
         sm.setMaxThreads(2);
         Program p(PO_NEW_STYLE);
-        p.parse("ThreadPool sub make_pool() { return new ThreadPool(4); }
+        # the pool's own thread holds its slot while it runs the cancel callbacks; the stop of a pool with a task cancel
+        # callback returns when it has run them
+        p.parse("ThreadPool sub make_pool() {
+    ThreadPool tp(4);
+    tp.setTaskCancelCallback(sub (auto data) {});
+    return tp;
+}
 sub submit(ThreadPool tp, Queue started, Queue gate, Queue result, int i) {
     tp.submit(sub () { started.push(True); gate.get(60s); result.push(\"ran\"); },
         sub () { result.push(\"cancelled\"); });
