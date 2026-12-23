@@ -447,27 +447,33 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         @throw HTTP-CLIENT-URL-ERROR the URL has no host or an unsupported scheme
     */
     static hash<auto> splitUrl(string url) {
-        *list<*string> parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)([^#]*)/s);
-        if (!parts || !parts[1].val()) {
+        # the origin and the path come from the reading of the URL that gives the user information of the request
+        # (getRequestHeaders()), in the URL parse mode in effect (qore#8827)
+        *hash<HttpUrlReading> r;
+        if (url =~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\//) {
+            try {
+                r = get_http_url_reading(url);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        if (!r) {
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host",
                 http_mask_url(get_masked_url(url)));
         }
-        string scheme = parts[0].lwr();
+        string scheme = r.origin.substr(0, r.origin.find("://"));
         if (scheme != "http" && scheme != "https") {
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has unsupported scheme %y; expecting \"http\" or "
                 "\"https\"", http_mask_url(get_masked_url(url)), scheme);
         }
         # user information is never part of the origin
-        string authority = parts[1];
-        authority =~ s/^.*@//s;
-        string path = HttpClientIoPollOperation::encodeRequestTarget(parts[2] ?? "");
+        string path = HttpClientIoPollOperation::encodeRequestTarget(r.target);
         if (path !~ /^\//) {
             path = "/" + path;
         }
         return {
-            "origin": scheme + "://" + authority,
+            "origin": r.origin,
             "path": path,
         };
     }

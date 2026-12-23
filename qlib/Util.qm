@@ -116,6 +116,12 @@ module Util {
 
 
     @section util_3_8 Util 3.8
+    - new function: @ref Util::get_http_url_reading() "get_http_url_reading()", which gives the origin, the request
+      target and the user information of an HTTP URL from one reading of it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" refuses an endpoint whose whole text, with its
+      fragment, is not read with the authority that was checked
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" refuses an endpoint whose path or query has an
       \c "\@" that follows a \c ":" in every @ref url_parse_modes "URL parse mode": the compatibility reading, the
       default mode, takes the text after it for the host, so that the clients would connect to another host than the
@@ -3303,6 +3309,20 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     }
     string path = parts[1].val() ? parts[1] : "/" + ltrim(default_path ?? "", "/");
     string endpoint = parts[0] + encode_http_request_target(path + (parts[2] ?? ""));
+    # the endpoint with the fragment of the URL, encoded as the path and the query are, must be read with the
+    # authority that was checked: the compatibility reading takes the text after an '@' in a fragment for the host
+    # (qore#8827)
+    {
+        *string frag = (url =~ x/#(.*)$/s)[0];
+        *hash<HttpUrlReading> r;
+        try {
+            r = get_http_url_reading(endpoint + (exists frag ? "#" + encode_http_request_target(frag) : ""));
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        if (!r.same) {
+            Util::throw_ambiguous_endpoint();
+        }
+    }
     # The clients read the endpoint again with parse_url().  An '@' after a ':' in its path or query ends the user
     # information after the authority in the compatibility reading of a URL, the default URL parse mode, which takes
     # the text after the '@' for the host, and the strict reading refuses such an endpoint (qore#8827); it is refused
@@ -3322,6 +3342,122 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
         }
     }
     return endpoint;
+}
+
+#! The origin, the request target and the user information of an HTTP URL from one reading of it
+/** @see get_http_url_reading()
+
+    @since Util 3.8
+*/
+public hashdecl HttpUrlReading {
+    #! the origin: the scheme in lower case, the host and any port, without user information
+    /** The host keeps its spelling in the URL and no default port is added: two origins must not be compared as
+        text; compare the scheme and the host in lower case and the effective port from \c info instead
+    */
+    string origin;
+    #! the origin with the user information of the reading, if any: the text of the URL up to its path, or made from
+    #! the reading, with the user information percent-encoded where needed
+    string userinfo_origin;
+    #! the request target: the path and the query, without the fragment; empty if the URL has neither
+    string target;
+    #! the user name of the reading as given in the URL (not percent-decoded), if any
+    *string username;
+    #! the password of the reading as given in the URL (not percent-decoded), if any
+    *string password;
+    #! @ref True "True" if the text of the URL up to the first \c "/", \c "?" or \c "#" after the \c "//" is the
+    #! authority of the reading: the origin and the target are then the text of the URL
+    bool same = False;
+    #! the result of @ref Qore::parse_url() "parse_url()" for the URL
+    hash<UrlInfo> info;
+}
+
+#! Returns the origin, the request target and the user information of an HTTP URL from one reading of it
+/** The reading is the result of @ref Qore::parse_url() "parse_url()" for the URL in the
+    @ref url_parse_modes "URL parse mode" of the caller.  If the text of the URL up to the first \c "/", \c "?" or
+    \c "#" after the \c "//" gives the host, the port and the user information of the reading, and the rest gives its
+    path, the origin and the target are the text of the URL; otherwise they are made from the reading, so that one
+    reading of the URL gives the origin and the user information (ex: <tt>http://a.example/x:y\@b.example/p</tt> in
+    the compatibility reading has the origin <tt>http://b.example</tt>, the target \c "/p" and the user name
+    \c "a.example/x")
+
+    @param url an absolute URL with a host
+
+    @return the origin, the target and the user information of the URL, or @ref nothing if the reading has no host
+
+    @note the host of the origin keeps its spelling in the URL and no default port is added: two origins must not be
+    compared as text; compare the scheme and the host in lower case and the effective port from the \c info member
+    instead
+
+    @throw PARSE-URL-ERROR the URL cannot be parsed in the URL parse mode in effect
+
+    @par Example:
+    @code{.py}
+*hash<HttpUrlReading> r = get_http_url_reading("https://u:p@api.example.com:8443/v1?x=1#top");
+# r.origin = "https://api.example.com:8443", r.target = "/v1?x=1", r.username = "u", r.password = "p"
+    @endcode
+
+    @since Util 3.8
+*/
+public *hash<HttpUrlReading> sub get_http_url_reading(string url) {
+    hash<UrlInfo> info = parse_url(url);
+    if (!info.host.val()) {
+        return;
+    }
+    string target = info.path ?? "";
+    int i = target.find("#");
+    if (i >= 0) {
+        target = target.substr(0, i);
+    }
+    *string userinfo = exists info.username
+        ? info.username + (exists info.password ? ":" + info.password : "")
+        : NOTHING;
+    *list<*string> parts = url =~ x/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(?:([^\/?#]*)@)?([^\/?#]*)([^#]*)/s;
+    bool same = False;
+    if (parts && parts[2].val() && (parts[3] ?? "") == target && parts[1] === userinfo) {
+        try {
+            hash<UrlInfo> a = parse_url(parts[0] + "://" + parts[2]);
+            same = a.host === info.host && a.port === info.port;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+    string origin;
+    string userinfo_origin;
+    if (same) {
+        origin = parts[0].lwr() + "://" + parts[2];
+        # the text of the URL up to its path
+        userinfo_origin = parts[0] + "://" + (exists userinfo ? userinfo + "@" : "") + parts[2];
+    } else {
+        string scheme = (info.protocol ?? "http").lwr() + "://";
+        # a UNIX socket path is given as a "socket=" host
+        string host = info.host =~ /^\//
+            ? "socket=" + encode_url(info.host, True)
+            : format_url_host(info.host);
+        if (exists info.port) {
+            host += ":" + info.port;
+        }
+        origin = scheme + host;
+        # the delimiters of the authority in the user information are percent-encoded, so that it is read back as
+        # the same user information
+        code enc = string sub (string s, bool user) {
+            foreach list<string> l in ((("/", "%2F"), ("?", "%3F"), ("#", "%23"), ("@", "%40"), ("[", "%5B"),
+                    ("]", "%5D"))) {
+                s = replace(s, l[0], l[1]);
+            }
+            return user ? replace(s, ":", "%3A") : s;
+        };
+        userinfo_origin = scheme + (exists info.username
+            ? enc(info.username, True) + (exists info.password ? ":" + enc(info.password, False) : "") + "@"
+            : "") + host;
+    }
+    return <HttpUrlReading>{
+        "origin": origin,
+        "userinfo_origin": userinfo_origin,
+        "target": target,
+        "username": info.username,
+        "password": info.password,
+        "same": same,
+        "info": info,
+    };
 }
 
 #! Throws the error of an endpoint whose authority the readings of a URL do not read as it was checked
