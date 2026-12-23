@@ -136,14 +136,18 @@ public class AssemblyAiSchema {
         };
     }
     private:internal {
-        #! the action sets, built once for every caller as trusted code (qore#7684)
-        static LazySharedValue action_sets(\AssemblyAiSchema::buildActionSets());
+        #! The ID of the lazy value with the action sets
+        /** Built once for every caller as trusted code (qore#7684), and published when it is built, so that the types
+            that sandboxed code builds from the schemas on first use are not kept in them (qore#9872)
+        */
+        static int action_sets_value_id = DataProvider::DataProviderActionCatalog::registerLazyValue(
+            \AssemblyAiSchema::buildActionSets());
     }
 
     #! Returns every validated action set
     /** @return sets keyed by API document name */
     static hash<string, RestSchemaActionSet> getActionSets() {
-        return action_sets.get();
+        return DataProvider::DataProviderActionCatalog::getLazyValue(action_sets_value_id);
     }
 
     #! Parses every API document and validates its action set; only a complete set of them is published

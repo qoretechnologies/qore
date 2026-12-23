@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class AzureOpenAiSandboxOrdersTest
+
+#! Code in two sandboxes at once, or the host, first reads the types of the AzureOpenAI application
+class AzureOpenAiSandboxOrdersTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("AzureOpenAiSandboxOrdersTest", "AzureOpenAiDataProvider", "AzureOpenAI",
+            "azure-openai", {
+        "url": "https://azure.example.com",
+        "api_key": "key",
+    }, 100, ("two-first", "host-first")) {
+    }
+}

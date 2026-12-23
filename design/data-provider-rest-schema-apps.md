@@ -410,6 +410,13 @@ provider, or only needs the connection, never registers the actions at all.
   `JinaDataProvider`, `BflDataProvider`, `StabilityAiDataProvider`, `AzureDocumentIntelligenceDataProvider` and
   `GoogleDocumentAiDataProvider` took 0.3 to 1.3 s to load on a debug build; they now take less than 0.1 s, as
   the other modules do.
+- **The API schemas and action sets that a module keeps for every caller are lazy values, too**
+  (`DataProviderActionCatalog::registerLazyValue()`), not a `LazySharedValue` or a static member of the module
+  alone: the catalog publishes such a value when it is built, before the application is registered, so no caller can
+  change it with the methods of the schema, and types that code in a sandbox builds from it are not kept in it. The
+  registration of the app would be refused with such types, and only the actions registered before the refusal would
+  be left (qore#9872). `<App>SandboxFirst.qtest` and `<App>SandboxOrders.qtest` check the orders of the first
+  readers for AssemblyAI, Azure OpenAI, Bedrock, Fireworks and Together.
 - `examples/test/qlib/RestSchemaActions/LazyModuleActions.qtest` loads every module that makes a lazy
   registration, checks that loading builds no action set (`RestSchemaActionSet::getConstructionCount()`) and that
   the first read builds them once, also from concurrent threads, and fails if a module with a lazy registration is

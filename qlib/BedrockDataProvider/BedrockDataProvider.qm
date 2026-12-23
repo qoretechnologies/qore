@@ -200,6 +200,9 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
       @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
       the object that gives the logger
       (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - the API descriptions and their action sets are published for the whole process when they are built, so that all
+      actions of the application are registered also after code in a sandbox read their types first
+      (<a href="https://github.com/qoretechnologies/qore/issues/9872">issue 9872</a>)
 
     @subsection bedrockdataprovider_v1_5 BedrockDataProvider v1.5
     - the actions generated from each of the module's API descriptions are registered in a list of their own,

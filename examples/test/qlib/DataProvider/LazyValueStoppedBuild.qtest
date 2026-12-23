@@ -1,0 +1,204 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ./LazyAppActionsHooks.qm
+
+%exec-class LazyValueStoppedBuildTest
+
+#! The first build of a lazy value of the action catalog is stopped, and the next readers get the value
+/** The catalog records the values that a thread reads, to find cycles.  The record of a read is removed when the read
+    ends, also while what stopped it is still in effect: a limit of the sandbox of the reader that has passed, an
+    interrupt of the sandbox, or the cancellation of the thread; a record left behind would make each later
+    initialization on the same thread of an app that reads the value raise \c SHARED-INIT-CYCLE (qore#9682, qore#9872).
+
+    Each build stops itself or waits until the limit ends it: no check depends on the time that it takes.
+*/
+class LazyValueStoppedBuildTest inherits QUnit::Test {
+    private {
+        #! the wait is a cancellation point: a stop that did not end the build of the value ends the caller there
+        const CallerSource = "auto sub run(code c, bool stopped) {
+    auto rv = c();
+    if (stopped) {
+        Counter never(1);
+        never.waitForZero(60000);
+    }
+    return rv;
+}
+";
+
+        #! the most to wait for a result, in milliseconds; a thread that ended fails the test instead of hanging it
+        const Deadline = 60000;
+
+        #! the time limit of the sandbox of the first reader, in milliseconds
+        int wall_time_limit = 100;
+
+        #! what stops the first build of each value
+        hash<string, code> stops;
+
+        #! the IDs of the values
+        hash<string, int> ids;
+
+        #! the runs of the builders
+        hash<string, int> runs;
+
+        #! the apps whose lazy registrations read the values
+        hash<string, string> apps;
+
+        #! the sandbox of the first reader
+        SandboxManager sm;
+    }
+
+    constructor() : QUnit::Test("LazyValueStoppedBuildTest", "1.0", \ARGV) {
+        addTestCase("the time limit of the reader's sandbox", \stopTest(), ("limit", True));
+        addTestCase("an interrupt of the reader's sandbox", \stopTest(), ("interrupt", True));
+        # a sandboxed reader is not cancelled in the build, which runs as the module's code
+        addTestCase("the cancellation of a thread of the host", \stopTest(), ("cancel", False));
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        stops = {
+            "limit": sub () {
+                # the limit, which is in effect from the start of the call, always ends the build here
+                Counter never(1);
+                never.waitForZero(Deadline);
+            },
+            # it does not end the build, as it is not for the module's code, and is in effect when the build ends
+            "interrupt": sub () {
+                sm.requestInterrupt();
+            },
+            "cancel": sub () {
+                int tid = gettid();
+                Counter done(1);
+                background sub () {
+                    cancel_thread(tid, "test");
+                    done.dec();
+                }();
+                done.waitForZero();
+            },
+        };
+        Hooks::set("LazyValueAppCycleModule", sub () {
+            foreach string name in (keys stops) {
+                string value = name;
+                ids{value} = DataProviderActionCatalog::registerLazyValue(string sub () {
+                    if (++runs{value} == 1) {
+                        stops{value}();
+                    }
+                    return value + ": built";
+                });
+            }
+        });
+        on_exit Hooks::set("LazyValueAppCycleModule");
+        load_module(normalize_dir(get_script_dir()) + "/LazyValueAppCycleModule.qm");
+        foreach string name in (keys stops) {
+            string value = name;
+            string app = apps{value} = "LazyValueStopped_" + get_random_string(8);
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": app,
+                "display_name": app,
+                "short_desc": "stopped lazy value test",
+                "desc": "stopped lazy value test",
+                "groups": (AppGroup::DataTransformation,),
+                "logo": "data",
+                "logo_mime_type": MimeTypeSvg,
+                "logo_file_name": "test.svg",
+                "dynamic": True,
+            });
+            DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+                string built = DataProviderActionCatalog::getLazyValue(ids{value});
+                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                    "app": app,
+                    "action": "read",
+                    "path": "/read",
+                    "display_name": "read",
+                    "short_desc": built,
+                    "desc": built,
+                    "action_code": DPAT_API,
+                });
+            });
+        }
+    }
+
+    globalTearDown() {
+        map DataProviderActionCatalog::deregisterDynamicApp($1), apps.iterator();
+    }
+
+    stopTest(string value, bool sandboxed) {
+        code read = auto sub () {
+            return DataProviderActionCatalog::getLazyValue(ids{value});
+        };
+        sm = makeSandbox("tenant");
+        if (value == "limit") {
+            sm.setWallTimeLimit(wall_time_limit);
+        }
+        # in a thread of its own, as a request to stop the thread stays in effect until it is cleared
+        Queue results();
+        background sub () {
+            string first = LazyValueStoppedBuildTest::attempt(read, sandboxed ? sm : NOTHING, sandboxed);
+            # only in this case, as a loop would raise the pending cancellation of the thread in the others
+            if (value == "limit") {
+                # the limit passed before the builder ran: again with more time, so that it is the build that is stopped
+                while (!runs{value} && first == "SANDBOX-TIMEOUT") {
+                    wall_time_limit *= 2;
+                    sm = makeSandbox("tenant");
+                    sm.setWallTimeLimit(wall_time_limit);
+                    first = LazyValueStoppedBuildTest::attempt(read, sm, True);
+                }
+            }
+            clear_thread_cancel();
+            results.push(first);
+            results.push(runs{value});
+            results.push(LazyValueStoppedBuildTest::attempt(auto sub () {
+                return DataProviderActionCatalog::getActions(apps{value}, False)[0].short_desc
+                    ?? "no action";
+            }));
+            results.push(LazyValueStoppedBuildTest::attempt(read));
+            results.push(LazyValueStoppedBuildTest::attempt(read, makeSandbox("tenant-2")));
+        }();
+        assertEq({
+            "limit": "SANDBOX-TIMEOUT",
+            "interrupt": "PROGRAM-INTERRUPTED",
+            "cancel": "THREAD-CANCELLED",
+        }{value}, results.get(Deadline), "what stopped the first read");
+        assertEq(1, results.get(Deadline), "the first read reached the builder");
+        string built = value + ": built";
+        assertEq(built, results.get(Deadline), "the initialization of an app by the host, same thread");
+        assertEq(built, results.get(Deadline), "the host, same thread");
+        assertEq(built, results.get(Deadline), "another sandbox, same thread");
+        assertEq(built, LazyValueStoppedBuildTest::attempt(read), "the host, another thread");
+        assertEq(built, LazyValueStoppedBuildTest::attempt(read, makeSandbox("tenant-3")),
+            "another sandbox, another thread");
+        # an interrupt does not end the build: the next readers get its value
+        assertEq(value == "interrupt" ? 1 : 2, runs{value}, "builds");
+    }
+
+    #! Reads the value, as code called in the given sandbox, if any; returns the value or the error
+    private static string attempt(code read, *SandboxManager sandbox, bool stopped = False) {
+        try {
+            if (!sandbox) {
+                return read();
+            }
+            Program p(PO_MODERN | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
+            p.setSandboxManager(sandbox);
+            p.parse(CallerSource, "caller");
+            return p.callFunction("run", read, stopped);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private static SandboxManager makeSandbox(string domain) {
+        SandboxManager rv();
+        rv.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        rv.setIsolationDomain(domain);
+        return rv;
+    }
+}

@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class TogetherSandboxOrdersTest
+
+#! Code in two sandboxes at once, or the host, first reads the types of the TogetherAi application
+class TogetherSandboxOrdersTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("TogetherSandboxOrdersTest", "TogetherDataProvider", "TogetherAi",
+            "together", {
+        "url": "https://together.example.com",
+        "apikey": "key",
+    }, 198, ("two-first", "host-first")) {
+    }
+}

@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class ExaSandboxStoppedTest
+
+#! A type build of sandboxed code for the Exa application is stopped when it has built the types
+class ExaSandboxStoppedTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("ExaSandboxStoppedTest", "ExaDataProvider", "Exa",
+            "exa", {
+        "apikey": "key",
+    }, 26, ("stop-limit", "stop-interrupt", "stop-cancel"), {"request": 25, "response": 25}) {
+    }
+}
