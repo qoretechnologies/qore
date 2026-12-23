@@ -5650,6 +5650,12 @@ public:
     }
 
 protected:
+    // A union with a restricted date member has the same signature as one with plain date. A store from the
+    // latter, including a container element, must still check the subtype unless another member keeps any date.
+    DLLLOCAL bool validatesInputImpl() const override {
+        return (union_exact_mask & ~union_scalar_mask) & (1ull << NT_DATE);
+    }
+
     bool orNothing;  //!< true if this union type accepts NOTHING
     //! the member types as declared, without duplicates; orphaned when a declaration that one is the type of is
     //! retired (issue #6419)

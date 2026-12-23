@@ -16,6 +16,16 @@ enum EI : int {
     Two = 2,
 }
 
+typedef AbsoluteOrInt = union<softint, date<absolute>>;
+
+auto sub date_param(AbsoluteOrInt v) {
+    return v;
+}
+
+*union<date<relative>, softstring> sub date_return(date v) {
+    return v;
+}
+
 typedef UIS = union<int, string>;
 typedef UON = *union<int, string>;
 
@@ -139,6 +149,39 @@ sub run(EI e, int i, float f, string s, B o) {
         hash<MH> mh = <MH>{"ie": MI::Two, "ei": MI::Two};
         show("module-hashdecl-int-enum", mh.ie);
         show("module-hashdecl-enum-int", mh.ei);
+    }
+
+    # A date member only keeps its own subtype (qore#9739). An incompatible date must reach the
+    # converting member in either order, also when the source has the same signature as the target.
+    {
+        date rel = 2s;
+        date abs = 2026-01-01;
+        show("param-absolute-relative", date_param(rel));
+        show("param-absolute-absolute", date_param(abs));
+        show("return-relative-absolute", date_return(abs));
+        show("return-relative-relative", date_return(rel));
+        union<softfloat, *date<relative>> opt = abs;
+        show("optional-relative-absolute", opt);
+        opt = rel;
+        show("optional-relative-relative", opt);
+        union<AbsoluteOrInt, bool> nested = rel;
+        show("nested-absolute-relative", nested);
+        show("cast-absolute-relative", cast<union<date<absolute>, softint>>(rel));
+        list<union<softint, date>> src = (rel, abs);
+        list<AbsoluteOrInt> dst = src;
+        show("list-absolute-relative", dst[0]);
+        show("list-absolute-absolute", dst[1]);
+        show("list-original-relative", src[0]);
+        hash<string, union<date<relative>, softnumber>> h = {"d": abs};
+        show("hash-relative-absolute", h.d);
+        union<date<absolute>, date<relative>, softstring> both = rel;
+        show("both-relative", both);
+        try {
+            union<int, date<absolute>> strict = rel;
+            show("strict-relative", strict);
+        } catch (hash<ExceptionInfo> ex) {
+            printf("strict-relative=%s\n", ex.err);
+        }
     }
 
     # dates and containers
