@@ -2086,6 +2086,10 @@ private:
     // cached value when the local holds no reference, so a call that takes the value as an argument releases the slot
     // only if it holds the value (qore_rt_release_reference_read())
     std::unordered_map<uint32_t, llvm::AllocaInst*> reference_read_slots;
+    // the values read through a reference that an uncached top-level local holds -> the slot that holds the value for
+    // the statement (see emitTopLevelReferenceReadHold()): an addition to the local drops it, as it drops the slots of
+    // reference_read_slots, so that the referenced lvalue changes a list or a hash that it holds alone in place
+    std::unordered_map<uint32_t, llvm::AllocaInst*> top_level_reference_holds;
     // the slot of each read site of emitReferenceLocalRead() -> the slot of the value read before it at the site
     std::unordered_map<llvm::AllocaInst*, llvm::AllocaInst*> reference_read_previous_slots;
     // the result of each generic += of an "auto" local paired with its store whose local can hold a reference -> the
@@ -2172,6 +2176,12 @@ private:
     bool readsThroughReference(const LocalVar* local) const {
         return local && QoreTypeInfo::isReference(local->getTypeInfo());
     }
+
+    //! Returns true if a top-level local must be read from the runtime stack on every load without caching
+    /** See qore_ir_top_level_local_reads_from_runtime(): holding a strong reference in a native reload tracker or
+        entry cleanup slot delays destruction when a callee removes or replaces the top-level variable (qore#9644).
+    */
+    bool readsTopLevelFromRuntime(const LocalVar* local) const;
 
     //! The reference flag of each local that has one: see localReferenceFlag()
     std::unordered_map<const void*, llvm::AllocaInst*> local_reference_flags;
@@ -2321,6 +2331,19 @@ private:
     */
     llvm::Value* emitReferenceLocalRead(const void* key, llvm::Value* cached, llvm::Module& module,
             llvm::Function* llvm_func, const QoreIRInstruction* inst = nullptr);
+
+    //! Keeps the value that the read of an uncached top-level local (readsTopLevelFromRuntime()) gave through a
+    //! reference that the local holds as a temporary of the statement (qore#9644)
+    /** The AST interpreter keeps a value read through a reference in the temp scope of the statement
+        (QoreStatementTempScope::holdRead()), so that an object read through it lives until the end of the statement
+        even if the referenced variable is cleared in the same statement (qore#8702); a local with a reference flag
+        keeps it in the slot of its read site (emitReferenceLocalRead()).  An uncached top-level local has no flag:
+        when it holds a reference at the read, a reference of its own to \a value is kept in a slot of the read site,
+        which the next read at the site and the end of the statement release; the read itself stays owned by its
+        consumers, so a read of a value that the local holds directly is released as before
+    */
+    DLLLOCAL void emitTopLevelReferenceReadHold(const LocalVar* local, llvm::Value* value, llvm::Module& module,
+            llvm::Function* llvm_func, const QoreIRInstruction* inst);
 
 #ifdef DEBUG
     //! Debug-only: checks that every value that the code generated stores in a slot of a read through a reference is
@@ -4720,7 +4743,7 @@ private:
         llvm::Function* llvm_func);
     //! returns the i1 that is true if the local of the generic += \a inst paired with its store holds a reference,
     //! read from its reference flag once, or nullptr if the local cannot hold one (auto_add_reference_flags, qore#7421)
-    llvm::Value* autoAddHoldsReference(const QoreIRInstruction& inst, llvm::Function* llvm_func);
+    llvm::Value* autoAddHoldsReference(const QoreIRInstruction& inst, llvm::Module& module, llvm::Function* llvm_func);
     //! emits the paired store \a inst of a generic += of an "auto" local: it stores nothing if the operation was made
     //! through a reference that the local holds (QoreIRInstruction::paired_auto_add_store, qore#7421)
     bool lowerPairedAutoAddStore(const QoreIRInstruction* inst, llvm::Value* holds_ref, llvm::Function* llvm_func,

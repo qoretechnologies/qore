@@ -775,6 +775,19 @@ DLLLOCAL const QoreProgramLocation* qore_ir_get_body_location(const QoreIRFuncti
 */
 DLLLOCAL bool qore_ir_body_is_context_free(const AbstractQoreFunctionVariant* variant, const QoreIRFunction& ir_func);
 
+//! Returns true if a native entry of a closure body can take the values of the variables it captures as parameters
+/** \a captures are the read-only scalar captured variables of the closure
+    (qore_ir_get_readonly_scalar_closure_captures()), which the caller reads when it makes the call, instead of the
+    closure's code, which reads each at its use.  That is the same only if nothing that the body runs can write one of
+    them or order the call against another thread: the body is free of its context with the captured variables as
+    its own (qore_ir_body_is_context_free(): only scalar operations on its private locals), so it runs no other code.
+    A body that makes a call (a function that writes a top-level local that the closure captures, a closure that
+    writes a local of its owner) reads the variables at their use (qore#9688).  JIT batch closures (the native closure
+    call) and the call-reference entries of AOT closures (with qore_aot_closure_body_admits_entry_captures()) use it.
+*/
+DLLLOCAL bool qore_ir_closure_body_takes_captures_by_value(const AbstractQoreFunctionVariant* variant,
+        const QoreIRFunction& ir_func, const std::vector<const LocalVar*>& captures);
+
 //! Returns true if the body of a function runs without an object and a class in every call path: a plain function
 //! that is not a closure
 DLLLOCAL bool qore_ir_function_runs_without_context(const QoreIRFunction& ir_func);

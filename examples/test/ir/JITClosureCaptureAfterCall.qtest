@@ -1,0 +1,349 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+# test-platform: macos - JIT and AOT code generation of native closure calls and of their captured values
+
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+/*  A closure reads a variable that it captures after a call that changes the variable: a top-level local, which every
+    function can change, or a local of the closure's owner, which another closure can change (qore#9688).  The native
+    closure call of the JIT gave a closure that captures int, float and bool variables their values when it was
+    called, and the closure did not read them again after a call that it made; AOT code reads them at their use, as
+    the AST does.  Each program runs in each execution mode with synchronous JIT compilation, tiered after promotion,
+    and as a qcc executable at -O0 and -O3; the outputs must be those of the AST interpreter.
+*/
+
+# the test's files are in a temporary directory of its own, which is removed also when a check fails, as exit()
+# runs no destructors (qore#7817)
+TmpDir tmp("qore-jit-closure-capture-after-call-");
+
+string qore_bin = TestInterpreter::qore_interpreter();
+string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+*string qcc_bin = TestInterpreter::qcc_compiler();
+
+int errors = 0;
+
+sub fail(string msg) {
+    printf("FAIL: %s\n", msg);
+    ++errors;
+}
+
+#! the program of the shapes found for qore#9688
+string sub handWrittenSource() {
+    return "const Rounds = " + Rounds + ";
+int g = 0;
+float gf = 0.0;
+bool gb = False;
+code gbump;
+
+int sub inc() { return ++g; }
+sub addf() { gf += 1.5; }
+sub flip() { gb = !gb; }
+sub callg() { gbump(); }
+class C {
+    static sm() { ++g; }
+}
+
+# the call in an inline closure, in a loop
+string sub inline(int n) {
+    string r;
+    for (int i = 0; i < n; ++i) {
+        r += (string sub (int x) { int y = inc(); return sprintf(\"%d/%d \", y, g); })(i);
+    }
+    return r;
+}
+
+# a stored closure
+string sub stored(int n) {
+    string r;
+    code<string(int)> f = string sub (int x) { int y = inc(); return sprintf(\"%d/%d \", y, g); };
+    for (int i = 0; i < n; ++i) {
+        r += f(i);
+    }
+    return r;
+}
+
+# an int result
+int sub intResult(int n) {
+    code<int(int)> f = int sub (int x) { int y = inc(); return y * 1000 + g; };
+    int t;
+    for (int i = 0; i < n; ++i) {
+        t = f(i);
+    }
+    return t;
+}
+
+# read before and after the call
+string sub twice(int n) {
+    string r;
+    for (int i = 0; i < n; ++i) {
+        r += (string sub (int x) { int a = g; inc(); int b = g; return sprintf(\"%d>%d \", a, b); })(i);
+    }
+    return r;
+}
+
+# called once, without a parameter
+string sub once() {
+    return (string sub () { int y = inc(); return sprintf(\"%d/%d\", y, g); })();
+}
+
+# the closure captures a local of its owner as well
+string sub withCapture(int n) {
+    string r;
+    int k = 7;
+    for (int i = 0; i < n; ++i) {
+        r += (string sub (int x) { int y = inc(); return sprintf(\"%d/%d/%d \", y, g, k); })(i);
+    }
+    return r;
+}
+
+# a callee that the call does not name
+string sub unknownCallee(int n) {
+    string r;
+    for (int i = 0; i < n; ++i) {
+        r += (string sub (int x) { int y = call_function(\"inc\"); return sprintf(\"%d/%d \", y, g); })(i);
+    }
+    return r;
+}
+
+# a static method
+string sub staticMethod(int n) {
+    string r;
+    for (int i = 0; i < n; ++i) {
+        r += (string sub (int x) { C::sm(); return sprintf(\"%d \", g); })(i);
+    }
+    return r;
+}
+
+# a float and a bool
+string sub floatAndBool(int n) {
+    string r;
+    for (int i = 0; i < n; ++i) {
+        r += (string sub (int x) { addf(); flip(); return sprintf(\"%g:%y \", gf, gb); })(i);
+    }
+    return r;
+}
+
+# a local of the owner that another closure changes, through a function
+string sub ownerLocal(int n) {
+    int c = 0;
+    gbump = sub () { ++c; };
+    string r;
+    for (int i = 0; i < n; ++i) {
+        r += (string sub (int x) { callg(); return sprintf(\"%d \", c); })(i);
+    }
+    return r;
+}
+
+# a nested closure
+string sub nested(int n) {
+    string r;
+    for (int i = 0; i < n; ++i) {
+        r += (string sub (int x) { return (string sub () { inc(); return sprintf(\"%d \", g); })(); })(i);
+    }
+    return r;
+}
+
+# an exception that the callee raises after the change
+int sub f2(int x) {
+    if (inc() % 5 == 4) {
+        throw \"T\", \"d\" + g;
+    }
+    return x;
+}
+string sub thrown(int n) {
+    try {
+        for (int i = 0; i < n; ++i) {
+            (int sub (int x) { return f2(x); })(i);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s g=%d\", ex.desc, g);
+    }
+    return \"none\";
+}
+
+# a closure that calls nothing keeps its captured values
+int sub pure(int n) {
+    int base = 3;
+    int s = 0;
+    for (int i = 0; i < n; ++i) {
+        s += (int sub (int x) { return x * base + g; })(i);
+    }
+    return s;
+}
+
+# three rounds: tiered code is promoted to native code in the later ones
+for (int round = 0; round < Rounds; ++round) {
+    printf(\"%s|%s|%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d\\n\", inline(3), stored(3), intResult(3), twice(3), once(),
+        withCapture(3), unknownCallee(3), staticMethod(3), floatAndBool(3), ownerLocal(3), nested(3), thrown(9),
+        pure(4));
+}
+";
+}
+
+#! the rounds of each program: the owners of the closures are called in each, so that tiered mode promotes them (with
+#! the thresholds of runModes())
+const Rounds = 3;
+
+#! the expected first line of the output of handWrittenSource()
+const HandWrittenExpected = "1/1 2/2 3/3 |4/4 5/5 6/6 |9009|9>10 10>11 11>12 |13/13|14/14/7 15/15/7 16/16/7 "
+    "|17/17 18/18 19/19 |20 21 22 |1.5:True 3:False 4.5:True |1 2 3 |23 24 25 |d29 g=29|134\n";
+
+#! a deterministic generator of pseudo-random numbers (the same sequence on every platform)
+class Lcg {
+    private {
+        int state;
+    }
+
+    constructor(int seed) {
+        state = seed;
+    }
+
+    #! returns a number from 0 to n - 1
+    int next(int n) {
+        state = (state * 1103515245 + 12345) % 2147483648;
+        return (state / 65536) % n;
+    }
+}
+
+#! returns the source of a program of generated closures that read a captured variable after a call that can change it
+string sub generatedSource(int seed, int count) {
+    Lcg rnd(seed);
+    list<string> decls = ();
+    list<string> funcs = ();
+    list<string> calls = ();
+    for (int k = 0; k < count; ++k) {
+        string type = ("int", "float", "bool")[rnd.next(3)];
+        string init = {"int": "0", "float": "0.0", "bool": "False"}{type};
+        string update = {"int": "v += 3", "float": "v += 1.25", "bool": "v = !v"}{type};
+        # where the variable is: 0 top-level, 1 a local of the owner
+        int place = rnd.next(2);
+        # the writer: 0 a function, 1 a static method, 2 call_function(), 3 a closure of the owner called through a
+        # function, 4 a nested closure that calls a function
+        int writer = place ? 3 : rnd.next(5);
+        string v = sprintf("v%d", k);
+        string upd = replace(update, "v", v);
+        string writer_call;
+        if (place) {
+            decls += sprintf("code w%d;", k);
+            funcs += sprintf("sub cw%d() { w%d(); }", k, k);
+            writer_call = sprintf("cw%d()", k);
+        } else {
+            decls += sprintf("%s %s = %s;", type, v, init);
+            funcs += sprintf("sub w%d() { %s; }", k, upd);
+            funcs += sprintf("class K%d { static w() { %s; } }", k, upd);
+            switch (writer) {
+                case 0: writer_call = sprintf("w%d()", k); break;
+                case 1: writer_call = sprintf("K%d::w()", k); break;
+                case 2: writer_call = sprintf("call_function(\"w%d\")", k); break;
+                case 3: writer_call = sprintf("w%d()", k); break;
+                case 4: writer_call = sprintf("(sub () { w%d(); })()", k); break;
+            }
+        }
+        bool read_before = rnd.next(2) == 1;
+        bool stored = rnd.next(2) == 1;
+        int iterations = rnd.next(4) + 1;
+        string body = sprintf("%s%s; return sprintf(\"%%y%s \", %s);",
+            read_before ? sprintf("auto a = %s; ", v) : "", writer_call, read_before ? ">%y" : "",
+            read_before ? "a, " + v : v);
+        string closure = sprintf("string sub (int x) { %s }", body);
+        string owner_decl = place ? sprintf("%s %s = %s; w%d = sub () { %s; }; ", type, v, init, k, upd) : "";
+        string loop = stored
+            ? sprintf("code<string(int)> f = %s; for (int i = 0; i < %d; ++i) { r += f(i); }", closure, iterations)
+            : sprintf("for (int i = 0; i < %d; ++i) { r += (%s)(i); }", iterations, closure);
+        funcs += sprintf("string sub t%d() { %sstring r; %s return r; }", k, owner_decl, loop);
+        calls += sprintf("printf(\"t%d %%s\\n\", t%d());", k, k);
+    }
+    return (foldl $1 + "\n" + $2, decls) + "\n" + (foldl $1 + "\n" + $2, funcs) + "\n"
+        + sprintf("for (int round = 0; round < %d; ++round) {\n", Rounds) + (foldl $1 + "\n" + $2, calls) + "\n}\n";
+}
+
+#! the runs of a program: name -> its output
+hash<string, string> sub runModes(string source_path) {
+    hash<string, string> rv;
+    string base = sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, qore_bin);
+    rv.ast = ExecModeHarness::run_command(sprintf("%s --exec-mode=ast %s", base, source_path)).out;
+    rv.ir = ExecModeHarness::run_command(sprintf("%s --exec-mode=ir %s", base, source_path)).out;
+    rv.jit = ExecModeHarness::run_command(sprintf("%s --exec-mode=jit %s", base, source_path), NOTHING,
+        "QORE_JIT_SYNC_COMPILE=1").out;
+    rv."tiered" = ExecModeHarness::run_command(sprintf("%s --exec-mode=tiered --jit-ir-threshold=1 "
+        "--jit-jit-threshold=2 %s", base, source_path), NOTHING, "QORE_JIT_SYNC_COMPILE=1").out;
+    if (qcc_bin) {
+        foreach string opt in ("-O0", "-O3") {
+            string exe_path = source_path + opt;
+            string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin,
+                opt, exe_path, source_path));
+            if (!is_file(exe_path)) {
+                rv{"qcc" + opt} = "compile failed: " + compile_out;
+                continue;
+            }
+            rv{"qcc" + opt} = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir,
+                exe_path)).out;
+        }
+    }
+    return rv;
+}
+
+sub writeSource(string path, string source) {
+    File f();
+    f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+    f.write(source);
+}
+
+# the shapes of qore#9688
+{
+    string path = tmp.path + "/hand-written.qr";
+    writeSource(path, handWrittenSource());
+    hash<string, string> out = runModes(path);
+    list<string> ast_lines = out.ast.split("\n");
+    if (ast_lines.size() != Rounds || ast_lines[0] + "\n" != HandWrittenExpected) {
+        fail(sprintf("hand-written program, ast: %y, expected %d lines, the first %y", out.ast, Rounds,
+            HandWrittenExpected));
+    }
+    foreach hash<auto> i in (out.pairIterator()) {
+        if (i.key != "ast" && i.value != out.ast) {
+            fail(sprintf("hand-written program, %s: %y, ast: %y", i.key, i.value, out.ast));
+        }
+    }
+}
+
+# generated programs, from a fixed seed
+const Seed = 9688;
+const Count = 60;
+{
+    string path = tmp.path + "/generated.qr";
+    writeSource(path, generatedSource(Seed, Count));
+    hash<string, string> out = runModes(path);
+    list<string> lines = out.ast.split("\n");
+    # every generated closure printed its line in the reference mode
+    if ((select lines, $1 =~ /^t[0-9]+ /).size() != Count * Rounds) {
+        fail(sprintf("generated program, ast: %d lines of %d: %y", (select lines, $1 =~ /^t[0-9]+ /).size(),
+            Count * Rounds, out.ast));
+    }
+    foreach hash<auto> i in (out.pairIterator()) {
+        if (i.key != "ast" && i.value != out.ast) {
+            list<string> mode_lines = i.value.split("\n");
+            list<string> diffs = ();
+            for (int n = 0; n < max(lines.size(), mode_lines.size()); ++n) {
+                if (lines[n] != mode_lines[n]) {
+                    diffs += sprintf("ast %y, %s %y", lines[n], i.key, mode_lines[n]);
+                }
+            }
+            fail(sprintf("generated program (seed %d), %s differs from ast:\n  %s", Seed, i.key,
+                foldl $1 + "\n  " + $2, diffs));
+        }
+    }
+}
+
+if (!qcc_bin) {
+    printf("qcc is unavailable for the selected interpreter %s: the qcc executables were not checked\n", qore_bin);
+}
+if (errors) {
+    remove_tree(tmp.path);
+    exit(1);
+}
+printf("OK\n");
