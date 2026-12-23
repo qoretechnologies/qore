@@ -36,7 +36,7 @@
 %requires HttpClientStreamingIo
 
 module AgUi {
-    version = "1.2";
+    version = "1.3";
     desc = "user module implementing the AG-UI (Agent User Interaction) protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -125,10 +125,12 @@ printf("state: %y\n", st.state);
 
     @section aguireleasenotes Release Notes
 
-    @subsection agui_1_2 AgUi 1.2
+    @subsection agui_1_3 AgUi 1.3
     - register the \c agui and \c aguis schemes of @ref AgUi::AgUiConnection at module initialization,
       which now requires the \c PROCESS_CONTROL domain
       (<a href="https://github.com/qoretechnologies/qore/issues/9840">issue 9840</a>)
+
+    @subsection agui_1_2 AgUi 1.2
     - forwarded \c headers, \c timeout, \c connect_timeout, \c sensitive_headers, \c http_version, and
       \c username/\c password in @ref AgUi::AgUiHttpAgent "AgUiHttpAgent" and removed unsupported HTTP options from
       @ref AgUi::AgUiConnection "AgUiConnection"
