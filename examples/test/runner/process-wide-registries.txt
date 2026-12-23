@@ -833,6 +833,7 @@ gate - qlib/RestClientIo.qm RestClientIo::initClient  # the owner of a client wi
 gate - qlib/RestClientIo.qm RestClientIoConnectionManagerOwner::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/RestClientIo.qm RestClientSyncSseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 gate - qlib/RestClientIo.qm RestPersistentSession::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
+gate - qlib/RestHandler.qm RestHandler::initServerValueAccess  # claims HttpServerValueAccess once at module init, fails closed (qore#9843)
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::deregisterCodec
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodec
