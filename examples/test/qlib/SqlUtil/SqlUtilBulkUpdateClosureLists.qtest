@@ -42,7 +42,7 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         #! the drivers that bind the lists of all rows with one statement
         const ArrayDrivers = ("pgsql-jdbc", "oracle", "oracle-jdbc");
 
-        const PgsqlSql = "update public.t as t set a = dq.s0::bigint, s = dq.s1::varchar(20) from (select unnest(%v) "
+        const PgsqlSql = "update public.t as t set a = dq.s0::bigint, s = dq.s1::varchar from (select unnest(%v) "
             "as s0, unnest(%v) as s1, unnest(%v) as c2, unnest(%v) as c3) as dq where t.id = dq.c2::bigint and "
             "t.b = dq.c3::bigint";
 
@@ -260,6 +260,15 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
                     assertThrows("UPDATE-ERROR", "column \"a\"", both, ({"a": (5, (1, 2)), "tags": (v, w)},
                         {"id": (1, 2)}));
                     assertThrows("WHERE-ERROR", "column \"id\"", by_id, ({"tags": (v, w)}, {"id": (1, (1, 2))}));
+                } else if (drv == "pgsql" && type == "ARRAY") {
+                    # an array column takes one array per row; the rows are updated one by one
+                    code arrays = hash<auto> sub (list<auto> l) { return {"^pgarray^": True, "^value^": l}; };
+                    assertEq(2, by_id({"tags": ((1, 2), (3,))}, {"id": (1, 2)}), label + ": values to set");
+                    assertEq(((arrays((1, 2)), 1), (arrays((3,)), 2)), args(), label + ": values to set");
+                    assertEq(2, by_tags({"a": (5, 6)}, {"tags": ((1, 2), (3,))}), label + ": condition");
+                    assertEq(((5, arrays((1, 2))), (6, arrays((3,)))), args(), label + ": condition");
+                    assertEq(1, both({"a": 5, "tags": (1, 2)}, {"id": 1}), label + ": a single row");
+                    assertEq(((5, arrays((1, 2)), 1),), args(), label + ": a single row");
                 } else {
                     assertThrows("UPDATE-ERROR", "column \"tags\"", by_id, ({"tags": (v, w)}, {"id": (1, 2)}));
                     assertThrows("WHERE-ERROR", "column \"tags\"", by_tags, ({"a": (5, 6)}, {"tags": (v, w)}));
