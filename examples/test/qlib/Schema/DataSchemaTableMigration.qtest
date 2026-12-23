@@ -1,0 +1,151 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite driver binding and reading nullable columns
+
+%modern
+%requires Schema
+%requires QUnit
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+%exec-class MigrationTest
+
+class MigrationTest inherits QUnit::Test {
+    constructor() : Test("DataSchemaTableMigration", "1.0") {
+        addTestCase("nullable backfill", \backfill());
+        set_return_value(main());
+    }
+
+    private hash<auto> contract(string target_type, string conversion) {
+        return {
+            "contract_version": 1,
+            "migration_id": "nullable-backfill",
+            "table": "payments",
+            "canonical_columns": (
+                {"name": "id", "type": "int", "notnull": True, "primary_key": True},
+                {"name": "amount", "type": target_type, "missing_live": True},
+            ),
+            "column_mappings": (
+                {"target": "id", "source": "id", "source_kind": "existing_column"},
+                {"target": "amount", "source": "legacy", "source_kind": "legacy_column",
+                    "conversion": conversion},
+            ),
+            "backfill": {"batch_size": 1, "quarantine_table": "payments_quarantine"},
+            "constraints_and_indexes": {
+                "primary_key": {"name": "pk_payments", "columns": ("id",)},
+                "indexes": (),
+            },
+        };
+    }
+
+    backfill() {
+        *string pg = getenv("QORE_DB_CONNSTR_PGSQL");
+        if (pg) {
+            PgsqlRunSchema::setup(pg, "DataSchemaTableMigration");
+        }
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(pg ?? "sqlite3:@:memory:");
+        on_exit ds.rollback();
+        ds.exec("create table payments (id integer primary key not null, legacy text)");
+        ds.exec("insert into payments (id, legacy) values (1, '0')");
+        ds.commit();
+        hash<auto> plan = contract("int", "validated_cast");
+        hash<auto> report = Schema::DataSchemaTableMigration::execute_with_report(ds, plan);
+        assertEq(1, ds.selectRow("select count(*) as n from payments where amount = 0").n);
+        assertEq(1, report.updated_rows);
+        assertEq(0, Schema::DataSchemaTableMigration::execute_with_report(ds, plan).updated_rows);
+
+        # Simulate a database silently discarding an update after a restart.
+        if (!pg) {
+            ds.exec("update payments set amount = null");
+            ds.exec("create trigger lose_write before update on payments begin select raise(ignore); end");
+            ds.commit();
+            assertThrows("DATA-SCHEMA-TABLE-MIGRATION-VALIDATION-ERROR", "stored value", sub () {
+                Schema::DataSchemaTableMigration::execute_with_report(ds, plan);
+            });
+        }
+        ds.rollback();
+        matrix(ds, "int", ("0", "+001", "-2", "9223372036854775807", "-9223372036854775808"),
+            (0, 1, -2, 9223372036854775807, "-9223372036854775808".toInt()),
+            ("", " ", "x", "False", "1x", "1.5", "1e2", "1\n", "+", "9223372036854775808", "-9223372036854775809"));
+        matrix(ds, "number", ("0", "1", "+.25e1", "-2.5E-1"), (0, 1, 2.5, -0.25),
+            ("", " ", "x", "False", "1x", ".", "1e", "NaN", "1e9999999999", "1e-9999999999"));
+        matrix(ds, "float", ("-0", "1", "+.25e1", "-2.5E-1"), (0, 1, 2.5, -0.25),
+            ("", " ", "x", "False", "1x", ".", "1e", "inf", "1e309", "1e-325"));
+        matrix(ds, "bool", ("0", "1", "False", "TRUE"), (False, True, False, True),
+            ("", " ", "x", "2", "-1", "1.0", "true "));
+        matrix(ds, "date", ("2024-02-29", "2024-01-02T03:04:05.123"),
+            (date("2024-02-29"), date("2024-01-02T03:04:05.123")),
+            ("", " ", "x", "0", "False", "2023-02-29", "2024-01-01X", "2024-01-01T25:00:00"));
+        matrix(ds, "string", ("", "0", "False", " "), ("", "0", "False", " "), ("toolong",));
+        matrix(ds, "binary", (), (), ("", "0", "False", "x"));
+        foreach string sql_type in (("integer", pg ? "boolean" : "int")) {
+            list<auto> values = sql_type == "integer" ? (0, 1) : (False, True);
+            foreach string target in (("int", "float", "number")) {
+                matrix(ds, target, values, (0, 1), (), sql_type);
+            }
+            matrix(ds, "bool", values, (False, True), sql_type == "integer" ? (2,) : (), sql_type);
+            matrix(ds, "string", values, ("0", "1"), (), sql_type);
+            matrix(ds, "date", (), (), values, sql_type);
+            matrix(ds, "binary", (), (), values, sql_type);
+        }
+        matrix(ds, "binary", (<4142>,), (<4142>,), (), pg ? "bytea" : "blob");
+    }
+
+    # The conversion label records the plan. The canonical type determines the value to store.
+    private matrix(Datasource ds, string kind, list<auto> inputs, list<auto> expected, list<auto> invalid,
+            string sql_type = "text") {
+        string name = "test_" + kind + "_" + sql_type;
+        hash<auto> plan = contract(kind, "identity");
+        plan.table = name;
+        plan.backfill.quarantine_table = name + "_quarantine";
+        plan.constraints_and_indexes.primary_key.name = "pk_" + name;
+        if (kind == "string") {
+            plan.canonical_columns[1].size = 5;
+        }
+        foreach string label in (("to_timestamp", "numeric_compatible", "to_number", "string_size_validation",
+                "to_string", "validated_cast", "none", "schema_default")) {
+            plan.canonical_columns += plan.canonical_columns[1] + {"name": "col_" + label};
+            plan.column_mappings += plan.column_mappings[1] + {"target": "col_" + label, "conversion": label};
+        }
+        ds.exec("create table " + name + " (id integer primary key not null, legacy " + sql_type + ")");
+        int id = 0;
+        foreach auto v in ((NULL,) + inputs + invalid) {
+            ds.exec("insert into " + name + " (id, legacy) values (%v, %v)", ++id, v);
+        }
+        ds.commit();
+        hash<auto> report = Schema::DataSchemaTableMigration::execute_with_report(ds, plan);
+        assertEq(inputs.size(), report.updated_rows, kind);
+        assertEq(invalid.size(), report.newly_quarantined_rows, kind);
+        list<auto> rows = ds.selectRows("select * from " + name + " order by id");
+        assertEq(inputs.size() + 1, rows.size(), kind);
+        foreach hash<auto> row in (rows) {
+            int idx = row.id - 2;
+            foreach hash<auto> mapping in (plan.column_mappings) {
+                if (mapping.target == "id") {
+                    continue;
+                }
+                auto v = row{mapping.target};
+                string msg = sprintf("%s %s row %d", kind, mapping.conversion, row.id);
+                if (idx < 0) {
+                    assertTrue(v === NULL, msg);
+                } else {
+                    assertTrue(v !== NULL && exists v, msg);
+                    if (kind == "date" && v.typeCode() == NT_STRING) {
+                        v = date(v);
+                    }
+                    assertTrue(kind == "string" ? v === expected[idx] : v == expected[idx], msg);
+                }
+            }
+        }
+        list<auto> rejected = ds.selectRows("select * from " + name + "_quarantine order by id") ?? ();
+        assertEq(invalid.size(), rejected.size());
+        foreach hash<auto> row in (rejected) {
+            assertEq(ds.getDriverName() == "sqlite3" && sql_type == "int" ? invalid[$#].toInt() : invalid[$#], row.legacy);
+            foreach hash<auto> mapping in (plan.column_mappings) {
+                if (mapping.target != "id") {
+                    assertTrue(row.schema_migration_reason.find(mapping.target) >= 0);
+                }
+            }
+        }
+        assertEq(0, Schema::DataSchemaTableMigration::execute_with_report(ds, plan).updated_rows, kind);
+    }
+}
