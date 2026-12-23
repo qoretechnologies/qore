@@ -10859,14 +10859,11 @@ struct AOTDependencyLoadResult {
     bool cancelled = false;
     //! the exception of the initialization of \a dependency, if it failed (qore#6217)
     std::string init_error;
-    //! the real exception code and description when a dependency's initializer failed (qore#9747)
-    std::string dep_err_code;
-    std::string dep_err_desc;
     //! a dependency could not be loaded within the stack of this thread
     AOTThreadStackError stack_error;
 
     explicit operator bool() const {
-        return dependency.empty() && !cancelled && !stack_error.err && dep_err_code.empty();
+        return dependency.empty() && !cancelled && !stack_error.err;
     }
 };
 
@@ -10909,23 +10906,6 @@ static AOTDependencyLoadResult aotLoadModuleDependencies(ExceptionSink& xsink,
                 return false;
             }
             AOTDepLoadFailure failure = aotRequiredDepFailure(dep.c_str());
-            // A same-thread circular/in-progress dependency returns with no exception in xsink and
-            // is already handled by (rc >= 0 && !xsink) above. If xsink has an exception while the
-            // dependency is registered and not permanently init_failed (e.g. a constant/var
-            // initializer threw, was interrupted/cancelled, hit a limit, or was refused access),
-            // propagate the real error and abort loading this dependent module so neither it nor
-            // the calling Program is left in a half state (qore#9747).
-            if (failure == AOTDepLoadFailure::TOLERATED && xsink.isException()) {
-                QoreValue err_val = xsink.getExceptionErr();
-                QoreValue desc_val = xsink.getExceptionDesc();
-                QoreStringValueHelper err_str(err_val);
-                QoreStringValueHelper desc_str(desc_val);
-                result.dependency = dep;
-                result.dep_err_code = err_val.getType() == NT_STRING ? err_str->c_str() : "MODULE-LOAD-ERROR";
-                result.dep_err_desc = desc_val.getType() == NT_STRING ? desc_str->c_str() : "";
-                xsink.clear();
-                return false;
-            }
             // the first dependency that cannot be used fails the module; the other dependencies are loaded, and
             // their initialization runs, before it fails, as in the interpreter, which loads the other modules that
             // a module requires (qore#6217)
@@ -10940,6 +10920,7 @@ static AOTDependencyLoadResult aotLoadModuleDependencies(ExceptionSink& xsink,
                 result.dependency = dep;
             }
             xsink.clear();
+            // A circular/in-progress dependency is registered in the module map and is resolved later.
         }
         return result.dependency.empty();
     };
@@ -11134,8 +11115,6 @@ struct QoreAOTModuleInitError {
     const QoreStringNode* desc = nullptr;
     //! the error code
     const char* err = nullptr;
-    //! owned error code string for dynamic exception codes propagated from dependency initializers (qore#9747)
-    std::string err_storage;
     //! the module that the module requires and that could not be loaded, if that is the error (qore#7004)
     std::string dep;
 };
@@ -11897,7 +11876,6 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
 
     const QoreAOTFunc* init_funcs = nullptr;
     int init_num_funcs = 0;
-    QoreProgram* mod_pgm_ptr = nullptr;
     QoreProgram* init_ctx_pgm = nullptr;
     std::shared_ptr<QoreRecursiveThreadLock> shadow_build_lock;
     std::shared_ptr<const std::vector<uint8_t>> init_metadata;
@@ -12025,8 +12003,7 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
         }
         init_funcs = it->second.funcs;
         init_num_funcs = it->second.num_funcs;
-        mod_pgm_ptr = it->second.pgm;
-        init_ctx_pgm = mod_pgm_ptr ? mod_pgm_ptr : tpgm;
+        init_ctx_pgm = it->second.pgm ? it->second.pgm : tpgm;
         shadow_build_lock = it->second.shadow_build_lock;
         init_metadata = it->second.metadata;
         cached_init_reader = it->second.init_reader;
@@ -12213,9 +12190,7 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
         }
     }
 
-    // Keep shadow_pgm pointing at the module's own Program even when tpgm == mod_pgm_ptr (pre-merge shadow
-    // initialization), so AOTPendingConstantInit records and MODULE_DEL closures remain module-owned (qore#9747).
-    QoreProgram* shadow_pgm = mod_pgm_ptr;
+    QoreProgram* shadow_pgm = init_ctx_pgm != tpgm ? init_ctx_pgm : nullptr;
     std::vector<AOTInitFuncDescriptor> pending_descriptors;
     std::unordered_set<std::string> pending_func_names;
     for (size_t i = 0; i < init_descriptors.size(); ++i) {
@@ -12756,13 +12731,6 @@ static int qore_aot_run_program(
                             dep_unavailable_v3 = true;
                             continue;
                         }
-                        if (xsink.isException()) {
-                            // A dependency initializer failed (not a circular/in-progress load, which returns
-                            // without an exception): report the real error and fail the program (qore#9747).
-                            xsink.handleExceptions();
-                            dep_unavailable_v3 = true;
-                            continue;
-                        }
                         xsink.clear();
                     }
                 }
@@ -13187,22 +13155,8 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init(
                 }
                 continue;
             }
-            if (failure == AOTDepLoadFailure::TOLERATED && xsink.isException()) {
-                QoreValue err_val = xsink.getExceptionErr();
-                QoreValue desc_val = xsink.getExceptionDesc();
-                QoreStringValueHelper err_str(err_val);
-                QoreStringValueHelper desc_str(desc_val);
-                std::string dep_code = err_val.getType() == NT_STRING ? err_str->c_str() : "MODULE-LOAD-ERROR";
-                QoreStringNode* err = new QoreStringNodeMaker("%s (while loading required module '%s')",
-                    desc_val.getType() == NT_STRING ? desc_str->c_str() : "initialization failed", dep.c_str());
-                xsink.clear();
-                aot_module_init_error().err_storage = std::move(dep_code);
-                aot_module_init_error().err = aot_module_init_error().err_storage.c_str();
-                aot_module_init_error().desc = err;
-                local_pgm->waitForTerminationAndDeref(nullptr);
-                return err;
-            }
             xsink.clear();
+            // A genuinely-missing dependency is a hard error (this init path runs with the
             // module-loading mutex unlocked, so use the locking lookup); only a circular/in-progress
             // dependency, still registered in the module map, is tolerated.
             if (failure == AOTDepLoadFailure::UNAVAILABLE) {
@@ -13514,40 +13468,6 @@ static void qore_aot_module_ns_init_impl(QoreNamespace* root_ns, QoreNamespace* 
             xsink.handleExceptions();
         }
         return;
-    }
-
-    // Before loading reexports or merging mod_root into target_root, ensure the module's own shared shadow
-    // Program has completed its one-time initialization. If any constant, static var, global var, or module
-    // init closure fails (exception, limit, interrupt, cancellation, or refused access), target_root has not
-    // been merged yet: tpgm's namespace tree, feature list, and merged_aot_modules remain clean, and the next
-    // load tries again (qore#9747).
-    if (mod_name && mod_pgm && mod_pgm != tpgm) {
-        bool need_shadow_init = false;
-        {
-            AutoLocker aot_state_al(get_aot_module_state_lock());
-            auto it = aot_module_map.find(mod_name);
-            if (it != aot_module_map.end() && !it->second.init_failed
-                    && it->second.init_descriptors && !it->second.init_descriptors->empty()
-                    && (it->second.init_reader || it->second.metadata)
-                    && it->second.shadow_init_state != AotModuleState::SHADOW_DONE) {
-                need_shadow_init = true;
-            }
-        }
-        if (need_shadow_init) {
-            AOTModuleInitRunResult shadow_result =
-                runAOTModuleInitForProgram(mod_name, mod_pgm, xsink, true, true);
-            if (xsink) {
-                if (!external_xsink) {
-                    xsink.handleExceptions();
-                }
-                return;
-            }
-            if (shadow_result.hard_error) {
-                raise_ns_init_error(std::string("AOT ns_init '")
-                    + mod_name + "': " + shadow_result.error);
-                return;
-            }
-        }
     }
 
     // Load reexported dependencies into the target program BEFORE namespace merge.
@@ -15011,8 +14931,6 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         return 0;
     }
     AutoLocker al(aotPendingConstantInitLock());
-    rec->load_err.clear();
-    rec->load_desc.clear();
     for (ConstantEntry* entry : initialized) {
         entry->aot_pending_init = nullptr;
     }
@@ -15020,7 +14938,6 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
 }
 
 std::string qore_aot_get_pending_constant_error(ConstantEntry* ce) {
-    AutoLocker al(aotPendingConstantInitLock());
     AOTPendingConstantInit* rec = ce->aot_pending_init;
     if (!rec || rec->load_err.empty()) {
         return std::string();
@@ -15247,7 +15164,8 @@ static int executeInitFunctions(
             rec->fn_ptr = ei->second->fn_ptr;
             rec->owns_ctx = false;
         }
-        active_constant_inits[di] = aotRegisterPendingConstantInit(std::move(rec), pgm);
+        active_constant_inits[di] = aotRegisterPendingConstantInit(std::move(rec),
+            shadow_pgm ? shadow_pgm : pgm);
         if (active_constant_inits[di]) {
             aotEagerConstantInitPrograms()[active_constant_inits[di]].push_back(pgm);
         }
@@ -15270,32 +15188,8 @@ static int executeInitFunctions(
             }
         }
     };
-    bool pass0_aborted = false;
     for (int pass = 0; pass < 2; ++pass) {
     const bool run_module_init = (pass == 1);
-    // Do not run MODULE_INIT closures if pass 0 left any non-deferred constant/var initializer unresolved
-    // or was aborted by cancellation, interrupt, or stack limit: running MODULE_INIT against unpopulated
-    // constants would fail with AOT-PENDING-CONSTANT and permanently mark the module as init_failed (qore#9747).
-    if (run_module_init) {
-        if (pass0_aborted) {
-            break;
-        }
-        bool pass0_unresolved = false;
-        for (size_t di = 0; di < descriptors.size(); ++di) {
-            if (!desc_done[di] && descriptors[di].target_type != AOTCompiledInitFunc::MODULE_INIT) {
-                const bool test_deferred = aotDeferConstantInitTestHook()
-                    && (descriptors[di].target_type == AOTCompiledInitFunc::NS_CONSTANT
-                        || descriptors[di].target_type == AOTCompiledInitFunc::CLASS_CONSTANT);
-                if (!test_deferred) {
-                    pass0_unresolved = true;
-                    break;
-                }
-            }
-        }
-        if (pass0_unresolved) {
-            break;
-        }
-    }
     // Between pass 0 (STATIC_VAR / NS_CONSTANT / CLASS_CONSTANT) and pass 1
     // (MODULE_INIT closures), force evalInit() on every static var that the
     // STATIC_VAR pass didn't touch. AOT deserialization leaves vars without
@@ -15392,11 +15286,6 @@ static int executeInitFunctions(
         }
 
         // Call the init function
-        if (!run_module_init && qore_check_cancel(failure_sink, "AOT module initialization")) {
-            pass0_aborted = true;
-            break;
-        }
-        qore_module_load_mark_user_code_ran();
         printd(5, "AOT init: calling '%s' fn_ptr=%p ctx=%p\n",
             desc.name.c_str(), (void*)info->fn_ptr, (void*)info->ctx);
         ExceptionSink xsink;
@@ -15522,15 +15411,6 @@ static int executeInitFunctions(
             }
             xsink.clear();
             if (!run_module_init) {
-                // Stop immediately on cancellation, interrupt, or stack-limit exhaustion rather than retrying
-                // or running subsequent initializers (qore#9747). Compare owned last_error[di] (err_cstr was
-                // freed by xsink.clear() above).
-                if (last_error[di] == "THREAD-CANCELLED" || last_error[di] == "PROGRAM-INTERRUPTED"
-                        || last_error[di] == "STACK-LIMIT-EXCEEDED"
-                        || last_error[di] == QORE_PARSE_STACK_ERR) {
-                    pass0_aborted = true;
-                    break;
-                }
                 // Leave pass-0 init descriptors retryable until the fixpoint
                 // settles.  A lazy static-var read can turn a not-yet-ready
                 // dependency into a normal type/overload error by yielding
@@ -15818,7 +15698,7 @@ static int executeInitFunctions(
     // pending constant exists; stop retrying — the next round would do the
     // same work.  Deferred pending-constant descriptors left as !desc_done
     // surface as the user-visible failure.
-    if (pass0_aborted || this_round_executed == 0) {
+    if (this_round_executed == 0) {
         break;
     }
     }  // end round loop
@@ -15827,12 +15707,7 @@ static int executeInitFunctions(
     // Any pass-0 descriptors still !desc_done after all rounds remained
     // stuck on pending-constant deps.  Count them as failures so the
     // caller's tally reflects real problems rather than silently passing.
-    // Prefer reporting the first non-pending root-cause exception over a downstream AOT-PENDING-CONSTANT
-    // (qore#9747).
     std::unordered_set<const QoreAOTContext*> deferred_contexts;
-    size_t first_non_pending_di = descriptors.size();
-    size_t first_any_err_di = descriptors.size();
-    size_t first_no_err_di = descriptors.size();
     for (size_t di = 0; di < descriptors.size(); ++di) {
         if (!desc_done[di] && descriptors[di].target_type != AOTCompiledInitFunc::MODULE_INIT) {
             const bool test_deferred = aotDeferConstantInitTestHook()
@@ -15840,35 +15715,26 @@ static int executeInitFunctions(
                     || descriptors[di].target_type == AOTCompiledInitFunc::CLASS_CONSTANT);
             if (test_deferred) {
                 // deferred on purpose by the test hook, not a failure
-                continue;
             } else if (!last_error[di].empty()) {
                 printd(0, "AOT init: '%s' remained unresolved after %d rounds; last exception: %s: %s%s\n",
                     descriptors[di].name.c_str(), 32, last_error[di].c_str(), last_desc[di].c_str(),
                     last_error_pending[di] ? " (pending)" : "");
-                if (first_any_err_di == descriptors.size()) {
-                    first_any_err_di = di;
-                }
-                if (!last_error_pending[di] && first_non_pending_di == descriptors.size()) {
-                    first_non_pending_di = di;
+                // a script load reports only the failures of module init closures: a constant or variable of a
+                // script whose initializer did not complete gets a recovery record below, and its first read runs
+                // the initializer again, raising its exception there (qore#6217)
+                if (failure_sink && !*failure_sink && !script_load) {
+                    failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
                 }
             } else {
                 printd(0, "AOT init: '%s' remained pending after %d rounds\n",
                     descriptors[di].name.c_str(), 32);
-                if (first_no_err_di == descriptors.size()) {
-                    first_no_err_di = di;
+                if (failure_sink && !*failure_sink && !script_load) {
+                    failure_sink->raiseException("AOT-INIT-ERROR",
+                        "AOT initializer '%s' remained pending after %d rounds",
+                        descriptors[di].name.c_str(), 32);
                 }
             }
             ++failed;
-        }
-    }
-    if (failure_sink && !*failure_sink && !script_load) {
-        size_t report_di = first_non_pending_di < descriptors.size() ? first_non_pending_di : first_any_err_di;
-        if (report_di < descriptors.size()) {
-            failure_sink->raiseException(last_error[report_di].c_str(), "%s", last_desc[report_di].c_str());
-        } else if (first_no_err_di < descriptors.size()) {
-            failure_sink->raiseException("AOT-INIT-ERROR",
-                "AOT initializer '%s' remained pending after %d rounds",
-                descriptors[first_no_err_di].name.c_str(), 32);
         }
     }
 
@@ -15899,37 +15765,8 @@ static int executeInitFunctions(
         if (!rec) {
             continue;
         }
-        if (desc_done[di]) {
-            ConstantEntry* target_ce = nullptr;
-            ConstantEntry* shadow_ce = nullptr;
-            aotFindInitConstantEntries(desc, pgm, shadow_pgm, target_ce, shadow_ce);
-            QoreAOTContext* stale_ctx = nullptr;
-            {
-                // Release any execution context retained from an earlier failed attempt now that the constant
-                // has a value, taking the same lock order as ~AotScriptPendingConstantState (qore#9747).
-                AotLazyConstantInitLockHelper lazy_al;
-                AutoLocker al(aotPendingConstantInitLock());
-                rec->load_err.clear();
-                rec->load_desc.clear();
-                if (target_ce && target_ce->hasValue() && !target_ce->aot_shell_pending) {
-                    target_ce->aot_pending_init = nullptr;
-                }
-                if (shadow_ce && shadow_ce->hasValue() && !shadow_ce->aot_shell_pending) {
-                    shadow_ce->aot_pending_init = nullptr;
-                    if (rec->owns_ctx && rec->ctx && !rec->running
-                            && (it == exec_map.end() || rec->ctx != it->second->ctx)) {
-                        stale_ctx = rec->ctx;
-                        rec->ctx = nullptr;
-                        rec->fn_ptr = nullptr;
-                    }
-                }
-            }
-            delete stale_ctx;
-        } else {
-            AutoLocker al(aotPendingConstantInitLock());
-            rec->load_err = last_error[di];
-            rec->load_desc = last_desc[di];
-        }
+        rec->load_err = last_error[di];
+        rec->load_desc = last_desc[di];
         // Only an initializer that did not run is kept executable; keeping every context alive would retain
         // the compiled context of every constant of every loaded module for nothing.
         bool retained_ctx = false;
@@ -16636,14 +16473,6 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
         } else if (load_result.cancelled) {
             err = new QoreStringNodeMaker("AOT module '%s' (%s) dependency loading was cancelled",
                 mod_name ? mod_name : "<unknown>", module_context_desc.c_str());
-        } else if (!load_result.dep_err_code.empty()) {
-            // Propagate the real exception code and description from the failed dependency initializer (qore#9747)
-            err = new QoreStringNodeMaker("%s (while loading required module '%s')",
-                load_result.dep_err_desc.empty() ? "initialization failed" : load_result.dep_err_desc.c_str(),
-                load_result.dependency.c_str());
-            aot_module_init_error().err_storage = load_result.dep_err_code;
-            aot_module_init_error().err = aot_module_init_error().err_storage.c_str();
-            aot_module_init_error().desc = err;
         } else if (!load_result.init_error.empty()) {
             err = new QoreStringNodeMaker("AOT module '%s' (%s) requires module '%s', whose initialization "
                 "failed (%s)", mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
@@ -16958,8 +16787,7 @@ extern "C" DLLEXPORT void qore_aot_raise_init_error(ExceptionSink* xsink, QoreSt
     // no object is made when the thread recorded no error
     QoreAOTModuleInitError* init_error = aot_module_init_error_tls::getIfExists();
     bool recorded = err && init_error && err == init_error->desc;
-    // Copy the error code before resetting *init_error, because init_error->err may point into err_storage (qore#9747)
-    std::string code = (recorded && init_error->err && *init_error->err) ? init_error->err : "MODULE-LOAD-ERROR";
+    const char* code = recorded ? init_error->err : "MODULE-LOAD-ERROR";
     // the module that could not be loaded is the argument of the exception (qore#7004)
     std::string dep = recorded ? std::move(init_error->dep) : std::string();
     if (init_error) {
@@ -16967,9 +16795,9 @@ extern "C" DLLEXPORT void qore_aot_raise_init_error(ExceptionSink* xsink, QoreSt
     }
     if (err) {
         if (dep.empty()) {
-            xsink->raiseException(code.c_str(), err);
+            xsink->raiseException(code, err);
         } else {
-            xsink->raiseExceptionArg(code.c_str(), new QoreStringNode(dep), err);
+            xsink->raiseExceptionArg(code, new QoreStringNode(dep), err);
         }
     }
 }
@@ -17307,14 +17135,6 @@ static int qore_aot_script_register_intern(QoreProgram* tpgm,
                             "references that module's symbols) and cannot be loaded without it",
                             label ? qore_caller_msg_path(label).c_str() : "<script>", dep.c_str(),
                             dep.c_str());
-                        xsink.handleExceptions();
-                        dep_failed = true;
-                        ++dep_cancel_i;
-                        continue;
-                    }
-                    if (xsink.isException()) {
-                        // A dependency initializer failed (not a circular/in-progress load): report the real error
-                        // and fail the script (qore#9747).
                         xsink.handleExceptions();
                         dep_failed = true;
                         ++dep_cancel_i;
@@ -17767,14 +17587,6 @@ extern "C" DLLEXPORT int qore_aot_script_end_batch(QoreProgram* tpgm) {
                                 "loaded; the script was AOT-compiled against '%s' (its compiled code "
                                 "references that module's symbols) and cannot be loaded without it",
                                 qore_caller_msg_path(d.label.c_str()).c_str(), dep.c_str(), dep.c_str());
-                            xsink.handleExceptions();
-                            dep_failed = true;
-                            ++dep_load_i;
-                            continue;
-                        }
-                        if (xsink.isException()) {
-                            // A dependency initializer failed (not a circular/in-progress load): report the real error
-                            // and fail the script batch (qore#9747).
                             xsink.handleExceptions();
                             dep_failed = true;
                             ++dep_load_i;
