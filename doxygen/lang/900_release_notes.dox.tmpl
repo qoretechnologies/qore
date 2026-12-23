@@ -3605,6 +3605,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
         @ref connectionprovider_3_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
+      - connection scheme lookups load the registering module on demand for all local schemes, including JSON-RPC
+        and IMAP (see @ref connectionprovider_3_16)
       - see @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
         @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
         @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
@@ -3907,7 +3909,9 @@
 
     - @ref googlerestclientintro "GoogleRestClient" module
       - the clients and connections verify TLS peers by default (see @ref googlerestclient_tls_verification)
-      - see @ref Googlerestclientv1_0_1 for all changes
+      - a Google REST connection configuration without \c opts reports the missing required options
+        (see @ref Googlerestclientv1_2_0)
+      - see @ref Googlerestclientv1_1_0 and @ref Googlerestclientv1_0_1 for earlier changes
 
     - @ref httpclientdataproviderintro "HttpClientDataProvider" module
       - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked
