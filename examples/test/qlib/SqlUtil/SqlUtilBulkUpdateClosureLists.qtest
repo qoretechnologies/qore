@@ -269,6 +269,11 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
                     assertEq(((5, arrays((1, 2))), (6, arrays((3,)))), args(), label + ": condition");
                     assertEq(1, both({"a": 5, "tags": (1, 2)}, {"id": 1}), label + ": a single row");
                     assertEq(((5, arrays((1, 2)), 1),), args(), label + ": a single row");
+                    # the other columns take no list beside an array column; the first row is not updated either
+                    assertThrows("UPDATE-ERROR", "column \"a\"", both, ({"a": (5, (1, 2)), "tags": ((1, 2), (3,))},
+                        {"id": (1, 2)}));
+                    assertThrows("WHERE-ERROR", "column \"id\"", by_id, ({"tags": ((1, 2), (3,))},
+                        {"id": (1, (1, 2))}));
                 } else {
                     assertThrows("UPDATE-ERROR", "column \"tags\"", by_id, ({"tags": (v, w)}, {"id": (1, 2)}));
                     assertThrows("WHERE-ERROR", "column \"tags\"", by_tags, ({"a": (5, 6)}, {"tags": (v, w)}));
@@ -338,6 +343,23 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
         assertThrows("UPDATE-ERROR", "column \"a\"", by_id, ({"a": (5, (1, 2))}, {"id": (1, 2)}));
         assertThrows("WHERE-ERROR", "column \"s\"", by_text, ({"a": (5, 6)}, {"s": (("w", "y"), ("y", "w"))}));
         assertEq(last, rows(), "a list as the value of one row: rows");
+
+        # an array column takes one array per row; a list for a row of another column changes no row
+        ds.exec("create temporary table bulk_arrays (id integer primary key, a integer, tags integer[]) on commit "
+            "drop");
+        AbstractTable at = (new Table(ds, schema + ".bulk_arrays")).getTable();
+        ds.exec("insert into " + at.getSqlName() + " values (1, 0, '{1}'), (2, 0, '{2}')");
+        code array_rows = list<auto> sub () {
+            return map ($1.id, $1.a, $1.tags), at.selectRows({"orderby": "id"});
+        };
+        code arrays = at.getBulkUpdateClosure({"a": 1, "tags": (1,)}, {"id": 1});
+        assertThrows("UPDATE-ERROR", "column \"a\"", arrays, ({"a": (5, (1, 2)), "tags": ((7, 8), (9,))},
+            {"id": (1, 2)}));
+        assertThrows("WHERE-ERROR", "column \"id\"", arrays, ({"a": (5, 6), "tags": ((7, 8), (9,))},
+            {"id": (1, (2, 3))}));
+        assertEq(((1, 0, (1,)), (2, 0, (2,))), array_rows(), "a list for a row of another column: rows");
+        assertEq(2, arrays({"a": (5, 6), "tags": ((7, 8), (9,))}, {"id": (1, 2)}), "arrays");
+        assertEq(((1, 5, (7, 8)), (2, 6, (9,))), array_rows(), "arrays: rows");
 %endif
     }
 }
