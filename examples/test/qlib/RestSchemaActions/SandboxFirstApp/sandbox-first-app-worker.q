@@ -86,6 +86,10 @@ AbstractDataProviderType sub make_type() {
     return rv;
 }
 
+auto sub run(code c) {
+    return c();
+}
+
 string sub attempt(code call) {
     try {
         call();
@@ -106,6 +110,9 @@ hash<string, string> sub change(object schema, string ref) {
     };
 }
 ";
+
+        #! the modules with one action set instead of a list or hash of them
+        const SingleActionSet = {"ExaDataProvider": True};
 
         string module_name;
         string app;
@@ -138,6 +145,16 @@ hash<string, string> sub change(object schema, string ref) {
                 rv.published = SandboxManager::isRegisteredObject(getSchema());
                 rv.actions_first = getActions();
                 rv.types = readTypes(makeProgram(False, "tenant"));
+                break;
+            case =~ /^limit-[0-9]+$/:
+                rv.stopped = stopByLimit(order.substr("limit-".size()).toInt());
+                rv.next = readNext(order =~ /5/);
+                break;
+            case "stop-limit":
+            case "stop-interrupt":
+            case "stop-cancel":
+                rv.stopped = stopBuild(order.substr("stop-".size()));
+                rv.next = readNext(order == "stop-interrupt");
                 break;
             default:
                 throw "WORKER-ERROR", sprintf("unknown order %y", order);
@@ -197,6 +214,84 @@ hash<string, string> sub change(object schema, string ref) {
         return rv;
     }
 
+    #! Reads the types in a sandbox with the given time limit; returns the error that ended the read, if any
+    private *string stopByLimit(int ms) {
+        SandboxManager sm = makeManager(False, "tenant");
+        sm.setWallTimeLimit(ms);
+        try {
+            readTypes(makeProgramFor(sm));
+        } catch (hash<ExceptionInfo> ex) {
+            # a limit that passes while the choices of an overlay are checked is reported as an error of that check,
+            # which names the limit (RestSchemaActionOperation::checkOverlayChoices()); an error with another cause is
+            # returned as it is
+            return ex.err == "REST-SCHEMA-ACTION-ERROR" && ex.desc =~ /\(SANDBOX-TIMEOUT: /
+                ? "SANDBOX-TIMEOUT"
+                : ex.err;
+        }
+    }
+
+    #! Stops sandboxed code that builds the types of the schema of the application
+    /** Each type of the first half of the schemas has a build of its own, which ends; the others have one build, which
+        is stopped when it has built them all.
+
+        @return the error that ended the build
+    */
+    private string stopBuild(string how) {
+        object schema = getSchema();
+        SandboxManager sm = makeManager(False, "tenant");
+        int tid = gettid();
+        list<string> names = keys schema.components.schemas;
+        int half = names.size() / 2;
+        code build = sub () {
+            map schema.getTypeForReference($1), names[..half - 1];
+            schema.runTypeBuild(sub () {
+                foreach string name in (names[half..]) {
+                    schema.getTypeForReference(name);
+                    schema.getTypeForReference(name, False);
+                }
+                switch (how) {
+                    # set when the types have been built, so that it cannot pass before
+                    case "limit": sm.setWallTimeLimit(1); break;
+                    case "interrupt": background sm.requestInterrupt(); break;
+                    case "cancel": background cancel_thread(tid, "test"); break;
+                }
+                Counter never(1);
+                never.waitForZero();
+            });
+        };
+        try {
+            makeProgramFor(sm).callFunction("run", build);
+        } catch (hash<ExceptionInfo> ex) {
+            clear_thread_cancel();
+            return ex.err;
+        }
+        throw "WORKER-ERROR", "the build was not stopped";
+    }
+
+    #! What the host and code in another sandbox get after a stop, each on this thread and on another one
+    private list<hash<auto>> readNext(bool sandbox_first) {
+        list<hash<auto>> rv = ();
+        foreach string reader in (sandbox_first ? ("sandbox", "host") : ("host", "sandbox")) {
+            foreach bool same_thread in (sandbox_first, !sandbox_first) {
+                Queue result();
+                code read = sub () {
+                    try {
+                        result.push(reader == "host" ? getActions() : readTypes(makeProgram(False, "tenant-2")));
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push(ex.err + ": " + ex.desc);
+                    }
+                };
+                if (same_thread) {
+                    read();
+                } else {
+                    background read();
+                }
+                push rv, {"reader": reader, "same_thread": same_thread, "result": result.get()};
+            }
+        }
+        return rv;
+    }
+
     #! Two sandboxes of different isolation domains start to read the types at the same time
     private hash<auto> readConcurrently() {
         Counter ready(2);
@@ -247,6 +342,9 @@ hash<string, string> sub change(object schema, string ref) {
     #! Returns the schema of the first action set of the application
     private object getSchema() {
         string cls = module_name.substr(0, module_name.size() - "DataProvider".size()) + "Schema";
+        if (SingleActionSet{module_name}) {
+            return call_static_method(cls, "getActionSet").getSchema();
+        }
         auto sets = call_static_method(cls, "getActionSets");
         return (sets.typeCode() == NT_HASH ? sets.firstValue() : sets[0]).getSchema();
     }

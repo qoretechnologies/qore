@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class AssemblyAiSandboxStoppedTest
+
+#! A type build of sandboxed code for the AssemblyAI application is stopped when it has built the types
+class AssemblyAiSandboxStoppedTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("AssemblyAiSandboxStoppedTest", "AssemblyAiDataProvider", "AssemblyAI",
+            "assemblyai", {
+        "apikey": "key",
+    }, 33, ("stop-limit", "stop-interrupt", "stop-cancel"), {"request": 30, "response": 32}) {
+    }
+}

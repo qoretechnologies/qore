@@ -5,9 +5,10 @@
 /** The schemas and action sets of the application are built once for every caller, with the output types left to be
     built on first use.  They are published when they are built, so that the types that sandboxed code builds first are
     not kept in them and the application can be registered with all of its actions afterwards, and so that sandboxed
-    code cannot change them (qore#9872).  Each case has a process of its own
+    code cannot change them (qore#9872).  What sandboxed code could not finish, as a limit of its sandbox, an
+    interrupt or the cancellation of its thread stopped it, is never kept.  Each case has a process of its own
     (SandboxFirstApp/sandbox-first-app-worker.q), in the execution mode of the test, as an application is registered
-    once in a process; the cases of an application are in two tests, as each one registers all of its actions.
+    once in a process; the cases of an application are in several tests, as each one registers all of its actions.
 */
 class SandboxFirstAppTest inherits QUnit::Test {
     public {
@@ -18,28 +19,46 @@ class SandboxFirstAppTest inherits QUnit::Test {
             "two-first": "code in two sandboxes at once first",
             "host-first": "the host first",
             "interrupted-first": "code in a sandbox that is interrupted afterwards first",
+            "stop-limit": "a build stopped by the time limit of the sandbox first",
+            "stop-interrupt": "a build stopped by an interrupt of the sandbox first",
+            "stop-cancel": "a build stopped by the cancellation of the thread first",
+            "limit-1": "a sandbox with a time limit of 1 ms first",
+            "limit-500": "a sandbox with a time limit of 500 ms first",
+            "limit-2000": "a sandbox with a time limit of 2 s first",
         };
     }
 
     private {
+        #! what ends a build at its end, by the name of the case
+        const hash<string, string> StopErrors = {
+            "stop-limit": "SANDBOX-TIMEOUT",
+            "stop-interrupt": "PROGRAM-INTERRUPTED",
+            "stop-cancel": "THREAD-CANCELLED",
+        };
+
         string app;
         string module_name;
         string factory;
         hash<auto> opts;
         #! the number of actions of the application
         int actions;
+        #! the numbers of request and response types, for the cases where a sandbox is stopped
+        *hash<string, int> types;
     }
 
     constructor(string name, string module_name, string app, string factory, hash<auto> opts, int actions,
-            list<string> orders) : QUnit::Test(name, "1.0", \ARGV) {
+            list<string> orders, *hash<string, int> types) : QUnit::Test(name, "1.0", \ARGV) {
         self.module_name = module_name;
         self.app = app;
         self.factory = factory;
         self.opts = opts;
         self.actions = actions;
+        self.types = types;
         foreach string order in (orders) {
             if (order == "interrupted-first") {
                 addTestCase(Orders{order}, \interruptTest());
+            } else if (order =~ /^(stop|limit)-/) {
+                addTestCase(Orders{order}, \stopTest(), order);
             } else {
                 addTestCase(Orders{order}, \orderTest(), order);
             }
@@ -95,6 +114,25 @@ class SandboxFirstAppTest inherits QUnit::Test {
         assertEq(actions, rv.actions, "actions");
         assertNothing(rv.outputs."PROGRAM-INTERRUPTED", "no output type of an action was interrupted");
         assertGt(0, rv.outputs.accepted, "output types that accepted a value");
+    }
+
+    #! What sandboxed code could not finish is not kept: the next readers get everything, whoever reads first
+    /** The time limits of the "limit" cases can pass anywhere in the first read of the types, or after it: the results
+        do not depend on it, and only the limit can have stopped the read.
+    */
+    stopTest(string order) {
+        hash<auto> rv = runWorker(order);
+        if (*string err = StopErrors{order}) {
+            assertEq(err, rv.stopped, "what stopped the build");
+        } else {
+            assertTrue(!exists rv.stopped || rv.stopped == "SANDBOX-TIMEOUT", "what stopped the read: " + rv.stopped);
+        }
+        assertEq(4, rv.next.size());
+        foreach hash<auto> next in (rv.next) {
+            assertEq(next.reader == "host" ? actions : types, next.result, sprintf("%s, %s thread", next.reader,
+                next.same_thread ? "same" : "another"));
+        }
+        assertEq((), rv.failures, "the application was registered without a failure");
     }
 
     private hash<auto> runWorker(string order) {

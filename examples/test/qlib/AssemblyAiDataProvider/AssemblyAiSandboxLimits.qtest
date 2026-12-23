@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class AssemblyAiSandboxLimitsTest
+
+#! The first read of the types of the AssemblyAI application is in a sandbox with a time limit
+class AssemblyAiSandboxLimitsTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("AssemblyAiSandboxLimitsTest", "AssemblyAiDataProvider", "AssemblyAI",
+            "assemblyai", {
+        "apikey": "key",
+    }, 33, ("limit-1", "limit-500", "limit-2000"), {"request": 30, "response": 32}) {
+    }
+}
