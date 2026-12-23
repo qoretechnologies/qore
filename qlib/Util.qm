@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.11";
+    version = "3.12";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -115,6 +115,12 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_12 Util 3.12
+    - @ref Util::format_url_host() "format_url_host()" raises \c PARSE-URL-ERROR for a host with a character that a host
+      in a URL cannot have
+    - added @ref Util::format_safe_url_host() "format_safe_url_host()", which gives such a host as \c "<masked>" for
+      URLs that are only displayed
 
     @section util_3_11 Util 3.11
     - input with <tt>%EVAL=</tt> that is parsed in a governed call is also checked against the restrictions of the
@@ -3962,12 +3968,13 @@ url = "http://" + format_url_host("fe80::1%eth0");
     written the same way (ex: \c "[fe80::1%eth0]" gives <tt>[fe80::1%25eth0]</tt>, and \c "[::1%2541]" gives
     <tt>[::1%252541]</tt>); any other value, such as a host list or another value that starts with a bracket
     (ex: \c "[::1%a]:1,[::2]"), or the host list that @ref Qore::parse_url() "parse_url()" gives for a URL with
-    several hosts (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), is returned as given; an empty
-    string if there is no host
+    several hosts (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), and the absolute path of a UNIX
+    domain socket (a value that starts with \c "/"), is returned as given; an empty string if there is no host
 
     @throw PARSE-URL-ERROR the host is an IPv6 address without brackets with a zone that is not one or more
-    unreserved characters (ASCII letters and digits, \c "-", \c ".", \c "_" and \c "~"), which no URL can carry;
-    the message gives no text of the host; a value in brackets never raises an exception
+    unreserved characters (ASCII letters and digits, \c "-", \c ".", \c "_" and \c "~"), which no URL can carry, or
+    the host is not an absolute path and has a character that a host in a URL cannot have: \c "/", \c "\\",
+    \c "@", \c "?", \c "#", white space or an ASCII control character; the message gives no text of the host
 
     @note the result is for a URL: an HTTP \c Host header has no zone (RFC 9110 section 7.2 takes the host of
     RFC 3986, which has none)
@@ -3976,10 +3983,27 @@ url = "http://" + format_url_host("fe80::1%eth0");
 
     @since Util 3.4 a single IPv6 address in brackets is written with its zone after \c "%25"; previously a value
     in brackets was returned as given
+
+    @since Util 3.12 a host with a character that a host in a URL cannot have raises \c PARSE-URL-ERROR; previously it
+    was returned as given
+
+    @see @ref format_safe_url_host() for a function that raises no exception, for URLs that are only displayed
 */
 public string sub format_url_host(*string host) {
     if (!exists host) {
         return "";
+    }
+    # the absolute path of a UNIX domain socket is given as it is
+    if (host =~ /^\//) {
+        return host;
+    }
+    # an IPv6 address with an invalid zone has its own error below
+    if (host =~ /[\x00-\x20\x7f\/\\@?#]/) {
+        if (host !~ /^\[/) {
+            format_url_ipv6_host(host, True);
+        }
+        throw "PARSE-URL-ERROR", "host has a character that a host in a URL cannot have: '/', '\\', '@', '?', '#', "
+            "white space and control characters are not allowed";
     }
     if (host =~ /^\[/) {
         # a single IPv6 address in brackets, as parse_url() gives it with QURL_KEEP_BRACKETS or for a "socket=" host
@@ -3996,6 +4020,32 @@ public string sub format_url_host(*string host) {
         return host;
     }
     return format_url_ipv6_host(host, True) ?? host;
+}
+
+#! Returns a host as it is written in the authority of a URL that is only displayed
+/** @par Example:
+    @code{.py}
+string text = "https://" + format_safe_url_host(h.host);
+    @endcode
+
+    @param host the host, as for @ref format_url_host()
+
+    @return the host as @ref format_url_host() gives it, or \c "<masked>" if that function raises an exception for it;
+    the result is for messages and logs, not for a URL that is used
+
+    @note a host that can hold credentials is not masked; see @ref Qore::get_masked_host() "get_masked_host()"
+
+    @since Util 3.12
+*/
+public string sub format_safe_url_host(*string host) {
+    try {
+        return format_url_host(host);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "PARSE-URL-ERROR") {
+            rethrow;
+        }
+        return "<masked>";
+    }
 }
 
 #! Returns an IPv6 address with an optional zone after a single "%" in brackets with the zone after "%25", or NOTHING

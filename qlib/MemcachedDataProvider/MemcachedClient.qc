@@ -240,7 +240,7 @@ public class MemcachedClient {
         # get_masked_host(); qore#9640)
         string url_host = get_masked_host(host) ?? "";
         return sprintf("%s://%s:%d", ssl ? "memcacheds" : "memcached",
-            url_host == "<masked>" ? url_host : format_url_host(host), port);
+            url_host == "<masked>" ? url_host : format_safe_url_host(host), port);
     }
 
     #! Connects to the memcached server

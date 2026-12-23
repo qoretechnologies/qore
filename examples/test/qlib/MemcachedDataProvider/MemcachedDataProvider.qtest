@@ -33,6 +33,7 @@ public class MemcachedDataProviderTest inherits QUnit::Test {
         addTestCase("connection scheme labels", \connectionSchemeTest());
         addTestCase("connectionTest", \connectionTest());
         addTestCase("negativeTests", \negativeTests());
+        addTestCase("safe URL masks a host a URL cannot have", \safeUrlInvalidHostTest());
         addTestCase("keyValidationTests", \keyValidationTests());
         addTestCase("binaryDataTest", \binaryDataTest());
         addTestCase("addSuccessTest", \addSuccessTest());
@@ -42,6 +43,13 @@ public class MemcachedDataProviderTest inherits QUnit::Test {
 
         setupConnection();
         set_return_value(main());
+    }
+
+    # a host with a character that a host in a URL cannot have (a space) is given as "<masked>" in the safe URL
+    # (Util 3.12 format_safe_url_host()); without the change the host was shown as given; needs no live server
+    private safeUrlInvalidHostTest() {
+        MemcachedDataProvider::MemcachedClient mc({"host": "a b", "port": 1});
+        assertEq("memcached://<masked>:1", mc.getSafeURL(), "a space host is masked in the safe URL");
     }
 
     private basicStorageTest() {

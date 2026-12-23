@@ -186,6 +186,20 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
         foreach hash<auto> i in (cases.pairIterator()) {
             assertEq(i.value, format_url_host(i.key), i.key);
         }
+        # the path of a UNIX domain socket is given as it is; a character that a host in a URL cannot have is refused
+        assertEq("/run/a b?#@\\.sock", format_url_host("/run/a b?#@\\.sock"));
+        assertEq("/run/a.sock", format_safe_url_host("/run/a.sock"));
+        foreach string host in ("tmp/a.sock", "a\\b", "a@b", "a?b", "a#b", "a b", "a\tb", "a\n", "a\x7f", "[a b]",
+                "h1:1,h/2:2") {
+            assertThrows("PARSE-URL-ERROR", "^host has a character that a host in a URL cannot have",
+                \format_url_host(), host, host);
+            assertEq("<masked>", format_safe_url_host(host), host);
+        }
+        foreach hash<auto> i in (cases.pairIterator()) {
+            assertEq(i.value, format_safe_url_host(i.key), i.key);
+        }
+        assertEq("", format_safe_url_host());
+        assertEq("<masked>", format_safe_url_host("fe80::1%"));
         # a URL without a host, such as a file URL, has no host to format
         assertEq("", format_url_host());
         assertEq("", format_url_host(parse_url("file:///tmp").host));

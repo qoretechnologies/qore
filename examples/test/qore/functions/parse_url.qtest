@@ -810,8 +810,8 @@ public class parseUrlTest inherits QUnit::Test {
             },
             {
                 "name": "socket= with UTF-8 high bytes after % (QoreString.cpp:3537 isxdigit arg 1)",
-                "url": "http://socket=%\u00e9\u00e9/path",
-                "exp": <UrlInfo>{"protocol": "http", "host": "%\u00e9\u00e9", "path": "/path"},
+                "url": "http://socket=%2F%\u00e9\u00e9/path",
+                "exp": <UrlInfo>{"protocol": "http", "host": "/%\u00e9\u00e9", "path": "/path"},
             },
             {
                 "name": "socket= with UTF-8 high byte as second hex digit (QoreString.cpp:3537 isxdigit arg 2)",
@@ -938,19 +938,15 @@ public class parseUrlTest inherits QUnit::Test {
                 assertTrue(hc_drive instanceof HTTPClient, "raw 0xff schemeless c: accepted by HTTPClient");
             }
 
-            # Raw 0x80, 0xfe, 0xff in socket= URL (QoreString.cpp:3537 concatDecodeUrl(const char*))
-            string raw_sock_1 = makeIso88591("http://socket=%", <80fe>, "/p");
-            HTTPClient hc_sock_1({"url": raw_sock_1});
-            assertTrue(hc_sock_1 instanceof HTTPClient, "raw 0x80/0xfe socket= accepted by HTTPClient");
-
-            string raw_sock_fe = makeIso88591("http://socket=%a", <fe>, "/p");
-            HTTPClient hc_sock_fe({"url": raw_sock_fe});
-            assertTrue(hc_sock_fe instanceof HTTPClient,
-                "raw 0xfe second hex digit socket= accepted by HTTPClient");
-
-            string raw_sock_2 = makeIso88591("http://socket=%a", <ff>, "/p");
-            HTTPClient hc_sock_2({"url": raw_sock_2});
-            assertTrue(hc_sock_2 instanceof HTTPClient, "raw 0xff (EOF) second hex digit socket= accepted by HTTPClient");
+            # Raw 0x80, 0xfe, 0xff in socket= URL (QoreString.cpp:3537 concatDecodeUrl(const char*)): each is kept as it
+            # is after the '%', and the host is refused, as it is no socket path and no plain host name
+            foreach hash<auto> c in ({"prefix": "%", "bytes": <80fe>}, {"prefix": "%a", "bytes": <fe>},
+                    {"prefix": "%a", "bytes": <ff>}) {
+                string raw_sock = makeIso88591("http://socket=" + c.prefix, c.bytes, "/p");
+                assertThrows("HTTP-CLIENT-URL-ERROR", "invalid host for a UNIX domain socket",
+                    sub () { new HTTPClient({"url": raw_sock}); }, NOTHING,
+                    sprintf("raw %y after %y", c.bytes, c.prefix));
+            }
         }
 
         # 4. Legacy parseURL() wrapper with high-byte host and invalid high-byte port

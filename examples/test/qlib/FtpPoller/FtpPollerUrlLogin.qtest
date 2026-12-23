@@ -38,6 +38,7 @@ class FtpPollerUrlLogin inherits QUnit::Test {
         addTestCase("literal options", \optionsTest());
         addTestCase("log omits login", \logTest());
         addTestCase("log masks a host that can hold credentials", \maskedHostLogTest());
+        addTestCase("log masks a host a URL cannot have", \urlCharHostLogTest());
         set_return_value(main());
     }
 
@@ -92,5 +93,20 @@ class FtpPollerUrlLogin inherits QUnit::Test {
                 "path": dir.path, "log_info": record, "log_detail": record});
             assertRegex("^ftp://127\\.0\\.0\\.1:" + serv.getPort() + ": ", messages[0], mi.key + ": ordinary host");
         }
+    }
+
+    # a host with a character that a host in a URL cannot have (a space) is masked in the URL of the poller log
+    # (Util 3.12 format_safe_url_host()); without the change the host was shown as given; the host is never resolved
+    urlCharHostLogTest() {
+        list<string> messages = ();
+        code record = sub (string msg) { messages += msg; };
+        try {
+            LoginPoller poller(new FtpClient("ftp://a b:21/p"), {"path": dir.path, "log_info": record,
+                "log_detail": record});
+        } catch (hash<ExceptionInfo> ex) {
+            # the host is never resolved
+        }
+        assertRegex("^ftp://<masked>:21: ", messages[0] ?? "", "a space host is masked in the log");
+        assertEq(0, (select messages, $1.find("a b") >= 0).size(), "no raw space host in the log");
     }
 }
