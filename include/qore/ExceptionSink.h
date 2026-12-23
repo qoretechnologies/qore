@@ -502,6 +502,9 @@ public:
     }
 
     //! returns the next location in the stack or nullptr if there is none
+    /** This lookup must have no side effects. While the stack is unchanged, repeated calls must return the same
+        pointer, even when another walk inspects the stack. Give each frame its own stable location.
+    */
     DLLLOCAL virtual const QoreStackLocation* getNext() const {
         return stack_next;
     }
