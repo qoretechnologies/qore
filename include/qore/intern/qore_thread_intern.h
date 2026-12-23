@@ -1313,6 +1313,13 @@ DLLLOCAL int qore_check_background_direct_entry(const QoreProgram* code_pgm, boo
 DLLLOCAL int qore_check_background_direct_entry(const ThreadData* td, const QoreProgram* code_pgm,
         bool callee_frame_pushed, ExceptionSink* xsink);
 
+//! returns true if the expression of the background operator that started the thread makes the call itself
+/** For a path that gives the result of a call without entering the Program of its code, before a frame of the call is
+    pushed: it leaves such a call to a path that makes the check above (qore#7087).  A call made by code that the
+    expression calls is not checked, so it is not left to another path.
+*/
+DLLLOCAL bool qore_background_expression_makes_call();
+
 //! Refuses a callable or object authored by code that may not control threads, called by the background expression
 /** As qore_check_background_direct_entry(), for a call reference or a method call on an object before its call: a
     reference that such code created to the code of another Program or to builtin code (qore#7087)

@@ -23478,6 +23478,11 @@ int qore_check_background_direct_entry(const ThreadData* td, const QoreProgram* 
     return -1;
 }
 
+bool qore_background_expression_makes_call() {
+    const ThreadData* td = thread_data.get();
+    return td->bg_expr_frame && qore_background_expression_call(td, false);
+}
+
 int qore_check_background_direct_call(ExceptionSink* xsink) {
     const ThreadData* td = thread_data.get();
     if (!td->bg_expr_frame || !qore_background_expression_call(td, false)) {

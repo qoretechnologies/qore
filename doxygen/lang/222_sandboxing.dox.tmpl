@@ -227,7 +227,9 @@ Program p(opts);
       refused, also in code compiled with \c qcc (a module or an executable)
       (<a href="https://github.com/qoretechnologies/qore/issues/7087">issue 7087</a>)
     - code of such a %Program that the expression of the @ref background "background" operator calls itself, which
-      is not a value when the thread starts: a callable or object that the new thread computes (an element of a list,
+      is not a value when the thread starts: a function, a static method or a constructor that it calls by name (ex:
+      \c "background work(f(x))", where \c f() was imported from such a %Program), a callable or object that the new
+      thread computes (an element of a list,
       a member of a hash, the result of an operator or of a call, a global or static class variable), the code that
       @ref Qore::call_function() "call_function()", @ref Qore::call_function_args() "call_function_args()",
       @ref Qore::call_object_method() "call_object_method()" or

@@ -12436,6 +12436,12 @@ static bool tryExecClosureNativeLeaf(const AbstractQoreNode* node,
             || !uvb->isStaticallyFastCallEligible()) {
         return false;
     }
+    // the leaf does not enter the closure's Program: a call in a background expression of a closure of a Program that may
+    // not control threads is left to the direct call, which checks it (qore#7087)
+    if (uvb->pgm && (qore_program_private::getParseOptions(*uvb->pgm) & QoreParseOptions(QDOM_THREAD_CONTROL))
+            && qore_background_expression_makes_call()) {
+        return false;
+    }
     // (also for a closure that runs in another Program than the one that compiled it: a native leaf is a recognized
     // operation on the arguments and captured variables, evaluated by the library, which runs none of the closure's
     // compiled code and refers to nothing that its Program declares, so it needs no hold of that Program, qore#7202)
@@ -17736,7 +17742,11 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_fast_t(const QoreFunction
         }
     } else if (exec_pgm != caller_pgm
             || (qore_program_private::hasThreadEntryHandlers(*exec_pgm) && thread_entry_pending(exec_pgm))) {
-        ptcch.emplace(xsink, exec_pgm, true);
+        // a call that enters a Program (another one, or the current one to run its thread entry handlers) is checked if
+        // the expression of the background operator makes it itself: code of a Program that may not control threads is
+        // refused; the call's frame is pushed after the Program is entered; a refused call does not enter it (qore#7087;
+        // the callers of the instantiation above made the check)
+        ptcch.emplace(xsink, qore_check_background_direct_entry(uvb->pgm, false, xsink) ? nullptr : exec_pgm, true);
         // the Program is entered unless an exception was raised
         if (!ptcch->entered() && *xsink) {
             clearGivenArgCleanups<CONSUME>(arg_cleanups, nargs, xsink);
