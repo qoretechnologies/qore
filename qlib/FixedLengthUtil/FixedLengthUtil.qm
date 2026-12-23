@@ -151,6 +151,15 @@ module FixedLengthUtil {
       (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
     - The write provider completes its output with \c finishCreate(): a location that is not a local file takes no more
       records then (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - The inherited member \c writer of a class derived from
+      @ref FixedLengthUtil::FixedLengthWriteDataProvider "FixedLengthWriteDataProvider" is no longer a
+      @ref FixedLengthUtil::FixedLengthWriter "FixedLengthWriter" or
+      @ref FixedLengthUtil::FixedLengthFileWriter "FixedLengthFileWriter" if a path was given: a cast to one of these
+      classes and a call of \c getFileName() on it fail. The methods of
+      @ref FixedLengthUtil::FixedLengthAbstractWriter "FixedLengthAbstractWriter" can be used as before, and
+      @ref FixedLengthUtil::FixedLengthWriteDataProvider::getName() "getName()" returns a path given as an argument; the
+      derived class can also set \c writer to a writer of its own in its constructor
+      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
 
     @section fixedlengthutil_v1_7 Version 1.7
     - the constructors of @ref FixedLengthUtil::FixedLengthFileIterator "FixedLengthFileIterator" and
