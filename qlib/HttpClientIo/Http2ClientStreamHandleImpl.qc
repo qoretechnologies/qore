@@ -664,7 +664,18 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
     #! Returns trailers from the completed response
     *hash<string, string> getTrailers() {
         AutoLock al(lock);
-        return response.trailers;
+        if (!response.trailers) {
+            return NOTHING;
+        }
+        hash<string, string> rv = {};
+        foreach hash<auto> i in (response.trailers.pairIterator()) {
+            if (i.value.typeCode() == NT_LIST) {
+                rv{i.key} = i.value ? (foldl $1 + ", " + $2, (map string($1), i.value)) : "";
+            } else {
+                rv{i.key} = string(i.value);
+            }
+        }
+        return rv;
     }
 
     #! Records on the stream's frame state that the application sends its WebSocket close frame itself

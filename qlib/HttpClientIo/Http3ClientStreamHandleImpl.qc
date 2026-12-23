@@ -784,6 +784,10 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                 if (rv.end_stream) {
                     AutoLock al(lock);
                     state = HttpClientStreamState::Complete;
+                    # Preserve trailers from the terminal event without overwriting headers/status_code (qore#9721)
+                    if (rv.trailers) {
+                        response.trailers = rv.trailers;
+                    }
                     # If body is coalesced with end_stream, we return the
                     # body now and defer the end_stream sentinel to the
                     # next call — otherwise the caller never sees the
@@ -832,7 +836,18 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
     #! Returns trailers from the completed response
     *hash<string, string> getTrailers() {
         AutoLock al(lock);
-        return response.trailers;
+        if (!response.trailers) {
+            return NOTHING;
+        }
+        hash<string, string> rv = {};
+        foreach hash<auto> i in (response.trailers.pairIterator()) {
+            if (i.value.typeCode() == NT_LIST) {
+                rv{i.key} = i.value ? (foldl $1 + ", " + $2, (map string($1), i.value)) : "";
+            } else {
+                rv{i.key} = string(i.value);
+            }
+        }
+        return rv;
     }
 
     #! Send a QUIC DATAGRAM frame on this stream's datagram channel (RFC 9221/9297)
