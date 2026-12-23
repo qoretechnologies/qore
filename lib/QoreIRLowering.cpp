@@ -4837,8 +4837,10 @@ bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string
         auto* cleanup = builder.createCatchCleanup(stmt->loc);
         if (try_outer_target) {
             builder.getFunction()->catch_cleanup_results[cleanup] = catch_inst->result.id;
-            builder.createCheckException(stmt->loc)->exception_target = try_outer_target;
         }
+        // without an enclosing try, an exception of a destructor leaves the function here: no handler registered after
+        // the statement was reached (qore#9860)
+        builder.createCheckException(stmt->loc)->exception_target = try_outer_target;
         builder.createBranch(merge_block);
     }
     if (catch_exit_block) {
@@ -5748,6 +5750,11 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
                             se_inst->exception_target = lvar_exception_cleanup_continue_block;
                         }
                     }
+                } else if (lvar_exception_cleanup_continue_block) {
+                    // no exception region encloses the block, but it has an exception path of its own, as the body of a
+                    // handler lowered inline: the path releases the locals of the block and leaves the function, which
+                    // runs the handlers of the blocks around it (qore#9860)
+                    se_inst->exception_target = lvar_exception_cleanup_continue_block;
                 }
             }
         }

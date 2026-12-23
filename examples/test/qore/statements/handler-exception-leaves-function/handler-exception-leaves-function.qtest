@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class HandlerExceptionLeavesFunctionTest
+
+#! qore#9860: an exception that a block's handlers raise when the block ends normally leaves the function
+/** The handlers of the blocks around it run, once each and in reverse order, and no handler of code that was not
+    reached does. Each program has one row for each form; its whole output must be that of the AST interpreter in every
+    execution mode.
+*/
+class HandlerExceptionLeavesFunctionTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! the programs, with the start of a line that the output of each must have
+        const Programs = {
+            "rows-forms.q": "s1(1): err outer !T null",
+            "rows-lock.q": "c6(1): T: lock free",
+            "rows-locals.q": "a5(1): err ~h outer ~a !T",
+            "rows-destructors.q": "a2: c ~x outer !Dx",
+            "rows-limit.q": "1: err loop1 h69 h68 h67 ",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        #! the output of the AST interpreter for the program of the current case
+        string expected;
+    }
+
+    constructor() : QUnit::Test("exceptions of block exit handlers", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        foreach hash<auto> i in (Programs.pairIterator()) {
+            addTestCase(i.key, \programTest(), (get_script_dir() + "/" + i.key, i.value));
+        }
+        set_return_value(main());
+    }
+
+    programTest(string script, string line) {
+        expected = run(script, "ast", DefaultEnv);
+        assertEq(1, (select expected.split("\n"), $1.equalPartial(line)).size(), "the AST interpreter prints: " + line);
+        assertFalse(expected =~ /STILL HELD/, "every lock is given back");
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode, DefaultEnv), mode);
+        }
+        # the functions run on the IR tier, or as native code, from their first call
+        compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName);
+        compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+        aotTest(script);
+    }
+
+    #! the executables of qcc
+    private aotTest(string script) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("handler-exception-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/rows-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script);
+    }
+
+    private string run(string script, string mode, string run_env) {
+        return ExecModeHarness::run_command(command(script, mode), NOTHING, run_env).out;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

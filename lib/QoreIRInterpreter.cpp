@@ -22971,11 +22971,16 @@ load_local_done:
                         }
                     }
                     size_t scope_start = scope_stack.back().handler_start;
-                    scope_stack.pop_back();
                     if (on_block_exit_handlers.size() <= scope_start) {
+                        scope_stack.pop_back();
                         ++ip;
                         break;
                     }
+                    const QoreIRScopeEnterInstruction* closed_enter = scope_stack.back().enter;
+                    // an exception that is pending already is on its way (a landing pad): the code after this
+                    // instruction takes it on; one that the handlers raise leaves the block
+                    const bool exception_before = !scope_inst->inline_lowered && xsink && *xsink;
+                    scope_stack.pop_back();
                     // Skip handler execution if inline_lowered=true; just flush the vector
                     if (!scope_inst->inline_lowered) {
                         // the catch blocks entered in the scope are left before its handlers run (the scope count
@@ -23087,8 +23092,22 @@ load_local_done:
                         }
                         // If handler execution raised an exception, route to the
                         // ScopeExit instruction's exception_target (try/catch landing pad)
-                        if (xsink && *xsink && branchToExceptionTarget(inst)) {
-                            break;
+                        if (xsink && *xsink) {
+                            if (branchToExceptionTarget(inst)) {
+                                break;
+                            }
+                            // no try statement of the function takes it: the function is left as by any other exception.
+                            // On the path of the normal exit, the handlers of the blocks around this one are lowered
+                            // inline and dropped by their own ScopeExit, so that they did not run, and the handlers of
+                            // code that was never reached were registered and ran (qore#9860)
+                            if (!exception_before) {
+                                // the locals of the block are released before the handlers of the blocks around it
+                                if (closed_enter && !closed_enter->locals.empty()) {
+                                    qore_ir_release_block_locals(closed_enter->locals, closed_enter->local_slots,
+                                        frame, &func, pre_instantiated, xsink);
+                                }
+                                return returnAfterUnhandledException();
+                            }
                         }
                     }
                 }
