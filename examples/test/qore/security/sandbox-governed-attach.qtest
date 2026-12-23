@@ -120,6 +120,9 @@ auto sub value(string kind) {
 string sub store_global(string kind) {
     return run(sub () { host_program().setGlobalVarValue('g', value(kind)); return 'done'; });
 }
+string sub store_global_bad_name(string kind) {
+    return run(sub () { host_program().setGlobalVarValue('g' + chr(0), value(kind)); return 'done'; });
+}
 string sub store_define(string kind) {
     return run(sub () { host_program().define('TENANT_DEFINE', value(kind)); return 'done'; });
 }
@@ -787,11 +790,16 @@ bool sub own_stores() {
         assertTrue(hp.callFunction("own_stores"));
         register("before-own", hp);
 
-        # a store that is refused before it stores anything is none: the tenant's isolation domain
+        # a store that is refused before the value is looked at is none: a name that no variable can have
+        hp = handleProgram();
+        assertRegex("^error: UNKNOWN-VARIABLE", t.callFunction("store_global_bad_name", "closure"));
+        register("before-refused", hp);
+
+        # the code of a tenant with an isolation domain can use a Program that has none: its store counts as well
         hp = handleProgram();
         Program it = tenant(True, "tenant-isolation-9790");
-        assertRegex("^error: ", it.callFunction("store_global", "closure"));
-        register("before-refused", hp);
+        assertEq("\"done\"", it.callFunction("store_global", "closure"));
+        assertGovernedAttach(registerEx("before-isolated", hp), "set a global variable of", it);
     }
 
     #! the store is made after the registration has checked the Program and before it accepts it as a handle: the
