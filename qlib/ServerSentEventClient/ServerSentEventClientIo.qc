@@ -576,11 +576,19 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     }
 
     #! Sets or clears the logger
-    /** @param logger the logger, if any
+    /** The logger is also given to the REST client of this client, if the calling code may give it that logger (see
+        @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()"): code that this client
+        was lent to by a connection (see @ref Logger::LoggerOwnerDelegation "LoggerOwnerDelegation") changes the logger
+        of this client, and the REST client, which was not lent to it, keeps its logger; the change is all or nothing
+        (qore#9623)
+
+        @param logger the logger, if any
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
+        of a client that its sandbox did not create and that was not lent to it
     */
     setLogger(*LoggerInterface logger) {
-        LoggerWrapper::setLogger(logger);
-        Logger::LoggerWrapper::setLoggerOf(rest, logger, self);
+        Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
     }
 
     #! Connects to the SSE endpoint and starts the event loop in a background thread

@@ -501,6 +501,29 @@ thread_local *hash<auto> logger_wrapper_host_grant;
 */
 thread_local *bool logger_delegation_restoring;
 
+#! The changes of LoggerWrapper::setLoggerAndGiveTo() that are running on the thread, outermost first (qore#9623)
+/** Each is a list of the objects that LoggerWrapper::setLoggerOf() gave a logger while the change ran on the thread,
+    with the object whose code gave it (\c obj, \c holder, \c given: the logger that the object holds after it, also
+    after its own change failed once it had changed its logger, and \c prev: for an object whose class inherits
+    LoggerOwnerDelegation, its state before, as LoggerOwnerDelegation::loggerStateOf() reads it: the logger that it had
+    and whether that logger is known to come from the host), so that the rollback of a change that fails reaches only
+    these objects and gives each back the logger that it had (see LoggerWrapper::setLoggerAndGiveTo())
+*/
+thread_local *list<auto> logger_change_frames;
+
+#! The rollbacks of LoggerWrapper::setLoggerAndGiveTo() that are running on the thread, outermost first (qore#9623)
+/** For each: \c reached, the objects that the change that it undoes reached (see logger_change_frames), and
+    \c by_host, @ref True if the host made that change
+*/
+thread_local *list<auto> logger_rollback_scopes;
+
+#! The object whose logger the rollback of a failed change gives back, the logger and whether it is known to come
+#! from the host, as the change recorded it (qore#9623)
+/** The change of the object's logger that the rollback makes records that it has a logger from the host only as the
+    change that is undone recorded it (see LoggerOwnerDelegation::hostMakesChange()), never decided again
+*/
+thread_local *hash<auto> logger_rollback_restore;
+
 #! The Logger namespace contains all the definitions in the Logger module
 public namespace Logger {
 #! @cond nodoc
@@ -3152,12 +3175,15 @@ public class LoggerFilterRegex inherits LoggerFilter {
     @ref LoggerWrapper returns it with getLoggerForDelegation(), restores it with setLoggerForDelegation(), and
     changes it between enterLoggerChange() and exitLoggerChange() in its \c setLogger() method.
 
-    The class inherits @ref Qore::Serializable "Serializable" so that a serializable class can inherit it; its members
-    are transient: a delegation is not serialized, and an object that is deserialized is delegated to no one.
+    The class inherits @ref Qore::Serializable "Serializable" as \c private:internal, so that a serializable class
+    (one that inherits @ref Qore::Serializable "Serializable" itself, as @ref LoggerWrapper does) can inherit it, and a
+    class that does not, such as \c HttpClientIo::HttpClientConnectionManager, stays one that has no
+    \c serialize() method and cannot be serialized; its members are transient: a delegation is not serialized, and an
+    object that is deserialized is delegated to no one.
 
     @since Logger 1.7
 */
-public class LoggerOwnerDelegation inherits Qore::Serializable {
+public class LoggerOwnerDelegation inherits private:internal Qore::Serializable {
     private:internal {
         #! An object that the sandboxed code that library code created this object for owns (see
         #! delegateLoggerToCaller())
@@ -3176,9 +3202,14 @@ public class LoggerOwnerDelegation inherits Qore::Serializable {
         #! The logger that the object gets back once the logger change that another thread is making is done
         transient *hash<auto> logger_pending_restore;
 
-        #! The logger that the owner of the object or the host gives it in the change that is running, which the
-        #! object gets back when its delegation is revoked if the change is made (see exitLoggerChange())
+        #! The change that is running: the logger that it gives, whether the owner of the object or the host makes
+        #! it (the logger that the object gets back when its delegation is revoked, if the change is made), and
+        #! whether the host makes it (see exitLoggerChange())
         transient *hash<auto> logger_change_note;
+
+        #! The logger that the last change of the host gave the object, if it still has it: a logger that is known to
+        #! come from the host (see LoggerWrapper::setLoggerAndGiveTo())
+        transient *hash<auto> logger_from_host;
 
         #! Serializes the delegations of objects (see delegateLoggerToCaller())
         /** It is held only around calls of C++ methods, which run no Qore code, and around the non-blocking
@@ -3198,6 +3229,7 @@ public class LoggerOwnerDelegation inherits Qore::Serializable {
         remove logger_change_gate;
         remove logger_pending_restore;
         remove logger_change_note;
+        remove logger_from_host;
     }
 
     #! Returns the logger that the object logs with, which it gets back when a delegation of it is revoked
@@ -3361,11 +3393,11 @@ if (o instanceof LoggerOwnerDelegation) {
                 restore = LoggerOwnerDelegation::revokeIntern(obj);
             }
             # this thread holds the Gate
-            LoggerOwnerDelegation::restoreLogger(obj, restore, True);
+            LoggerOwnerDelegation::restoreLogger(obj, restore);
             return False;
         }
         on_exit gate.exit();
-        LoggerOwnerDelegation::restoreLogger(obj, restore, True);
+        LoggerOwnerDelegation::restoreLogger(obj, restore);
         return False;
     }
 
@@ -3413,11 +3445,16 @@ setLogger(*LoggerInterface logger) {
         }
         Gate gate = LoggerOwnerDelegation::enterGateIntern(obj);
         on_error LoggerOwnerDelegation::exitLoggerChange(obj);
-        bool note = LoggerOwnerDelegation::checkLoggerChangeIntern(obj, logger);
-        # the outermost change of the thread: a logger that the owner or the host gives is recorded when the change is
-        # made (see exitLoggerChange())
-        if (gate.numInside() == 1) {
-            obj.logger_change_note = note ? {"logger": logger} : NOTHING;
+        bool owner = LoggerOwnerDelegation::checkLoggerChangeIntern(obj, logger);
+        # the outermost change of the thread, or the first change in a restore of restoreLoggerIfHeld(), which holds
+        # the Gate: a logger that the owner or the host gives is recorded when the change is made, and whether the host
+        # gave it (see exitLoggerChange()); a change that the check refuses records nothing
+        if (gate.numInside() == 1 || obj.logger_change_note.pending) {
+            obj.logger_change_note = {
+                "logger": logger,
+                "owner": owner,
+                "host": LoggerOwnerDelegation::hostMakesChange(obj, logger),
+            };
         }
     }
 
@@ -3430,6 +3467,69 @@ setLogger(*LoggerInterface logger) {
         }
         gate.enter();
         return gate;
+    }
+
+    #! Returns @ref True if the host makes the change of the logger of an object that is checked
+    /** The call of the object's \c setLogger() that LoggerWrapper::setLoggerOf() makes with host authority, or a change
+        to a logger that trusted code holds itself that code that is not restricted started (see
+        startedByTrustedCode(); as LoggerWrapper::hostGivesLogger() decides): the logger is then known to come from the
+        host
+
+        LoggerWrapper::setLoggerAndGiveTo() decides with it whether the host makes the change that it starts; it only
+        tells, and changes nothing.  While the rollback of a failed change gives an object back the logger that it had,
+        the answer for that object and that logger is the one that the change that is undone recorded (see
+        LoggerWrapper::setLoggerAndGiveTo()): a logger that an object gets back is known to come from the host only if
+        it was before
+    */
+    private static bool hostMakesChange(object obj, *LoggerInterface logger) {
+        # the rollback of a failed change that gives the object back its logger: as the change recorded it
+        *hash<auto> rr = logger_rollback_restore;
+        if (rr && rr.obj == obj && rr.logger == logger) {
+            return rr.host;
+        }
+        *hash<auto> grant = logger_wrapper_host_grant;
+        if (grant && grant.obj == obj && grant.logger == logger) {
+            return True;
+        }
+        # not a logger that restricted code can hold as its own or have chosen
+        if (!logger || logger instanceof RestrictedLogger || SandboxManager::isGovernedObject(logger)
+            || SandboxManager::isFromSandboxedProgram(logger)) {
+            return False;
+        }
+        return LoggerOwnerDelegation::startedByTrustedCode();
+    }
+
+    #! Returns @ref True if code that is not restricted started the running call, past the library modules that it
+    #! called
+    /** The walk of @ref Qore::SandboxManager::getImmediateCallerPast() "SandboxManager::getImmediateCallerPast()"
+        passes the frames of each library module that it reaches, until it reaches other code: the code of a %Program
+        that is not restricted, for which it returns @ref True; restricted code, code whose caller is unknown, or
+        library code that is not the code of a registered module end it with @ref False, as does an error of the walk
+    */
+    private static bool startedByTrustedCode() {
+        list<string> modules = ();
+        while (True) {
+            *hash<ImmediateCallerInfo> c;
+            try {
+                c = modules
+                    ? SandboxManager::getImmediateCallerPast(modules)
+                    : SandboxManager::getImmediateCaller();
+            } catch (hash<ExceptionInfo> ex) {
+                # the caller cannot be determined: fails closed
+                return False;
+            }
+            if (!c || c.restricted) {
+                return False;
+            }
+            if (!c.library) {
+                return True;
+            }
+            # a module whose frames were passed already cannot be the caller; fails closed
+            if (!exists c.module || inlist(c.module, modules)) {
+                return False;
+            }
+            modules += c.module;
+        }
     }
 
     #! Checks a change of the logger of an object
@@ -3473,11 +3573,12 @@ setLogger(*LoggerInterface logger) {
         # is never held while such code runs (qore#9623)
         *Gate gate = obj.logger_change_gate;
         bool outermost = gate.numInside() == 1;
-        # a logger that the owner or the host gave the object, if the change was made: the object gets it back when its
-        # delegation is revoked (a change that failed leaves it as it was); not recorded if it cannot be read
+        # the logger that the change gave the object, if it was made: the object gets it back when its delegation is
+        # revoked if the owner or the host gave it, and it is known to come from the host if the host gave it (a change
+        # that failed leaves the first as it was, and the second not known); not recorded if it cannot be read
         bool record = False;
         *LoggerInterface current;
-        if (outermost && obj.logger_change_note) {
+        if (outermost && obj.logger_change_note && !obj.logger_change_note.pending) {
             try {
                 current = obj.getLoggerForDelegation();
                 record = True;
@@ -3492,7 +3593,7 @@ setLogger(*LoggerInterface logger) {
             # the restore that a revocation left to this change runs with the Gate held, so that no other change
             # comes between; it leaves the object with no logger if it fails (see restoreLogger())
             on_exit gate.exit();
-            LoggerOwnerDelegation::restoreLogger(obj, left.pending.logger, True);
+            LoggerOwnerDelegation::restoreLogger(obj, left.pending.logger);
         }
     }
 
@@ -3512,9 +3613,28 @@ setLogger(*LoggerInterface logger) {
         if (outermost) {
             *hash<auto> note = remove obj.logger_change_note;
             rv.released += note;
-            if (record && note && current == note.logger && obj.logger_owner_token) {
+            # a pending note is that of a restore of restoreLoggerIfHeld() that changed nothing
+            if (note.pending) {
+                remove note;
+            }
+            bool made = record && note && current == note.logger;
+            if (made && note.owner && obj.logger_owner_token) {
                 rv.released += obj.logger_before_delegation;
                 obj.logger_before_delegation = current;
+            }
+            # the logger that is known to come from the host: the logger that the last change that the object made
+            # gave it, if the host made that change and the object still has that logger; fails closed: a change of
+            # another that is made, and a change whose result cannot be read, leave none; a change that the check
+            # refused (no note) or that failed leaves the record as it was if the object still has that logger
+            if (note) {
+                if (made) {
+                    rv.released += remove obj.logger_from_host;
+                    if (note.host) {
+                        obj.logger_from_host = {"logger": current};
+                    }
+                } else if (obj.logger_from_host && (!record || obj.logger_from_host.logger != current)) {
+                    rv.released += remove obj.logger_from_host;
+                }
             }
             rv.pending = remove obj.logger_pending_restore;
         }
@@ -3533,18 +3653,17 @@ setLogger(*LoggerInterface logger) {
         return gate;
     }
 
-    #! Gives an object back a logger that it had
-    /** The object's \c setLogger() is called with host authority for that logger (see
-        @ref LoggerWrapper::checkLoggerChange())
+    #! Gives an object whose delegation was revoked back the logger that it had
+    /** The object's \c setLoggerForDelegation() is called with host authority for that logger (see
+        @ref LoggerWrapper::checkLoggerChange()): the logger is the one that the object had when it was delegated, or
+        the last that its owner or the host gave it while it was delegated (see exitLoggerChange()), never one that the
+        code that it was delegated to gave it (the restore of LoggerWrapper::setLoggerAndGiveTo() gives back with host
+        authority only a logger that is known to come from the host, see restoreLoggerIfHeld())
     */
-    private static restoreLogger(LoggerOwnerDelegation obj, *LoggerInterface logger, bool revoked = False) {
+    private static restoreLogger(LoggerOwnerDelegation obj, *LoggerInterface logger) {
         *hash<auto> old = logger_wrapper_host_grant;
         logger_wrapper_host_grant = {"obj": obj, "logger": logger};
         on_exit logger_wrapper_host_grant = old;
-        if (!revoked) {
-            obj.setLoggerForDelegation(logger);
-            return;
-        }
         # the objects that the object gives its logger to, at any depth, that are of a sandboxed Program keep their
         # logger (see LoggerWrapper::mayGiveLoggerTo()): no code of a sandbox runs in the thread of the code that
         # revoked
@@ -3561,29 +3680,47 @@ setLogger(*LoggerInterface logger) {
     }
 
     #! Gives an object back the logger that it had if it still has the logger that it was given
-    /** Done with no other change of the object's logger at the same time (see enterLoggerChange()), with host
-        authority for that logger; an object whose delegation was revoked after its logger was read keeps the logger
-        that it has: the logger that it got back with the revocation, or the logger that the change gave it with host
-        authority after the revocation
+    /** Done with no other change of the object's logger at the same time (see enterLoggerChange()).  With \a state.host
+        (a logger that is known to come from the host, see loggerStateOf(), that a change that the host made is undone:
+        see LoggerWrapper::setLoggerAndGiveTo()) the logger is given back with host authority, as the host gave it;
+        otherwise with the rights of the calling code, as any change that \a holder makes (see
+        LoggerWrapper::mayGiveLoggerTo() and LoggerWrapper::setLoggerOf()), never with the authority of the host's
+        record for a logger that is not known to come from the host or for a change that the host did not make
+        (qore#9623); the logger that the object gets back is known to come from the host afterwards only in the first
+        case (see hostMakesChange()).  An object that may not be given that logger keeps the logger that the change
+        gave it, a logger that the change was allowed to give it.  An object whose
+        delegation was revoked after its logger was read keeps the logger that it has: the logger that it got back with
+        the revocation, or the logger that the change gave it after the revocation
 
         @param obj the object
         @param given the logger that the object was given
-        @param logger the logger that it had before
-        @param was_revoked the revocation state of the object's delegation when its logger was read (see
-        loggerStateOf())
+        @param state the state of the object when its logger was read (see loggerStateOf())
+        @param holder the object whose change gave \a obj the logger
     */
-    private static restoreLoggerIfHeld(LoggerOwnerDelegation obj, *LoggerInterface given, *LoggerInterface logger,
-            bool was_revoked) {
+    private static restoreLoggerIfHeld(LoggerOwnerDelegation obj, *LoggerInterface given, hash<auto> state,
+            object holder) {
         LoggerOwnerDelegation::enterGateIntern(obj);
         on_exit LoggerOwnerDelegation::exitLoggerChange(obj);
         {
             AutoLock al(logger_owner_lock);
-            if (obj.logger_delegation_revoked && !was_revoked) {
+            if (obj.logger_delegation_revoked && !state.revoked) {
                 return;
             }
         }
-        if (obj.getLoggerForDelegation() == given) {
-            LoggerOwnerDelegation::restoreLogger(obj, logger);
+        if (obj.getLoggerForDelegation() != given) {
+            return;
+        }
+        # the first change below records itself as an outermost change does (see enterLoggerChange()): the logger
+        # that the object gets back is known to come from the host again if the host gives it back, and is the logger
+        # that it gets back when its delegation is revoked if its owner or the host gives it back
+        obj.logger_change_note = {"pending": True};
+        if (state.host) {
+            *hash<auto> old = logger_wrapper_host_grant;
+            logger_wrapper_host_grant = {"obj": obj, "logger": state.logger};
+            on_exit logger_wrapper_host_grant = old;
+            obj.setLoggerForDelegation(state.logger);
+        } else if (LoggerWrapper::mayGiveLoggerTo(obj, state.logger, holder)) {
+            LoggerWrapper::setLoggerOf(obj, state.logger, holder);
         }
     }
 
@@ -3600,7 +3737,9 @@ setLogger(*LoggerInterface logger) {
 
     #! Returns the logger that the object logs with, if its class inherits this class
     /** @return a hash with \c known: @ref True if the object's class inherits this class, \c revoked: @ref True if
-        a delegation of it was revoked (read before its logger), and \c logger: its logger
+        a delegation of it was revoked (read before its logger), \c logger: its logger, and \c host: @ref True if
+        that logger is known to come from the host: the last change of the host gave the object that logger object
+        (read after its logger)
     */
     private static hash<auto> loggerStateOf(object obj) {
         if (!(obj instanceof LoggerOwnerDelegation)) {
@@ -3612,7 +3751,13 @@ setLogger(*LoggerInterface logger) {
             AutoLock al(logger_owner_lock);
             revoked = d.logger_delegation_revoked;
         }
-        return {"known": True, "revoked": revoked, "logger": d.getLoggerForDelegation()};
+        *LoggerInterface logger = d.getLoggerForDelegation();
+        bool host;
+        {
+            AutoLock al(logger_owner_lock);
+            host = logger && d.logger_from_host && d.logger_from_host.logger == logger;
+        }
+        return {"known": True, "revoked": revoked, "logger": logger, "host": host};
     }
 }
 
@@ -3681,16 +3826,44 @@ public class LoggerWrapper inherits LoggerInterface, LoggerOwnerDelegation {
         object of \a objs that mayGiveLoggerTo() accepts (with this object as the holder; the others keep their
         logger, and @ref nothing "NOTHING" is skipped), and then stores it, so that an error (such as the
         \c PERMISSION-DENIED of a connection manager that another owner shares) leaves this object as it was: the
-        objects that got the logger before the error and still have it get back the logger that each had (an object
-        whose class does not inherit @ref LoggerOwnerDelegation, whose logger is not known, gets the previous logger of
-        this object, if it accepts it).
+        objects that got the logger before the error and still have it get back the logger that each had, at any depth,
+        if they may be given it (see below; also an object whose own change failed after it changed its logger, and an
+        object that got the logger more than once, which gets back the logger that it had before the first time): each
+        object below the first level that the change reached gets back the logger that it had before the change, as the
+        change recorded it, not the logger that its holder passes on again (an object whose class does not inherit
+        @ref LoggerOwnerDelegation, whose logger is not known, gets the previous logger of this object at the first
+        level, if it accepts it, and the logger that its holder passes on below it).
+
+        Giving the objects back their logger never has more authority than the change that it undoes, and never
+        reaches an object that the change did not reach:
+        - an object gets back with host authority only a logger that is known to come from the host (the last change
+          that it made was made by the host and gave it that logger), and only if the host made this change (see
+          LoggerOwnerDelegation::hostMakesChange()); any other logger, or after a change that other code started, with
+          the rights of the calling code, as with mayGiveLoggerTo() and setLoggerOf(): it can be a logger that sandboxed
+          code chose
+        - if the host made this change, whether the logger that an object gets back is known to come from the host is
+          recorded by the change with the logger, and given back with it: the change that gives the object its logger
+          back records it as before, and never decides it again (a logger that the host's code holds itself, that the
+          object had without a record of the host, is not known to come from the host after it); after a change that
+          other code started, that record is dropped: the logger that the object gets back is not known to come from
+          the host afterwards
+        - while the objects get back their logger, each object that they pass it on to (with mayGiveLoggerTo() and
+          setLoggerOf(), at any depth) gets it only if this change gave that object a logger in this thread through the
+          same holder (see setLoggerOf()) and the object still has that logger: an object that a holder holds only since
+          the change (put there by the code of another object of the change, by a callback, or by another thread) keeps
+          its logger, and an object that the holder no longer holds keeps the logger that the change gave it
+
+        An object that may not be given its logger back keeps the logger that the change gave it, a logger that the
+        change was allowed to give it, and the error of the change is raised.  A logger that an object got in its
+        constructor is not known to come from the host (only a change records it): after a failed change it is given
+        back with the rights of the calling code.
 
         The change is checked and the objects are chosen as with LoggerOwnerDelegation::enterLoggerChange(); the objects
         get the logger after that, with no change of this object's logger held up by them (their \c setLogger() methods
         can be the code of a sandbox), and the change is then checked again and stored: a delegation of this object
         that was revoked while the objects got the logger refuses it, and they get back their logger (an object whose
         own delegation was revoked after its logger was read keeps the logger that it has: the logger that it got back
-        with the revocation, or the logger that this change gave it with host authority after the revocation).  When
+        with the revocation, or the logger that this change gave it after the revocation).  When
         this object is given back its logger after a revocation of its delegation (see
         LoggerOwnerDelegation::delegateLoggerToCaller()), the objects of a class of a sandboxed %Program keep their
         logger (see mayGiveLoggerTo() and setLoggerOf()), so that no code of a sandbox runs in the thread of the code
@@ -3700,6 +3873,24 @@ public class LoggerWrapper inherits LoggerInterface, LoggerOwnerDelegation {
         @ref Qore::cancel_thread() "cancel_thread()"), the objects that got the logger keep it: giving them back their
         logger waits for their changes, which can run code of a sandbox, so it is not made with the cancellation
         deferred; each keeps a logger that this change was allowed to give it.
+
+        Limits of giving the objects back their logger:
+        - an object that a holder creates anew in its \c setLogger() call (rather than holding it) is created again
+          when the holder gets back its logger; the change did not reach the new object, which gets no logger from the
+          holder
+        - an error of an object while it gets back its logger is not raised (the error of the change is): that object,
+          and the objects that it would have passed the logger on to after the error, keep the logger that this change
+          gave them, a logger that this change was allowed to give them, and nothing tells which they are
+        - an object that the change gives the logger more than once (through two holders, or listed twice) gets back
+          the logger that it had before the first time: a change of its logger that its owner makes between the two
+          gives is lost, also one that removed the logger, and the logger that it had before the first give returns;
+          a change that its owner makes after the last give is kept
+        - an object below the first level, and an object whose class changes its logger without
+          LoggerOwnerDelegation::enterLoggerChange(), is given back its logger after its logger was read with no lock
+          held: a change of its logger made between the two is replaced by the logger that it gets back
+        - a connection manager (\c HttpClientIo::HttpClientConnectionManager) that the clients of several owners share:
+          after a failed change through a client of another owner, a shared connection manager can keep the logger of
+          that change until its logger is set again
 
         Two changes of the logger of the same object that run at the same time are not serialized as a whole: each
         object's change is checked as above, but this object can end with the logger of one change and the objects
@@ -3724,9 +3915,14 @@ setLogger(*LoggerInterface logger) {
         # checked and decided with no other change at the same time (see LoggerOwnerDelegation::enterLoggerChange());
         # the objects get the logger after, so that this object's changes never wait for the code of other objects
         list<object> targets = ();
+        # True if the host makes this change: its rollback has host authority only then (see below); otherwise an
+        # object that got back a logger from the host would pass it on with host authority also to an object that
+        # trusted code gave a logger through it during a change that the code started
+        bool by_host;
         {
             LoggerOwnerDelegation::enterLoggerChange(self, logger);
             on_exit LoggerOwnerDelegation::exitLoggerChange(self);
+            by_host = LoggerOwnerDelegation::hostMakesChange(self, logger);
             foreach auto o in (objs) {
                 if (o && LoggerWrapper::mayGiveLoggerTo(o, logger, self)) {
                     targets += o;
@@ -3735,10 +3931,38 @@ setLogger(*LoggerInterface logger) {
         }
         # the objects that got the logger, with the logger that each had before and the logger that it got
         list<hash<auto>> done = ();
+        # the objects that this change reaches in this thread, at any depth, as setLoggerOf() records them (see
+        # logger_change_frames); the frame is removed when the change ends, also with an error
+        if (!logger_change_frames) {
+            logger_change_frames = ();
+        }
+        int frame = logger_change_frames.size();
+        push logger_change_frames, ();
+        on_exit if (logger_change_frames.size() > frame) {
+            splice logger_change_frames, frame;
+        }
         try {
             foreach object o in (targets) {
                 hash<auto> prev = LoggerOwnerDelegation::loggerStateOf(o);
-                LoggerWrapper::setLoggerOf(o, logger, self);
+                try {
+                    LoggerWrapper::setLoggerOf(o, logger, self);
+                } catch (hash<ExceptionInfo> ex) {
+                    # an object whose own change failed after it changed its logger gets it back too
+                    if (prev.known) {
+                        *LoggerInterface now;
+                        bool read;
+                        try {
+                            now = LoggerOwnerDelegation::loggerStateOf(o).logger;
+                            read = True;
+                        } catch (hash<ExceptionInfo> ex1) {
+                            # not known: the object keeps the logger that it has
+                        }
+                        if (read && now != prev.logger) {
+                            done += prev + {"obj": o, "given": now};
+                        }
+                    }
+                    rethrow;
+                }
                 done += prev + {"obj": o, "given": LoggerOwnerDelegation::loggerStateOf(o).logger};
             }
             # checked again: a delegation of this object that was revoked meanwhile refuses the change
@@ -3746,19 +3970,60 @@ setLogger(*LoggerInterface logger) {
             on_exit LoggerOwnerDelegation::exitLoggerChange(self);
             self.logger = logger;
         } catch (hash<ExceptionInfo> ex) {
-            # each object that got the logger and still has it gets back the logger that it had: with host authority
-            # for that object and that logger, as it had it, unless its delegation was revoked after its logger was
-            # read (it keeps the logger that it has: the logger that it got back with the revocation, or the logger
-            # that this change gave it with host authority after the revocation); an object whose logger is not known
-            # gets the previous logger of this object, if it accepts it
+            # the rollback never has more authority than the change that it undoes, and never reaches an object that
+            # the change did not reach (qore#9623):
+            # - each object that got the logger and still has it gets back the logger that it had: with host authority
+            #   only if the logger is known to come from the host and the host made this change (by_host), else if
+            #   the calling code may give it that logger (never with host authority for another logger or for a
+            #   change that the host did not make), unless its delegation was revoked after its logger was read (it
+            #   keeps the logger that it has: the logger that it got back with the revocation, or the logger that this
+            #   change gave it after the revocation); an object whose logger is not known gets the previous logger of
+            #   this object, if it accepts it; an object that may not be given its logger back keeps the logger that
+            #   this change gave it
+            # - while it runs, mayGiveLoggerTo() and setLoggerOf() give a logger at any depth only to an object that
+            #   this change gave a logger in this thread through the same holder and that still has that logger
+            #   (logger_rollback_scopes): the objects that a holder holds can have changed since (the code of another
+            #   object of the change, a callback or another thread can have put an object there); such an object gets
+            #   back the logger that it had before the change, as the change recorded it (logger_change_frames), not
+            #   the logger that its holder passes on, with host authority only if that logger was known to come from
+            #   the host and the host made this change, and it is known to come from the host afterwards only then
+            #   (see LoggerOwnerDelegation::hostMakesChange())
             # (not with thread cancellation deferred: a restore waits for the Gate of the object's logger changes, which
             # a change that runs code of a sandbox can hold; on a cancelled thread, the objects that got the logger keep
             # it, a logger that this change was allowed to give them)
+            list<auto> reached = logger_change_frames[frame];
+            splice logger_change_frames, frame;
+            if (!logger_rollback_scopes) {
+                logger_rollback_scopes = ();
+            }
+            int scope = logger_rollback_scopes.size();
+            push logger_rollback_scopes, {"reached": reached, "by_host": by_host};
+            on_exit if (logger_rollback_scopes.size() > scope) {
+                splice logger_rollback_scopes, scope;
+            }
             *LoggerInterface old = self.logger;
+            # an object that the change gave the logger more than once (listed twice) is given back its logger once:
+            # the logger that it had before the first time, if it still has the logger that it got the last time (each
+            # time can be another logger object, such as a RestrictedLogger that setLoggerOf() creates for it)
+            list<hash<auto>> each = ();
             foreach hash<auto> d in (done) {
+                bool seen;
+                for (int i = 0; i < each.size(); ++i) {
+                    if (each[i].obj == d.obj) {
+                        each[i].given = d.given;
+                        seen = True;
+                        break;
+                    }
+                }
+                if (!seen) {
+                    each += d;
+                }
+            }
+            foreach hash<auto> d in (each) {
                 try {
                     if (d.known) {
-                        LoggerOwnerDelegation::restoreLoggerIfHeld(d.obj, d.given, d.logger, d.revoked);
+                        LoggerOwnerDelegation::restoreLoggerIfHeld(d.obj, d.given, d + {"host": d.host && by_host},
+                            self);
                     } else if (LoggerWrapper::mayGiveLoggerTo(d.obj, old, self)) {
                         LoggerWrapper::setLoggerOf(d.obj, old, self);
                     }
@@ -3846,7 +4111,13 @@ setLogger(*LoggerInterface logger) {
         its logger (see LoggerOwnerDelegation::delegateLoggerToCaller()), or if trusted code gives it the logger with
         host authority (see hostGivesLogger()); @ref False for an object of a class of a sandboxed %Program while the
         thread gives an object back its logger after a revocation of its delegation, so that no code of a sandbox runs
-        in the thread of the code that revoked
+        in the thread of the code that revoked, and, while setLoggerAndGiveTo() gives the objects of a change that
+        failed back their logger, for an object that the change did not give a logger through \a holder in this thread
+        or that no longer has the logger that it got then; while it does, the answer for an object of a class that
+        inherits @ref LoggerOwnerDelegation is for the logger that it had before the change, which setLoggerOf() gives
+        it back instead of \a logger: @ref True if that logger was known to come from the host and the host made the
+        change, or if the calling code owns the object, may change its logger or gives it that logger with host
+        authority, as above
 
         @par Example:
         @code{.py}
@@ -3865,8 +4136,86 @@ if (LoggerWrapper::mayGiveLoggerTo(m, logger, self)) {
         if (logger_delegation_restoring && SandboxManager::isFromSandboxedProgram(obj)) {
             return False;
         }
+        # while a failed change gives objects back their logger, only an object that the change reached, which gets
+        # back the logger that it had (see setLoggerAndGiveTo())
+        if (logger_rollback_scopes) {
+            *hash<auto> r = LoggerWrapper::rollbackRestoreIntern(obj, holder);
+            if (!r) {
+                return False;
+            }
+            if (r.restore) {
+                return r.host || SandboxManager::isObjectOwnedByCaller(obj)
+                    || LoggerOwnerDelegation::loggerDelegatedToCaller(obj)
+                    || LoggerWrapper::hostGivesLogger(obj, r.logger, holder, SandboxManager::getImmediateCaller());
+            }
+        }
         return SandboxManager::isObjectOwnedByCaller(obj) || LoggerOwnerDelegation::loggerDelegatedToCaller(obj)
             || LoggerWrapper::hostGivesLogger(obj, logger, holder, SandboxManager::getImmediateCaller());
+    }
+
+    #! Returns @ref True if every rollback of setLoggerAndGiveTo() that is running on the thread may give the object a
+    #! logger through the holder
+    /** The change that each undoes gave the object a logger in this thread through the same holder with setLoggerOf(),
+        and the object still has the logger that the last of these calls gave it (an object whose class does not
+        inherit @ref LoggerOwnerDelegation, whose logger is not known, only the first)
+    */
+    private:internal static bool rollbackReachesIntern(object obj, *object holder) {
+        *hash<auto> state;
+        foreach hash<auto> scope in (logger_rollback_scopes) {
+            *hash<auto> found;
+            foreach hash<auto> rec in (scope.reached) {
+                if (rec.obj == obj && rec.holder == holder) {
+                    found = rec;
+                }
+            }
+            if (!found) {
+                return False;
+            }
+            if (obj instanceof LoggerOwnerDelegation) {
+                if (!state) {
+                    state = LoggerOwnerDelegation::loggerStateOf(obj);
+                }
+                if (state.logger != found.given) {
+                    return False;
+                }
+            }
+        }
+        return True;
+    }
+
+    #! Returns what the rollbacks of setLoggerAndGiveTo() that are running on the thread give the object through the
+    #! holder
+    /** @return @ref nothing "NOTHING" if a rollback does not reach the object through the holder (see
+        rollbackReachesIntern()) or its delegation was revoked since the change read its logger: it keeps the logger
+        that it has; otherwise a hash with \c restore: @ref True if the change that the innermost rollback undoes
+        recorded the logger that the object had before it (its class inherits @ref LoggerOwnerDelegation), with
+        \c logger: that logger, the first that the change recorded for the object, and \c host: @ref True if that
+        logger was known to come from the host and the host made that change; \c restore is @ref False for an object
+        whose logger is not known, which gets the logger that its holder gives it
+    */
+    private:internal static *hash<auto> rollbackRestoreIntern(object obj, *object holder) {
+        if (!LoggerWrapper::rollbackReachesIntern(obj, holder)) {
+            return;
+        }
+        hash<auto> scope = logger_rollback_scopes.last();
+        *hash<auto> prev;
+        foreach hash<auto> rec in (scope.reached) {
+            if (rec.obj == obj && rec.prev) {
+                prev = rec.prev;
+                break;
+            }
+        }
+        if (!prev) {
+            return {"restore": False};
+        }
+        if (!prev.revoked && LoggerOwnerDelegation::loggerStateOf(obj).revoked) {
+            return;
+        }
+        return {
+            "restore": True,
+            "logger": prev.logger,
+            "host": prev.host && scope.by_host,
+        };
     }
 
     #! Returns @ref True if trusted code gives an object that a sandbox governed the creation of a logger with host
@@ -3907,7 +4256,7 @@ if (LoggerWrapper::mayGiveLoggerTo(m, logger, self)) {
             return False;
         }
         # a shared object, whose members code that acts for sandboxed code cannot change, keeps its logger
-        if (SandboxManager::isSharedObject(obj) && !LoggerWrapper::startedByTrustedCode()) {
+        if (SandboxManager::isSharedObject(obj) && !LoggerOwnerDelegation::startedByTrustedCode()) {
             return False;
         }
         # passed on by the object that setLoggerOf() gives the logger with host authority, in its setLogger() call
@@ -3921,7 +4270,7 @@ if (LoggerWrapper::mayGiveLoggerTo(m, logger, self)) {
             return False;
         }
         # chosen by trusted code
-        if (LoggerWrapper::startedByTrustedCode()) {
+        if (LoggerOwnerDelegation::startedByTrustedCode()) {
             return True;
         }
         # sandboxed code started the call: only the logger of an object of library code that it does not hold as its own
@@ -3932,39 +4281,6 @@ if (LoggerWrapper::mayGiveLoggerTo(m, logger, self)) {
         }
         *LoggerInterface held = LoggerOwnerDelegation::loggerStateOf(holder).logger;
         return held && held == logger;
-    }
-
-    #! Returns @ref True if code that is not restricted started the running call, past the library modules that it
-    #! called
-    /** The walk of @ref Qore::SandboxManager::getImmediateCallerPast() "SandboxManager::getImmediateCallerPast()"
-        passes the frames of each library module that it reaches, until it reaches other code: the code of a %Program
-        that is not restricted, for which it returns @ref True; restricted code, code whose caller is unknown, or
-        library code that is not the code of a registered module end it with @ref False, as does an error of the walk
-    */
-    private:internal static bool startedByTrustedCode() {
-        list<string> modules = ();
-        while (True) {
-            *hash<ImmediateCallerInfo> c;
-            try {
-                c = modules
-                    ? SandboxManager::getImmediateCallerPast(modules)
-                    : SandboxManager::getImmediateCaller();
-            } catch (hash<ExceptionInfo> ex) {
-                # the caller cannot be determined: fails closed
-                return False;
-            }
-            if (!c || c.restricted) {
-                return False;
-            }
-            if (!c.library) {
-                return True;
-            }
-            # a module whose frames were passed already cannot be the caller; fails closed
-            if (!exists c.module || inlist(c.module, modules)) {
-                return False;
-            }
-            modules += c.module;
-        }
     }
 
     #! Returns @ref True if the calling code may receive the given logger object itself
@@ -4128,6 +4444,13 @@ rc.postponeUpdateOptions(LoggerWrapper::getLoggerForObject(logger, rc));
         mayGiveLoggerTo(), so that no code of a sandbox runs in the thread of the code that revoked, also when the
         holder gives the logger without asking mayGiveLoggerTo() (since Logger 1.7)
 
+        While setLoggerAndGiveTo() gives the objects of a change that failed back their logger, nothing is done for an
+        object that the change did not give a logger through \a holder in this thread, or that no longer has the logger
+        that it got then (as with mayGiveLoggerTo()); such an object of a class that inherits
+        @ref LoggerOwnerDelegation gets back the logger that it had before the change, as the change recorded it,
+        instead of \a logger, if the calling code may give it that logger (as mayGiveLoggerTo() answers), and keeps
+        the logger that the change gave it otherwise (since Logger 1.7)
+
         @par Example:
         @code{.py}
 LoggerWrapper::setLoggerOf(validator, logger);
@@ -4144,17 +4467,86 @@ LoggerWrapper::setLoggerOf(validator, logger);
         if (logger_delegation_restoring && SandboxManager::isFromSandboxedProgram(obj)) {
             return;
         }
-        *LoggerInterface l = LoggerWrapper::getLoggerForObject(logger, obj);
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        *LoggerInterface l;
+        bool grant;
+        # while a failed change gives objects back their logger, only an object that the change reached, which gets
+        # back the logger that it had before the change, not the logger that the holder gives (see
+        # setLoggerAndGiveTo()); the change that gives it back records that it has a logger from the host only as the
+        # change that is undone recorded it (see LoggerOwnerDelegation::hostMakesChange())
+        *hash<auto> restore;
+        if (logger_rollback_scopes) {
+            *hash<auto> r = LoggerWrapper::rollbackRestoreIntern(obj, holder);
+            if (!r) {
+                return;
+            }
+            if (r.restore) {
+                grant = r.host || LoggerWrapper::hostGivesLogger(obj, r.logger, holder, caller);
+                if (!grant && !SandboxManager::isObjectOwnedByCaller(obj)
+                    && !LoggerOwnerDelegation::loggerDelegatedToCaller(obj)) {
+                    # the object may not be given its logger back: it keeps the logger that the change gave it
+                    return;
+                }
+                l = r.logger;
+                restore = {"obj": obj, "logger": l, "host": r.host};
+            }
+        }
+        if (!restore) {
+            l = LoggerWrapper::getLoggerForObject(logger, obj);
+            grant = LoggerWrapper::hostGivesLogger(obj, logger, holder, caller);
+        }
         # trusted code that gives an object that it created for sandboxed code a logger with host authority: the
         # object's setLogger() accepts this call for that object and that logger (see checkLoggerChange(); qore#9623);
         # any other call accepts none, also not that of an enclosing call
         *hash<auto> old = logger_wrapper_host_grant;
-        logger_wrapper_host_grant = LoggerWrapper::hostGivesLogger(obj, logger, holder,
-                SandboxManager::getImmediateCaller())
-            ? {"obj": obj, "logger": l}
-            : NOTHING;
+        logger_wrapper_host_grant = grant ? {"obj": obj, "logger": l} : NOTHING;
         on_exit logger_wrapper_host_grant = old;
-        obj.setLogger(l);
+        *hash<auto> old_restore = logger_rollback_restore;
+        logger_rollback_restore = restore;
+        on_exit logger_rollback_restore = old_restore;
+        # the changes of setLoggerAndGiveTo() that are running on the thread reach the object through the holder: with
+        # the logger that it had before, so that a rollback gives it back that one
+        *hash<auto> prev;
+        if (logger_change_frames && obj instanceof LoggerOwnerDelegation) {
+            prev = LoggerOwnerDelegation::loggerStateOf(obj);
+        }
+        try {
+            obj.setLogger(l);
+        } catch (hash<ExceptionInfo> ex) {
+            # an object whose own change failed after it changed its logger was reached as well
+            if (prev) {
+                *LoggerInterface now;
+                bool read;
+                try {
+                    now = LoggerOwnerDelegation::loggerStateOf(obj).logger;
+                    read = True;
+                } catch (hash<ExceptionInfo> ex1) {
+                    # not known: the object keeps the logger that it has
+                }
+                if (read && now != prev.logger) {
+                    LoggerWrapper::recordReachedIntern(obj, holder, now, prev);
+                }
+            }
+            rethrow;
+        }
+        if (logger_change_frames) {
+            LoggerWrapper::recordReachedIntern(obj, holder,
+                obj instanceof LoggerOwnerDelegation ? LoggerOwnerDelegation::loggerStateOf(obj).logger : l, prev);
+        }
+    }
+
+    #! Records in the changes of setLoggerAndGiveTo() that are running on the thread that they reached the object
+    #! through the holder, with the logger that it has now and its state before (see logger_change_frames)
+    private:internal static recordReachedIntern(object obj, *object holder, *LoggerInterface given, *hash<auto> prev) {
+        hash<auto> rec = {
+            "obj": obj,
+            "holder": holder,
+            "given": given,
+            "prev": prev,
+        };
+        for (int i = 0; i < logger_change_frames.size(); ++i) {
+            logger_change_frames[i] += rec;
+        }
     }
 
     #! Returns the given options with their \c logger option in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if the calling code may not receive that logger itself

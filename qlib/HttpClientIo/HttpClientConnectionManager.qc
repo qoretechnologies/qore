@@ -863,8 +863,19 @@ auto mgr_h3 = new HttpClientConnectionManager({"protocol": "h3"});
     architecture eliminates cross-controller deadlocks that can occur when object
     destructors fire on one controller's I/O thread and cancel operations on
     another controller.
+
+    @par Logger
+    The class inherits @ref Logger::LoggerOwnerDelegation "LoggerOwnerDelegation", so that the logger that the
+    manager had before a logger change that fails is known, and whether the host gave it: @ref setLogger() makes its
+    change as a @ref Logger::LoggerWrapper "LoggerWrapper" does (see
+    @ref Logger::LoggerOwnerDelegation::enterLoggerChange() "LoggerOwnerDelegation::enterLoggerChange()").  The manager
+    gets back that logger when the client whose change gave it the logger of the change gets back its own, if it still
+    has the logger of the change and the calling code may give it that logger, with the checks of @ref setLogger() (see
+    @ref Logger::LoggerWrapper::setLoggerAndGiveTo() "LoggerWrapper::setLoggerAndGiveTo()"; qore#9623).  After a failed
+    change through a client of another owner, a shared connection manager can keep the logger of that change until
+    its logger is set again.
 */
-public class HttpClientConnectionManager inherits HttpClientConnectionManagerBase {
+public class HttpClientConnectionManager inherits HttpClientConnectionManagerBase, Logger::LoggerOwnerDelegation {
     private {
         #! The errors of @ref migrateAll() that are errors of the caller, not of the connection being migrated
         /** They end @ref migrateAll(); any other error of a migration drains its connection
@@ -10281,6 +10292,9 @@ printf("%d connection(s) migrated\n", migrated);
         of the logger are called at once, and a thread whose thread-local variables can no longer be assigned (a
         thread that is ending, or the cleanup of the modules at the end of the process) logs at once (qore#8913)
 
+        @note after a failed logger change of a client, see the class description for the logger that a shared manager
+        has
+
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
         @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the logger
         of a connection manager that its sandbox did not create (see
@@ -10290,13 +10304,38 @@ printf("%d connection(s) migrated\n", migrated);
         # restricted code that does not own the manager cannot reconfigure it (qore#7830)
         checkStateCaller("set the logger of");
         # the manager can be shared by the clients of several owners (issue 6842); also the setLoggerOf() call of
-        # trusted code that gives a manager that it created for sandboxed code the host's logger (qore#9623)
-        Logger::LoggerWrapper::checkLoggerChange(self, logger);
+        # trusted code that gives a manager that it created for sandboxed code the host's logger (qore#9623); the
+        # change is made with no other change of the manager's logger at the same time and records the logger that the
+        # owner or the host gives it, so that the manager gets it back after a failed change (see
+        # Logger::LoggerOwnerDelegation::enterLoggerChange()); the Gate of the change is entered before log_lock, and
+        # after the Gate of a client whose change gives the manager its logger
+        Logger::LoggerOwnerDelegation::enterLoggerChange(self, logger);
+        on_exit Logger::LoggerOwnerDelegation::exitLoggerChange(self);
         Mutex al = HttpClientDeferredLog::lock(log_lock);
         on_exit HttpClientDeferredLog::unlock(al);
         # the connections and streams that have the masking logger log into the new logger, masked
         log_masker.setLoggerIntern(log_masker_key, logger);
         self.logger = logger ? log_front : NOTHING;
+    }
+
+    #! Returns the logger of the manager (see Logger::LoggerOwnerDelegation::getLoggerForDelegation())
+    private *LoggerInterface getLoggerForDelegation() {
+        return log_masker.getLoggerIntern(log_masker_key);
+    }
+
+    #! Gives the manager back a logger that it had, with the checks of setLogger() (see
+    #! Logger::LoggerOwnerDelegation::setLoggerForDelegation())
+    private setLoggerForDelegation(*LoggerInterface logger) {
+        setLogger(logger);
+    }
+
+    #! Removes the logger of the manager without any check (see
+    #! Logger::LoggerOwnerDelegation::dropLoggerForDelegation())
+    private dropLoggerForDelegation() {
+        # without the lock, which the caller may not be able to take (see
+        # Logger::LoggerOwnerDelegation::dropLoggerForDelegation())
+        log_masker.setLoggerIntern(log_masker_key, NOTHING);
+        remove self.logger;
     }
 
     #! Registers a mask that the manager applies to everything that it, its connections and its streams log

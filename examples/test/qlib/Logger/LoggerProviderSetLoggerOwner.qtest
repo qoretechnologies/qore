@@ -184,6 +184,14 @@ object sub provider_%s() {
             .getValue(o);
     }
 
+    #! the logger that a logger logs with: the logger of a RestrictedLogger
+    private static auto logsWith(auto l) {
+        return l instanceof RestrictedLogger
+            ? cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::RestrictedLogger").getMember("logger"))
+                .getValue(l)
+            : l;
+    }
+
     #! the REST client of a provider
     private static object clientOf(object prov) {
         return prov.getRestClient();
@@ -225,14 +233,17 @@ object sub provider_%s() {
         }
     }
 
-    #! the code that a sandbox governs sets the logger of a provider that it created
+    #! the code that a sandbox governs sets the logger of a provider that it created, and of its REST client
     ownTest() {
         foreach list<auto> row in (Rows) {
             foreach string kind in (Governed) {
                 string label = sprintf("%s: %s", kind, row[0]);
                 object prov = pgms{kind}.callFunction("provider_" + row[1]);
                 assertEq(NOTHING, pgms{kind}.callFunction("set_logger", prov), label + ": allowed");
-                assertTrue(loggerOf(prov) instanceof Logger, label + ": the provider keeps the code's logger");
+                auto l = loggerOf(prov);
+                assertTrue(l instanceof Logger && l !== logger, label + ": the provider keeps the code's logger");
+                # the REST client, which the code created with the provider, gets it too
+                assertTrue(logsWith(clientOf(prov).getLogger()) === l, label + ": its client has the code's logger");
             }
         }
     }

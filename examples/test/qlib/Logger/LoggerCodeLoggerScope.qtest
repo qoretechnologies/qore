@@ -6,7 +6,9 @@
 # LoggerWrapper::setLoggerOf() and LoggerWrapper::mayGiveLoggerTo() decide host authority by the code that started the
 # call and by the object that gives the logger (qore#9623).  A data provider or DPQL session of sandboxed code or a
 # tenant gives a logger only to the objects that the code may change; the other objects keep their logger.  A data
-# provider of the REST services whose client refuses the logger keeps its logger.
+# provider of the REST services whose client refuses the logger keeps its logger.  When
+# LoggerWrapper::setLoggerAndGiveTo() gives the objects back their logger after an error, it has no more authority than
+# the change that failed and gives a logger only to the objects that the change gave one.
 
 %modern
 %no-child-restrictions
@@ -20,9 +22,21 @@
 %requires RestClient
 %requires RestClientIo
 %requires RestSchemaValidator
+%requires HttpClientIo
 %requires DeelDataProvider
 %requires MewsRestDataProvider
+%requires MewsRestClient
+%requires SwaggerDataProvider
+%requires Swagger
 %requires reflection
+# the module of the test fixture: as trusted code, loaded by its path, or as library code, found by its name in a
+# module directory of library code (QORE_MODULE_DIR), when LoggerFixtureKinds.qtest runs this test with
+# LOGGER_FIXTURE_AS_LIBRARY defined
+%ifdef LOGGER_FIXTURE_AS_LIBRARY
+%requires LoggerDelegationFixture
+%else
+%requires ./LoggerDelegationFixture.qm
+%endif
 
 %exec-class LoggerCodeLoggerScopeTest
 
@@ -32,12 +46,125 @@ const Code = "%modern
 %requires DataProvider
 %requires RestClient
 %requires RestClientIo
+%requires HttpClientIo
 %requires DeelDataProvider
 %requires MewsRestDataProvider
+%requires MewsRestClient
+%requires SwaggerDataProvider
+%requires Swagger
+%requires LoggerDelegationFixture
+
+#! a connection manager of the code's own
+HttpClientIo::HttpClientConnectionManager sub own_manager() {
+    return new HttpClientIo::HttpClientConnectionManager();
+}
+
+#! a REST client of the code's own on the given connection manager, whose logger it sets to a logger of its own;
+#! returns the client and the logger
+hash<auto> sub own_manager_client(HttpClientIo::HttpClientConnectionManager mgr) {
+    RestClientIo::RestClientIo rest({\"url\": \"http://127.0.0.1:1\"}, mgr);
+    Logger l(\"owner\");
+    rest.setLogger(l);
+    return {\"client\": rest, \"logger\": l};
+}
+
+#! a log appender of the code's own that keeps the messages that it is given
+class Rec inherits LoggerAppenderWithLayout {
+    public {
+        list<string> l = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout(\"rec\", new LoggerLayoutPattern(\"%m\")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            l += params;
+        }
+    }
+}
+
+#! a REST client of the code's own on the given connection manager, whose logger it sets to a logger of its own that
+#! keeps its messages; returns the client, the logger and its appender
+hash<auto> sub own_recording_client(HttpClientIo::HttpClientConnectionManager mgr, string name) {
+    RestClientIo::RestClientIo rest({\"url\": \"http://127.0.0.1:1\"}, mgr);
+    Rec r();
+    Logger l(name, LoggerLevel::getLevelAll());
+    l.addAppender(r);
+    rest.setLogger(l);
+    return {\"client\": rest, \"logger\": l, \"rec\": r};
+}
+
+#! makes a request with the given client of the code, which fails, so that the client and its connection manager log
+sub request(object rest) {
+    try {
+        rest.restGet(\"/\");
+    } catch (hash<ExceptionInfo> ex) {
+        # the connection is refused
+    }
+}
+
+#! returns the messages that the given appender of the code kept and drops them
+list<string> sub take_messages(object rec) {
+    list<string> rv = rec.l;
+    rec.l = ();
+    return rv;
+}
+
+#! a Mews REST client of the code's own that reports another logger than its own and records the loggers that it is
+#! given
+class MisreportingMews inherits MewsRestClient::MewsRestClient {
+    public {
+        list<auto> calls = ();
+        *LoggerInterface reported;
+    }
+
+    constructor(hash<auto> opts) : MewsRestClient::MewsRestClient(opts, True) {
+    }
+
+    setLogger(*LoggerInterface l) {
+        push calls, l;
+    }
+
+    private *LoggerInterface getLoggerForDelegation() {
+        return reported;
+    }
+}
+
+#! returns a Mews REST client of the code's own that reports another logger than its own
+object sub misreporting_mews(object schema) {
+    return new MisreportingMews({\"url\": \"http://127.0.0.1:1\", \"client_token\": \"c\", \"access_token\": \"a\",
+        \"validator\": schema});
+}
+
+#! sets the logger that the given client of the code reports
+sub set_reported(object o, *LoggerInterface l) {
+    o.reported = l;
+}
+
+#! returns the loggers that the given client of the code was given
+list<auto> sub reported_calls(object o) {
+    return o.calls;
+}
+
+#! an object of a class of the code's own that holds a logger
+class OwnWrapper inherits LoggerWrapper {
+}
+
+#! returns an object of a class of the code's own that holds a logger
+LoggerWrapper sub own_class_wrapper() {
+    return new OwnWrapper();
+}
 
 #! calls a closure of the host
 auto sub via(code c) {
     return c();
+}
+
+#! the asynchronous client that the given connection creates for the code
+object sub client_of(object conn) {
+    return conn.getAsync(False);
 }
 
 #! a data provider of the code's own around the given REST client, whose logger it sets to the given logger twice (the
@@ -83,6 +210,197 @@ code sub give_cb(object rest) {
     };
 }
 
+#! a data provider of the code's own: a subclass of a data provider of the host's modules
+class OwnDeel inherits DeelDataProvider {
+    constructor(DeelRestClient::DeelRestClientIo rest) : DeelDataProvider(rest) {
+    }
+}
+
+#! an object of the code's own that gives its logger to the object that it holds: a subclass of an object of library
+#! code that gives its logger with LoggerWrapper::setLoggerAndGiveTo()
+class OwnHolder inherits FixtureHolder {
+    constructor(object first) : FixtureHolder(first) {
+    }
+}
+
+#! a REST client of the code's own: synchronous or asynchronous
+object sub own_client(bool sync) {
+    return sync
+        ? new RestClient({\"url\": \"http://127.0.0.1:1\"}, True)
+        : new DeelRestClient::DeelRestClientIo({\"url\": \"http://127.0.0.1:1\", \"apikey\": \"k\"});
+}
+
+#! an object of library code gives the given object another logger and fails on its second object, which refuses the
+#! logger, so that the given object gets back its logger; returns the error
+*string sub change_with_error(object o) {
+    FixtureHolder holder(o, new FixtureRefusing());
+    try {
+        holder.setLogger(new Logger(\"next\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! an object of the code's own around the given client gets a logger of the code, then gets back that logger after
+#! another change fails; returns the object, the code's logger and the error of the failed change
+hash<auto> sub change_and_restore(object rest, bool sync) {
+    Logger code_logger(\"code\");
+    object prov = sync ? new OwnHolder(rest) : new OwnDeel(rest);
+    prov.setLogger(code_logger);
+    return {\"prov\": prov, \"code_logger\": code_logger, \"err\": change_with_error(prov)};
+}
+
+#! a data provider of the code's own around the given asynchronous client, with a logger of the code's own; returns
+#! the provider and the logger
+hash<auto> sub own_provider(object rest) {
+    OwnDeel prov(rest);
+    Logger code_logger(\"code\");
+    prov.setLogger(code_logger);
+    return {\"prov\": prov, \"code_logger\": code_logger};
+}
+
+#! sets the logger of the given object to a logger of the code's own and then to the given logger, which the code holds
+*string sub set_two(object o, LoggerInterface l) {
+    try {
+        o.setLogger(new Logger(\"code\"));
+        o.setLogger(l);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! an object of the code's own that gives a logger to the given objects with LoggerWrapper::setLoggerAndGiveTo(), from
+#! its own override of that method
+class OwnGiver inherits LoggerWrapper {
+    private setLoggerAndGiveTo(*LoggerInterface l, list<auto> objs) {
+        LoggerWrapper::setLoggerAndGiveTo(l, objs);
+    }
+
+    give(*LoggerInterface l, list<auto> objs) {
+        setLoggerAndGiveTo(l, objs);
+    }
+}
+
+#! an object of the code's own whose logger change sets the REST client of the given data provider to the given client
+#! and then fails
+class ClientSwitch inherits LoggerWrapper {
+    private {
+        object prov;
+        object rest;
+    }
+
+    constructor(object prov, object rest) {
+        self.prov = prov;
+        self.rest = rest;
+    }
+
+    setLogger(*LoggerInterface l) {
+        prov.setRestClient(rest);
+        throw \"REFUSED\", \"the object refuses the logger\";
+    }
+}
+
+#! a minimal Swagger schema
+const SwaggerDoc = {
+    \"swagger\": \"2.0\",
+    \"info\": {\"title\": \"t\", \"version\": \"1\"},
+    \"paths\": {\"/x\": {\"get\": {\"responses\": {\"200\": {\"description\": \"ok\"}}}}},
+};
+
+#! a Swagger data provider of the code's own with a REST client of its own: synchronous or asynchronous; returns the
+#! provider and its client
+hash<auto> sub swagger_provider(bool sync) {
+    object rest = sync
+        ? new RestClient({\"url\": \"http://127.0.0.1:1\"}, True)
+        : new RestClientIo::RestClientIo({\"url\": \"http://127.0.0.1:1\"});
+    return {
+        \"prov\": new SwaggerDataProvider(new SwaggerSchema(\"doc\", SwaggerDoc), rest),
+        \"rest\": rest,
+    };
+}
+
+#! an object of the code's own whose logger change sets the REST client of the given provider to the given client and
+#! fails
+object sub client_switch(object prov, object rest) {
+    return new ClientSwitch(prov, rest);
+}
+
+#! gives the given objects a logger of the code's own with an object of the code's own; returns the error
+*string sub give_to(list<auto> objs) {
+    try {
+        OwnGiver g();
+        g.give(new Logger(\"next\"), objs);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! an object of the code whose logger change calls the given closure of the host, and then fails
+class CallbackChange inherits LoggerWrapper {
+    private {
+        code c;
+    }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    setLogger(*LoggerInterface l) {
+        c();
+        throw \"REFUSED\", \"the object refuses the logger\";
+    }
+}
+
+#! a holder of the code around the given holder and an object that calls the given closure of the host in its logger
+#! change; the code changes the logger of the outer holder, which fails; returns the error
+*string sub change_with_callback(object inner, code c) {
+    FixtureHolder outer(inner, new CallbackChange(c));
+    try {
+        outer.setLogger(new Logger(\"code\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! returns a holder of the code around the given object
+FixtureHolder sub code_holder(object first) {
+    return new FixtureHolder(first);
+}
+
+#! returns a logger of the code's own
+Logger sub code_logger() {
+    return new Logger(\"code\");
+}
+
+#! sets the logger of the given object to a logger of the code's own; returns the error
+*string sub set_own_logger(object o) {
+    try {
+        o.setLogger(new Logger(\"own\"));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! sets the REST client of the given data provider of the code's own
+sub set_client(object prov, object rest) {
+    prov.setRestClient(rest);
+}
+
+#! returns a Mews data provider of the code's own around the given REST client
+object sub mews_provider(object rest) {
+    return new MewsRestTablesDataProvider(rest);
+}
+
+#! returns an object of the code's own that holds a logger
+LoggerWrapper sub own_wrapper() {
+    return new LoggerWrapper();
+}
+
+#! gives the given object of the code's own the given logger
+sub set_logger(object o, LoggerInterface l) {
+    o.setLogger(l);
+}
+
 #! a REST client of the code's own whose logger cannot be changed
 class ErrorClient inherits DeelRestClient::DeelRestClientIo {
     constructor() : DeelRestClient::DeelRestClientIo({\"url\": \"http://127.0.0.1:1\", \"apikey\": \"k\"}) {
@@ -120,6 +438,23 @@ class CallbackProbe inherits LoggerWrapper {
     setLogger(*LoggerInterface l) {
         LoggerWrapper::setLogger(l);
         cb(l);
+    }
+}
+
+#! a log appender of the host that keeps the messages that it is given
+class HostRec inherits LoggerAppenderWithLayout {
+    public {
+        list<string> l = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            l += params;
+        }
     }
 }
 
@@ -164,6 +499,223 @@ hash<auto> sub two_holder() {
     return rv;
 }
 
+#! an object of the host whose logger change calls the given code, and then fails
+class HookThenFail inherits LoggerWrapper {
+    private {
+        code hook;
+    }
+
+    constructor(code hook) {
+        self.hook = hook;
+    }
+
+    setLogger(*LoggerInterface l) {
+        hook();
+        throw "REFUSED", "the object refuses the logger";
+    }
+}
+
+#! a connection manager of the host whose next logger change fails when the host asks for it
+class FailingManager inherits HttpClientConnectionManager {
+    private {
+        bool fail;
+    }
+
+    failNextChange() {
+        fail = True;
+    }
+
+    setLogger(*LoggerInterface l) {
+        if (fail) {
+            fail = False;
+            throw "REFUSED", "the manager refuses the logger";
+        }
+        HttpClientConnectionManager::setLogger(l);
+    }
+}
+
+#! a thread of the host, started by the host, that runs the code that it is given and returns its result: code of the
+#! host that a call of sandboxed code runs acts for that code, as does a thread that it starts
+class HostWorker {
+    private {
+        Queue req();
+        Queue res();
+        Counter done(1);
+    }
+
+    constructor() {
+        background sub () {
+            on_exit done.dec();
+            while (True) {
+                *code c = req.get();
+                if (!c) {
+                    break;
+                }
+                try {
+                    res.push({"value": c()});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"err": ex.err});
+                }
+            }
+        }();
+    }
+
+    #! runs the code in the thread and returns its result
+    hash<auto> run(code c) {
+        req.push(c);
+        return res.get();
+    }
+
+    #! ends the thread
+    stop() {
+        req.push(NOTHING);
+        done.waitForZero();
+    }
+}
+
+#! an object of the host that gives a logger to the given objects with LoggerWrapper::setLoggerAndGiveTo()
+class HostGiver inherits LoggerWrapper {
+    give(*LoggerInterface l, list<auto> objs) {
+        setLoggerAndGiveTo(l, objs);
+    }
+}
+
+#! an object of the host whose logger change sets the object that the given forwarder passes its logger on to, and
+#! then fails
+class ChildSwitch inherits LoggerWrapper {
+    private {
+        FixtureForwarder fwd;
+        object child;
+    }
+
+    constructor(FixtureForwarder fwd, object child) {
+        self.fwd = fwd;
+        self.child = child;
+    }
+
+    setLogger(*LoggerInterface l) {
+        fwd.setChild(child);
+        throw "REFUSED", "the object refuses the logger";
+    }
+}
+
+#! an object of the host whose logger change sets the logger of the given object to another logger, and then fails
+class LaterChange inherits LoggerWrapper {
+    private {
+        LoggerWrapper target;
+    }
+
+    constructor(LoggerWrapper target) {
+        self.target = target;
+    }
+
+    setLogger(*LoggerInterface l) {
+        target.setLogger(new Logger("later"));
+        throw "REFUSED", "the object refuses the logger";
+    }
+}
+
+#! an object of the host that counts down a Counter when it is destroyed
+class Counted inherits LoggerWrapper {
+    private {
+        Counter destroyed;
+    }
+
+    constructor(Counter destroyed) {
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.dec();
+    }
+}
+
+#! an object of the host whose logger change waits until the host lets it go on, and then fails or takes the logger
+class PausingChange inherits LoggerWrapper {
+    private {
+        Counter reached;
+        Counter go;
+        bool fail;
+    }
+
+    constructor(Counter reached, Counter go, bool fail) {
+        self.reached = reached;
+        self.go = go;
+        self.fail = fail;
+    }
+
+    setLogger(*LoggerInterface l) {
+        reached.dec();
+        go.waitForZero();
+        if (fail) {
+            throw "REFUSED", "the object refuses the logger";
+        }
+        LoggerWrapper::setLogger(l);
+    }
+}
+
+#! an object of the host whose logger change sets the REST client of the given data provider to the given client in
+#! another thread, waits for that thread, and then fails
+class ThreadClientSwitch inherits LoggerWrapper {
+    private {
+        object prov;
+        object rest;
+    }
+
+    constructor(object prov, object rest) {
+        self.prov = prov;
+        self.rest = rest;
+    }
+
+    setLogger(*LoggerInterface l) {
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        code switch_client = sub () {
+            on_exit done.dec();
+            try {
+                prov.setRestClient(rest);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        };
+        background switch_client();
+        done.waitForZero();
+        if (err) {
+            throw err.err, err.desc;
+        }
+        throw "REFUSED", "the object refuses the logger";
+    }
+}
+
+#! an object of the host that takes the logger and then fails, as an object whose own change fails after it changed
+#! its logger
+class HalfWayChange inherits LoggerWrapper {
+    #! sets the logger without failing
+    setLoggerForTest(*LoggerInterface l) {
+        LoggerWrapper::setLogger(l);
+    }
+
+    setLogger(*LoggerInterface l) {
+        LoggerWrapper::setLogger(l);
+        throw "REFUSED", "the object refuses the logger after it took it";
+    }
+}
+
+%ifdef LOGGER_FIXTURE_AS_LIBRARY
+#! True if the module of the test fixture is library code
+const FixtureAsLibrary = True;
+%else
+#! True if the module of the test fixture is library code
+const FixtureAsLibrary = False;
+%endif
+
+#! a minimal Swagger schema
+const MinimalSwagger = {
+    "swagger": "2.0",
+    "info": {"title": "t", "version": "1"},
+    "paths": {"/x": {"get": {"responses": {"200": {"description": "ok"}}}}},
+};
+
 #! the kinds of code that a sandbox governs
 const Governed = ("qorus-portable-group", "sandboxed", "tenant");
 
@@ -187,6 +739,66 @@ public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
         addTestCase("the logger given to an object with host authority is not given to another object by code that it "
             "calls", \grantTest());
         addTestCase("a data provider whose REST client refuses the logger keeps its logger", \refusedTest());
+        addTestCase("after an error each object gets back its logger with the rights of the calling code",
+            \restoreAfterErrorTest());
+        addTestCase("a client whose delegation was revoked keeps its logger after an error of a change of the code",
+            \restoreAfterRevocationTest());
+        addTestCase("an object's record of a logger from the host ends with the next logger change",
+            \hostRecordEndsTest());
+        addTestCase("the module of the test fixture is loaded as "
+            + (FixtureAsLibrary ? "library code" : "trusted code"),
+            \fixtureKindTest());
+        addTestCase("a failed change gives back loggers only to the objects that it gave a logger, with the rights "
+            "of the code that started it", \restoreReachTest());
+        addTestCase("a failed change gives back loggers only to the objects that it gave a logger when another thread "
+            "changed the objects that a holder holds", \restoreReachThreadTest());
+        addTestCase("a failed change gives back loggers only to the objects that it gave a logger through nested "
+            "changes", \restoreReachNestedTest());
+        addTestCase("the logger that the host gave an object is known to come from the host after failed and refused "
+            "changes", \hostRecordTest());
+        addTestCase("a failed change gives back loggers only through the holders that gave them, to objects that still "
+            "have the logger of the change", \restoreHolderTest());
+        addTestCase("the logger that the host gave an object is known to come from the host after its own change "
+            "failed", \hostRecordOwnChangeTest());
+        addTestCase("after a failed change of the code, an object that a closure of the host changed through a holder "
+            "of the code gets no logger with host authority", \restoreClosureChangeTest());
+        addTestCase("a logger of the code that the host gives an object is not known to come from the host",
+            \hostRecordCodeLoggerTest());
+        addTestCase("a failed change leaves the thread nothing of it", \restoreReleaseTest());
+        addTestCase("the failed changes of two threads that overlap each give back the loggers of their own objects",
+            \restoreThreadsTest());
+        addTestCase("after a failed change, an object below the first level gets back its own logger, not the logger "
+            "of its holder", \restoreOwnLoggerTest());
+        addTestCase("after a failed change of the host, a client that sandboxed code put into its data provider gets "
+            "back its own logger", \restoreOwnClientLoggerTest());
+        addTestCase("a logger that a failed change gives back is not known to come from the host because the host "
+            "made the change", \restoreHostRecordTest());
+        addTestCase("after a failed change, an object whose own change failed after it took the logger gets back its "
+            "logger", \restoreHalfWayTest());
+        addTestCase("after a failed change, an object that is given the logger twice gets back its logger",
+            \restoreTwiceTest());
+        addTestCase("after a failed change of the host, a connection manager that clients of two Programs share "
+            "logs only to the logger of its owner, of the host or of the change", \restoreSharedManagerTest());
+        addTestCase("a connection manager whose delegation is revoked never keeps the logger of the code that it was "
+            "delegated to", \managerRevocationTest());
+        addTestCase("after a failed change of the host, a client created for the code that got the host's logger from "
+            "the host, and its connection manager, get back exactly that logger", \hostLoggerManagerTest());
+        addTestCase("two clients created for the code change the logger of their connection manager one after the "
+            "other", \managerTwoClientsTest());
+        addTestCase("after a failed change of the host, a client that a Mews data provider holds gets back its logger "
+            "if it may be given it", \restoreMewsClientTest());
+        addTestCase("after a failed change of the host, a client that reports another logger is never given it",
+            \restoreMisreportTest());
+        addTestCase("after a failed change of the host, a change of the owner or a revocation made before it fails "
+            "stands", \restoreOwnerBetweenTest());
+        addTestCase("after nested failed changes of the host, each object gets back exactly its logger",
+            \restoreNestedTest());
+        addTestCase("after a failed change of the host, a connection manager at the first level gets back exactly "
+            "its logger", \restoreFirstLevelTest());
+        addTestCase("after a failed change of the code, a logger from the host is given back with the rights of the "
+            "code", \restoreCodeStartedTest());
+        addTestCase("after a failed change of the host, a logger of the code that is given back is not known to come "
+            "from the host", \restoreNotHostTest());
         set_return_value(main());
     }
 
@@ -235,6 +847,33 @@ public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
     #! the logger of an object that inherits LoggerWrapper
     private static auto loggerOf(object o) {
         return held(o, "Logger::LoggerWrapper");
+    }
+
+    #! the logger that a logger wraps, or the logger itself
+    private static auto baseLogger(auto l) {
+        while (l instanceof RestrictedLogger) {
+            l = held(l, "Logger::RestrictedLogger");
+        }
+        return l;
+    }
+
+    #! the logger of a synchronous or asynchronous REST client
+    private static auto clientLogger(object rest) {
+        return baseLogger(rest instanceof RestClientIo::RestClientIo ? held(rest, "RestClientIo::RestClientIo")
+            : loggerOf(rest));
+    }
+
+    #! a synchronous or asynchronous REST client that trusted code created for the given code (or for the host, with
+    #! no code), with the given logger
+    private object otherClientFor(*Program p, bool sync, Logger l) {
+        code mk = object sub () {
+            return sync
+                ? new RestClient({"url": "http://127.0.0.1:1"}, True)
+                : new DeelRestClient::DeelRestClientIo({"url": "http://127.0.0.1:1", "apikey": "k"});
+        };
+        object rest = p ? p.callFunction("via", mk) : mk();
+        rest.setLogger(l);
+        return rest;
     }
 
     #! the loggers of the host that the code holds: a lent connection, a lent data provider, a logger passed to it
@@ -371,6 +1010,1300 @@ public class LoggerCodeLoggerScopeTest inherits QUnit::Test {
             hash<auto> rv = pgms{kind}.callFunction("refused_provider");
             assertEq("REFUSED", rv.err, kind + ": the error of the client");
             assertEq(NOTHING, loggerOf(rv.prov), kind + ": the data provider keeps its logger");
+        }
+    }
+
+    #! an object of library code whose change fails gives an object of the code (a data provider around an
+    #! asynchronous client, a holder of a synchronous client) back the code's logger with the code's rights; the
+    #! clients that trusted code created for the code, for other code or for the host keep their logger (qore#9623)
+    restoreAfterErrorTest() {
+        foreach string kind in (Governed) {
+            foreach bool sync in ((False, True)) {
+                string type = sync ? "synchronous" : "asynchronous";
+                hash<string, *Program> owners = {"the code": pgms{kind}, "the host": NOTHING};
+                map owners{"other " + $1} = others{$1}, Governed;
+                foreach hash<auto> v in (owners.pairIterator()) {
+                    Logger client_log("client");
+                    object rest = otherClientFor(v.value, sync, client_log);
+                    hash<auto> rv = pgms{kind}.callFunction("change_and_restore", rest, sync);
+                    string label = sprintf("%s: %s client created for %s", kind, type, v.key);
+                    assertEq("REFUSED", rv.err, label + ": the error of the failed change");
+                    assertTrue(clientLogger(rest) === client_log, label + ": the client keeps its logger");
+                    assertTrue(baseLogger(loggerOf(rv.prov)) === rv.code_logger,
+                        label + ": the provider gets back the code's logger");
+                }
+                # a client of the code's own gets back the code's logger
+                object own = pgms{kind}.callFunction("own_client", sync);
+                hash<auto> rv = pgms{kind}.callFunction("change_and_restore", own, sync);
+                assertEq("REFUSED", rv.err, sprintf("%s: %s client of the code: the error", kind, type));
+                assertTrue(clientLogger(own) === rv.code_logger,
+                    sprintf("%s: %s client of the code gets back the code's logger", kind, type));
+            }
+        }
+    }
+
+    #! a client that was delegated to the code and whose delegation another sandbox revoked keeps the logger that it
+    #! got back with the revocation when a data provider of the code gets back the code's logger (qore#9623)
+    restoreAfterRevocationTest() {
+        foreach string kind in (Governed) {
+            Logger client_log("client");
+            object rest = pgms{kind}.callFunction("via", object sub () {
+                DeelRestClient::DeelRestClientIo c({"url": "http://127.0.0.1:1", "apikey": "k"});
+                assertTrue(call_static_method("Logger::LoggerWrapper", "delegateLoggerToCaller", c),
+                    kind + ": delegateLoggerToCaller()");
+                return c;
+            });
+            rest.setLogger(client_log);
+            hash<auto> rv = pgms{kind}.callFunction("own_provider", rest);
+            object prov = rv.prov;
+            auto code_logger = rv.code_logger;
+            assertTrue(clientLogger(rest) === code_logger, kind + ": the delegated client gets the code's logger");
+            code delegate = bool sub () {
+                return call_static_method("Logger::LoggerWrapper", "delegateLoggerToCaller", rest);
+            };
+            assertFalse(others{kind}.callFunction("via", delegate), kind + ": another sandbox revokes the delegation");
+            assertTrue(clientLogger(rest) === client_log,
+                kind + ": the client gets back its logger with the revocation");
+            *string err = pgms{kind}.callFunction("change_with_error", prov);
+            assertEq("REFUSED", err, kind + ": the error of the failed change");
+            assertTrue(clientLogger(rest) === client_log, kind + ": the revoked client keeps its logger");
+            assertTrue(baseLogger(loggerOf(prov)) === code_logger, kind + ": the provider gets back the code's logger");
+        }
+    }
+
+    #! the module of the test fixture is loaded as the kind of code that this run tests: as trusted code (loaded by its
+    #! path) or as library code (from a module directory of library code); the logger checks see the code that calls
+    #! library code, so only the cases whose results depend on the code that starts a call through the fixture (the
+    #! check of the logger in LoggerOwnerDelegation::hostMakesChange(), which tells a logger that the code holds as its
+    #! own from one of the host) need the run with the fixture as trusted code; LoggerFixtureKinds.qtest runs the cases
+    #! of the fixture with it as library code
+    fixtureKindTest() {
+        assertEq(FixtureAsLibrary, get_module_hash().LoggerDelegationFixture.library,
+            "the module of the test fixture is " + (FixtureAsLibrary ? "library code" : "trusted code"));
+    }
+
+    #! the starters of a change: the code, the host, or a closure of the host that the code calls; each gives the given
+    #! objects a logger and returns the error of the change
+    private hash<string, code> starters(string kind) {
+        return {
+            "the code": *string sub (list<auto> objs) {
+                return pgms{kind}.callFunction("give_to", objs);
+            },
+            "the host": *string sub (list<auto> objs) {
+                try {
+                    HostGiver g();
+                    g.give(new Logger("next"), objs);
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            },
+            # the closure gives a holder of library code that it creates for the code the host's logger with host
+            # authority, as code of the host that acts for sandboxed code can (a logger created under the sandbox
+            # would be one of the code)
+            "a closure of the host": *string sub (list<auto> objs) {
+                Logger next("next");
+                return pgms{kind}.callFunction("via", *string sub () {
+                    FixtureHolder holder(objs[0], objs[1]);
+                    try {
+                        LoggerWrapper::setLoggerOf(holder, next);
+                    } catch (hash<ExceptionInfo> ex) {
+                        return ex.err;
+                    }
+                });
+            },
+        };
+    }
+
+    #! the code that a REST client is created for: the code itself, the host, or other code of each kind
+    private hash<string, *Program> clientOwners(string kind) {
+        hash<string, *Program> rv = {"the code": pgms{kind}, "the host": NOTHING};
+        map rv{"other " + $1} = others{$1}, Governed;
+        return rv;
+    }
+
+    #! a data provider of the code's own gets a logger of the host; a change that gives it and an object of the code a
+    #! logger fails, and the object sets the provider's REST client to another client before it fails: the provider gets
+    #! back its logger, the other client, which the change did not give a logger, keeps its logger, and the client that
+    #! the provider held keeps the logger that the change gave it, whoever started the change (qore#9623)
+    restoreReachTest() {
+        foreach string kind in (Governed) {
+            foreach hash<auto> st in (starters(kind).pairIterator()) {
+                foreach bool sync in ((False, True)) {
+                    foreach hash<auto> owner in (clientOwners(kind).pairIterator()) {
+                        string label = sprintf("%s: started by %s: %s client created for %s", kind, st.key,
+                            sync ? "synchronous" : "asynchronous", owner.key);
+                        Logger clog("client");
+                        object other = otherClientFor(owner.value, sync, clog);
+                        hash<auto> sp = pgms{kind}.callFunction("swagger_provider", sync);
+                        Logger plog("provider");
+                        sp.prov.setLogger(plog);
+                        object sw = pgms{kind}.callFunction("client_switch", sp.prov, other);
+                        assertEq("REFUSED", st.value((sp.prov, sw)), label + ": the error of the failed change");
+                        assertTrue(clientLogger(other) === clog, label + ": the other client keeps its logger");
+                        assertTrue(baseLogger(loggerOf(sp.prov)) === plog,
+                            label + ": the provider gets back its logger");
+                        assertEq("next", clientLogger(sp.rest).getName(),
+                            label + ": the client that the provider held keeps the logger that the change gave it");
+                    }
+                }
+            }
+        }
+    }
+
+    #! as restoreReachTest(), with the REST client of the provider set by another thread of the host while the change
+    #! that the host starts runs (qore#9623)
+    restoreReachThreadTest() {
+        foreach string kind in (Governed) {
+            foreach bool sync in ((False, True)) {
+                foreach hash<auto> owner in (clientOwners(kind).pairIterator()) {
+                    string label = sprintf("%s: %s client created for %s", kind, sync ? "synchronous" : "asynchronous",
+                        owner.key);
+                    Logger clog("client");
+                    object other = otherClientFor(owner.value, sync, clog);
+                    hash<auto> sp = pgms{kind}.callFunction("swagger_provider", sync);
+                    Logger plog("provider");
+                    sp.prov.setLogger(plog);
+                    *string err;
+                    try {
+                        HostGiver g();
+                        g.give(new Logger("next"), (sp.prov, new ThreadClientSwitch(sp.prov, other)));
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    assertEq("REFUSED", err, label + ": the error of the failed change");
+                    assertTrue(clientLogger(other) === clog, label + ": the other client keeps its logger");
+                    assertTrue(baseLogger(loggerOf(sp.prov)) === plog, label + ": the provider gets back its logger");
+                    assertEq("next", clientLogger(sp.rest).getName(),
+                        label + ": the client that the provider held keeps the logger that the change gave it");
+                }
+            }
+        }
+    }
+
+    #! as restoreReachTest(), with the provider held by an object of library code of the host, which gives it the
+    #! logger in a change of its own within the change that the host starts (qore#9623)
+    restoreReachNestedTest() {
+        foreach string kind in (Governed) {
+            foreach bool sync in ((False, True)) {
+                foreach hash<auto> owner in (clientOwners(kind).pairIterator()) {
+                    string label = sprintf("%s: %s client created for %s", kind, sync ? "synchronous" : "asynchronous",
+                        owner.key);
+                    Logger clog("client");
+                    object other = otherClientFor(owner.value, sync, clog);
+                    hash<auto> sp = pgms{kind}.callFunction("swagger_provider", sync);
+                    FixtureHolder holder(sp.prov);
+                    Logger hlog("holder");
+                    holder.setLogger(hlog);
+                    assertTrue(baseLogger(loggerOf(sp.prov)) === hlog,
+                        label + ": the provider gets the holder's logger");
+                    object sw = pgms{kind}.callFunction("client_switch", sp.prov, other);
+                    *string err;
+                    try {
+                        HostGiver g();
+                        g.give(new Logger("next"), (holder, sw));
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    assertEq("REFUSED", err, label + ": the error of the failed change");
+                    assertTrue(clientLogger(other) === clog, label + ": the other client keeps its logger");
+                    assertTrue(baseLogger(loggerOf(holder)) === hlog, label + ": the holder gets back its logger");
+                    assertTrue(baseLogger(loggerOf(sp.prov)) === hlog, label + ": the provider gets back its logger");
+                    assertEq("next", clientLogger(sp.rest).getName(),
+                        label + ": the client that the provider held keeps the logger that the change gave it");
+                }
+            }
+        }
+    }
+
+    #! a forwarder of the host whose change fails passes its logger on again, in the restore, only to an object that the
+    #! change gave the logger through it (qore#9623):
+    #! - the object that the change sets it to pass its logger on to is not given the logger, and mayGiveLoggerTo()
+    #!   answers no for it
+    #! - an object that the change gave a logger through another holder gets back its logger only through that holder
+    #! - an object whose logger was changed again during the change keeps that logger
+    restoreHolderTest() {
+        {
+            LoggerWrapper first();
+            FixtureForwarder fwd();
+            fwd.setChild(first);
+            Logger flog("forwarder");
+            fwd.setLogger(flog);
+            Logger olog("other");
+            LoggerWrapper other(olog);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (fwd, new ChildSwitch(fwd, other)));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, "the error of the failed change");
+            assertTrue(loggerOf(fwd) === flog, "the forwarder gets back its logger");
+            assertFalse(fwd.may_give, "mayGiveLoggerTo() answers no for the object that the change did not reach");
+            assertTrue(loggerOf(other) === olog, "the object that the change did not reach keeps its logger");
+            assertEq("next", loggerOf(first).getName(),
+                "the object that the forwarder no longer holds keeps the logger of the change");
+        }
+        {
+            Logger qlog("holder");
+            Logger olog("other");
+            LoggerWrapper other(olog);
+            FixtureHolder holder(other);
+            holder.setLogger(qlog);
+            assertTrue(loggerOf(other) === qlog, "the object gets the holder's logger");
+            FixtureForwarder fwd();
+            Logger flog("forwarder");
+            fwd.setLogger(flog);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (fwd, holder, new ChildSwitch(fwd, other)));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, "the error of the failed change through two holders");
+            assertTrue(loggerOf(fwd) === flog, "the forwarder gets back its logger");
+            assertTrue(loggerOf(holder) === qlog, "the holder gets back its logger");
+            assertTrue(loggerOf(other) === qlog,
+                "the object gets back its logger through the holder that gave it the logger of the change");
+        }
+        {
+            LoggerWrapper first();
+            FixtureForwarder fwd();
+            fwd.setChild(first);
+            Logger flog("forwarder");
+            fwd.setLogger(flog);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (fwd, new LaterChange(first)));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, "the error of the failed change that changes a logger again");
+            assertTrue(loggerOf(fwd) === flog, "the forwarder gets back its logger");
+            assertEq("later", loggerOf(first).getName(), "the object keeps the logger that it was given later");
+        }
+    }
+
+    #! a holder of the code holds an object that a closure of the host created for the code; the host gives the holder
+    #! a logger, which the holder passes on.  The code then changes the logger of an outer holder of its own, whose
+    #! second object calls a closure of the host that gives the inner object another logger through the inner holder,
+    #! and then fails: the inner holder gets back the host's logger, and passes it on to the object only with the
+    #! rights of the change, which the code started, so the object keeps the closure's logger (qore#9623)
+    restoreClosureChangeTest() {
+        foreach string kind in (Governed) {
+            LoggerWrapper first = pgms{kind}.callFunction("via", object sub () { return new LoggerWrapper(); });
+            FixtureHolder inner = pgms{kind}.callFunction("code_holder", first);
+            Logger host_log("host");
+            LoggerWrapper::setLoggerOf(inner, host_log);
+            assertTrue(baseLogger(loggerOf(first)) === host_log, kind + ": the object gets the holder's logger");
+            Logger first_log("first");
+            LoggerWrapper::setLoggerOf(first, first_log);
+            Logger closure_log("closure");
+            *string cb_err;
+            *string err = pgms{kind}.callFunction("change_with_callback", inner, sub () {
+                try {
+                    LoggerWrapper::setLoggerOf(first, closure_log, inner);
+                } catch (hash<ExceptionInfo> ex) {
+                    cb_err = ex.err;
+                }
+            });
+            assertEq("REFUSED", err, kind + ": the error of the failed change");
+            assertEq(NOTHING, cb_err, kind + ": the closure gives the object its logger");
+            assertTrue(baseLogger(loggerOf(inner)) === host_log, kind + ": the holder gets back the host's logger");
+            assertEq(NOTHING, hostRecordOf(inner),
+                kind + ": the logger that the holder gets back with the rights of the code is not known to come from "
+                "the host");
+            assertTrue(baseLogger(loggerOf(first)) === closure_log,
+                kind + ": the object keeps the logger that the closure gave it");
+        }
+    }
+
+    #! the host gives an object of library code that a closure of the host created for the code a logger of the
+    #! code, which the object does not pass on to the object that it holds; after a failed change of the host the
+    #! object gets that logger back, which is not known to come from the host, and the object that it holds, which
+    #! the closure created for the code or for other code, gets back its own logger, not the code's (qore#9623)
+    hostRecordCodeLoggerTest() {
+        foreach string kind in (Governed) {
+            hash<string, Program> creators = {"the code": pgms{kind}, "other code": others{kind}};
+            foreach hash<auto> c in (creators.pairIterator()) {
+                LoggerWrapper first = c.value.callFunction("via", object sub () { return new LoggerWrapper(); });
+                Logger first_log("first");
+                LoggerWrapper::setLoggerOf(first, first_log);
+                FixtureHolder holder = pgms{kind}.callFunction("via", object sub () {
+                    return new FixtureHolder(first);
+                });
+                Logger code_log = pgms{kind}.callFunction("code_logger");
+                holder.setLogger(code_log);
+                string what = kind + ": an object created for " + c.key;
+                assertTrue(baseLogger(loggerOf(holder)) === code_log, what + ": the holder gets the code's logger");
+                assertTrue(baseLogger(loggerOf(first)) === first_log,
+                    what + ": the object of the holder keeps its logger");
+                Logger next("next");
+                *string err;
+                try {
+                    FixtureHolder outer(holder, new FixtureRefusing());
+                    outer.setLogger(next);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq("REFUSED", err, what + ": the error of the failed change");
+                assertTrue(baseLogger(loggerOf(holder)) === code_log, what + ": the holder gets back its logger");
+                assertTrue(baseLogger(loggerOf(first)) === first_log,
+                    what + ": the object of the holder gets back its own logger, not the code's");
+            }
+        }
+    }
+
+    #! an object of library code that a closure of the host created for the code holds the host's logger; a change of
+    #! the host of that object fails, and the object keeps that logger as one known to come from the host: a later
+    #! failed change of the host that gave it another logger gives it back that logger with host authority (qore#9623)
+    hostRecordOwnChangeTest() {
+        foreach string kind in (Governed) {
+            Logger l1("l1");
+            hash<auto> r = pgms{kind}.callFunction("via", hash<auto> sub () {
+                LoggerWrapper first();
+                FixtureHolder h(first);
+                LoggerWrapper::setLoggerOf(h, l1);
+                return {"first": first, "h": h};
+            });
+            # an object that refuses the logger, which the closure creates for the code
+            pgms{kind}.callFunction("via", sub () {
+                r.h.setSecond(new FixtureRefusing());
+            });
+            Logger l2("l2");
+            code change = *string sub (object o, LoggerInterface l) {
+                return pgms{kind}.callFunction("via", *string sub () {
+                    try {
+                        LoggerWrapper::setLoggerOf(o, l);
+                    } catch (hash<ExceptionInfo> ex) {
+                        return ex.err;
+                    }
+                });
+            };
+            assertEq("REFUSED", change(r.h, l2), kind + ": the error of the failed change of the holder");
+            assertTrue(baseLogger(loggerOf(r.h)) === l1, kind + ": the holder keeps the host's logger");
+            r.h.setSecond();
+            FixtureHolder outer = pgms{kind}.callFunction("via", FixtureHolder sub () {
+                return new FixtureHolder(r.h, new FixtureRefusing());
+            });
+            assertEq("REFUSED", change(outer, new Logger("l3")), kind + ": the error of the failed outer change");
+            assertTrue(baseLogger(loggerOf(r.h)) === l1, kind + ": the holder gets back the host's logger");
+            assertTrue(baseLogger(loggerOf(r.first)) === l1, kind + ": the object of the holder gets it back too");
+        }
+    }
+
+    #! the objects of a failed change are released when the code that holds them releases them: the thread keeps no
+    #! record of the change (qore#9623)
+    restoreReleaseTest() {
+        Counter destroyed(1);
+        {
+            Counted c(destroyed);
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (c, new ErrorWrapper()));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REFUSED", ex.err, "the error of the failed change");
+            }
+        }
+        assertEq(0, destroyed.getCount(), "the object of the failed change is destroyed");
+    }
+
+    #! a change of one thread that ends while a change of another thread runs, which then fails: the second gives its
+    #! object back its logger (qore#9623)
+    restoreThreadsTest() {
+        Counter reached1(1);
+        Counter go1(1);
+        Counter reached2(1);
+        Counter go2(1);
+        Counter done1(1);
+        Counter done2(1);
+        Logger l1("first");
+        LoggerWrapper o1(l1);
+        Logger l2("second");
+        LoggerWrapper o2(l2);
+        *string err1;
+        *string err2;
+        bool started1;
+        bool started2;
+        code change1 = sub () {
+            on_exit done1.dec();
+            try {
+                HostGiver g();
+                g.give(new Logger("next1"), (o1, new PausingChange(reached1, go1, False)));
+            } catch (hash<ExceptionInfo> ex) {
+                err1 = ex.err;
+            }
+        };
+        code change2 = sub () {
+            on_exit done2.dec();
+            try {
+                HostGiver g();
+                g.give(new Logger("next2"), (o2, new PausingChange(reached2, go2, True)));
+            } catch (hash<ExceptionInfo> ex) {
+                err2 = ex.err;
+            }
+        };
+        {
+            # the Counters are released in any case, so that the threads end
+            on_exit {
+                if (go1.getCount()) {
+                    go1.dec();
+                }
+                if (go2.getCount()) {
+                    go2.dec();
+                }
+                if (started1) {
+                    done1.waitForZero();
+                }
+                if (started2) {
+                    done2.waitForZero();
+                }
+            }
+            background change1();
+            started1 = True;
+            reached1.waitForZero();
+            background change2();
+            started2 = True;
+            reached2.waitForZero();
+            go1.dec();
+            done1.waitForZero();
+            go2.dec();
+            done2.waitForZero();
+        }
+        assertEq(NOTHING, err1, "the first change succeeds");
+        assertEq("next1", loggerOf(o1).getName(), "the object of the first change gets its logger");
+        assertEq("REFUSED", err2, "the error of the second change");
+        assertTrue(loggerOf(o2) === l2, "the object of the second change gets back its logger");
+    }
+
+    #! an object that a closure of the host created for the code gets a logger of the host; changes of the host that
+    #! fail give it back that logger with host authority each time, also after the code of another sandbox was refused a
+    #! change of its logger; a logger that the object got in its constructor, which is not known to come from the host,
+    #! is given back with the rights of the code that started the change (qore#9623)
+    hostRecordTest() {
+        foreach string kind in (Governed) {
+            foreach bool refused in ((False, True)) {
+                string label = sprintf("%s%s", kind, refused ? ": after a refused change" : "");
+                Logger l1("l1");
+                hash<auto> r = pgms{kind}.callFunction("via", hash<auto> sub () {
+                    LoggerWrapper first();
+                    FixtureHolder h(first);
+                    LoggerWrapper::setLoggerOf(h, l1);
+                    h.setSecond(new FixtureRefusing());
+                    return {"first": first, "h": h};
+                });
+                assertTrue(baseLogger(loggerOf(r.first)) === l1, label + ": the object gets the host's logger");
+                if (refused) {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", others{kind}.callFunction("set_own_logger", r.first),
+                        label + ": the code of another sandbox may not change the logger");
+                }
+                foreach string n in (("l2", "l3")) {
+                    Logger ln(n);
+                    *string err = pgms{kind}.callFunction("via", *string sub () {
+                        try {
+                            LoggerWrapper::setLoggerOf(r.h, ln);
+                        } catch (hash<ExceptionInfo> ex) {
+                            return ex.err;
+                        }
+                    });
+                    assertEq("REFUSED", err, sprintf("%s: the error of the failed change to %s", label, n));
+                    assertTrue(baseLogger(loggerOf(r.first)) === l1,
+                        sprintf("%s: the object gets back the host's logger after the failed change to %s", label, n));
+                }
+            }
+            # a logger given in the constructor
+            Logger l0("l0");
+            hash<auto> r = pgms{kind}.callFunction("via", hash<auto> sub () {
+                LoggerWrapper first(l0);
+                FixtureHolder h(first, new FixtureRefusing());
+                return {"first": first, "h": h};
+            });
+            Logger l2("l2");
+            *string err = pgms{kind}.callFunction("via", *string sub () {
+                try {
+                    LoggerWrapper::setLoggerOf(r.h, l2);
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            });
+            assertEq("REFUSED", err, kind + ": the error of the failed change after a logger given in the constructor");
+            assertTrue(baseLogger(loggerOf(r.first)) === l0,
+                kind + ": a logger given in the constructor is given back with the rights of the code that started the "
+                "change: a logger that trusted code holds itself and gives with host authority");
+        }
+    }
+
+    #! the host gives a data provider of the code a logger, which the provider gives its client, which trusted code
+    #! created for other code; after a logger change of the code the provider's logger is not known to come from the
+    #! host, also when it is the same logger again, so a restore after a failed change gives it back with the code's
+    #! rights and the client keeps its logger (qore#9623)
+    hostRecordEndsTest() {
+        foreach string kind in (Governed) {
+            Logger client_log("client");
+            object rest = otherClientFor(others{kind}, False, client_log);
+            hash<auto> rv = pgms{kind}.callFunction("own_provider", rest);
+            object prov = rv.prov;
+            Logger hl("host");
+            prov.setLogger(hl);
+            assertTrue(clientLogger(rest) === hl, kind + ": the host gives the client its logger");
+            rest.setLogger(client_log);
+            assertEq(NOTHING, pgms{kind}.callFunction("set_two", prov, hl), kind + ": the code's changes");
+            assertTrue(baseLogger(loggerOf(prov)) === hl, kind + ": the provider has the host's logger");
+            assertTrue(clientLogger(rest) === client_log, kind + ": the client keeps its logger");
+            assertEq("REFUSED", pgms{kind}.callFunction("change_with_error", prov),
+                kind + ": the error of the failed change");
+            assertTrue(baseLogger(loggerOf(prov)) === hl, kind + ": the provider gets back the host's logger");
+            assertTrue(clientLogger(rest) === client_log, kind + ": the client still keeps its logger");
+        }
+    }
+
+    #! a holder whose object has a logger of its own, other than the holder's: after a failed change of the host the
+    #! object gets back its own logger, at the first level and below it (qore#9623)
+    restoreOwnLoggerTest() {
+        LoggerWrapper child();
+        FixtureHolder inner(child);
+        Logger inner_log("inner");
+        inner.setLogger(inner_log);
+        Logger child_log("child");
+        child.setLogger(child_log);
+        FixtureHolder outer(inner);
+        Logger outer_log("outer");
+        outer.setLogger(outer_log);
+        # the host's change of the holders did not pass the logger on to the object, which has its own again
+        child.setLogger(child_log);
+        inner.setLogger(inner_log);
+        child.setLogger(child_log);
+        *string err;
+        try {
+            HostGiver g();
+            g.give(new Logger("next"), (outer, new ErrorWrapper()));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("REFUSED", err, "the error of the failed change");
+        assertTrue(loggerOf(outer) === outer_log, "the holder gets back its logger");
+        assertTrue(loggerOf(inner) === inner_log, "the holder below it gets back its own logger");
+        assertTrue(loggerOf(child) === child_log, "the object below them gets back its own logger");
+
+        # an object below the first level that the change reaches through two holders gets back the logger that it had
+        # before the change, not the logger that the first holder gave it
+        LoggerWrapper shared();
+        Logger shared_log("shared");
+        shared.setLogger(shared_log);
+        FixtureHolder h1(shared);
+        FixtureHolder h2(shared);
+        err = NOTHING;
+        try {
+            HostGiver g();
+            g.give(new Logger("next"), (h1, h2, new ErrorWrapper()));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("REFUSED", err, "the error of the failed change through two holders");
+        assertEq(NOTHING, loggerOf(h1), "the first holder gets back its logger");
+        assertEq(NOTHING, loggerOf(h2), "the second holder gets back its logger");
+        assertTrue(loggerOf(shared) === shared_log,
+            "the object that the change reached through two holders gets back its own logger");
+    }
+
+    #! the host gives a data provider of the code a logger; the code then puts a client into the provider that trusted
+    #! code created for the code, for other code or for the host, which keeps its logger; after a failed change of the
+    #! host (or of a closure of the host that the code calls) the provider gets back the host's logger and the client
+    #! its own, not the provider's; a client of the host refuses the provider's logger, so that the change fails
+    #! after the provider took it (qore#9623)
+    restoreOwnClientLoggerTest() {
+        foreach string kind in (Governed) {
+            hash<string, *Program> creators = {"the code": pgms{kind}, "other code": others{kind}, "the host": NOTHING};
+            foreach hash<auto> c in (creators.pairIterator()) {
+                foreach bool sync in ((True, False)) {
+                    foreach bool by_closure in ((False, True)) {
+                        string what = sprintf("%s: a %s client created for %s, a change of the host%s", kind,
+                            sync ? "synchronous" : "asynchronous", c.key, by_closure ? " in a closure" : "");
+                        object prov = pgms{kind}.callFunction("swagger_provider", sync).prov;
+                        Logger prov_log("provider");
+                        prov.setLogger(prov_log);
+                        Logger client_log("client");
+                        object rest = otherClientFor(c.value, sync, client_log);
+                        pgms{kind}.callFunction("set_client", prov, rest);
+                        assertTrue(clientLogger(rest) === client_log, what + ": the client has its own logger");
+                        Logger next("next");
+                        *string err;
+                        if (by_closure) {
+                            # a closure of the host that the code calls creates a holder for the code and gives it
+                            # the logger
+                            err = pgms{kind}.callFunction("via", *string sub () {
+                                try {
+                                    FixtureHolder outer(prov, new FixtureRefusing());
+                                    LoggerWrapper::setLoggerOf(outer, next);
+                                } catch (hash<ExceptionInfo> ex) {
+                                    return ex.err;
+                                }
+                            });
+                        } else {
+                            try {
+                                HostGiver g();
+                                g.give(next, (prov, new ErrorWrapper()));
+                            } catch (hash<ExceptionInfo> ex) {
+                                err = ex.err;
+                            }
+                        }
+                        # the provider of the code cannot give its logger to a client of the host: then the change
+                        # fails there, after the provider took the logger
+                        assertEq(c.value ? "REFUSED" : "SANDBOX-OBJECT-ACCESS-ERROR", err,
+                            what + ": the error of the failed change");
+                        assertTrue(baseLogger(loggerOf(prov)) === prov_log,
+                            what + ": the provider gets back the host's logger");
+                        assertTrue(clientLogger(rest) === client_log, what + ": the client gets back its own logger");
+                    }
+                }
+            }
+        }
+    }
+
+    #! the code gives an object of its own a logger of the host that it holds, which is not known to come from the
+    #! host; after each failed change of the host the object gets that logger back, still not known to come from the
+    #! host: the rollback restores the record with the logger, and does not decide it again (qore#9623)
+    restoreHostRecordTest() {
+        foreach string kind in (Governed) {
+            foreach hash<auto> i in (hostLoggers().pairIterator()) {
+                string what = sprintf("%s: %s", kind, i.key);
+                LoggerWrapper holder = pgms{kind}.callFunction("own_wrapper");
+                pgms{kind}.callFunction("set_logger", holder, i.value);
+                assertTrue(loggerOf(holder) === i.value, what + ": the object gets the logger");
+                assertEq(NOTHING, hostRecordOf(holder), what + ": the logger is not known to come from the host");
+                foreach string n in (("next1", "next2")) {
+                    *string err;
+                    try {
+                        FixtureHolder outer(holder, new FixtureRefusing());
+                        outer.setLogger(new Logger(n));
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    assertEq("REFUSED", err, sprintf("%s: the error of the failed change to %s", what, n));
+                    assertTrue(baseLogger(loggerOf(holder)) === i.value,
+                        sprintf("%s: the object gets back its logger after the failed change to %s", what, n));
+                    assertEq(NOTHING, hostRecordOf(holder),
+                        sprintf("%s: the logger that the object got back after the failed change to %s is not known "
+                            "to come from the host", what, n));
+                }
+            }
+        }
+    }
+
+    #! the logger that an object is known to have got from the host, if any
+    private static *LoggerInterface hostRecordOf(object o) {
+        *hash<auto> rec = held(o, "Logger::LoggerOwnerDelegation", "logger_from_host");
+        return rec.logger;
+    }
+
+    #! an object whose own change fails after it took the logger gets back its logger after the failed change, at the
+    #! first level and below it (qore#9623)
+    restoreHalfWayTest() {
+        {
+            Logger l("own");
+            HalfWayChange o();
+            o.setLoggerForTest(l);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (o,));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, "the error of the failed change at the first level");
+            assertTrue(loggerOf(o) === l, "the object at the first level gets back its logger");
+        }
+        {
+            Logger l("own");
+            HalfWayChange o();
+            o.setLoggerForTest(l);
+            FixtureHolder holder(o);
+            Logger hl("holder");
+            *string err;
+            try {
+                holder.setLogger(hl);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, "the error of the failed change of the holder");
+            assertTrue(loggerOf(o) === l, "the object of the holder gets back its logger");
+            FixtureForwarder fwd();
+            fwd.setChild(o);
+            err = NOTHING;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (fwd,));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, "the error of the failed change below the first level");
+            assertTrue(loggerOf(o) === l, "the object below the first level gets back its logger");
+            assertEq(NOTHING, loggerOf(fwd), "the forwarder gets back its logger");
+        }
+    }
+
+    #! an object that a failed change gives the logger twice gets back its logger: an object of the host and an object
+    #! of the code (qore#9623)
+    restoreTwiceTest() {
+        {
+            Logger l("own");
+            LoggerWrapper o(l);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (o, o, new ErrorWrapper()));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, "the error of the failed change of an object of the host");
+            assertTrue(loggerOf(o) === l, "the object of the host gets back its logger");
+        }
+        foreach string kind in (Governed) {
+            LoggerWrapper o = pgms{kind}.callFunction("own_wrapper");
+            Logger l = pgms{kind}.callFunction("code_logger");
+            pgms{kind}.callFunction("set_logger", o, l);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (o, o, new ErrorWrapper()));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, kind + ": the error of the failed change of an object of the code");
+            assertTrue(loggerOf(o) === l, kind + ": the object of the code gets back its logger");
+        }
+    }
+
+    #! the logger of a connection manager
+    private static auto managerLogger(HttpClientConnectionManager m) {
+        return loggerOf(held(m, "HttpClientIo::HttpClientConnectionManager", "log_masker"));
+    }
+
+    #! the number of the messages of a connection manager, its connections and its streams in the given messages
+    private static int managerLines(list<string> l) {
+        return (select l, $1 =~ /^HttpClient(ConnectionManager|Connection\[|StreamHandle)/).size();
+    }
+
+    #! a connection manager that the code, other code or the host created is shared by clients of the code and of
+    #! other code, each with a logger of its own Program; a client that trusted code created for one of them is held by
+    #! a data provider of that Program, and a change of the host of the provider fails.  The manager gets back exactly
+    #! the logger that it had when its owner's client was reached, keeps a logger of the host, and logs only to the
+    #! logger that it has; after a failed change through a client of another owner, it keeps the logger of the change
+    #! (a documented limit: see LoggerWrapper::setLoggerAndGiveTo()): it never logs to the logger of the Program that
+    #! does not own it (qore#9623)
+    restoreSharedManagerTest() {
+        foreach string kind in (Governed) {
+            hash<string, Program> side = {"the code": pgms{kind}, "other code": others{kind}};
+            foreach string creator in (("the code", "other code", "the host", "the host with a logger",
+                    "the host through a client")) {
+                foreach string fail in (keys side) {
+                    string other = fail == "the code" ? "other code" : "the code";
+                    string what = sprintf("%s: a manager of %s, a change through a client of %s", kind, creator,
+                        fail);
+                    HttpClientConnectionManager mgr = side{creator}
+                        ? side{creator}.callFunction("own_manager")
+                        : new HttpClientConnectionManager();
+                    hash<string, HostRec> recs;
+                    hash<string, Logger> logs;
+                    foreach string n in (("provider", "client", "next", "manager")) {
+                        recs{n} = new HostRec();
+                        logs{n} = new Logger(n, LoggerLevel::getLevelAll());
+                        logs{n}.addAppender(recs{n});
+                    }
+                    if (creator == "the host with a logger") {
+                        mgr.setLogger(logs.manager);
+                    } else if (creator == "the host through a client") {
+                        # a client of the host gives the manager the host's logger
+                        RestClientIo::RestClientIo hc({"url": "http://127.0.0.1:1"}, mgr);
+                        hc.setLogger(logs.manager);
+                        assertTrue(baseLogger(managerLogger(mgr)) === logs.manager,
+                            what + ": the client of the host gives the manager its logger");
+                    }
+                    # the client that trusted code created for the failing side, held by its data provider
+                    object rest = side{fail}.callFunction("via", object sub () {
+                        return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}, mgr);
+                    });
+                    object prov = side{fail}.callFunction("swagger_provider", False).prov;
+                    side{fail}.callFunction("set_client", prov, rest);
+                    prov.setLogger(logs.provider);
+                    rest.setLogger(logs.client);
+                    # a client of each Program's own, with a logger of its own; the owner's client gives it to the
+                    # manager
+                    hash<string, hash<auto>> own = map {$1: side{$1}.callFunction("own_recording_client", mgr,
+                        $1)}, keys side;
+                    auto before = managerLogger(mgr);
+                    *string err;
+                    try {
+                        HostGiver g();
+                        g.give(logs.next, (prov, new ErrorWrapper()));
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err;
+                    }
+                    assertEq("REFUSED", err, what + ": the error of the failed change");
+                    auto after = managerLogger(mgr);
+                    foreach HostRec r in (recs.iterator()) {
+                        r.l = ();
+                    }
+                    map side{$1}.callFunction("take_messages", own{$1}.rec), keys side;
+                    # each client makes a request: the manager logs to its logger
+                    side{fail}.callFunction("request", rest);
+                    map side{$1}.callFunction("request", own{$1}.client), keys side;
+                    hash<string, int> got = map {$1.key: managerLines($1.value.l)}, recs.pairIterator(),
+                        managerLines($1.value.l);
+                    foreach string n in (keys side) {
+                        int c = managerLines(side{n}.callFunction("take_messages", own{n}.rec));
+                        if (c) {
+                            got{"own logger of " + n} = c;
+                        }
+                    }
+                    # the Program that does not own the manager never gets its messages
+                    string stranger = creator == "the code" ? "other code" : "the code";
+                    if (side{creator}) {
+                        assertFalse(exists got{"own logger of " + stranger},
+                            what + ": no message of the manager reaches the logger of " + stranger);
+                    } else {
+                        assertFalse(exists got{"own logger of the code"} || exists got{"own logger of other code"},
+                            what + ": no message of the manager reaches a logger of the code or of other code");
+                    }
+                    if (side{creator} && creator != fail) {
+                        # the documented limit: the manager keeps the logger of the change
+                        continue;
+                    }
+                    assertTrue(after === before, what + ": the manager has exactly the logger that it had before");
+                    if (side{creator}) {
+                        assertEq(("own logger of " + creator,), keys got,
+                            what + ": the manager logs only to the logger of its owner");
+                    } else if (creator == "the host with a logger" || creator == "the host through a client") {
+                        assertEq(("manager",), keys got, what + ": the manager logs only to its logger of the host");
+                    } else {
+                        assertEq(NOTHING, before, what + ": the manager has no logger");
+                        assertEq({}, got, what + ": the manager logs to no logger");
+                    }
+                }
+            }
+        }
+    }
+
+    #! a connection manager that trusted code created for the code and delegated to it, which the code gave a logger
+    #! of its own: when other code revokes the delegation, the manager gets back the logger that it had before through
+    #! its setLogger(); when that change fails, the manager is left with no logger: it never keeps the logger of the
+    #! code (qore#9623)
+    managerRevocationTest() {
+        foreach string kind in (Governed) {
+            foreach string how in (("revoked", "revoked and refused")) {
+                string what = sprintf("%s: %s", kind, how);
+                FailingManager mgr = pgms{kind}.callFunction("via", FailingManager sub () {
+                    return new FailingManager();
+                });
+                Logger before("before");
+                mgr.setLogger(before);
+                assertTrue(pgms{kind}.callFunction("via", bool sub () {
+                    return FixtureDelegator::delegate(mgr);
+                }), what + ": delegated");
+                Logger code_log = pgms{kind}.callFunction("code_logger");
+                pgms{kind}.callFunction("set_logger", mgr, code_log);
+                assertTrue(baseLogger(managerLogger(mgr)) === code_log, what + ": the manager has the code's logger");
+                if (how == "revoked and refused") {
+                    mgr.failNextChange();
+                }
+                *string err;
+                bool rv;
+                try {
+                    rv = others{kind}.callFunction("via", bool sub () {
+                        return FixtureDelegator::delegate(mgr);
+                    });
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                if (how == "revoked") {
+                    assertEq(NOTHING, err, what + ": no error");
+                    assertFalse(rv, what + ": other code revokes the delegation");
+                    assertTrue(managerLogger(mgr) === before, what + ": the manager gets back exactly its logger");
+                } else {
+                    assertEq("REFUSED", err, what + ": the error of the manager");
+                    assertEq(NOTHING, managerLogger(mgr), what + ": the manager is left with no logger");
+                }
+            }
+        }
+    }
+
+    #! a REST client that library code created for the code (directly, through a lent connection, or two clients on a
+    #! connection manager that library code created for the code) gets the host's logger from the host, which its
+    #! connection manager gets from it; a later change of the host to another logger fails, through the client, through
+    #! a data provider that holds it, or through a closure of the host that the code calls: each client and its
+    #! connection manager get back exactly the logger that they had (qore#9623)
+    hostLoggerManagerTest() {
+        # the rows whose client or manager does not get back exactly its logger
+        list<string> bad = ();
+        foreach string kind in (Governed) {
+            foreach string how in (("library code", "a lent connection", "two clients on one manager")) {
+                foreach string through in (("the client", "a data provider", "a closure of the host")) {
+                    string what = sprintf("%s: a client of %s, a change through %s", kind, how, through);
+                    list<object> clients;
+                    switch (how) {
+                        case "library code":
+                            clients = (pgms{kind}.callFunction("via", object sub () {
+                                return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"});
+                            }),);
+                            break;
+                        case "a lent connection": {
+                            RestConnection conn({"name": "c", "desc": "d", "url": "http://127.0.0.1:1"});
+                            clients = (pgms{kind}.callFunction("client_of", conn),);
+                            break;
+                        }
+                        case "two clients on one manager": {
+                            HttpClientConnectionManager mgr = pgms{kind}.callFunction("via",
+                                HttpClientConnectionManager sub () {
+                                    return new HttpClientConnectionManager();
+                                });
+                            clients = map pgms{kind}.callFunction("via", object sub () {
+                                return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}, mgr);
+                            }), (1, 2);
+                            break;
+                        }
+                    }
+                    Logger log("log");
+                    map $1.setLogger(log), clients;
+                    list<auto> client_before = map held($1, "RestClientIo::RestClientIo"), clients;
+                    list<HttpClientConnectionManager> mgrs = map held($1, "RestClientIo::RestClientIo", "mgr"),
+                        clients;
+                    list<auto> mgr_before = map managerLogger($1), mgrs;
+                    foreach auto l in (mgr_before) {
+                        assertTrue(baseLogger(l) === log, what + ": the manager has the host's logger");
+                    }
+                    # the objects of the change, which fails after it gave the clients the other logger at an object
+                    # created for the code, which the closure of the host may give the logger too; the closure gives a
+                    # holder of two objects the logger
+                    object fails = pgms{kind}.callFunction("via", object sub () {
+                        return new ErrorWrapper();
+                    });
+                    list<auto!> objs = ();
+                    switch (through) {
+                        case "a data provider":
+                            foreach object c in (clients) {
+                                object prov = pgms{kind}.callFunction("swagger_provider", False).prov;
+                                pgms{kind}.callFunction("set_client", prov, c);
+                                objs += prov;
+                            }
+                            objs += fails;
+                            break;
+                        case "a closure of the host":
+                            objs = clients.size() == 1
+                                ? (clients[0], fails)
+                                : (clients[0], pgms{kind}.callFunction("via", object sub () {
+                                    return new FixtureHolder(clients[1], fails);
+                                }));
+                            break;
+                        default:
+                            objs = clients + (fails,);
+                            break;
+                    }
+                    *string err = starters(kind){through == "a closure of the host" ? "a closure of the host"
+                        : "the host"}(objs);
+                    assertEq("REFUSED", err, what + ": the error of the failed change");
+                    foreach object c in (clients) {
+                        if (!(held(c, "RestClientIo::RestClientIo") === client_before[$#])) {
+                            bad += sprintf("%s: client %d", what, $# + 1);
+                        }
+                        if (!(managerLogger(mgrs[$#]) === mgr_before[$#])) {
+                            bad += sprintf("%s: the manager of client %d", what, $# + 1);
+                        }
+                    }
+                }
+            }
+        }
+        assertEq((), bad, "the clients and managers that do not get back exactly their logger");
+    }
+
+    #! two clients that library code created for the code on a connection manager that library code created for the
+    #! code: while this thread is in a change of the manager's logger (in its Gate), another thread changes the logger
+    #! of the second client, which gives the manager its logger; this thread changes the first client in the Gate and
+    #! leaves it: the change of the other thread is made after it, with no error, and the manager has its logger
+    #! (qore#9623)
+    managerTwoClientsTest() {
+        foreach string kind in (Governed) {
+            HttpClientConnectionManager mgr = pgms{kind}.callFunction("via", HttpClientConnectionManager sub () {
+                return new HttpClientConnectionManager();
+            });
+            list<object> clients = map pgms{kind}.callFunction("via", object sub () {
+                return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}, mgr);
+            }), (1, 2);
+            Logger first("first");
+            Logger second("second");
+            Logger before("before");
+            # creates the Gate of the manager
+            clients[0].setLogger(before);
+            Gate gate = held(mgr, "Logger::LoggerOwnerDelegation", "logger_change_gate");
+            *string err;
+            Counter done(1);
+            gate.enter();
+            {
+                on_exit gate.exit();
+                background sub () {
+                    on_exit done.dec();
+                    try {
+                        clients[1].setLogger(second);
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex.err + ": " + ex.desc;
+                    }
+                }();
+                # a change of this thread in the Gate that it holds
+                clients[0].setLogger(first);
+                assertTrue(baseLogger(managerLogger(mgr)) === first,
+                    kind + ": the change of this thread is made in the Gate");
+            }
+            done.waitForZero();
+            assertEq(NOTHING, err, kind + ": the change of the other thread has no error");
+            assertTrue(baseLogger(managerLogger(mgr)) === second,
+                kind + ": the change of the other thread is made after the change of this thread");
+            assertTrue(held(clients[1], "RestClientIo::RestClientIo") === second, kind + ": the second client's logger");
+            assertEq(0, gate.numInside(), kind + ": no thread is in the Gate");
+        }
+    }
+
+    #! a Mews data provider of the code passes its logger on to its REST client and then to its schema data provider,
+    #! without asking mayGiveLoggerTo(); its client, which library code created for the code or for other code and
+    #! delegated to it, has a logger of that code.  After a failed change of the host, the client created for the code
+    #! gets back exactly its logger; the client created for other code may not be given back its logger by the call
+    #! that the code's provider makes for it and keeps the logger of the change; the schema data provider after it gets
+    #! back its logger in both cases (qore#9623)
+    restoreMewsClientTest() {
+        foreach string kind in (Governed) {
+            # a schema of the host, so that the client does not read its own
+            SwaggerSchema schema("doc", MinimalSwagger);
+            hash<string, Program> creators = {"the code": pgms{kind}, "other code": others{kind}};
+            foreach hash<auto> c in (creators.pairIterator()) {
+                string what = sprintf("%s: a client created for %s", kind, c.key);
+                object rest = c.value.callFunction("via", object sub () {
+                    MewsRestClient mc({"url": "http://127.0.0.1:1", "client_token": "c", "access_token": "a",
+                        "validator": schema}, True);
+                    assertTrue(call_static_method("Logger::LoggerWrapper", "delegateLoggerToCaller", mc),
+                        what + ": delegateLoggerToCaller()");
+                    return mc;
+                });
+                object prov = pgms{kind}.callFunction("mews_provider", rest);
+                Logger prov_log("provider");
+                prov.setLogger(prov_log);
+                Logger code_log = c.value.callFunction("code_logger");
+                c.value.callFunction("set_logger", rest, code_log);
+                assertTrue(clientLogger(rest) === code_log, what + ": the client has the logger of the code");
+                object sdp = held(prov, "MewsRestDataProvider::MewsRestDataProviderBase", "sdp");
+                auto sdp_log = loggerOf(sdp);
+                Logger next("next");
+                *string err;
+                try {
+                    HostGiver g();
+                    g.give(next, (prov, new ErrorWrapper()));
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq("REFUSED", err, what + ": the error of the failed change");
+                assertTrue(baseLogger(loggerOf(prov)) === prov_log, what + ": the provider gets back its logger");
+                if (c.key == "the code") {
+                    assertTrue(clientLogger(rest) === code_log, what + ": the client gets back exactly its logger");
+                } else {
+                    assertTrue(clientLogger(rest) === next, what + ": the client keeps the logger of the change");
+                }
+                assertTrue(loggerOf(sdp) === sdp_log,
+                    what + ": the schema data provider after it gets back its logger");
+                if (c.key == "the code") {
+                    # known to come from the host afterwards only as the change recorded it
+                    assertEq(NOTHING, hostRecordOf(rest),
+                        what + ": the client's logger is not known to come from the host");
+                } else {
+                    # the host gave it the logger that it keeps
+                    assertTrue(baseLogger(hostRecordOf(rest)) === next,
+                        what + ": the logger that the client keeps is known to come from the host");
+                }
+            }
+        }
+    }
+
+    #! a REST client of a class of other code that reports another logger than its own is held by a Mews data
+    #! provider of the code, which passes its logger on to it without asking mayGiveLoggerTo(): a failed change of the
+    #! host never gives it the logger that it reports, which the rollback may not give it, and the schema data provider
+    #! after it gets back its logger (qore#9623)
+    restoreMisreportTest() {
+        foreach string kind in (Governed) {
+            SwaggerSchema schema("doc", MinimalSwagger);
+            object rest = others{kind}.callFunction("misreporting_mews", schema);
+            object prov = pgms{kind}.callFunction("mews_provider", rest);
+            Logger prov_log("provider");
+            prov.setLogger(prov_log);
+            # it reports a logger of the host that it was never given
+            Logger claim("claim");
+            others{kind}.callFunction("set_reported", rest, claim);
+            object sdp = held(prov, "MewsRestDataProvider::MewsRestDataProviderBase", "sdp");
+            auto sdp_log = loggerOf(sdp);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (prov, new ErrorWrapper()));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, kind + ": the error of the failed change");
+            list<auto> calls = others{kind}.callFunction("reported_calls", rest);
+            foreach auto l in (calls) {
+                assertFalse(baseLogger(l) === claim, kind + ": the client is never given the logger that it reports");
+            }
+            assertTrue(baseLogger(loggerOf(prov)) === prov_log, kind + ": the provider gets back its logger");
+            assertTrue(loggerOf(sdp) === sdp_log, kind + ": the schema data provider after it gets back its logger");
+        }
+    }
+
+    #! an object of the code's own and an object that library code created for the code and delegated to it are given
+    #! a logger by a change of the host; before the change fails, the owner changes the logger of the first and other
+    #! code revokes the delegation of the second: the first keeps the owner's logger and the second the logger that
+    #! it got back with the revocation (qore#9623)
+    restoreOwnerBetweenTest() {
+        foreach string kind in (Governed) {
+            LoggerWrapper own = pgms{kind}.callFunction("own_wrapper");
+            pgms{kind}.callFunction("set_logger", own, pgms{kind}.callFunction("code_logger"));
+            FixtureHolder lent = pgms{kind}.callFunction("via", FixtureHolder sub () {
+                FixtureHolder o();
+                assertTrue(FixtureDelegator::delegate(o), kind + ": delegated");
+                return o;
+            });
+            pgms{kind}.callFunction("set_logger", lent, pgms{kind}.callFunction("code_logger"));
+            Logger owner2 = pgms{kind}.callFunction("code_logger");
+            Logger next("next");
+            FixtureHolder h1(own);
+            FixtureHolder h2(lent);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(next, (h1, h2, new HookThenFail(sub () {
+                    pgms{kind}.callFunction("set_logger", own, owner2);
+                    assertFalse(others{kind}.callFunction("via", bool sub () {
+                        return FixtureDelegator::delegate(lent);
+                    }), kind + ": other code revokes the delegation");
+                })));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, kind + ": the error of the failed change");
+            assertTrue(loggerOf(own) === owner2, kind + ": the object of the code keeps the logger of its owner");
+            assertTrue(baseLogger(loggerOf(lent)) === next,
+                kind + ": the lent object keeps the logger that it got back with the revocation");
+        }
+    }
+
+    #! a holder of the code at the first level of a change of the host: a connection manager of the code, whose logger
+    #! a client of the code set, gets back exactly that logger when the change fails (qore#9623)
+    restoreFirstLevelTest() {
+        foreach string kind in (Governed) {
+            string what = kind + ": a manager of the code";
+            HttpClientConnectionManager mgr = pgms{kind}.callFunction("own_manager");
+            pgms{kind}.callFunction("own_manager_client", mgr);
+            auto before = managerLogger(mgr);
+            FixtureHolder h = pgms{kind}.callFunction("code_holder", mgr);
+            Logger next("next");
+            *LoggerInterface during;
+            # created for the code, so that the holder of the code may give it the logger of the host; the hook is
+            # created here, as code of the host, and reads the manager in a thread of the host (see HostWorker)
+            HostWorker worker();
+            on_exit worker.stop();
+            code read = auto sub () {
+                return managerLogger(mgr);
+            };
+            code hook = sub () {
+                during = worker.run(read).value;
+            };
+            h.setSecond(pgms{kind}.callFunction("via", HookThenFail sub () {
+                return new HookThenFail(hook);
+            }));
+            *string err;
+            try {
+                h.setLogger(next);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, what + ": the error of the failed change");
+            assertTrue(baseLogger(during) === next, what + ": the change gave the manager its logger");
+            assertTrue(managerLogger(mgr) === before, what + ": the manager gets back exactly its logger");
+        }
+    }
+
+    #! nested changes of the host that fail: an inner change that fails and an outer change that fails after an inner
+    #! change was made; each object gets back exactly the logger that it had, at any depth, also a connection manager
+    #! of the code whose logger a client of the code set (qore#9623)
+    restoreNestedTest() {
+        foreach string kind in (Governed) {
+            foreach string how in (("inner fails", "outer fails")) {
+                string what = sprintf("%s: %s", kind, how);
+                HttpClientConnectionManager mgr = pgms{kind}.callFunction("own_manager");
+                object rest = pgms{kind}.callFunction("via", object sub () {
+                    return new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1"}, mgr);
+                });
+                object prov = pgms{kind}.callFunction("swagger_provider", False).prov;
+                pgms{kind}.callFunction("set_client", prov, rest);
+                Logger prov_log("provider");
+                prov.setLogger(prov_log);
+                Logger client_log("client");
+                rest.setLogger(client_log);
+                pgms{kind}.callFunction("own_manager_client", mgr);
+                auto before = managerLogger(mgr);
+                FixtureHolder holder = how == "inner fails"
+                    ? new FixtureHolder(prov, new FixtureRefusing())
+                    : new FixtureHolder(new FixtureHolder(prov), new FixtureRefusing());
+                *string err;
+                try {
+                    HostGiver g();
+                    g.give(new Logger("next"), (holder,));
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq("REFUSED", err, what + ": the error of the failed change");
+                assertTrue(baseLogger(loggerOf(prov)) === prov_log, what + ": the provider gets back its logger");
+                assertTrue(clientLogger(rest) === client_log, what + ": the client gets back its logger");
+                assertTrue(managerLogger(mgr) === before, what + ": the manager gets back exactly its logger");
+            }
+        }
+    }
+
+    #! a change that the code starts and that fails gives an object that it was delegated, which had a logger from the
+    #! host, back that logger with the rights of the code, not with host authority: the logger is not known to come
+    #! from the host afterwards (qore#9623)
+    restoreCodeStartedTest() {
+        foreach string kind in (Governed) {
+            FixtureHolder lent = pgms{kind}.callFunction("via", FixtureHolder sub () {
+                FixtureHolder o();
+                assertTrue(FixtureDelegator::delegate(o), kind + ": delegated");
+                return o;
+            });
+            Logger host_log("host");
+            LoggerWrapper::setLoggerOf(lent, host_log);
+            auto had = loggerOf(lent);
+            assertTrue(hostRecordOf(lent) === had, kind + ": the lent object's logger is known to come from the host");
+            *string err = pgms{kind}.callFunction("change_with_error", lent);
+            assertEq("REFUSED", err, kind + ": the error of the failed change");
+            assertTrue(loggerOf(lent) === had, kind + ": the lent object gets back its logger");
+            assertEq(NOTHING, hostRecordOf(lent),
+                kind + ": after a failed change of the code, the logger is not known to come from the host");
+        }
+    }
+
+    #! an object of a class of the code's own, whose logger the code set, gets back its logger after a failed change
+    #! of the host; the logger that it gets back is not known to come from the host (qore#9623)
+    restoreNotHostTest() {
+        foreach string kind in (Governed) {
+            LoggerWrapper own = pgms{kind}.callFunction("own_class_wrapper");
+            Logger code_log = pgms{kind}.callFunction("code_logger");
+            pgms{kind}.callFunction("set_logger", own, code_log);
+            FixtureHolder h(own);
+            *string err;
+            try {
+                HostGiver g();
+                g.give(new Logger("next"), (h, new ErrorWrapper()));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("REFUSED", err, kind + ": the error of the failed change");
+            assertTrue(loggerOf(own) === code_log, kind + ": the object gets back its logger");
+            assertEq(NOTHING, hostRecordOf(own), kind + ": the logger is not known to come from the host");
         }
     }
 }

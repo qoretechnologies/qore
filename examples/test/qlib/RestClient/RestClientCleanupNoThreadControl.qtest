@@ -149,7 +149,7 @@ public class RestClientCleanupNoThreadControlTest inherits QUnit::Test {
             }();
             *Socket s = srv.accept(Bound);
             assertTrue(exists s, label + ": the token request");
-            hash<auto> hdr = s.readHTTPHeader();
+            hash<auto> hdr = s.readHTTPHeader(Bound);
             assertEq("/token", hdr.path, label + ": the token request");
             if (ok) {
                 s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "application/json"},

@@ -257,6 +257,10 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
 
         #! the bound of the wait for a stopped thread to end, after which the test fails and releases the thread
         const StopBound = 15s;
+
+        #! the wall time limit of the sandbox whose stop is its limit, in milliseconds: it must not expire before the
+        #! code of the sandbox reaches the wait that it ends, also on a loaded machine
+        const WallLimitMs = 10000;
     }
 
     constructor() : Test("RestClientCleanupSandboxStopTest", "1.0") {
@@ -331,9 +335,9 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
         switch (stop) {
             case "cancel": cancel_thread(tid); break;
             case "interrupt": sb.sm.requestInterrupt(); break;
-            # the wall time limit ends the call by itself
+            # the wall time limit ends the call by itself, at the latest when the limit expires
         }
-        bool ended = !done.waitForZero(StopBound);
+        bool ended = !done.waitForZero(stop == "limit" ? StopBound + milliseconds(WallLimitMs) : StopBound);
         if (!ended) {
             release.dec();
             done.waitForZero(Bound);
@@ -354,7 +358,7 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
     delegationLoggerTest(string stop) {
         foreach string kind in (Kinds) {
             string label = kind + " " + stop;
-            hash<auto> sb = sandbox(kind, stop == "limit" ? 2000 : NOTHING);
+            hash<auto> sb = sandbox(kind, stop == "limit" ? WallLimitMs : NOTHING);
             Counter entered(1);
             object w = sb.pgm.callFunction("blocking_wrapper", entered);
             Counter done(1);
@@ -394,8 +398,9 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
                 delete rc;
             }
             run(auto sub () { return sb.pgm.callFunction("request", rc); }, done, \res);
-            Socket s = l.srv.accept();
-            s.readHTTPHeader();
+            *Socket s = l.srv.accept(Bound);
+            assertTrue(exists s, label + ": the token request");
+            s.readHTTPHeader(Bound);
             s.close();
             bool ended = !done.waitForZero(StopBound);
             if (!ended) {
@@ -475,8 +480,9 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
                 delete rc;
             }
             int tid = run(sub () { rc.get("/x"); }, done, \res);
-            Socket s = l.srv.accept();
-            s.readHTTPHeader();
+            *Socket s = l.srv.accept(Bound);
+            assertTrue(exists s, label + ": the token request");
+            s.readHTTPHeader(Bound);
             # the sandbox's code stops in the destructor of its logger with the lock held
             run(auto sub () { return sb.pgm.callFunction("set_stopping_logger", rc, entered, release); }, pdone, \pres);
             assertEq(0, entered.waitForZero(Bound), label + ": the sandbox's logger holds the lock");
@@ -535,7 +541,7 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
             }, done, \res);
             *Socket s = l.srv.accept(Bound);
             assertTrue(exists s, label + ": the token request");
-            s.readHTTPHeader();
+            s.readHTTPHeader(Bound);
             # the bulk API request points the client at the bulk API URL while the token request runs
             rc.go.dec();
             assertEq(0, rc.entered.waitForZero(Bound), label + ": the setURL() of the subclass runs");
@@ -549,7 +555,7 @@ public class RestClientCleanupSandboxStopTest inherits QUnit::Test {
             *Socket bs = l.srv.accept(Bound);
             assertTrue(exists bs, label + ": the bulk API request");
             on_exit bs.close();
-            hash<auto> hdr = bs.readHTTPHeader();
+            hash<auto> hdr = bs.readHTTPHeader(Bound);
             assertEq("/api/job/1/batch", hdr.path, label + ": the bulk API request");
             bs.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "application/json"}, '{"id": "b"}');
             assertEq(0, pdone.waitForZero(Bound), label + ": the bulk API request ends");

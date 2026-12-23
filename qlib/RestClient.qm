@@ -7954,8 +7954,9 @@ hash<auto> ans = rest.del("/orders/1");
             base_path = client.token_validator ? client.token_validator_base_path : client.validator_base_path;
         }
         restricted = restricted || !LoggerWrapper::callerMayReceiveHostLoggers();
-        # the validator replaced is released after the lock (see validator_state_lock)
+        # the validators replaced are released after the lock (see validator_state_lock)
         *RestSchemaValidator::AbstractRestSchemaValidator old;
+        *RestSchemaValidator::AbstractRestSchemaValidator old_token;
         AutoLock al(validator_state_lock);
         if (v === token_validator) {
             # the same validator: a token request in progress goes on without it and gives it back; see setValidator()
@@ -7963,7 +7964,7 @@ hash<auto> ans = rest.del("/orders/1");
             token_validator_base_path = base_path;
             return;
         }
-        remove token_validator;
+        old_token = remove token_validator;
         remove token_validator_base_path;
         old = validator;
         validator = v;

@@ -180,14 +180,20 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         Counter done(1);
         *hash<ExceptionInfo> err;
         int tid = run(sub () { rc.get("/x"); }, done, \err);
+        # the thread ends also when an assertion fails (which raises an exception)
+        on_exit if (done.getCount()) {
+            cancel_thread(tid);
+            done.waitForZero(Bound);
+        }
         # the token request was sent: the thread is then waiting for the response or about to; the cancellation is
         # raised at its next cancellation point in either case
-        Socket s = srv.accept();
+        *Socket s = srv.accept(Bound);
+        assertTrue(exists s, "the token request connects");
         on_exit s.close();
-        hash<auto> hdr = s.readHTTPHeader();
+        hash<auto> hdr = s.readHTTPHeader(Bound);
         assertEq("/token", hdr.path, "the token request");
         cancel_thread(tid);
-        done.waitForZero();
+        assertEq(0, done.waitForZero(Bound), "the request ends");
         assertEq("THREAD-CANCELLED", err.err, "the request is cancelled: " + errs(err).join("; "));
         assertNRegex("SANDBOX|mutex|Gate", errs(err).join("; "), "no error of the restore");
         assertTrue(rc.getValidator() === v, "the validator gets back its place");
@@ -209,6 +215,10 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         RestClient rc({"url": "http://127.0.0.1:1"}, True);
         Counter entered(1);
         Counter never(1);
+        # the logger of the sandbox is released if the change does not end (an assertion failed)
+        on_exit if (never.getCount()) {
+            never.dec();
+        }
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.setSandboxManager(new SandboxManager());
         p.parse(BlockingLoggerCode, "blocking-logger");
@@ -233,9 +243,9 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
                 }
             }
         }();
-        entered.waitForZero();
+        assertEq(0, entered.waitForZero(Bound), "the change destroys the logger that it replaces");
         cancel_thread(tid);
-        changed.waitForZero();
+        assertEq(0, changed.waitForZero(Bound), "the change ends");
         assertEq("THREAD-CANCELLED", err.err, "the change is cancelled: " + errs(err).join("; "));
         assertNRegex("mutex|Gate", errs(err).join("; "), "no error of the end of the change");
         *Gate g = held(rc, "Logger::LoggerOwnerDelegation", "logger_change_gate");
@@ -267,13 +277,19 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         Counter done(1);
         *hash<ExceptionInfo> err;
         int tid = run(sub () { rc.restGet("/x"); }, done, \err);
-        Socket s = srv.accept();
+        # the thread ends also when an assertion fails (which raises an exception)
+        on_exit if (done.getCount()) {
+            cancel_thread(tid);
+            done.waitForZero(Bound);
+        }
+        *Socket s = srv.accept(Bound);
+        assertTrue(exists s, "the token request connects");
         on_exit s.close();
-        hash<auto> hdr = s.readHTTPHeader();
+        hash<auto> hdr = s.readHTTPHeader(Bound);
         assertEq("/token", hdr.path, "the token request");
         assertTrue(held(rc, "RestClientIo::RestClientIo", "oauth2_refreshing"), "the refresh runs");
         cancel_thread(tid);
-        done.waitForZero();
+        assertEq(0, done.waitForZero(Bound), "the refresh ends");
         assertEq("THREAD-CANCELLED", err.err, "the refresh is cancelled: " + errs(err).join("; "));
         assertFalse(held(rc, "RestClientIo::RestClientIo", "oauth2_refreshing"), "the refresh flag is cleared");
     }
@@ -316,7 +332,7 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         *Socket s = srv.accept(Bound);
         assertTrue(exists s, how + ": the token request");
         on_exit s.close();
-        hash<auto> hdr = s.readHTTPHeader();
+        hash<auto> hdr = s.readHTTPHeader(Bound);
         assertEq("/token", hdr.path, how + ": the token request");
         run(sub () {
             rc.block_tid = gettid();
@@ -364,7 +380,7 @@ public class RestClientCleanupCancelTest inherits QUnit::Test {
         *Socket s = srv.accept(Bound);
         assertTrue(exists s, "the token request");
         on_exit s.close();
-        s.readHTTPHeader();
+        s.readHTTPHeader(Bound);
         assertTrue(rc.getValidator() !== v, "the token request swaps the validator out");
         AbstractRestSchemaValidator v2 = OpenApi3Loader::fromString(Spec, True);
         rc.setValidator(v2);

@@ -13,6 +13,8 @@
 #   gets its logger back after it
 # - an object of library code whose other object refuses its logger gives each object that got the logger back the
 #   logger that it had, also a RestrictedLogger that the host gave it with host authority
+# - the async SSE client that getAsync() of a lent connection creates for the borrower gets the borrower's logger, and
+#   its REST client, which was not lent, keeps its logger: the change is all or nothing
 
 %modern
 %no-child-restrictions
@@ -24,8 +26,16 @@
 %requires ConnectionProvider
 %requires RestClient
 %requires RestClientIo
+%requires ServerSentEventClient
 %requires reflection
+# the module of the test fixture: as trusted code, loaded by its path, or as library code, found by its name in a
+# module directory of library code (QORE_MODULE_DIR), when LoggerFixtureKinds.qtest runs this test with
+# LOGGER_FIXTURE_AS_LIBRARY defined
+%ifdef LOGGER_FIXTURE_AS_LIBRARY
+%requires LoggerDelegationFixture
+%else
 %requires ./LoggerDelegationFixture.qm
+%endif
 
 %exec-class LoggerDelegationAsyncTest
 
@@ -323,10 +333,21 @@ class FailingConnection inherits RestConnection {
 }
 
 #! the kinds of code that a sandbox governs at the enforcement level of tenant isolation
+%ifdef LOGGER_FIXTURE_AS_LIBRARY
+#! True if the module of the test fixture is library code
+const FixtureAsLibrary = True;
+%else
+#! True if the module of the test fixture is library code
+const FixtureAsLibrary = False;
+%endif
+
 const Governed = ("qorus-portable-group", "sandboxed", "tenant");
 
 public class LoggerDelegationAsyncTest inherits QUnit::Test {
     private {
+        #! the bound of a wait that ends unless the code is broken, after which the test fails
+        const Bound = 60s;
+
         Logger logger("host", LoggerLevel::getLevelInfo());
         #! the borrowers
         hash<string, Program> pgms;
@@ -375,7 +396,21 @@ public class LoggerDelegationAsyncTest inherits QUnit::Test {
             \failedHostChangeTest());
         addTestCase("the objects that got the logger get back the logger that each had when another refuses it",
             \rollbackTest());
+        addTestCase("a borrower changes the logger of the async SSE client of a lent connection, whose REST client "
+            "keeps its logger", \sseBorrowerTest());
+        addTestCase("the module of the test fixture is loaded as "
+            + (FixtureAsLibrary ? "library code" : "trusted code"),
+            \fixtureKindTest());
+        addTestCase("an object below the first level whose delegation was revoked during a change of the host that "
+            "fails keeps the logger that it got back", \rollbackRevokedBelowTest());
         set_return_value(main());
+    }
+
+    #! the module of the test fixture is loaded as the kind of code that this run tests (see
+    #! LoggerFixtureKinds.qtest)
+    fixtureKindTest() {
+        assertEq(FixtureAsLibrary, get_module_hash().LoggerDelegationFixture.library,
+            "the module of the test fixture is " + (FixtureAsLibrary ? "library code" : "trusted code"));
     }
 
     #! the Programs of every kind of code that a sandbox governs
@@ -580,12 +615,12 @@ public class LoggerDelegationAsyncTest inherits QUnit::Test {
                 if (go.getCount()) {
                     go.dec();
                 }
-                done.waitForZero();
+                done.waitForZero(Bound);
             }
-            reached.waitForZero();
+            assertEq(0, reached.waitForZero(Bound), "the borrower's action stops");
             revoker();
         }
-        return result.get();
+        return result.get(Bound);
     }
 
     #! a change of the delegated code that is giving the logger to the objects that the object holds when the
@@ -720,7 +755,7 @@ public class LoggerDelegationAsyncTest inherits QUnit::Test {
                 # the cancellation is raised again at each cancellation point until it is cleared
                 clear_thread_cancel();
             }();
-            reached.waitForZero();
+            assertEq(0, reached.waitForZero(Bound), kind + ": the change stops");
             assertEq(0, paused.getCount(), kind + ": the change stopped after its check");
             # the code of another sandbox gets the client: the delegation is revoked while the change runs, which then
             # gives the client back its logger
@@ -733,7 +768,7 @@ public class LoggerDelegationAsyncTest inherits QUnit::Test {
             if (kind == "tenant") {
                 go.dec();
             }
-            done.waitForZero();
+            assertEq(0, done.waitForZero(Bound), kind + ": the change ends");
             if (kind != "tenant") {
                 assertEq("THREAD-CANCELLED", result, kind + ": the change is cancelled");
             }
@@ -893,6 +928,42 @@ public class LoggerDelegationAsyncTest inherits QUnit::Test {
         }
     }
 
+    #! an object that library code created for the borrower and delegated, which the borrower gave a logger of its
+    #! own, is held below the first level by holders of the host; its delegation is revoked by the code of another
+    #! sandbox while a change of the host gives it a logger, so that it gets back its logger when its change is done;
+    #! the change then fails: the object keeps the logger that it got back, not the borrower's (qore#9623)
+    rollbackRevokedBelowTest() {
+        foreach string kind in (Governed) {
+            Counter reached(1);
+            Counter go(1);
+            Counter paused(1);
+            Counter armed(1);
+            FixturePausingChild first = pgms{kind}.callFunction("via", FixturePausingChild sub () {
+                FixturePausingChild o(reached, go, paused, armed);
+                LoggerWrapper::setLoggerOf(o, logger);
+                assertTrue(FixtureDelegator::delegate(o), kind + ": delegated");
+                return o;
+            });
+            auto before = loggerOf(first);
+            # the borrower gives it a logger of its own
+            assertEq(NOTHING, pgms{kind}.callFunction("set_named", first, "own"), kind + ": the borrower");
+            FixtureHolder inner(first);
+            FixtureHolder outer(inner, new FixtureRefusing());
+            auto result = raceIntern(reached, go, armed, auto sub () {
+                outer.setLogger(new Logger("next"));
+            }, sub () {
+                # the code of another sandbox gets the object while its change runs: its delegation is revoked,
+                # and the change gives it back its logger when it is done
+                assertFalse(others{kind}.callFunction("via", bool sub () {
+                    return FixtureDelegator::delegate(first);
+                }), kind + ": the second caller");
+            });
+            assertEq(0, paused.getCount(), kind + ": the change stopped in the object");
+            assertEq("REFUSED", result, kind + ": the error of the failed change");
+            assertTrue(loggerOf(first) === before, kind + ": the object keeps the logger that it got back");
+        }
+    }
+
     #! an object that a change gives the logger and whose delegation is revoked in its own change (which gives it back
     #! its logger when it is done) keeps the logger that it got back when a later object refuses the logger
     rollbackStaleTest() {
@@ -1017,6 +1088,35 @@ public class LoggerDelegationAsyncTest inherits QUnit::Test {
             assertEq("REFUSED", rv.err, kind + ": the error of the second object");
             assertTrue(logsWith(loggerOf(rv.holder)) === rv.l1, kind + ": the holder keeps its logger");
             assertTrue(logsWith(loggerOf(rv.first)) === rv.l1, kind + ": the first object gets back its logger");
+        }
+    }
+
+    #! the async SSE client that a lent connection creates for the borrower gets a logger of the borrower's own, and
+    #! its REST client, which was not lent to the borrower, keeps the host's logger, so that the change is not half
+    #! made (qore#9623)
+    sseBorrowerTest() {
+        foreach string kind in (Governed) {
+            ServerSentEventConnection conn("sse", "d", "sse://127.0.0.1:1/events");
+            conn.setLogger(logger);
+            hash<auto> rv = pgms{kind}.callFunction("get_async_set", conn);
+            assertTrue(rv.client instanceof ServerSentEventClientIo, kind + ": the async SSE client");
+            assertEq(NOTHING, rv.err, kind + ": setLogger() on the async SSE client");
+            assertTrue(logsWith(loggerOf(rv.client)) === rv.mine, kind + ": the client has the borrower's logger");
+            RestClientIo rest = held(rv.client, "ServerSentEventClient::ServerSentEventClientIo", "rest");
+            assertTrue(logsWith(clientLogger(rest)) === logger, kind + ": the REST client keeps the host's logger");
+            # the REST client itself was not lent
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms{kind}.callFunction("set_logger", rest),
+                kind + ": setLogger() on the REST client");
+            assertTrue(logsWith(clientLogger(rest)) === logger, kind + ": the REST client keeps the host's logger");
+            # the code of another sandbox cannot change the logger of the client
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", others{kind}.callFunction("set_logger", rv.client),
+                kind + ": another sandbox");
+            assertTrue(logsWith(loggerOf(rv.client)) === rv.mine, kind + ": the client keeps the borrower's logger");
+            # the host still gives both its logger
+            Logger host2("host2");
+            rv.client.setLogger(host2);
+            assertTrue(logsWith(loggerOf(rv.client)) === host2, kind + ": the host sets the client's logger");
+            assertTrue(logsWith(clientLogger(rest)) === host2, kind + ": and that of its REST client");
         }
     }
 }

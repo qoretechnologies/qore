@@ -326,6 +326,11 @@ if (state == HttpClientConnectionState::Draining) {
       logger that trusted code gives a manager that it created for sandboxed code with
       @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()"; requires Logger 1.7
       (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" inherits
+      @ref Logger::LoggerOwnerDelegation "LoggerOwnerDelegation", so that a manager gets back the logger that it had
+      after a failed logger change of a client of its owner; after a failed change through a client of another owner,
+      a shared connection manager can keep the logger of that change until its logger is set again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
 
     @subsection httpclientio_v1_13 Version 1.13
     - added
