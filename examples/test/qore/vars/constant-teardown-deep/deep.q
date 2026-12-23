@@ -5,7 +5,10 @@
 %allow-weak-references
 
 # the levels of the values
-const Depth = (getenv("DEEP_LEVELS") ?? "100000").toInt();
+const Depth = (getenv("DEEP_LEVELS") ?? "2000").toInt();
+
+# the stack of the thread that reads and deletes the constants of a child Program
+const StackSize = 128 * 1024;
 
 # the code of the child Programs: each constant's value is made at run time
 const ChildSrc = "
@@ -71,7 +74,7 @@ string sub check() {
 }
 ";
 
-# deletes a child Program; the output of the destructors comes before "deleted"
+# reads the constants of a child Program and deletes it; the output of the destructors comes before "deleted"
 sub run_child(string kind, bool sandboxed, bool other_thread) {
     Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
     if (sandboxed) {
@@ -81,20 +84,24 @@ sub run_child(string kind, bool sandboxed, bool other_thread) {
     p.importFunction("get_depth");
     child_kind = kind;
     p.parse(ChildSrc, "child");
-    printf("%s: keys: %s\n", kind, p.callFunction("check"));
     if (other_thread) {
-        # the last reference is released in another thread
+        # the last reference is released in another thread, whose stack is small
         Queue q();
         q.push(p);
         remove p;
+        int size = get_default_thread_stack_size();
+        set_default_thread_stack_size(StackSize);
+        on_exit set_default_thread_stack_size(size);
         Counter c(1);
         background sub () {
             on_exit c.dec();
             auto child = q.get();
+            printf("%s: keys: %s\n", kind, child.callFunction("check"));
             delete child;
         }();
         c.waitForZero();
     } else {
+        printf("%s: keys: %s\n", kind, p.callFunction("check"));
         delete p;
     }
     printf("%s: deleted, sandboxed: %y, in another thread: %y\n", kind, sandboxed, other_thread);

@@ -929,7 +929,7 @@ struct RtConstContainer {
     //! true if the value is not the one that is stored in the constant
     bool changed;
 
-    DLLLOCAL RtConstContainer(QoreValue value, bool changed) : value(value), changed(changed) {
+    RtConstContainer(QoreValue value, bool changed) : value(value), changed(changed) {
         assert(value.getType() == NT_HASH || value.getType() == NT_LIST);
         if (value.getType() == NT_HASH) {
             next_member = qore_hash_private::get(*value.get<const QoreHashNode>())->member_list.front();
@@ -937,7 +937,7 @@ struct RtConstContainer {
     }
 
     //! returns true if a value can be or contain a reference to a constant
-    DLLLOCAL static bool canHoldReference(const QoreValue& v) {
+    static bool canHoldReference(const QoreValue& v) {
         switch (v.getType()) {
             case NT_RTCONSTREF:
             case NT_HASH:
@@ -949,7 +949,7 @@ struct RtConstContainer {
     }
 
     //! goes to the next entry that can be or contain a reference to a constant; returns false if there is none
-    DLLLOCAL bool next() {
+    bool next() {
         if (value.getType() == NT_HASH) {
             while (next_member) {
                 member = next_member;
@@ -970,14 +970,14 @@ struct RtConstContainer {
     }
 
     //! returns the current entry, whose reference the list or hash keeps
-    DLLLOCAL QoreValue get() const {
+    QoreValue get() const {
         return value.getType() == NT_HASH
             ? member->val
             : value.get<const QoreListNode>()->retrieveEntry(next_index - 1);
     }
 
     //! stores the resolved value of the current entry; takes the reference of \a v
-    DLLLOCAL void set(QoreValue v, ExceptionSink* xsink) {
+    void set(QoreValue v, ExceptionSink* xsink) {
         ValueHolder holder(v, xsink);
         if (value.getType() == NT_HASH) {
             if (!copy) {
@@ -997,7 +997,7 @@ struct RtConstContainer {
     }
 
     //! returns the resolved list or hash with its reference; the object has none any more
-    DLLLOCAL QoreValue take() {
+    QoreValue take() {
         if (copy) {
             value.discard(nullptr);
             value = copy;
@@ -1013,10 +1013,10 @@ struct RtConstContainer {
 //! The lists and hashes that resolveRtConstRefDeep() is in, outermost first
 class RtConstContainerStack {
 public:
-    DLLLOCAL explicit RtConstContainerStack(ExceptionSink* xsink) : xsink(xsink) {
+    explicit RtConstContainerStack(ExceptionSink* xsink) : xsink(xsink) {
     }
 
-    DLLLOCAL ~RtConstContainerStack() {
+    ~RtConstContainerStack() {
         while (!containers.empty()) {
             pop();
         }
@@ -1026,7 +1026,7 @@ public:
     RtConstContainerStack& operator=(const RtConstContainerStack&) = delete;
 
     //! takes the reference of the list or hash in all cases
-    DLLLOCAL void push(const RtConstContainer& c) {
+    void push(const RtConstContainer& c) {
         assert(!c.copy);
         ValueHolder holder(c.value, nullptr);
         containers.push_back(c);
@@ -1034,7 +1034,7 @@ public:
     }
 
     //! removes the innermost list or hash and releases the references that it still has
-    DLLLOCAL void pop() {
+    void pop() {
         RtConstContainer c = containers.back();
         containers.pop_back();
         if (c.copy) {
@@ -1043,11 +1043,11 @@ public:
         c.value.discard(nullptr);
     }
 
-    DLLLOCAL RtConstContainer& back() {
+    RtConstContainer& back() {
         return containers.back();
     }
 
-    DLLLOCAL bool empty() const {
+    bool empty() const {
         return containers.empty();
     }
 

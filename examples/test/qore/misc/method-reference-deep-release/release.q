@@ -5,7 +5,7 @@
 %modern
 
 # the levels of the values
-const Depth = (getenv("DEEP_LEVELS") ?? "100000").toInt();
+const Depth = (getenv("DEEP_LEVELS") ?? "2000").toInt();
 
 # the code of the child Programs
 const ChildSrc = "
@@ -77,7 +77,7 @@ string sub check(string kind, int levels, string how) {
 }
 ";
 
-# runs the code in a thread with a stack of 128 KB
+# runs the code in a thread with a stack of 128 KB, where a recursive release has no room for 2000 levels
 string sub in_thread(code f) {
     int size = get_default_thread_stack_size();
     set_default_thread_stack_size(128 * 1024);
@@ -95,12 +95,10 @@ foreach bool sandboxed in (False, True) {
     p.parse(ChildSrc, "child");
     foreach string kind in ("list", "hash", "mixed") {
         foreach string how in ("variable", "shared", "entry") {
-            printf("%s, %s, sandboxed: %y: %s\n", kind, how, sandboxed, p.callFunction("check", kind, Depth, how));
+            printf("%s, %s, sandboxed: %y: %s\n", kind, how, sandboxed,
+                in_thread(string sub () { return p.callFunction("check", kind, Depth, how); }));
         }
     }
-    # values are released in a thread with a small stack; 1000 levels are more than a recursive release has room for
-    foreach string kind in ("mixed", "direct") {
-        printf("%s, in another thread, sandboxed: %y: %s\n", kind, sandboxed,
-            in_thread(string sub () { return p.callFunction("check", kind, min(Depth, 1000), "variable"); }));
-    }
+    printf("direct, sandboxed: %y: %s\n", sandboxed,
+        in_thread(string sub () { return p.callFunction("check", "direct", Depth, "variable"); }));
 }
