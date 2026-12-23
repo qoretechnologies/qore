@@ -35,6 +35,7 @@
 
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
 #include "qore/intern/AbstractHttpPollConnectionLink.h"
@@ -69,7 +70,7 @@ class HttpClientEventSink;
 
     @since %Qore 3.0
 */
-class DLLLOCAL Http2ClientPollOperationPriv : public SocketPollOperationBase {
+class DLLLOCAL Http2ClientPollOperationPriv : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     //! HTTP/2 client connection states
     enum class H2State {
@@ -542,6 +543,12 @@ public:
     //! Cleanup all referenced objects (must be called before destructor)
     DLLLOCAL void cleanup(ExceptionSink* xsink);
 
+    //! Gives the values that the operation holds to the registration checks (qore#9868)
+    /** Can be called from any thread; it never waits for the I/O thread, which holds the locks taken here only to change
+        what they protect
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
+
     //! Releases the operation's state (cleanup()) with its last reference
     /** An async I/O controller that holds the operation can still continue it after the destructor of its object
         (issue #6464)
@@ -693,7 +700,7 @@ private:
     /** Separate from stream_lock to avoid lock-ordering inversion with the
         H2 session mutex.  Never held during I/O operations.  Taken after stream_queues_lock, never before it.
     */
-    QoreThreadLock sq_lock;
+    mutable QoreThreadLock sq_lock;
 
     //! Pending stream queue registrations from app threads (under sq_lock)
     /** App threads push here; I/O thread drains at the start of

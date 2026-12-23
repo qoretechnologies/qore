@@ -67,8 +67,8 @@ object (the list explains the states): the tests fail for a scoped definition wi
 setSharedStateProvenance() in a definition whose state is not "shared-source" (and for one without the call whose state
 is), for a "shared-held" definition that does not store its receiver as the member "sock" of each object that it
 creates, or that creates a C++ operation that the rule of the poll operations (qore#9732) refuses, and for a
-"shared-refused" definition that names a class that declares a value rule, unless the rule is that of the poll
-operations and refuses each C++ operation that the definition creates.
+"shared-refused" definition that names a class that declares a value rule, unless the definition creates C++ operations
+that the rule of the poll operations refuses, and the class has that rule or holds no values.
 
 The tests do not verify the other states: "own", "shared-plain" and "shared-checked" are accepted as they are written,
 and "shared-refused" is compared only for a definition whose body names the class that it creates as QC_<class>.
@@ -292,7 +292,9 @@ def state_problems(listed, states, files, read=lambda rel: (ROOT / rel).read_tex
                               "hold" % (rel, name, ", ".join(sorted(ops - accepted)) or "none found"))
             if state == "shared-refused":
                 for cls in sorted(set(re.findall(r"\bQC_(\w+)", body)) & set(ruled)):
-                    if ruled[cls] == POLL_VISITOR and ops and not ops & accepted:
+                    # an object of a class that holds no values (""), such as the EventNotifier of an operation, is
+                    # accepted beside a refused operation, and shares no values
+                    if ruled[cls] in (POLL_VISITOR, "") and ops and not ops & accepted:
                         continue
                     rv.append("%s %s: the class %s declares a value rule, so a registration can accept its objects: "
                               "shared-refused does not hold" % (rel, name, cls))
@@ -661,7 +663,7 @@ X Foo::start() {
         listed, errors = read_list("scoped lib/x.qpp Foo::start 1\n")
         self.assertEqual([], errors)
 
-        def check(state, hold="", op="OtherPollOp", header=""):
+        def check(state, hold="", op="OtherPollOp", header="", src=src):
             files = {}
             texts = {"lib/x.qpp": src.replace("HOLD", hold), POLL_VALUES: values % op, "include/x.h": header}
             for rel, text in texts.items():
@@ -684,6 +686,17 @@ X Foo::start() {
                     check("shared-refused", header=derived)):
             self.assertEqual(1, len(got), got)
             self.assertIn("does not hold", got[0])
+
+        # an object of a class with no values beside the operation (qore#9868)
+        for flags, count in (("flags=noQoreValues", 0), ("values_visitor=other_values", 1)):
+            both = "\nqclass Notifier [arg=N* n; ns=Qore; %s];" % flags + src
+            created = "ReferenceHolder<QoreObject> n(new QoreObject(QC_NOTIFIER, getProgram(), en), xsink);"
+            self.assertEqual(count, len(check("shared-refused", created, src=both)), flags)
+            # the operation is accepted: the notifier does not hide it
+            self.assertEqual(2, len(check("shared-refused", created, op="ThePollOp", src=both)), flags)
+            # nothing is refused
+            alone = both.replace("new ThePollOp(x)", "x")
+            self.assertEqual(2, len(check("shared-refused", created, src=alone)), flags)
 
     def test_scanner(self):
         """The scan finds creations, helper calls and scopes in their definitions, and reports the differences."""

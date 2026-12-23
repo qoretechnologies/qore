@@ -40,6 +40,7 @@
 #include "qore/QoreQueue.h"
 #include "qore/QoreThreadLock.h"
 #include "qore/WebSocketFrameCodec.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
 
@@ -76,7 +77,7 @@
 
     @since %Qore 3.0
 */
-class WebSocketClientPollOperationPriv : public SocketPollOperationBase {
+class WebSocketClientPollOperationPriv : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     //! WebSocket connection states
     enum class WsState {
@@ -326,6 +327,12 @@ public:
 
     //! Releases all internal references
     DLLLOCAL void cleanup(ExceptionSink* xsink);
+
+    //! Gives the values that the operation holds to the registration checks (qore#9868)
+    /** Can be called from any thread; it never waits for the I/O thread, which holds the locks taken here only to change
+        what they protect
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
     //! Releases the operation's state (cleanup()) with its last reference
     /** An async I/O controller that holds the operation can still continue it after the destructor of its object

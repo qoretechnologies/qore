@@ -32,9 +32,12 @@
 #include "qore/Qore.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QC_HttpIdlePollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
+#include "qore/intern/QoreFuture.h"
+#include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/SocketRecvHttpLinePollOperation.h"
 #include "qore/intern/SqlMutationContext.h"
 #include "qore/intern/qore_socket_private.h"
@@ -70,6 +73,7 @@ bool poll_operation_holds_socket_only(const std::type_info& t) {
         // the target, addresses and TLS state
         &typeid(SocketConnectPollOperation),
         &typeid(SocketUpgradeClientSslPollOperation),
+        &qore_http_client_ssl_upgrade_type(),
         &typeid(SocketUpgradeServerSslPollOperation),
         &typeid(SocketShutdownSslPollOperation),
         // the data to send: a string or binary data
@@ -105,6 +109,11 @@ bool poll_operation_holds_socket_only(const std::type_info& t) {
         &typeid(SocketHttp2FlushPollOperation),
         &typeid(SocketQuicServerPollOperation),
         &typeid(SocketQuicSendResponsePollOperation),
+        // the client side of an HTTP/2 or QUIC connection: the responses received, as hashes of strings and binary data,
+        // the certificate and key of the client, and the error of a connection attempt, whose argument is made by the
+        // library; the session of the socket as above
+        &typeid(SocketHttp2ClientMultiplexPollOperation),
+        &typeid(SocketQuicClientPollOperation),
     };
     for (const std::type_info* i : types) {
         if (*i == t) {
@@ -153,6 +162,116 @@ int poll_operation_add_values(const SocketPollOperationBase* op, QoreListNode& v
     }
     return v ? v->getValuesForCheck(values) : 0;
 }
+
+//! Holds the lock of an action while its values are read; as QorePollOperationValueLock, for a std::mutex
+class AsyncActionValueLock {
+public:
+    explicit AsyncActionValueLock(std::mutex& m) : lock(m, std::defer_lock) {
+        if (qore_private_data_visit_waits()) {
+            lock.lock();
+        } else if (!lock.try_lock()) {
+            qore_private_data_values_busy();
+        }
+    }
+
+    explicit operator bool() const {
+        return lock.owns_lock();
+    }
+
+private:
+    std::unique_lock<std::mutex> lock;
+};
+
+//! adds the list that the visitor of a class returned, which the walk reads as any list; -1 if it refused its object
+int async_action_add_list(QoreListNode* l, QoreListNode& values) {
+    if (!l) {
+        return -1;
+    }
+    values.push(l, nullptr);
+    return 0;
+}
+
+//! adds the contents of a queue, which can be held without its object, and the object of a notifier
+/** With the lock of the action held, under which the action pushes to the queue as well: the queue's lock is a leaf lock
+*/
+int async_action_add_queue(Queue* queue, QoreObject* notifier_obj, QoreListNode& values) {
+    if (notifier_obj) {
+        values.push(notifier_obj->refSelf(), nullptr);
+    }
+    return queue ? async_action_add_list(qore_queue_check_values(queue), values) : 0;
+}
+
+//! adds the values of an action to which the caller or its holder has a reference
+int async_action_add_values(const AbstractAsyncAction* action, QoreListNode& values) {
+    // only the C++ code of HTTPClient gives an action an event sink, whose values are not known here
+    if (action->getEventSink()) {
+        return -1;
+    }
+    const QoreAsyncActionValues* v = dynamic_cast<const QoreAsyncActionValues*>(action);
+    return v ? v->getValuesForCheck(values) : -1;
+}
+}
+
+int ObjectPromiseAction::getValuesForCheck(QoreListNode& values) const {
+    // both are set until the last reference to the action is released.  The promise is read as well as its object, whose
+    // private data is gone when the object was deleted
+    values.push(object->refSelf(), nullptr);
+    return async_action_add_list(qore_promise_check_values(promise), values);
+}
+
+int ObjectPromiseNotifierAction::getValuesForCheck(QoreListNode& values) const {
+    // the action of the notifier holds nothing else
+    return promise_action->getValuesForCheck(values);
+}
+
+int ChannelAction::getValuesForCheck(QoreListNode& values) const {
+    AsyncActionValueLock l(mtx);
+    if (!l) {
+        return -1;
+    }
+    if (notifier_obj) {
+        values.push(notifier_obj->refSelf(), nullptr);
+    }
+    // the locks of the parser, the queue and the channel are taken with the lock of this action held, as execute() does
+    if (sse_state && async_action_add_values(sse_state, values)) {
+        return -1;
+    }
+    if (frame_state && async_action_add_queue(frame_state->getMsgQueue(), nullptr, values)) {
+        return -1;
+    }
+    return channel ? channel->getValuesForCheck(values) : 0;
+}
+
+int SseAction::getValuesForCheck(QoreListNode& values) const {
+    AsyncActionValueLock l(mtx);
+    return l ? async_action_add_queue(queue, notifier_obj, values) : -1;
+}
+
+int EventStreamAction::getValuesForCheck(QoreListNode& values) const {
+    AsyncActionValueLock l(mtx);
+    return l ? async_action_add_queue(queue, notifier_obj, values) : -1;
+}
+
+QoreAsyncActionCheckRefs::~QoreAsyncActionCheckRefs() {
+    for (AbstractAsyncAction* a : actions) {
+        qore_async_action_deref_off_thread(a);
+    }
+}
+
+void QoreAsyncActionCheckRefs::add(AbstractAsyncAction* action) {
+    if (action) {
+        actions.push_back(action);
+        action->ref();
+    }
+}
+
+int QoreAsyncActionCheckRefs::getValuesForCheck(QoreListNode& values) const {
+    for (const AbstractAsyncAction* a : actions) {
+        if (async_action_add_values(a, values)) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 QorePollOperationValueLock::QorePollOperationValueLock(QoreThreadLock& l) {

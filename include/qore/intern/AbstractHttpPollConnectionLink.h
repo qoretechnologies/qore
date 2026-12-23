@@ -36,6 +36,8 @@
 #include <qore/QoreReferenceCounter.h>
 #include <qore/QoreThreadLock.h>
 
+#include <vector>
+
 //! A weak, checked back-link from a poll operation to the connection that it works for (qore#9092)
 /** A poll operation is used by the I/O thread of an async I/O controller after the last reference of its connection
     has been released, and a connection that the operation holds a reference of would be kept alive by the operation
@@ -69,6 +71,25 @@ public:
         conn = nullptr;
     }
 
+    //! Records the object of a notifier that waits for the connection to be ready, for the registration checks (qore#9868)
+    /** The connection holds the reference; it calls clearReadyNotifiers() before it releases it
+
+        @throw std::bad_alloc nothing is recorded
+    */
+    DLLLOCAL void addReadyNotifier(QoreObject* notifier_obj) {
+        AutoLocker al(lock);
+        ready_notifiers.push_back(notifier_obj);
+    }
+
+    //! Called when the connection gives its notifiers up, before it releases them
+    DLLLOCAL void clearReadyNotifiers() {
+        AutoLocker al(lock);
+        ready_notifiers.clear();
+    }
+
+    //! Adds a new reference to the object of each waiting notifier to \a values
+    DLLLOCAL void getValuesForCheck(QoreListNode& values);
+
     DLLLOCAL void ref() {
         refs.ROreference();
     }
@@ -82,10 +103,12 @@ public:
 private:
     DLLLOCAL ~AbstractHttpPollConnectionLink() = default;
 
-    //! Protects \a conn; a leaf lock: nothing else is locked while it is held, and the connection's own lock is not
+    //! Protects \a conn and \a ready_notifiers; a leaf lock: nothing else is locked while it is held, and the connection's own lock is not
     QoreThreadLock lock;
     //! The connection, or @c nullptr once it is disarmed or destroyed
     AbstractHttpPollConnectionPriv* conn;
+    //! The objects of AbstractHttpPollConnectionPriv::ready_notifiers, which the connection references
+    std::vector<QoreObject*> ready_notifiers;
     QoreReferenceCounter refs;
 };
 
@@ -103,5 +126,11 @@ DLLLOCAL inline bool qore_http_poll_idle_close_allowed(AbstractHttpPollConnectio
     c->deref(xsink);
     return rv;
 }
+
+//! Gives the values that a connection holds to the registration checks (qore#9868)
+/** They are the objects of the notifiers that wait for it to be ready.  A connection of a derived C++ class, whose values
+    are not known here, is refused; the objects of the %Qore connection classes hold their values in members.
+*/
+DLLLOCAL QoreListNode* qore_http_poll_connection_check_values(AbstractPrivateData* pd);
 
 #endif
