@@ -4048,11 +4048,12 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
     declared (also a subclass of a selected class that a sandboxed %Program declared), and code or a callback that
     records the provenance of a sandbox or runs the code of a sandboxed %Program are refused.  For code that no sandbox
     governs, an object of a class of the host or a module that the code of a trusted sandbox created (code that
-    neither its sandbox nor its parse options restrict, in a sandbox without an isolation domain) is not refused for its origin: what it holds is checked, as
-    by checkProcessWideRegistrationOf() (qore#6948).  Only a sandbox refuses a
-    value for its origin: the restrictions (parse options) of the code that created a value or declared its class,
-    without a sandbox, are recorded but refuse nothing, as code restricted only by parse options needs no protection
-    (qore#8245).  Weak references
+    neither its sandbox nor its parse options restrict, in a sandbox without an isolation domain) is not refused for its
+    origin: what it holds is checked, as by checkProcessWideRegistrationOf() (qore#6948).  The parse options are those of
+    the code that creates the object: a function of the host or a method of a library module that creates it for
+    restricted code of such a sandbox is not restricted by them.  Only a sandbox refuses a value for its origin: the
+    restrictions (parse options) of the code that created a value or declared its class, without a sandbox, are recorded
+    but refuse nothing, as code restricted only by parse options needs no protection (qore#8245).  Weak references
     to lists and hashes are not followed, and references are refused, for code that a sandbox governs, as by
     checkProcessWideRegistrationOf(); for code that no sandbox governs, a weak reference to a list or a hash refuses
     the publication unless the value also holds the list or hash through a strong reference (qore#6948), and a
