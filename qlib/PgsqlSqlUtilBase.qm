@@ -7967,13 +7967,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         *Tables template = opts.template;
         if (exists on.schema) {
             schema = on.schema;
-        } else if (template) {
-            # the key identifies the connection; dsdesc, the masked description, does not (issue #6988)
-            schema = template.getConnectionValue("PgsqlSqlUtilBase default schema "
-                + AbstractSqlUtilBase::makeDatasourceKey(nds),
-                string sub () { return get_pgsql_default_schema(nds); });
         } else {
-            schema = get_pgsql_default_schema(nds);
+            schema = PgsqlTable::getDefaultSchema(nds, template);
         }
         sql_schema = on.sql_schema;
         # the name for SQL, quoted if it is quoted; getRelationName() gives the name in the catalog
@@ -8050,6 +8045,39 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "where c.relname = %v and c.relkind in ('r', 'p') "
             "and c.relnamespace = pg_catalog.pg_my_temp_schema()", relname);
         return (row ? row.schemaname : get_pgsql_default_schema(ds)) == schema;
+    }
+
+    #! Returns @ref True if the given name of the target of a foreign constraint is this table (see SqlUtil::AbstractTable::isForeignConstraintTarget())
+    /** The names are compared as the constructor resolves them: a name must be the table's name in the catalog, and a
+        name without a schema is in the default schema (see get_pgsql_default_schema())
+
+        @param table the name of the target table of a foreign constraint
+        @param cache a table cache of the connection from which the default schema is taken
+        @param ignore_case ignored: two tables can have names that differ only in case
+
+        @return @ref True if \a table is this table
+
+        @since %PgsqlSqlUtilBase 1.25
+    */
+    private bool isForeignConstraintTargetImpl(string table, *SqlUtil::Tables cache, bool ignore_case) {
+        hash<PgsqlObjectName> on = pgsql_parse_object_name(table);
+        if (on.name != getRelationName()) {
+            return False;
+        }
+        if (exists on.schema) {
+            return on.schema == schema || (on.schema == "pg_temp" && schema =~ /^pg_temp_[0-9]+$/);
+        }
+        return name_unqualified || getDefaultSchema(ds, cache) == schema;
+    }
+
+    # returns the default schema of the connection, from the given table cache, if any, which reads it once
+    private:internal static string getDefaultSchema(AbstractDatasource ds, *SqlUtil::Tables cache) {
+        if (!cache) {
+            return get_pgsql_default_schema(ds);
+        }
+        # the key identifies the connection; dsdesc, the masked description, does not (issue #6988)
+        return cache.getConnectionValue("PgsqlSqlUtilBase default schema "
+            + AbstractSqlUtilBase::makeDatasourceKey(ds), string sub () { return get_pgsql_default_schema(ds); });
     }
 
     #! returns the data tablespace name for the table or @ref nothing if none is known

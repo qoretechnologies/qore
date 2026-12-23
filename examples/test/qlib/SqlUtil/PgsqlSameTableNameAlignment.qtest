@@ -1,0 +1,399 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+%requires ./TestRunIsolation.qm
+
+%try-module pgsql
+%define NO_PGSQL
+%endtry
+
+%exec-class PgsqlSameTableNameAlignmentTest
+
+#! Tables of the same name in two schemas are aligned each with its own description (qore#9725)
+class PgsqlSameTableNameAlignmentTest inherits QUnit::Test {
+    private {
+        const Id = {"native_type": "integer", "notnull": True};
+        const Int = {"native_type": "integer"};
+        const Txt = {"native_type": "text"};
+    }
+
+    constructor() : Test("PgsqlSameTableNameAlignmentTest", "1.0", \ARGV) {
+        addTestCase("two tables of a name are aligned with their own descriptions", \sameName());
+        addTestCase("a foreign constraint references the table of its schema", \foreignConstraints());
+        addTestCase("a key change keeps the foreign constraints that reference both tables", \keyChange());
+        addTestCase("a foreign constraint between the two tables is no self reference", \betweenTables());
+        addTestCase("a self reference changes with its key in any schema", \selfReference());
+        addTestCase("a target without a schema is the table of the default schema", \targetWithoutSchema());
+        addTestCase("a table described with its schema is found without it", \nameWithoutSchema());
+        addTestCase("a table cache used for one table after another has the last one", \tableCache());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    private Datasource datasource() {
+%ifdef NO_PGSQL
+        testSkip("pgsql module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        {
+            Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+            try {
+                ds.open();
+            } catch (hash<ExceptionInfo> ex) {
+                TestRun::failOrSkipConnect("no DB connection", ex);
+            }
+            ds.close();
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlSameTableName");
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        ds.open();
+        return ds;
+    }
+
+    #! Returns the SQL of an alignment
+    private static list<string> align(Datasource ds, hash<auto> tables) {
+        list<string> rv = ();
+        foreach auto e in ((new PgsqlDatabase(ds)).getAlignSql({"tables": tables})) {
+            if (e.typeCode() == NT_LIST) {
+                map rv += $1, e;
+            } else {
+                rv += e;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a description with the tables in the given order
+    private static hash<auto> order(hash<auto> tables, list<string> names) {
+        return map {$1: tables{$1}}, names;
+    }
+
+    sameName() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        string schema = PgsqlRunSchema::getName();
+        string other = PgsqlRunSchema::getAuxName("other");
+        ds.execRaw("create schema " + other);
+        ds.execRaw("create table two (id integer not null, a integer)");
+        ds.execRaw("create table " + other + ".two (id integer not null, b text)");
+
+        hash<auto> plain = {"columns": {"id": Id, "a": Int}};
+        hash<auto> qualified = {"columns": {"id": Id, "b": Txt}};
+        hash<auto> tables = {"two": plain, schema + ".two": plain, other + ".two": qualified};
+        list<list<string>> orders = (
+            ("two", other + ".two"),
+            (other + ".two", "two"),
+            (schema + ".two", other + ".two"),
+            (other + ".two", schema + ".two"),
+        );
+        foreach list<string> names in (orders) {
+            assertEq((), align(ds, order(tables, names)), sprintf("up to date: %y", names));
+        }
+
+        # a change of each table is made in this table only
+        tables."two".columns.x = Int;
+        tables{schema + ".two"}.columns.x = Int;
+        tables{other + ".two"}.columns.y = Int;
+        foreach list<string> names in (orders) {
+            list<string> sql = align(ds, order(tables, names));
+            assertEq(2, sql.size(), sprintf("%y: %y", names, sql));
+            int pos = names[0] == other + ".two" ? 1 : 0;
+            assertRegex("^alter table (?:" + schema + "\\.)?two add x integer", sql[pos], sprintf("%y", names));
+            assertRegex("^alter table " + other + "\\.two add y integer", sql[1 - pos], sprintf("%y", names));
+        }
+    }
+
+    foreignConstraints() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        string other = PgsqlRunSchema::getAuxName("other");
+        ds.execRaw("create schema " + other);
+        # the columns that the foreign constraints reference are only in the descriptions
+        ds.execRaw("create table two (id integer not null)");
+        ds.execRaw("create table " + other + ".two (id integer not null)");
+        ds.execRaw("create table ref (x integer, y integer)");
+        hash<auto> tables = {
+            "two": {
+                "columns": {"id": Id, "a": Id},
+                "primary_key": {"name": "pk_two", "columns": ("id", "a")},
+            },
+            other + ".two": {
+                "columns": {"id": Id, "b": Id, "up": Int, "up_b": Int},
+                "primary_key": {"name": "pk_two", "columns": ("id", "b")},
+                # to the table itself, by its name in the description
+                "foreign_constraints": {"fk_up": {"columns": ("up", "up_b"), "table": other + ".two",
+                    "target_columns": ("id", "b")}},
+            },
+            "ref": {
+                "columns": {"x": Int, "y": Int},
+                "foreign_constraints": {
+                    "fk_plain": {"columns": ("x", "y"), "table": "two", "target_columns": ("id", "a")},
+                    "fk_other": {"columns": ("x", "y"), "table": other + ".two", "target_columns": ("id", "b")},
+                },
+            },
+        };
+        foreach list<string> names in ((
+            ("two", other + ".two", "ref"),
+            (other + ".two", "two", "ref"),
+            ("ref", "two", other + ".two"),
+        )) {
+            list<string> sql = align(ds, order(tables, names));
+            string all = foldl $1 + "\n" + $2, sql;
+            assertRegex("fk_plain foreign key \\(x, y\\) references two ?\\(id, a\\)", all, sprintf("%y", names));
+            assertRegex("fk_other foreign key \\(x, y\\) references " + other + "\\.two ?\\(id, b\\)", all,
+                sprintf("%y", names));
+            # the server takes the SQL, and the database is then as described
+            ds.execRaw("savepoint sp_run");
+            map ds.execRaw($1), sql;
+            assertEq((), align(ds, order(tables, names)), sprintf("%y", names));
+            ds.execRaw("rollback to savepoint sp_run");
+        }
+    }
+
+    nameWithoutSchema() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        string other = PgsqlRunSchema::getAuxName("other");
+        ds.execRaw("create schema " + other);
+        ds.execRaw("set local search_path to " + other);
+        # the description has no other table of the name
+        list<string> sql = align(ds, {
+            other + ".tgt": {"columns": {"id": Id}, "primary_key": {"name": "pk_tgt", "columns": ("id",)}},
+            other + ".src": {
+                "columns": {"tid": Int},
+                "foreign_constraints": {"fk_src": {"columns": ("tid",), "table": "tgt", "target_columns": ("id",)}},
+            },
+        });
+        assertRegex("fk_src foreign key \\(tid\\) references tgt", (foldl $1 + "\n" + $2, sql));
+        map ds.execRaw($1), sql;
+
+        Tables tables(ds, {other + ".tgt": {"columns": {"id": Id}}});
+        assertTrue(tables.hasKey(other + ".tgt"));
+        assertEq("tgt", tables.tgt.getName());
+    }
+
+    #! Returns the description of a table with the given columns, primary key and foreign constraint
+    private static hash<auto> table(hash<auto> columns, *softlist<string> pk, *hash<auto> fk) {
+        hash<auto!> rv = {"columns": columns};
+        if (pk) {
+            rv.primary_key = {"name": "pk_" + columns.lastKey(), "columns": pk};
+        }
+        if (fk) {
+            rv.foreign_constraints = {fk.name: fk - "name"};
+        }
+        return rv;
+    }
+
+    #! Aligns the tables with the SQL that is returned and with callbacks, and checks that nothing is left to do
+    /** @param ds the datasource
+        @param tables the descriptions of the tables
+        @param label the label of the assertions
+        @param again False if a second alignment is not checked, because it fails also without another table of the
+        same name: a foreign constraint whose target is described with the default schema is created again each time,
+        and the target of a constraint in the database is read without the quotes that a name in upper case needs
+
+        @return the SQL
+    */
+    private list<string> alignTwice(Datasource ds, hash<auto> tables, string label, bool again = True) {
+        list<list<string>> rv = ();
+        foreach bool callback in ((False, True)) {
+            string l = sprintf("%s, callback: %y", label, callback);
+            ds.execRaw("savepoint align_twice");
+            list<string> sql = ();
+            if (callback) {
+                (new PgsqlDatabase(ds)).getAlignSql({"tables": tables}, {
+                    "sql_callback": sub (string str) { sql += str; ds.execRaw(str); },
+                    "sql_callback_executed": True,
+                });
+            } else {
+                sql = align(ds, tables);
+                map ds.execRaw($1), sql;
+            }
+            if (again) {
+                assertEq((), align(ds, tables), l);
+            }
+            push rv, sql;
+            ds.execRaw("rollback to savepoint align_twice");
+        }
+        assertEq(rv[0], rv[1], label);
+        return rv[0];
+    }
+
+    keyChange() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        string schema = PgsqlRunSchema::getName();
+        string other = PgsqlRunSchema::getAuxName("other");
+        ds.execRaw("create schema " + other);
+        ds.execRaw("create table two (id integer not null, a integer not null, constraint pk_a primary key (id))");
+        ds.execRaw("create table " + other + ".two (id integer not null, b integer not null, constraint pk_b primary "
+            "key (id))");
+        ds.execRaw("create table r1 (x integer constraint fk_1 references two (id))");
+        ds.execRaw("create table r2 (x integer constraint fk_2 references " + other + ".two (id))");
+        hash<auto> plain = table({"id": Id, "a": Id}, "id");
+        hash<auto> qualified = table({"id": Id, "b": Id}, ("id", "b"))
+            + {"unique_constraints": {"uk_b": {"columns": ("id",)}}};
+        hash<auto> r1 = table({"x": Int}, NOTHING, {"name": "fk_1", "columns": "x", "table": "two",
+            "target_columns": "id"});
+        hash<auto> r2 = table({"x": Int}, NOTHING, {"name": "fk_2", "columns": "x", "table": other + ".two",
+            "target_columns": "id"});
+        foreach hash<auto> tables in ((
+            {"two": plain, other + ".two": qualified, "r1": r1, "r2": r2},
+            {"r1": r1, "r2": r2, other + ".two": qualified, "two": plain},
+            {schema + ".two": plain, other + ".two": qualified, "r1": r1, "r2": r2},
+            {"r2": r2, other + ".two": qualified},
+        )) {
+            string label = sprintf("%y", keys tables);
+            list<string> sql = alignTwice(ds, tables, label);
+            assertEq((), (select sql, $1 =~ /fk_1/), label);
+            assertEq(2, (select sql, $1 =~ /fk_2/).size(), sprintf("%s: %y", label, sql));
+        }
+    }
+
+    betweenTables() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        string schema = PgsqlRunSchema::getName();
+        string other = PgsqlRunSchema::getAuxName("other");
+        ds.execRaw("create schema " + other);
+        ds.execRaw("create table two (id integer not null, a integer not null)");
+        ds.execRaw("create table " + other + ".two (id integer not null, b integer)");
+        # the key that the foreign constraint references is added in the same alignment
+        foreach string plain in (("two", schema + ".two")) {
+            hash<auto> tables = {
+                plain: table({"id": Id, "a": Id}, "a"),
+                other + ".two": table({"id": Id, "b": Int}, NOTHING, {"name": "fk_b", "columns": "b", "table": plain,
+                    "target_columns": "a"}),
+            };
+            foreach list<string> names in ((keys tables, reverse(keys tables))) {
+                list<string> sql = alignTwice(ds, order(tables, names), sprintf("%y", names),
+                    plain == "two");
+                assertEq(2, sql.size(), sprintf("%y: %y", names, sql));
+                assertRegex("primary key", sql[0]);
+                assertRegex("fk_b", sql[1]);
+            }
+        }
+    }
+
+    #! The table is not one of the other tables whose foreign constraints are dropped before the key
+    selfReference() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        string other = PgsqlRunSchema::getAuxName("other");
+        ds.execRaw("create schema " + other);
+        list<list<string>> results = ();
+        foreach string schema in (("", other + ".")) {
+            string name = schema + "emp";
+            ds.execRaw("create table " + name + " (id integer not null, b integer not null, up integer, up_b integer, "
+                "constraint pk_emp primary key (id), constraint fk_up foreign key (up) references " + name + " (id))");
+            hash<auto> tables = {
+                name: {
+                    "columns": {"id": Id, "b": Id, "up": Int, "up_b": Int},
+                    "primary_key": {"name": "pk_emp", "columns": ("id", "b")},
+                    "foreign_constraints": {"fk_up": {"columns": ("up", "up_b"), "table": name,
+                        "target_columns": ("id", "b")}},
+                },
+            };
+            list<string> sql = alignTwice(ds, tables, name);
+            assertEq(4, sql.size(), sprintf("%s: %y", name, sql));
+            push results, (map regex_subst($1, "\\b\\w+\\.", "", RE_Global), sql);
+        }
+        assertEq(results[0], results[1]);
+    }
+
+    targetWithoutSchema() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        string schema = PgsqlRunSchema::getName();
+        string other = PgsqlRunSchema::getAuxName("other");
+        ds.execRaw("create schema " + other);
+        ds.execRaw("create table two (id integer not null, a integer not null, constraint pk_a primary key (id, a))");
+        ds.execRaw("create table " + other + ".two (id integer not null, b integer not null)");
+        ds.execRaw("create table ref (x integer, y integer)");
+        hash<auto> plain = table({"id": Id, "a": Id}, ("id", "a"));
+        hash<auto> qualified = table({"id": Id, "b": Id});
+        hash<auto> ref = table({"x": Int, "y": Int}, NOTHING, {"name": "fk_r", "columns": ("x", "y"), "table": "two",
+            "target_columns": ("id", "a")});
+        foreach hash<auto> tables in ((
+            {schema + ".two": plain, other + ".two": qualified, "ref": ref},
+            {other + ".two": qualified, schema + ".two": plain, "ref": ref},
+            {"\"two\"": plain, other + ".two": qualified, "ref": ref},
+            # the table in the database
+            {other + ".two": qualified, "ref": ref},
+        )) {
+            list<string> sql = alignTwice(ds, tables, sprintf("%y", keys tables));
+            assertEq(1, sql.size(), sprintf("%y: %y", keys tables, sql));
+            assertRegex("fk_r", sql[0]);
+        }
+
+        # names in upper case, which are looked up as given
+        ds.execRaw("create table \"Two\" (id integer not null, up integer)");
+        ds.execRaw("create table " + other + ".\"Two\" (id integer not null, up integer)");
+        foreach string name in (("\"Two\"", other + ".\"Two\"")) {
+            hash<auto> tables = {name: table({"id": Id, "up": Int}, "id", {"name": "fk_u", "columns": "up",
+                "table": name, "target_columns": "id"})};
+            list<string> sql = alignTwice(ds, tables, name, False);
+            assertEq(2, sql.size(), sprintf("%s: %y", name, sql));
+            assertRegex("primary key", sql[0]);
+            assertRegex("fk_u", sql[1]);
+        }
+    }
+
+    tableCache() {
+        Datasource ds = datasource();
+        on_exit ds.rollback();
+        Tables cache();
+        Table t1(ds, {"columns": {"a": Int}}, "tc", {"table_cache": cache});
+        assertTrue(cache.tc.describe().hasKey("a"));
+        Table t2(ds, {"columns": {"b": Int}}, "tc", {"table_cache": cache});
+        assertTrue(cache.tc.describe().hasKey("b"));
+
+        # an error in a description leaves the object usable for other tables
+        assertThrows("DESCRIPTION-ERROR", sub () { cache.populate(ds, {"tc": {"unknown": 1}, "td": {}}); });
+        Table t3(ds, {"columns": {"c": Int}}, "tc", {"table_cache": cache});
+        assertTrue(cache.tc.describe().hasKey("c"));
+        assertFalse(cache.hasKey("td"));
+
+        # a table that is set up after the description was read does not replace a table of the description
+        cache.populate(ds, {"te": {"columns": {"a": Int}}});
+        Table t4(ds, {"columns": {"b": Int}}, "tf", {"table_cache": cache});
+        assertTrue(cache.te.describe().hasKey("a"));
+        assertTrue(cache.tf.describe().hasKey("b"));
+
+        # nor does a table of the same name in another schema
+        Table t5(ds, {"columns": {"b": Int}}, "te_other.te", {"table_cache": cache});
+        assertTrue(cache.te.describe().hasKey("a"));
+
+        # a subclass sees the tables of a description
+        RecordingTables rt();
+        rt.populate(ds, {"te": {"columns": {"a": Int}}, "te_other.te": {"columns": {"b": Int}}});
+        assertEq(("te", "te_other.te"), rt.added);
+    }
+}
+
+#! Records the names that are added
+class RecordingTables inherits Tables {
+    public {
+        list<string> added = ();
+    }
+
+    add(string k, AbstractTable val) {
+        added += k;
+        Tables::add(k, val);
+    }
+}

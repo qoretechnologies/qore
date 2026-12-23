@@ -21,6 +21,10 @@
 %define NO_FREETDS
 %endtry
 
+%try-module mysql
+%define NO_MYSQL
+%endtry
+
 %try-module odbc
 %define NO_ODBC
 %endtry
@@ -39,6 +43,9 @@ class ForeignConstraintKeyAlignmentTest inherits QUnit::Test {
         addTestCase("Firebird", \firebird());
         addTestCase("a referenced unique index of SQL Server is dropped and created once", \mssqlUniqueIndex());
         addTestCase("a referenced unique index of Firebird is dropped and created once", \firebirdUniqueIndex());
+        addTestCase("a foreign constraint names a table of Oracle in its schema", \oracleTarget());
+        addTestCase("foreign constraints of SQL Server in a schema that is not the default one", \mssqlOtherSchema());
+        addTestCase("two described tables of MySQL that differ only in their schema", \mysqlSameName());
         set_return_value(main());
     }
 
@@ -135,6 +142,127 @@ class ForeignConstraintKeyAlignmentTest inherits QUnit::Test {
             "dbo.fk_key_child");
     }
 
+    #! Checks which names of the target of a foreign constraint give a table in the default schema and in another one
+    private checkTarget(code new_table, string default_schema) {
+        AbstractTable plain = new_table("two");
+        AbstractTable other = new_table("other.two");
+        AbstractTable qualified = new_table(default_schema + ".two");
+        # name -> the results for the table without a schema, in another schema, and with the default schema
+        hash<string, list<bool>> names = {
+            "two": (True, False, True),
+            default_schema + ".two": (True, False, True),
+            "other.two": (False, True, False),
+            "Other.two": (False, True, False),
+            # another table where names are case-sensitive
+            "TWO": (False, False, False),
+            "other.Two": (False, False, False),
+            "three": (False, False, False),
+            "other.three": (False, False, False),
+            "third.two": (False, False, False),
+        };
+        foreach hash<auto> i in (names.pairIterator()) {
+            assertEq(i.value, (map $1.isForeignConstraintTarget(i.key), (plain, other, qualified)), i.key);
+        }
+        # the constraints of the database that reference a key are found whatever the case of the name
+        assertEq((True, False, True), map $1.isForeignConstraintTarget("TWO", NOTHING, True), (plain, other,
+            qualified));
+        assertEq((False, True, False), map $1.isForeignConstraintTarget("Other.Two", NOTHING, True), (plain, other,
+            qualified));
+
+        # so a foreign constraint of the database that gives the name in another case is found for a changed key
+        OracleForeignConstraint fk("fk_child", new Columns({"x": NOTHING}),
+            new ForeignConstraintTarget("Other.Two", new Columns({"id": NOTHING})), True);
+        assertEq((False, True, False), map SchemaForeignConstraintAlignment::references(fk, $1, ("id",)),
+            (plain, other, qualified));
+
+        # a table that is set up again in a cache replaces the one that is there; another table does not
+        Tables cache();
+        plain.setupTable({"columns": {"a": {"qore_type": "integer"}}}, {"table_cache": cache});
+        other.setupTable({"columns": {"b": {"qore_type": "integer"}}}, {"table_cache": cache});
+        assertEq(("a",), cache.two.describe().keys());
+        Tables cache2();
+        foreach string col in (("b", "c")) {
+            new_table("other.two").setupTable({"columns": {col: {"qore_type": "integer"}}}, {"table_cache": cache2});
+            assertEq((col,), cache2.two.describe().keys());
+        }
+    }
+
+    oracleTarget() {
+%ifdef NO_ORACLE
+        testSkip("no oracle module");
+%endif
+        OfflineDatasource ds("oracle:user/pass@db", "Oracle Database 19c Enterprise Edition Release 19.0.0.0.0",
+            "oracle");
+        checkTarget(AbstractTable sub (string table) { return new OracleTable(ds, table); }, "user");
+    }
+
+    #! The catalog query of SQL Server gives a target in the schema of the table without its schema
+    mssqlOtherSchema() {
+%ifdef NO_FREETDS
+        testSkip("no freetds module");
+%endif
+        ForeignKeyDatasource ds("freetds:user/pass@db", "Microsoft SQL Server 2019 (RTM) - 15.0.2000.5", "mssql");
+        foreach string schema in (("", "dbo.", "other.")) {
+            # a self reference is read from the table itself; no other table exists
+            DescribedFreetdsTable emp(ds, schema + "emp");
+            assertEq({"fk_emp": "emp"}, (map {$1.getName(): $1.target.table}, emp.getForeignConstraints().iterator()),
+                schema);
+
+            # the constraint that references a key is dropped before the key
+            hash<auto> id = {"qore_type": "integer", "notnull": True};
+            hash<auto> desc = {
+                "columns": {"id": id, "b": id},
+                "primary_key": {"name": "pk_two", "columns": ("id",)},
+            };
+            Tables live_cache();
+            AbstractTable live = new FreetdsTable(ds, schema + "two");
+            live.setupTable(desc, {"table_cache": live_cache});
+            DescribedFreetdsTable child(ds, schema + "child");
+            child.getForeignConstraints({"table_cache": live_cache});
+            Tables templates();
+            AbstractTable template = new FreetdsTable(ds, schema + "two");
+            template.setupTable(desc + {
+                "primary_key": {"name": "pk_two", "columns": ("id", "b")},
+                "unique_constraints": {"uk_two": {"columns": ("id",)}},
+            }, {"table_cache": templates});
+            templates.add(schema + "two", template);
+            SchemaForeignConstraintAlignment fka(templates, {schema + "two": live, schema + "child": child});
+            list<auto> sql = live.getAlignSql(template, {"foreign_constraint_alignment": fka});
+            string sql_schema = schema.val() ? schema : "dbo.";
+            assertEq("alter table " + sql_schema + "child drop constraint fk_child", sql[0], schema);
+            assertEq("alter table " + sql_schema + "two drop constraint pk_two", sql[1], schema);
+        }
+    }
+
+    mysqlSameName() {
+%ifdef NO_MYSQL
+        testSkip("no mysql module");
+%endif
+        OfflineDatasource ds("mysql:user/pass@db", "80036", "mysql");
+        hash<auto> plain = {"columns": {"id": {"qore_type": "integer"}, "a": {"qore_type": "integer"}}};
+        hash<auto> other = {"columns": {"id": {"qore_type": "integer"}, "b": {"qore_type": "integer"}}};
+        hash<auto> ref = plain + {"foreign_constraints": {"fk_r": {"columns": ("id",), "table": "two",
+            "target_columns": ("a",)}}};
+        hash<auto> tables = {"two": plain, "other.two": other, "ref": ref};
+        foreach list<string> names in ((("two", "other.two", "ref"), ("ref", "other.two", "two"))) {
+            Tables templates(ds, map {$1: tables{$1}}, names);
+            assertEq(("id", "a"), templates.two.describe().keys(), sprintf("%y", names));
+            assertEq(("id", "b"), templates."other.two".describe().keys(), sprintf("%y", names));
+            Tables cache();
+            AbstractTable live = AbstractTable::getTable(ds, "two");
+            live.setupTable(plain, {"table_cache": cache});
+            assertEq((), live.getAlignSql(templates.two), sprintf("%y", names));
+        }
+        # names that differ only in case are two tables
+        Tables templates(ds, {
+            "two": plain,
+            "Two": other + {"foreign_constraints": {"fk_t": {"columns": ("id",), "table": "two",
+                "target_columns": ("a",)}}},
+        });
+        assertEq(("id", "a"), templates.two.describe().keys());
+        assertEq(("id", "b"), templates.Two.describe().keys());
+    }
+
     firebird() {
 %ifdef NO_ODBC
         testSkip("no odbc module");
@@ -219,5 +347,41 @@ class OfflineDatasource inherits Datasource {
 
     auto selectRows(string sql, ...) {
         return ();
+    }
+}
+
+#! Answers the catalog query of the foreign constraints of SQL Server for the tables "emp", which references itself,
+#! and "child", which references the table "two" in its schema
+class ForeignKeyDatasource inherits OfflineDatasource {
+    constructor(string connstr, string version, string real_driver)
+            : OfflineDatasource(connstr, version, real_driver) {
+    }
+
+    auto select(string sql, ...) {
+        if (sql !~ /sys\.foreign_keys/ || (argv[1] != "emp" && argv[1] != "child")) {
+            return {};
+        }
+        return {
+            "constraint_name": ("fk_" + argv[1],),
+            "source_column": ("up",),
+            "target_schema": (argv[0],),
+            "target_table": (argv[1] == "emp" ? "emp" : "two",),
+            "target_column": ("id",),
+            "on_delete": ("NO_ACTION",),
+            "on_update": ("NO_ACTION",),
+        };
+    }
+}
+
+#! A table of SQL Server whose columns are given
+class DescribedFreetdsTable inherits FreetdsTable {
+    constructor(AbstractDatasource ds, string name) : FreetdsTable(ds, name) {
+    }
+
+    private Columns describeImpl() {
+        return new Columns({
+            "id": new MssqlColumn("id", "int", "integer", 0, False),
+            "up": new MssqlColumn("up", "int", "integer", 0, True),
+        });
     }
 }
