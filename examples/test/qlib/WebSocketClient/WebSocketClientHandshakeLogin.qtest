@@ -1,0 +1,628 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the login of HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket handshakes over TLS and a proxy
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The handshake of WebSocketClient sends the basic authentication login of its URL, or of its username and password
+    options, in one Authorization header on HTTP/1.1, HTTP/2 and HTTP/3, after a fallback and on a reconnect; an
+    Authorization header given in any case wins; the login of the options goes only to the origin of the URL that the
+    client was created with; through a proxy with wss:// it is sent inside the tunnel only; it is in no error, argument
+    or log; and the ping of a connection object sends the same header (qore#9832).  All credentials are fake.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires HttpClientIo
+%requires ConnectionProvider
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientHandshakeLoginTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! Returns the Authorization value of HTTP basic authentication
+string sub basic(string user, string pass) {
+    return "Basic " + make_base64_string(user + ":" + pass);
+}
+
+#! Records the request header fields of each WebSocket connection
+class LoginConnection inherits WebSocketConnection {
+    private {
+        Queue results;
+        hash<auto> cx;
+        hash<auto> hdr;
+    }
+
+    constructor(WebSocketHandler handler, Queue results, hash<auto> cx, hash<auto> hdr)
+            : WebSocketConnection(handler) {
+        self.results = results;
+        self.cx = cx;
+        self.hdr = hdr;
+    }
+
+    registered() {
+        results.push({
+            "hdr": hdr,
+            "http2": cx."header-info".http2 ?? False,
+            "http3": cx."header-info".http3 ?? False,
+            "port": cx."socket-info".port,
+        });
+    }
+
+    gotMessage(string msg) {
+        if (msg == "close") {
+            stop();
+        }
+    }
+}
+
+class LoginHandler inherits WebSocketHandler {
+    public {
+        #! the record of each connection
+        Queue results();
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {"heartbeat": 3600}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new LoginConnection(self, results, cx, hdr);
+    }
+}
+
+#! A listener that reads one HTTP request header per connection and answers it with a fixed response
+class RawListener {
+    public {
+        #! the request header of each connection
+        Queue requests();
+        int port;
+    }
+
+    private {
+        Socket listener();
+        string response;
+        int count;
+        Counter done();
+    }
+
+    constructor(string response, int count = 1) {
+        self.response = response;
+        self.count = count;
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        done.inc();
+        background run();
+    }
+
+    private run() {
+        on_exit done.dec();
+        for (int i = 0; i < count; ++i) {
+            try {
+                *Socket s = listener.accept(HangGuard);
+                if (!s) {
+                    break;
+                }
+                hash<auto> h = s.readHTTPHeader(HangGuard);
+                requests.push(h);
+                s.send(response);
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+                requests.push({"error": ex.err});
+                break;
+            }
+        }
+    }
+
+    #! waits for the thread of the listener
+    wait() {
+        done.waitForZero(HangGuard);
+        listener.close();
+    }
+}
+
+#! An HTTP proxy for one CONNECT request: it records the request and relays the tunnel to the given port
+class TunnelProxy {
+    public {
+        #! the CONNECT request header
+        Queue requests();
+        int port;
+    }
+
+    private {
+        Socket listener();
+        int target_port;
+        Counter done();
+    }
+
+    constructor(int target_port) {
+        self.target_port = target_port;
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        done.inc();
+        background run();
+    }
+
+    private run() {
+        on_exit done.dec();
+        try {
+            *Socket s = listener.accept(HangGuard);
+            if (!s) {
+                return;
+            }
+            hash<auto> h = s.readHTTPHeader(HangGuard);
+            requests.push(h);
+            Socket t();
+            t.connect(sprintf("127.0.0.1:%d", target_port), HangGuard);
+            s.send("HTTP/1.1 200 Connection established\r\n\r\n");
+            done.inc();
+            background relay(t, s);
+            relay(s, t);
+        } catch (hash<ExceptionInfo> ex) {
+            requests.push({"error": ex.err});
+        }
+    }
+
+    #! copies the data of one end to the other until it closes
+    private relay(Socket from, Socket to) {
+        on_exit {
+            try { to.shutdown(); } catch () {}
+        }
+        try {
+            while (True) {
+                binary b = from.recvBinary(0, HangGuard);
+                if (!b) {
+                    break;
+                }
+                to.send(b);
+            }
+        } catch () {
+        }
+    }
+
+    #! waits for the threads of the proxy
+    wait() {
+        done.waitForZero(HangGuard);
+        listener.close();
+    }
+}
+
+#! A client whose URL can be changed, as a subclass does before a reconnect
+class UrlChangingClient inherits WebSocketClient {
+    constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+    }
+
+    changeUrl(string u) {
+        url = u;
+        string http_url = u;
+        http_url =~ s/^ws/http/;
+        http_opts.url = http_url;
+    }
+}
+
+#! The messages of the logger of a client
+class MessageLog inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("handshake-login", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    Logger getLogger() {
+        Logger logger("handshake-login", LoggerLevel::getLevelAll());
+        logger.addAppender(self);
+        return logger;
+    }
+
+    string getText() {
+        AutoLock al(lck);
+        return foldl $1 + "\n" + $2, msgs ?? ("",);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push msgs, string(params);
+    }
+}
+
+class WebSocketClientHandshakeLoginTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        LoginHandler handler();
+        int tls_port;
+        int plain_port;
+        #! another plain listener: another origin
+        int plain_port2;
+        #! a TLS listener that offers only HTTP/1.1
+        int h1_port;
+        #! a fake password, unique to the run
+        string pass = "FAKEPW9832" + get_random_string(8);
+    }
+
+    constructor() : QUnit::Test("WebSocketClientHandshakeLogin", "1.0") {
+        addTestCase("plain HTTP/1.1: the login of the URL, the options and an encoded login", \loginTest(),
+            ("1.1", False));
+        addTestCase("TLS HTTP/1.1: the login", \loginTest(), ("1.1", True));
+        addTestCase("TLS HTTP/2: the login", \loginTest(), ("2.0", True));
+        addTestCase("TLS HTTP/3: the login", \loginTest(), ("3.0", True));
+        addTestCase("startPollConnect() sends the login", \pollConnectTest());
+        addTestCase("a fallback to HTTP/1.1 and a reconnect send the login", \fallbackReconnectTest());
+        addTestCase("the URL's login comes before the options; the options only as a pair", \precedenceTest());
+        addTestCase("an Authorization header given in any case wins", \explicitTest());
+        addTestCase("the login of the options goes only to the origin of the URL", \originTest());
+        addTestCase("through a proxy with wss:// the login is sent inside the tunnel only", \proxyTest());
+        addTestCase("a refused handshake gives no password in an error or a log", \refusedTest());
+        addTestCase("the ping of a connection object sends the login of its client", \connectionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("ws", handler);
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        plain_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        plain_port2 = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        h1_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "1.1",
+            # no HTTP/3 on the UDP port of the listener: the "auto" mode of the client would race it
+            "enable_h3": False,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    setUp() {
+        while (!handler.results.empty()) {
+            handler.results.get();
+        }
+    }
+
+    #! creates a client of the test's server
+    private WebSocketClient newClient(string userinfo, bool tls, string ver = "1.1", *hash<auto> opts, *int port) {
+        return new WebSocketClient(sub (*data msg) {}, {
+            "url": sprintf("%s://%s127.0.0.1:%d/path", tls ? "wss" : "ws", userinfo,
+                port ?? (tls ? tls_port : plain_port)),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+        } + opts);
+    }
+
+    #! connects the client and returns the record of the server, after checking that it has one Authorization field
+    private hash<auto> connectOnce(WebSocketClient wsc, string label, *hash<auto> hdr) {
+        wsc.connect(hdr ? {"hdr": hdr} : NOTHING);
+        hash<auto> r = handler.results.get(HangGuard);
+        if (exists r.hdr.authorization) {
+            assertEq(Type::String, r.hdr.authorization.type(), label + ": one Authorization field");
+        }
+        return r;
+    }
+
+    loginTest(string ver, bool tls) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        hash<string, list<auto>> cases = {
+            "the URL's login": ("u:" + pass + "@", NOTHING, basic("u", pass)),
+            "the options": ("", {"username": "o", "password": pass}, basic("o", pass)),
+            "an encoded login": ("u%40x:" + pass + "%2F%3A@", NOTHING, basic("u@x", pass + "/:")),
+            "no login": ("", NOTHING, NOTHING),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            string label = sprintf("%s %s: %s", tls ? "TLS" : "plain", ver, i.key);
+            WebSocketClient wsc = newClient(i.value[0], tls, ver, i.value[1]);
+            on_exit wsc.disconnect();
+            hash<auto> r = connectOnce(wsc, label);
+            assertEq(i.value[2], r.hdr.authorization, label + ": the server's Authorization");
+            assertEq(ver == "2.0", r.http2, label + ": HTTP/2");
+            assertEq(ver == "3.0", r.http3, label + ": HTTP/3");
+            wsc.disconnect();
+        }
+    }
+
+    pollConnectTest() {
+        WebSocketClient wsc = newClient("u:" + pass + "@", False);
+        on_exit wsc.disconnect();
+        AbstractPollOperation op = wsc.startPollConnect();
+        date deadline = now_us() + HangGuard;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), 1s);
+            }
+            if (now_us() > deadline) {
+                fail("startPollConnect() did not end");
+                break;
+            }
+        }
+        hash<auto> r = handler.results.get(HangGuard);
+        assertEq(basic("u", pass), r.hdr.authorization, "startPollConnect()");
+    }
+
+    fallbackReconnectTest() {
+        # "auto" to a TLS listener of HTTP/1.1 only: HTTP/2 is not negotiated, and the handshake is HTTP/1.1
+        WebSocketClient wsc = newClient("u:" + pass + "@", True, "auto", {"reconnect": True}, h1_port);
+        on_exit wsc.disconnect();
+        hash<auto> r = connectOnce(wsc, "fallback");
+        assertFalse(r.http2 || r.http3, "the handshake is HTTP/1.1");
+        assertEq(basic("u", pass), r.hdr.authorization, "the fallback handshake has the login");
+        # the server closes the connection; the client reconnects on its own
+        wsc.send("close");
+        r = handler.results.get(HangGuard);
+        assertEq(basic("u", pass), r.hdr.authorization, "the reconnect has the login");
+    }
+
+    precedenceTest() {
+        # the URL's login and the options: the URL's is sent, and getUsername()/getPassword() agree
+        WebSocketClient wsc = newClient("u:" + pass + "@", False, "1.1", {"username": "o", "password": "other"});
+        assertEq("u", wsc.getUsername(), "getUsername(): the URL's");
+        assertEq(pass, wsc.getPassword(), "getPassword(): the URL's");
+        hash<auto> r = connectOnce(wsc, "URL and options");
+        assertEq(basic("u", pass), r.hdr.authorization, "the URL's login is sent");
+        wsc.disconnect();
+
+        # only one of the two options: nothing is sent
+        foreach hash<auto> opts in ({"username": "o"}, {"password": pass}) {
+            wsc = newClient("", False, "1.1", opts);
+            assertNothing(wsc.getUsername(), sprintf("%y: getUsername()", keys opts));
+            assertNothing(wsc.getPassword(), sprintf("%y: getPassword()", keys opts));
+            r = connectOnce(wsc, sprintf("%y", keys opts));
+            assertNothing(r.hdr.authorization, sprintf("%y: no login is sent", keys opts));
+            wsc.disconnect();
+        }
+
+        # "@" alone: the options are used
+        wsc = newClient("@", False, "1.1", {"username": "o", "password": pass});
+        r = connectOnce(wsc, "an empty user information");
+        assertEq(basic("o", pass), r.hdr.authorization, "an empty user information: the options");
+        wsc.disconnect();
+
+        # a user name without a password or a password without a user name gives no login, also with the options
+        foreach string userinfo in ("u@", "u:@", ":" + pass + "@") {
+            string label = sprintf("a partial login (%d)", $#);
+            wsc = newClient(userinfo, False, "1.1", {"username": "o", "password": pass});
+            assertNothing(wsc.getUsername(), label + ": getUsername()");
+            assertNothing(wsc.getPassword(), label + ": getPassword()");
+            r = connectOnce(wsc, label);
+            assertNothing(r.hdr.authorization, label + ": no login is sent");
+            wsc.disconnect();
+        }
+    }
+
+    explicitTest() {
+        hash<string, list<auto>> cases = {
+            "headers": ({"headers": {"Authorization": "Custom a"}}, NOTHING, NOTHING, "Custom a"),
+            "headers in lower case": ({"headers": {"authorization": "Custom b"}}, NOTHING, NOTHING, "Custom b"),
+            "token": ({"token": "TOK"}, NOTHING, NOTHING, "Bearer TOK"),
+            "token and lower-case headers": ({"token": "TOK", "headers": {"authorization": "Custom c"}}, NOTHING,
+                NOTHING, "Custom c"),
+            "connect() headers": (NOTHING, {"authorization": "Custom d"}, NOTHING, "Custom d"),
+            "connect() headers replace the option": ({"headers": {"Authorization": "Custom e"}},
+                {"AUTHORIZATION": "Custom f"}, NOTHING, "Custom f"),
+            "handshake hook": (NOTHING, NOTHING, {"Authorization": "Custom g"}, "Custom g"),
+            # a field without a value counts as absent: the token, else the login, is sent in its place
+            "token and a headers field with no value": ({"token": "TOK", "headers": {"Authorization": NOTHING}},
+                NOTHING, NOTHING, "Bearer TOK"),
+            "token and an empty headers field": ({"token": "TOK", "headers": {"authorization": ""}}, NOTHING,
+                NOTHING, "Bearer TOK"),
+            "an empty headers field": ({"headers": {"Authorization": ""}}, NOTHING, NOTHING, basic("u", pass)),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            *hash<auto> opts = i.value[0];
+            if (i.value[2]) {
+                *hash<auto> hook_hdr = i.value[2];
+                opts.handshake_hook = *hash<auto> sub (WebSocketHandshakeConnection conn) { return hook_hdr; };
+            }
+            WebSocketClient wsc = newClient("u:" + pass + "@", False, "1.1", opts);
+            on_exit wsc.disconnect();
+            hash<auto> r = connectOnce(wsc, i.key, i.value[1]);
+            assertEq(i.value[3], r.hdr.authorization, i.key + ": the explicit header");
+            wsc.disconnect();
+        }
+    }
+
+    originTest() {
+        # created for one plain listener with the login of the options
+        UrlChangingClient wsc(sub (*data msg) {}, {
+            "url": sprintf("ws://127.0.0.1:%d/path", plain_port),
+            "username": "o",
+            "password": pass,
+            "timeout": HangGuard,
+        });
+        on_exit wsc.disconnect();
+        hash<auto> r = connectOnce(wsc, "the origin");
+        assertEq(basic("o", pass), r.hdr.authorization, "the origin of the URL: the login");
+        wsc.disconnect();
+
+        # the same origin, another path: the login
+        wsc.changeUrl(sprintf("ws://127.0.0.1:%d/other", plain_port));
+        assertEq("o", wsc.getUsername(), "the same origin: getUsername()");
+        r = connectOnce(wsc, "the same origin");
+        assertEq(basic("o", pass), r.hdr.authorization, "the same origin: the login");
+        wsc.disconnect();
+
+        # another port: another origin, no login
+        wsc.changeUrl(sprintf("ws://127.0.0.1:%d/path", plain_port2));
+        assertNothing(wsc.getUsername(), "another port: getUsername()");
+        assertNothing(wsc.getPassword(), "another port: getPassword()");
+        r = connectOnce(wsc, "another origin");
+        assertEq(plain_port2, r.port, "the client reached the other listener");
+        assertNothing(r.hdr.authorization, "another origin: no login");
+        wsc.disconnect();
+
+        # wss -> ws on the same host and port: another origin
+        UrlChangingClient tc(sub (*data msg) {}, {
+            "url": sprintf("wss://127.0.0.1:%d/path", tls_port),
+            "username": "o",
+            "password": pass,
+        });
+        tc.changeUrl(sprintf("ws://127.0.0.1:%d/path", tls_port));
+        assertNothing(tc.getUsername(), "wss to ws: another origin");
+
+        # the default port written out: the same origin (no connection is made)
+        UrlChangingClient dc(sub (*data msg) {}, {
+            "url": "ws://127.0.0.1/path",
+            "username": "o",
+            "password": pass,
+        });
+        dc.changeUrl("ws://127.0.0.1:80/other");
+        assertEq("o", dc.getUsername(), "the default port written out: the same origin");
+        dc.changeUrl("ws://127.0.0.2/path");
+        assertNothing(dc.getUsername(), "another host: another origin");
+    }
+
+    proxyTest() {
+        TunnelProxy proxy(h1_port);
+        on_exit proxy.wait();
+        WebSocketClient wsc = newClient("u:" + pass + "@", True, "1.1", {
+            "proxy": sprintf("http://pu:%sP@127.0.0.1:%d", pass, proxy.port),
+        }, h1_port);
+        on_exit wsc.disconnect();
+        hash<auto> r = connectOnce(wsc, "proxy");
+        assertEq(basic("u", pass), r.hdr.authorization, "the request inside the tunnel has the login");
+        assertNothing(r.hdr."proxy-authorization", "the request inside the tunnel has no proxy login");
+        hash<auto> c = proxy.requests.get(HangGuard);
+        assertEq("CONNECT", c.method, "the proxy got a CONNECT");
+        assertNothing(c.authorization, "the CONNECT has no Authorization");
+        assertEq(basic("pu", pass + "P"), c."proxy-authorization", "the CONNECT has the proxy's login");
+        wsc.disconnect();
+    }
+
+    refusedTest() {
+        foreach string response in ("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "") {
+            string label = response ? "401" : "a closed connection";
+            RawListener l(response);
+            on_exit l.wait();
+            MessageLog mlog();
+            WebSocketClient wsc(sub (*data msg) {}, {
+                "url": sprintf("ws://u:%s@127.0.0.1:%d/path", pass, l.port),
+                "http_version": "1.1",
+                "timeout": HangGuard,
+                "connect_timeout": HangGuard,
+                "logger": mlog.getLogger(),
+            });
+            try {
+                wsc.connect();
+                fail(label + ": connect() succeeded");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).lwr().find(pass.lwr()), label + ": no password in the "
+                    "error or its argument");
+            }
+            hash<auto> h = l.requests.get(HangGuard);
+            assertEq(basic("u", pass), h.authorization, label + ": the handshake had the login");
+            assertEq(-1, mlog.getText().lwr().find(pass.lwr()), label + ": no password in the log");
+        }
+    }
+
+    connectionTest() {
+        # the ping sends the login that the handshake sends, also none for a partial login
+        foreach hash<auto> i in ({"label": "the URL's login", "url": "ws://u:" + pass + "@127.0.0.1:%d/p", "opts": {},
+                    "want": basic("u", pass)},
+                {"label": "the options", "url": "ws://127.0.0.1:%d/p", "opts": {"username": "o", "password": pass},
+                    "want": basic("o", pass)},
+                {"label": "a user name only in the URL", "url": "ws://u@127.0.0.1:%d/p", "opts": {}},
+                {"label": "a password only in the URL", "url": "ws://:" + pass + "@127.0.0.1:%d/p", "opts": {}},
+                {"label": "a partial login in the URL and the options", "url": "ws://u@127.0.0.1:%d/p",
+                    "opts": {"username": "o", "password": pass}},
+                {"label": "the username option only", "url": "ws://127.0.0.1:%d/p", "opts": {"username": "o"}},
+                {"label": "the password option only", "url": "ws://127.0.0.1:%d/p", "opts": {"password": pass}},
+                {"label": "the token and a headers field with no value", "url": "ws://127.0.0.1:%d/p",
+                    "opts": {"token": "TOK", "headers": {"Authorization": NOTHING}}, "want": "Bearer TOK"},
+                {"label": "the token and an empty headers field", "url": "ws://127.0.0.1:%d/p",
+                    "opts": {"token": "TOK", "headers": {"authorization": ""}}, "want": "Bearer TOK"}) {
+            string label = i.label;
+            # get(): the handshake of the client
+            RawListener l1("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            on_exit l1.wait();
+            WebSocketConnectionObject c1("c", "c", sprintf(i.url, l1.port), {}, i.opts + {"connect_timeout": HangGuard,
+                "timeout": HangGuard});
+            try {
+                c1.get(True, {"callback": sub (*data msg) {}});
+            } catch () {
+            }
+            hash<auto> h1 = l1.requests.get(HangGuard);
+
+            # the ping
+            RawListener l2("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            on_exit l2.wait();
+            WebSocketConnectionObject c2("c", "c", sprintf(i.url, l2.port), {}, i.opts);
+            AbstractPollOperation op = c2.startPollConnect();
+            date deadline = now_us() + HangGuard;
+            try {
+                while (!op.goalReached() && now_us() < deadline) {
+                    *hash<SocketPollInfo> pi = op.continuePoll();
+                    if (pi) {
+                        Socket::poll((pi,), 1s);
+                    }
+                }
+            } catch () {
+            }
+            hash<auto> h2 = l2.requests.get(HangGuard);
+            assertEq(i.want, h1.authorization, label + ": get()");
+            assertEq(i.want, h2.authorization, label + ": the ping");
+            if (!i.want) {
+                assertEq(-1, sprintf("%y", h2).find(pass), label + ": the ping sends no password");
+            }
+        }
+    }
+}
