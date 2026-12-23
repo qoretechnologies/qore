@@ -17124,6 +17124,16 @@ bool qore_arith_value_types(const QoreTypeInfo* ti, std::vector<qore_arith_value
         return false;
     }
     for (const QoreReturnSpec& r : ti->return_vec) {
+        // the type of a value of a type parameter is known only when the code runs; QoreTypeSpec::getType() gives
+        // NT_NOTHING for it (see QoreTypeInfo::isType())
+        switch (r.spec.getTypeSpec()) {
+            case QTS_TYPEPARAM:
+            case QTS_WILDCARD:
+            case QTS_INITIALIZER_FILTER:
+                return false;
+            default:
+                break;
+        }
         qore_type_t t = r.spec.getType();
         if (t == NT_ALL || t < 0) {
             return false;
