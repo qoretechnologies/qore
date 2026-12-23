@@ -47,7 +47,7 @@ class ErrorHandler inherits AbstractHttpRequestHandler {
     public {
         int code = 200;
         *string content_type;
-        *string body;
+        *data body;
         int count = 0;
         #! if set, a request is answered once the test allows it
         *Queue gate;
@@ -106,8 +106,10 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
         addTestCase("AgUiHttpAgent", \agUiTest());
         addTestCase("waitForResponse()", \waitForResponseTest());
         addTestCase("HTTP/2 and HTTP/3", \protocolTest());
+        addTestCase("A2aClient: a response that is no event stream", \a2aNoStreamTest());
         addTestCase("A2aClient: an agent that does not answer", \a2aTimeoutTest());
         addTestCase("A2aClient: the time limit does not end an open stream", \a2aOpenStreamTest());
+        addTestCase("readBody()", \readBodyTest());
         set_return_value(main());
     }
 
@@ -119,7 +121,7 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
         return sprintf("http://user:%s@127.0.0.1:%d/agent?token=%s", Password, port, Token);
     }
 
-    private setResponse(int code, *string content_type, *string body) {
+    private setResponse(int code, *string content_type, *data body) {
         handler.code = code;
         handler.content_type = content_type;
         handler.body = body;
@@ -328,6 +330,62 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
         }
     }
 
+    a2aNoStreamTest() {
+        hash<auto> error = {"code": -32001, "message": "Task not found", "data": {"id": "t1"}};
+        string error_body = make_json({"jsonrpc": "2.0", "id": 1, "error": error});
+        eachA2aClient({}, sub (A2aClient client, string label) {
+            list<auto> events = ();
+            code<auto(string, hash<auto>)> on_event = auto sub (string type, hash<auto> data) { push events, data; };
+            hash<string, code<nothing()>> calls = {
+                "message/stream": sub () { client.sendMessageStream({"role": "user", "parts": ()}, on_event); },
+                "tasks/resubscribe": sub () { client.resubscribe("t1", on_event); },
+            };
+            foreach hash<auto> call in (calls.pairIterator()) {
+                # a JSON-RPC error is the error that the calls that do not stream raise
+                foreach string type in ("application/json", "Application/JSON; charset=utf-8",
+                        "application/problem+json") {
+                    setResponse(200, type, error_body);
+                    *hash<ExceptionInfo> ex = getError(call.value);
+                    *hash<ExceptionInfo> rpc = getError(sub () { client.getTask("t1"); });
+                    assertEq("A2A-ERROR", ex.err, label);
+                    assertEq("A2A error -32001: Task not found", ex.desc, label);
+                    assertEq(error, ex.arg, label);
+                    assertEq((rpc.err, rpc.desc, rpc.arg), (ex.err, ex.desc, ex.arg), label);
+                }
+
+                # other responses; no exception gives their text
+                foreach list<auto> row in (
+                    ("application/json", make_json({"jsonrpc": "2.0", "id": 1, "result": {"id": Secret}})),
+                    ("application/json", make_json({"error": Secret})),
+                    ("application/json", make_json((Secret,))),
+                    ("application/json", Secret),
+                    ("application/json", " "),
+                    # a JSON-RPC error of 1 MiB is not read
+                    ("application/json", make_json({"error": error + {"data": strmul("x", 1024 * 1024)}})),
+                    ("text/html", "<html>" + Secret + "</html>"),
+                    # a JSON-RPC error with another content type
+                    ("text/plain", error_body),
+                    # a long content type is cut in the text of the exception
+                    ("text/" + strmul("x", 95), Secret),
+                    ("text/" + strmul("x", 96), Secret, "text/" + strmul("x", 95) + "..."),
+                ) {
+                    setResponse(200, row[0], row[1]);
+                    checkError("A2A-ERROR", sprintf("HTTP 200 calling %y: the response has content type %y instead of "
+                        "\"text/event-stream\"", call.key, row[2] ?? row[0]), call.value, label);
+                }
+                assertEq((), events, label);
+
+                # the content type of an event stream in another form
+                foreach string type in ("Text/Event-Stream", "text/event-stream;charset=utf-8") {
+                    setResponse(200, type, "data: {\"a\":1}\n\n");
+                    call.value();
+                    assertEq((1,), (map $1.a, events), label);
+                    events = ();
+                }
+            }
+        });
+    }
+
     a2aTimeoutTest() {
         setResponse(200, SseType, "data: {\"a\":1}\n\n");
         handler.gate = new Queue();
@@ -391,11 +449,54 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
         }();
         Socket sock = listener.accept(30s);
         sock.readHTTPHeader(30s);
-        sock.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+        # a response without a content type is taken as an event stream
+        sock.send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
         # the stream is open and silent for longer than the time limit
         assertThrows("QUEUE-TIMEOUT", \results.get(), 700ms);
         sock.send("data: {\"a\":1}\n\n");
         sock.close();
         assertEq((1,), results.get(30s));
+    }
+
+    readBodyTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        code<SseStreamReader(*string, int)> open = SseStreamReader sub (*string encoding, int max_event_size) {
+            SseStreamReader reader(mgr.acquireAndStartStreaming(getUrl(), "GET", "/x"), encoding, NOTHING,
+                max_event_size);
+            reader.waitForResponse(30s);
+            return reader;
+        };
+        setResponse(200, "text/plain", "12345678");
+        SseStreamReader reader = open(NOTHING, 0);
+        assertEq(binary("12345678"), reader.readBody(8, 30s));
+        assertTrue(reader.isDone());
+        assertNothing(open(NOTHING, 0).readBody(7, 30s));
+        setResponse(200, "text/plain", "");
+        assertEq(binary(), open(NOTHING, 0).readBody(8, 30s));
+
+        # the size is that of the decompressed body
+        setResponse(200, "text/plain", gzip(strmul("a", 1000)));
+        assertEq(binary(strmul("a", 1000)), open("gzip", 0).readBody(1000, 30s));
+        assertNothing(open("gzip", 0).readBody(999, 30s));
+        # the limit of the decompression
+        assertNothing(open("gzip", 100).readBody(1000, 30s));
+
+        # a body that does not end in time, and one that the end of the connection cuts off
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        SseStreamReader slow(mgr.acquireAndStartStreaming(sprintf("http://127.0.0.1:%d",
+            listener.getSocketInfo().port), "GET", "/x"));
+        Socket sock = listener.accept(30s);
+        sock.readHTTPHeader(30s);
+        sock.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 8\r\n\r\n1234");
+        assertEq(200, slow.waitForResponse(30s));
+        assertNothing(slow.readBody(8, 50ms));
+        assertFalse(slow.isDone());
+        sock.close();
+        assertThrows("SSE-STREAM-ERROR", sub () { slow.readBody(8, 30s); });
+        assertTrue(slow.isDone());
     }
 }
