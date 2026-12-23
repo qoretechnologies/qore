@@ -5641,6 +5641,9 @@ set_local_var_value(0, "var", 1);
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, or for
     sandboxed code that does not hold the \c DEBUGGER domain (see @ref sandbox_lent_program_information; since
     %Qore 3.0)
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function for a frame of another
+    sandboxed %Program that a process-wide registration accepted as a handle (see
+    @ref sandbox_process_wide_registries; since %Qore 3.0)
 
     @since %Qore 0.8.13
 */

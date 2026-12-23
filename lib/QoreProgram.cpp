@@ -8326,6 +8326,15 @@ void QoreProgram::parsePending(const char* code, const char* label, ExceptionSin
     priv->parsePending(code, label, xsink, wS, wm, source, offset);
 }
 
+void qore_note_storing_expression() {
+    if (QoreProgram* pgm = getProgram()) {
+        qore_program_private* pp = qore_program_private::get(*pgm);
+        if (pp->expression_mode) {
+            pp->expression_closure = true;
+        }
+    }
+}
+
 q_exp_t qore_program_private::createExpression(const QoreStringNode& source, const QoreStringNode& label,
         ExceptionSink* xsink) {
     bool has_closure = false;
@@ -8334,7 +8343,8 @@ q_exp_t qore_program_private::createExpression(const QoreStringNode& source, con
         return rv;
     }
     // checked before the expression can be evaluated, by the code that creates it (qore#9790)
-    if (qore_program_check_governed_text(pgm, "create an expression with a closure or a reference in", xsink)) {
+    if (qore_program_check_governed_text(pgm,
+            "create an expression with a closure, a reference or an assignment in", xsink)) {
         deleteExpression(rv);
         return nullptr;
     }

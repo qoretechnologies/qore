@@ -1253,8 +1253,8 @@ public:
         ns_const : 1,
         ns_vars : 1,
         expression_mode : 1,
-        //! true if the text of the expression that is parsed, or was parsed last, has a closure or a reference to an
-        //! lvalue (qore#9790)
+        //! true if the text of the expression that is parsed, or was parsed last, has a closure, a reference to an
+        //! lvalue or an operator that stores a value in one (qore#9790)
         expression_closure : 1,
         parsing_stub_declarations : 1
         ;
@@ -6357,7 +6357,8 @@ public:
     }
 #endif
 
-    //! \a has_closure: if not null, set to true if the text of the expression has a closure (qore#9790)
+    //! \a has_closure: if not null, set to true if the text of the expression has a closure, a reference
+    //! to an lvalue or an operator that stores a value in one (qore#9790)
     DLLLOCAL q_exp_t parseExpression(const QoreString& str, const QoreString& lstr, ExceptionSink* xsink,
             bool* has_closure = nullptr, ExceptionSink* wS = nullptr, int wm = 0, const QoreString* source = nullptr,
             int offset = 0) {

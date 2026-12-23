@@ -729,12 +729,13 @@ DLLLOCAL int qore_program_check_governed_change(QoreProgram* p, const char* what
 DLLLOCAL int qore_program_check_governed_parse(QoreProgram* p, ExceptionSink* xsink);
 
 //! As qore_program_check_governed_store(), for text that becomes code of the Program or that gives other code access to
-//! its data: an expression with a closure or a reference (qore#9790)
+//! its data, or that stores in it: an expression with a closure, a reference or an assignment (qore#9790)
 /** Host code may add text also when it acts for code that a sandbox governs, unlike a store: an application compiles the
     code of its tenants so, and decides itself what it compiles where (see qore_unrestricted_code_makes_call())
 
     @param p the Program changed
-    @param what the change, phrased for a Program (ex: \c "create an expression with a closure or a reference in")
+    @param what the change, phrased for a Program (ex: \c "create an expression with a closure, a reference or an
+    assignment in")
     @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
 
     @return 0 if the change is allowed, -1 if an exception was raised

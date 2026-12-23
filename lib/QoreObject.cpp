@@ -3333,8 +3333,8 @@ int qore_program_check_governed_text(QoreProgram* p, const char* what, Exception
     }
     xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s a Program that a process-wide registration accepted "
         "as the handle of a sandboxed Program: the calling code is governed by a sandbox, and the closure would run as "
-        "the Program's own code, or the reference would change the Program's data, for whoever reaches the Program "
-        "through the registry; let code that no sandbox governs make the change", what);
+        "the Program's own code, or the reference or the assignment would change the Program's data, for whoever "
+        "reaches the Program through the registry; let code that no sandbox governs make the change", what);
     return -1;
 }
 

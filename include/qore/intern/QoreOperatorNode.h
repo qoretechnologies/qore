@@ -270,6 +270,11 @@ public:
    DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const = 0;
 };
 
+//! Notes that the expression that is parsed for Program::getExpression() can store a value in its Program (qore#9790)
+/** Does nothing in the parse of other code
+*/
+DLLLOCAL void qore_note_storing_expression();
+
 class LValueOperatorNode : public QoreOperatorNode {
 public:
     DLLLOCAL LValueOperatorNode(const QoreProgramLocation* loc) : QoreOperatorNode(loc) {
@@ -280,6 +285,14 @@ public:
     }
 
     DLLLOCAL virtual bool hasEffectAsRoot() const {
+        return true;
+    }
+
+    //! Returns true if the operator can store a value in its lvalue other than one that the lvalue had
+    /** False for an operator that only counts or takes values out.  An expression with any other operator counts as one
+        that adds code to its Program, as the value can be code or an object (qore#9790)
+    */
+    DLLLOCAL virtual bool storesValue() const {
         return true;
     }
 
@@ -302,6 +315,9 @@ public:
                     parse_raise_background_lvalue_error(loc, kind, getTypeName());
                     return -1;
                 }
+            }
+            if (storesValue()) {
+                qore_note_storing_expression();
             }
         }
         return 0;

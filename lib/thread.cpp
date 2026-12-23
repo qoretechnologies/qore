@@ -110,6 +110,7 @@
 #include "qore/intern/QoreSandboxPollOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/ql_debug.h"
+#include "qore/intern/QoreObjectIntern.h"
 
 #include <string.h>
 
@@ -6372,10 +6373,15 @@ int64 thread_get_closure_var_count(ExceptionSink* xsink) {
 // returns 0 = OK, 1 = no such variable or inaccessible frame, -1 exception setting variable
 int thread_set_local_var_value(int frame, const char* name, const QoreValue& val, ExceptionSink* xsink) {
     bool aot_code;
-    ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(frame, xsink, &aot_code);
+    QoreProgram* pgm = nullptr;
+    ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(frame, xsink, &aot_code, &pgm);
     // a frame that cannot be accessed because of an exception is not looked up again for a closure-bound variable
     if (!tlpd) {
         return *xsink ? -1 : 1;
+    }
+    // the code of the frame can store the value in its Program (qore#9790)
+    if (qore_program_check_governed_debug(pgm, "set a local variable of", xsink)) {
+        return -1;
     }
     int rc = tlpd->lvstack.setVarValue(frame, name, val, xsink, aot_code);
     if (rc == 1) {
@@ -6402,8 +6408,16 @@ int thread_set_local_var_value(int frame, const char* name, const QoreValue& val
 
 // returns 0 = OK, 1 = no such variable or inaccessible frame, -1 exception setting variable
 int thread_set_closure_var_value(int frame, const char* name, const QoreValue& val, ExceptionSink* xsink) {
-    ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(frame, xsink);
-    return tlpd ? tlpd->cvstack.setVarValue(frame, name, val, xsink) : (*xsink ? -1 : 1);
+    QoreProgram* pgm = nullptr;
+    ThreadLocalProgramData* tlpd = ProgramThreadCountContextHelper::getContextFrame(frame, xsink, nullptr, &pgm);
+    if (!tlpd) {
+        return *xsink ? -1 : 1;
+    }
+    // as in thread_set_local_var_value()
+    if (qore_program_check_governed_debug(pgm, "set a local variable of", xsink)) {
+        return -1;
+    }
+    return tlpd->cvstack.setVarValue(frame, name, val, xsink);
 }
 
 void parse_push_ns_name(const char* name) {
@@ -11792,7 +11806,7 @@ static int check_aot_native_frames(ThreadData* td, QoreProgram* pgm, int frame, 
    started
 */
 ThreadLocalProgramData* ProgramThreadCountContextHelper::getContextFrame(int& frame, ExceptionSink* xsink,
-        bool* aot_code) {
+        bool* aot_code, QoreProgram** frame_pgm) {
     if (frame < 0)
         return nullptr;
 
@@ -11857,6 +11871,9 @@ ThreadLocalProgramData* ProgramThreadCountContextHelper::getContextFrame(int& fr
     }
     if (aot_code) {
         *aot_code = qore_is_aot_code_location(frame_loc);
+    }
+    if (frame_pgm) {
+        *frame_pgm = pgm;
     }
     /* now we know that desired frame should be in tlpd and we must add frame index to consider frames above */
     frame += tlpd->lvstack.getFrameCount() - frameCount;

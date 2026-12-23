@@ -7709,11 +7709,12 @@ public:
         @param xsink for an exception
         @param aot_code if not null, set to true if the frame runs AOT-compiled native code, or if it is not known
         whether it does (see qore_is_aot_code_location()), false if it runs in the AST or the IR interpreter
+        @param frame_pgm if not null, set to the Program of the frame if the data is returned
 
         @return the data, or nullptr if the frame cannot be accessed or does not exist
     */
     DLLLOCAL static ThreadLocalProgramData* getContextFrame(int& frame, ExceptionSink* xsink,
-            bool* aot_code = nullptr);
+            bool* aot_code = nullptr, QoreProgram** frame_pgm = nullptr);
 
     DLLLOCAL bool isFirstThreadLocalProgramData(const ThreadLocalProgramData* tlpd) const;
 

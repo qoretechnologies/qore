@@ -357,6 +357,44 @@ string sub text(string how) {
         return 'done';
     });
 }
+# an expression of the Program that stores what the tenant puts in a queue of the Program
+string sub store_text(string src, bool in_hash) {
+    return run(sub () {
+        Program p = host_program();
+        Queue q = p.getExpression('own', 'tenant-text').eval();
+        q.push(in_hash ? {'c': value('closure')} : value('closure'));
+        p.getExpression(src, 'tenant-text').eval();
+        return 'done';
+    });
+}
+# a queue and a Program that the tenant creates in the Program, only with expressions
+string sub store_own_queue() {
+    return run(sub () {
+        Program p = host_program();
+        p.getExpression('v = new Queue()', 'tenant-text').eval();
+        Queue q = p.getExpression('v', 'tenant-text').eval();
+        q.push(\\tenant_fn());
+        p.getExpression('cb = v.get()', 'tenant-text').eval();
+        return 'done';
+    });
+}
+string sub store_own_program() {
+    return run(sub () {
+        Program p = host_program();
+        p.getExpression('v = new Program(PO_NEW_STYLE)', 'tenant-text').eval();
+        Program v = p.getExpression('v', 'tenant-text').eval();
+        v.parse('int sub evil() { return 666; }', 'tenant-text');
+        p.getExpression('cb = v.getCallReference(\"evil\")', 'tenant-text').eval();
+        return 'done';
+    });
+}
+# sets a local variable of the function of the Program that calls the tenant's callback
+string sub store_local(string func) {
+    return run(sub () {
+        host_program().callFunction(func, sub () { set_local_var_value(1, 'loc', value('closure')); });
+        return 'done';
+    });
+}
 # the handle's code or a host callback calls the tenant's function in the middle of another call
 string sub call_back(string how) {
     return run(sub () { return host_program().callFunction('own_call_back', sub () { call_through(how,
@@ -490,12 +528,30 @@ string sub debug(string change, *int tid) {
         #! the builtin functions that load a module in the Program that they run in
         const BuiltinLoads = ("call_load_module", "call_load_module_warn", "call_load_with_program");
 
-        #! the change that an expression with a closure or a reference is
-        const ExprChange = "create an expression with a closure or a reference in";
+        #! the change that an expression with a closure, a reference or an assignment is
+        const ExprChange = "create an expression with a closure, a reference or an assignment in";
 
         #! the ways to add text with a closure or a reference to a Program that has its code
         const ClosureTexts = ("closure", "closure called", "closure argument", "nested closure", "reference",
             "nested reference");
+
+        #! expressions with an operator that stores a value, evaluated in storeProgram()
+        const StoreTexts = (
+            "cb = own.get()", "cb := own.get()", "h.c = own.get()", "h{'c'} = own.get()", "l[0] = own.get()",
+            "(cb, n) = (own.get(), 1)", "SC::m = own.get()", "push l, own.get()", "unshift l, own.get()",
+            "splice l, 0, 0, own.get()", "extract l, 0, 0, own.get()", "l += own.get()", "h += own.get()",
+            "map cb = $1.get(), (own,)",
+            "f() + (cb = own.get()).typeCode()", "{'a': (own.get(), n = 2)}",
+            # the value is not known when the expression is parsed: any value counts
+            "n = 2", "n += 2", "n -= 2", "n *= 2", "n /= 2", "n %= 2", "n &= 2", "n |= 2", "n ^= 2", "n <<= 2",
+            "n >>= 2", "s =~ s/a/b/", "s =~ tr/a/b/", "trim s", "chomp s",
+        );
+
+        #! expressions that store nothing: they read, call, count or take a value out
+        const OtherTexts = (
+            "own.size()", "f() + 1", "n == 2", "n++", "++n", "n--", "--n", "pop l", "shift l", "remove h.a",
+            "delete h.b", "map $1 + 1, l",
+        );
 
         #! the changes through the debugging API
         const DebugChanges = (
@@ -533,6 +589,9 @@ string sub debug(string change, *int tid) {
         addTestCase("a tenant's call of such a function through a Program: no registration accepts it as a handle",
             \handleBuiltinBeforeTest());
         addTestCase("a handle refuses the text that a tenant would add to it", \handleTextTest());
+        addTestCase("a handle refuses an expression of a tenant that stores a value in it", \handleStoreTextTest());
+        addTestCase("a handle refuses the value that a tenant gives a local variable of its code",
+            \handleLocalVarTest());
         addTestCase("host code compiles text in a handle for a tenant that called it", \hostCompileTest());
         addTestCase("a handle refuses a module that a tenant loads with a builtin function called through it",
             \handleLoadTest());
@@ -1533,6 +1592,110 @@ set_thread_init(sub () {});
         }
     }
 
+    #! a sandboxed Program of the host, lent to the tenant, with variables that an expression can store values in
+    private Program storeProgram() {
+        Program hp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        hp.parse("
+our auto cb;
+our auto v;
+our auto n = 12;
+our string s = 'a';
+our hash<auto> h = {'a': 1, 'b': 2};
+our list<auto> l = (1, 2, 3);
+our Queue own();
+class SC { public { static auto m; } }
+int sub f() { return 1; }
+string sub state() { return sprintf('%y', (cb, v, n, s, h, l, SC::m)); }
+string sub own_assign() { cb = own.get(); h.c = cb; push l, cb; return 'done'; }
+sub local(code c) { auto loc = 1; c(); cb = loc; }
+sub closure_local(code c) { auto loc = 1; code get = auto sub () { return loc; }; c(); cb = get(); }
+", "store-handle");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        hp.setSandboxManager(sm);
+        hp.run();
+        lent_program = hp;
+        return hp;
+    }
+
+    #! an expression that stores a value would leave a tenant's code or object in the handle, as the value can come from
+    #! a queue of the tenant's: refused, and no registration accepts the Program after it (qore#9790)
+    handleStoreTextTest() {
+        Program t = tenant(True);
+        foreach string src in (StoreTexts) {
+            bool in_hash = src =~ /^[lh] \+=/;
+            Program hp = storeProgram();
+            assertEq("\"done\"", t.callFunction("store_text", src, in_hash), src);
+            assertGovernedAttach(registerEx("before-store-text", hp), ExprChange, t, src);
+            hp = storeProgram();
+            string state = hp.callFunction("state");
+            register("after-store-text", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + ExprChange + " a Program",
+                t.callFunction("store_text", src, in_hash), src);
+            assertEq(state, hp.callFunction("state"), src + ": nothing stored");
+        }
+        # only with expressions: the queue or the Program that brings the code is created with one, too
+        foreach string func in (("store_own_queue", "store_own_program")) {
+            Program hp = storeProgram();
+            assertEq("\"done\"", t.callFunction(func), func);
+            assertGovernedAttach(registerEx("before-store-text", hp), ExprChange, t, func);
+            hp = storeProgram();
+            string state = hp.callFunction("state");
+            register("after-store-text", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + ExprChange + " a Program",
+                t.callFunction(func), func);
+            assertEq(state, hp.callFunction("state"), func + ": nothing stored");
+        }
+
+        # not refused: other expressions, those of the host, and an assignment of the Program's own code
+        foreach string src in (OtherTexts) {
+            Program hp = storeProgram();
+            assertEq("\"done\"", t.callFunction("store_text", src, False), src);
+            register("other-text", hp);
+            assertEq("\"done\"", t.callFunction("store_text", src, False), src + ": registered");
+        }
+        foreach bool registered in ((False, True)) {
+            Program hp = storeProgram();
+            if (registered) {
+                register("store-text-control", hp);
+            }
+            string label = registered ? "registered" : "not registered";
+            Queue own = hp.getExpression("own", "host-text").eval();
+            foreach string src in (StoreTexts) {
+                own.push(src =~ /^[lh] \+=/ ? {"c": 1} : 1);
+                hp.getExpression(src, "host-text").eval();
+                own.clear();
+            }
+            own.push(sub () {});
+            assertEq("done", hp.callFunction("own_assign"), label);
+            assertTrue(hp.getGlobalVariable("cb").callp(), label);
+            register("store-text-control-" + label, hp);
+        }
+    }
+
+    #! a tenant's callback cannot set a local variable of the function of the handle that called it, as the function can
+    #! store the value: refused as the other changes through the debugging API (qore#9790)
+    handleLocalVarTest() {
+        Program t = tenant(True);
+        foreach string func in (("local", "closure_local")) {
+            Program hp = storeProgram();
+            string res = t.callFunction("store_local", func);
+            assertEq("\"done\"", res, func);
+            assertTrue(hp.getGlobalVariable("cb").callp(), func + ": the premise: the function stored the value");
+            assertGovernedAttach(registerEx("before-local", hp), "set a local variable of", t, func);
+            hp = storeProgram();
+            register("after-local", hp);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set a local variable of a Program through the "
+                "debugging API", t.callFunction("store_local", func), func);
+            assertNothing(hp.getGlobalVariable("cb"), func + ": nothing stored");
+            # the host's callback sets it
+            hp.callFunction(func, sub () { set_local_var_value(1, "loc", 5); });
+            assertEq(5, hp.getGlobalVariable("cb"), func + ": the host");
+        }
+    }
+
     #! host code compiles text in a Program for the code of a tenant that called it, as an application does: not refused,
     #! whether the Program is registered, and no reason to refuse its registration
     hostCompileTest() {
@@ -1574,7 +1737,7 @@ set_thread_init(sub () {});
                     }
                 } else if (place != "not registered") {
                     string refused = "^error: SANDBOX-REGISTRATION-ERROR: "
-                        "cannot create an expression with a closure or a reference in";
+                        "cannot create an expression with a closure, a reference or an assignment in";
                     assertRegex(refused, t.callFunction("text", "closure"), label);
                     assertRegex(refused, t.callFunction("lent_reference"), label);
                     # a call through a reference that the tenant made counts as the tenant's, also one to host code
@@ -1596,7 +1759,7 @@ set_thread_init(sub () {});
         assertGovernedAttach(registerEx("before-lent", hp), ExprChange, t);
         hp = handleProgram();
         assertEq("41", t.callFunction("chain_compile", "reference"));
-        assertRegex("made the change \"create an expression with a closure or a reference in\"",
+        assertRegex("made the change \"create an expression with a closure, a reference or an assignment in\"",
             registerEx("before-reference", hp).desc);
         hp.setThreadInit();
         # a parse and a commit of host code that the tenant called

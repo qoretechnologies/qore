@@ -103,6 +103,12 @@ public:
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
         return copyBackgroundExplicit<QorePreIncrementOperatorNode>(xsink);
     }
+
+public:
+    //! takes a value out of the lvalue or counts: see LValueOperatorNode::storesValue()
+    DLLLOCAL virtual bool storesValue() const {
+        return false;
+    }
 };
 
 #endif

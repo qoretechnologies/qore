@@ -68,6 +68,12 @@ protected:
     DLLLOCAL virtual const QoreTypeInfo *getTypeInfo() const {
         return returnTypeInfo;
     }
+
+public:
+    //! takes a value out of the lvalue or counts: see LValueOperatorNode::storesValue()
+    DLLLOCAL virtual bool storesValue() const {
+        return false;
+    }
 };
 
 #endif
