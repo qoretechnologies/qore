@@ -669,6 +669,12 @@ public class DataProvider {
         \c QORE_DATA_PROVIDERS, the paths of the data provider index; see @ref sandbox_ambient_host_data)
 
         @note the messages that the module produces for any caller, also for sandboxed code, go to this logger
+        @note a process-wide registration accepts the logger, so its appenders are changed in the call chains of all
+        callers, also of code that a sandbox with an isolation domain governs, which cannot change a registered object:
+        a custom appender that keeps state shares itself (@ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()") and changes that state only in an update scope of its own methods
+        (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"); see
+        @ref logger_registered_appenders
 
         @since DataProvider 3.0
         @since DataProvider 3.12 code restricted from external information cannot set the logger

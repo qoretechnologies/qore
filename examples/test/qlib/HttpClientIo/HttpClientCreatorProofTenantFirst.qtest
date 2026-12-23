@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - process-wide async I/O logger registration and sandbox isolation domains
+# test-exec-mode: children - its checks run in a child interpreter started without an execution mode
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class HttpClientCreatorProofTenantFirstTest
+
+#! The register of HTTP client creator proofs serves all code when a Program that a sandbox governs loads the module
+#! first (qore#9849)
+/** The register is the static member of the module's class, which is created when the first Program loads the
+    module; in the child, that is a Program with an isolation domain, and the host loads the module after it, registers
+    a logger that reaches the register through a client's proof, and both the tenant and the host take, check and
+    release proofs afterwards.  The child runs in a process of its own, as the module must not be loaded before, with
+    the repository's modules in the module path, from where a sandboxed Program can load a module
+*/
+class HttpClientCreatorProofTenantFirstTest inherits QUnit::Test {
+    public {
+        #! the child's output
+        const Expected = "loaded before the tenant: False
+the tenant loads the module: True
+the tenant's proof before the registration: HttpClientCreatorProof genuine True released True
+the host registers a logger that reaches the register: True
+the tenant's early proof after the registration: genuine True released True
+a new proof of the tenant after the registration: genuine True released True
+a new proof of the host after the registration: genuine True released True
+";
+    }
+
+    constructor() : QUnit::Test("HttpClientCreatorProofTenantFirst", "1.0") {
+        addTestCase("a tenant loads the module first", \tenantFirstTest());
+        set_return_value(main());
+    }
+
+    tenantFirstTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string script_dir = realpath(get_script_dir());
+        string child = script_dir + DirSep + "HttpClientCreatorProofTenantFirstChild.qr";
+        string mod_dir = realpath(script_dir + "/../../../../qlib");
+        if (ENV.QORE_MODULE_DIR) {
+            mod_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        TmpDir tmp("qore-9849-tenant-first-");
+        string err = tmp.path + DirSep + "stderr.txt";
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s",
+            libqore_dir, libqore_dir, libqore_dir, mod_dir);
+        string out = backquote(sprintf("%s %s -b %s 2>%s", env, qore_bin, child, err));
+        assertEq(Expected, out, "the child's output; its standard error: " + ReadOnlyFile::readTextFile(err));
+    }
+}

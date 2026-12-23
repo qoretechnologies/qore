@@ -27,19 +27,82 @@ public namespace HttpClientIo {
 
 #! The register of the creator proofs that were issued and of their grants (qore#7262, qore#7236)
 /** Not public: only HttpClientCreatorProof uses it.  It is referenced by the class's static member and by every proof,
-    so it lives as long as any proof that is recorded in it
+    so it lives as long as any proof that is recorded in it.
+
+    The register serves the clients of all code of the process, so it is a shared object, and it is changed only by
+    its own methods, each in an update scope (see @ref Qore::SandboxManager::updateSharedObject()
+    "SandboxManager::updateSharedObject()"), with values that come from the proofs and grants given: code that a sandbox
+    governs, also one with an isolation domain, can therefore create and release clients when a process-wide
+    registration, such as the async I/O logger of the process, reaches the register through a client, while no code can
+    change it in other ways (qore#9849)
 */
 class HttpClientCreatorProofRegistry {
     public {
         #! the lock of \c issued and \c grants
         Mutex lock();
 
-        #! the proofs issued and not yet destroyed, by object
-        hash<string, bool> issued = {};
+        #! the proofs issued and not yet destroyed: the serial number of each proof, by the proof's unique hash
+        /** A proof is genuine only if the serial number recorded for its hash is its own (see
+            HttpClientCreatorProof::genuine()), so an entry that was not removed cannot make another object with the
+            same hash genuine; the register holds no object that the code that took a proof created (qore#9849)
+        */
+        hash<string, int> issued = {};
+
+        #! the serial number of the last proof issued
+        int serial = 0;
 
         #! the grants of proofs to the next client of their target created in a thread (see
         #! HttpClientCreatorProofGrant), by thread, innermost last; each has the \c id of its grant and its \c proof
         hash<string, list<hash<auto>>> grants = {};
+    }
+
+    constructor() {
+        SandboxManager::shareObject(self);
+    }
+
+    #! Records the given proof as issued and returns its serial number; the caller holds \c lock
+    int issue(HttpClientCreatorProof proof) {
+        string key = get_object_unique_hash(proof);
+        return SandboxManager::updateSharedObject(self, int sub () { issued{key} = ++serial; return serial; });
+    }
+
+    #! Removes the record of the given proof if it has the proof's serial number; the caller holds \c lock
+    withdraw(HttpClientCreatorProof proof, int token) {
+        string key = get_object_unique_hash(proof);
+        SandboxManager::updateSharedObject(self, sub () {
+            if (issued{key} === token) {
+                remove issued{key};
+            }
+        });
+    }
+
+    #! Returns True if the given serial number is the one recorded for the given hash; the caller holds \c lock
+    bool hasToken(string key, int token) {
+        return issued{key} === token;
+    }
+
+    #! Adds a grant of the given proof for the current thread; the caller holds \c lock
+    addGrant(HttpClientCreatorProofGrant grant, HttpClientCreatorProof proof, int frame) {
+        hash<auto> entry = {"id": get_object_unique_hash(grant), "proof": proof, "frame": frame};
+        string tid = string(gettid());
+        SandboxManager::updateSharedObject(self, sub () { grants{tid} += (entry,); });
+    }
+
+    #! Removes the grant at the given position of the list of the current thread; the caller holds \c lock
+    removeGrant(int i) {
+        string tid = string(gettid());
+        SandboxManager::updateSharedObject(self, sub () {
+            *list<hash<auto>> l = grants{tid};
+            if (i < 0 || i >= l.size()) {
+                return;
+            }
+            splice l, i, 1;
+            if (l) {
+                grants{tid} = l;
+            } else {
+                remove grants{tid};
+            }
+        });
     }
 }
 
@@ -110,6 +173,10 @@ public final class HttpClientCreatorProof {
         */
         HttpClientCreatorProofRegistry reg;
 
+        #! the serial number of this proof, which the register records for it (see
+        #! HttpClientCreatorProofRegistry::issued)
+        int token;
+
         #! True for the schemes that use TLS, False for the plain ones, of the schemes that are mapped to HTTP
         const SchemeTls = {
             "http": False, "ws": False, "jsonrpc": False, "jsonrpcio": False, "yamlrpc": False, "yamlrpcio": False,
@@ -136,7 +203,7 @@ public final class HttpClientCreatorProof {
         ca_path = opts.ssl_ca_path;
         reg = registry;
         AutoLock al(reg.lock);
-        reg.issued{get_object_unique_hash(self)} = True;
+        token = reg.issue(self);
     }
 
     #! Returns the ID of the Program of the code that took the proof, if known (qore#7544)
@@ -154,8 +221,13 @@ public final class HttpClientCreatorProof {
         destroyed, also after the static members of the class were cleared at the end of the program (qore#7236)
     */
     destructor() {
-        AutoLock al(reg.lock);
-        remove reg.issued{get_object_unique_hash(self)};
+        # a destructor raises no exception: a record that cannot be removed matches no other object, as its serial
+        # number is this proof's (qore#9849)
+        try {
+            AutoLock al(reg.lock);
+            reg.withdraw(self, token);
+        } catch (hash<ExceptionInfo> ex) {
+        }
     }
 
     #! A copy of a proof is not a proof
@@ -236,12 +308,7 @@ public final class HttpClientCreatorProof {
                     for (int i = l.size() - 1; i >= 0; --i) {
                         HttpClientCreatorProof granted = l[i].proof;
                         if (granted.origins{want} && l[i].frame >= trusted_frame) {
-                            splice l, i, 1;
-                            if (l) {
-                                r.grants{tid} = l;
-                            } else {
-                                remove r.grants{tid};
-                            }
+                            r.removeGrant(i);
                             return granted;
                         }
                     }
@@ -253,9 +320,13 @@ public final class HttpClientCreatorProof {
 
     #! Returns True if the given object is a proof that this class issued
     static bool genuine(object proof) {
+        if (!(proof instanceof HttpClientCreatorProof)) {
+            return False;
+        }
+        HttpClientCreatorProof p = proof;
         HttpClientCreatorProofRegistry r = registry;
         AutoLock al(r.lock);
-        return r.issued{get_object_unique_hash(proof)} ?? False;
+        return r.hasToken(get_object_unique_hash(p), p.token);
     }
 
 
@@ -353,8 +424,7 @@ public final class HttpClientCreatorProof {
             return grant;
         }
         AutoLock al(reg.lock);
-        hash<auto> entry = {"id": get_object_unique_hash(grant), "proof": self, "frame": caller.frame};
-        reg.grants{string(gettid())} += (entry,);
+        reg.addGrant(grant, self, caller.frame);
         return grant;
     }
 
@@ -367,12 +437,7 @@ public final class HttpClientCreatorProof {
         *list<hash<auto>> l = reg.grants{tid};
         for (int i = l.size() - 1; i >= 0; --i) {
             if (l[i].id == id && l[i].proof === self) {
-                splice l, i, 1;
-                if (l) {
-                    reg.grants{tid} = l;
-                } else {
-                    remove reg.grants{tid};
-                }
+                reg.removeGrant(i);
                 return;
             }
         }
