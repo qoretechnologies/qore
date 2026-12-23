@@ -20264,6 +20264,30 @@ QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* objec
     set(object);
 }
 
+bool qore_creator_refused_without_frame(const QoreSandboxProvenanceHelper& frame, const QoreClass& cls) {
+    // takes the frame off the thread's list while the creator is looked up, which runs no other code
+    struct FrameSuspension {
+        ThreadData* td;
+        const QoreSandboxProvenanceHelper* frame;
+
+        FrameSuspension(ThreadData* td, const QoreSandboxProvenanceHelper& f)
+                : td(td), frame(td && td->sandbox_provenance == &f ? &f : nullptr) {
+            if (frame) {
+                td->sandbox_provenance = frame->getPrevious();
+            }
+        }
+
+        ~FrameSuspension() {
+            if (frame) {
+                td->sandbox_provenance = frame;
+            }
+        }
+    };
+    // (a frame whose context was in effect already is not on the list: the creator is governed by it anyway)
+    FrameSuspension suspension(thread_data.get(), frame);
+    return qore_object_private::isCreatorRefusedByHostPublication(cls);
+}
+
 #ifdef DEBUG
 //! the number of the next records of receiver frames that fail as if no memory could be allocated (debug builds, for
 //! tests)

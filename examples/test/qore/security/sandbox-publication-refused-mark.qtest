@@ -54,6 +54,8 @@ class SandboxPublicationRefusedMarkTest inherits QUnit::Test {
     constructor() : Test("SandboxPublicationRefusedMarkTest", "1.0") {
         addTestCase("an object of a sandboxed Program attached before the marks", \sandboxClassTest());
         addTestCase("a host object that records a sandbox, attached before the marks", \provenanceTest());
+        addTestCase("a copy that the code of a sandbox made of a host object, attached before the marks", \copyTest());
+        addTestCase("an object that shares the state of another sandbox's object", \sharedStateTest());
         addTestCase("a sandbox object nested in the value, holding a host object", \nestedTest());
         addTestCase("the walk stops at the object that it refuses", \stopTest());
         addTestCase("an object registered before stays registered", \previouslyRegisteredTest());
@@ -137,6 +139,70 @@ code sub mk_mref(object o) { return \\o.name(); }
 %else
         testSkip("requires a debug build (dbg_registration_mark_hook())");
 %endif
+    }
+
+    #! a copy has the provenance of its source, none here: the record of its copier refuses it (qore#9647)
+    copyTest() {
+%ifdef QoreDebug
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("refused-mark-copy");
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("object sub mk_copy(object o) { return o.copy(); }", "refused-mark-copy");
+        Holder src();
+        object obj = p.callFunction("mk_copy", src);
+        assertEq("Holder", obj.className(), "the premise: an object of a host class");
+        assertEq("OK", publishDirect((src,)), "the premise: the publication accepts the source");
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((obj,)), "the premise: it refuses the copy itself");
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the premise: the refused check marks nothing");
+        Holder holder();
+        list<auto> l = (holder, new Model());
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, obj));
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the copy is not registered");
+        assertFalse(SandboxManager::isSharedObject(obj));
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    #! a Program that a trusted sandbox governs, with the isolation domain \a domain, if any
+    private static Program trustedTenant(string label, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+object sub mk_iterator() { return new InputStreamLineIterator(new StringInputStream(\"a\")); }
+object sub mk_reader(object i) { return i.getStreamReader(); }
+", label);
+        return p;
+    }
+
+    #! an object that a builtin method creates for the state of its receiver has the provenance of the receiver, if a
+    #! sandbox governs that (qore#9565): the record of the code that called the method refuses it (qore#9647)
+    sharedStateTest() {
+        Program accepted = trustedTenant("refused-mark-accepted");
+        Program refused = trustedTenant("refused-mark-shared", "refused-mark-shared");
+        object it = accepted.callFunction("mk_iterator");
+        assertEq("OK", publishDirect((it,)), "the premise: the publication accepts the iterator");
+        assertEq("OK", publishDirect((accepted.callFunction("mk_reader", it),)), "the reader of its own sandbox");
+        assertEq("OK", publishDirect((it.getStreamReader(),)), "the reader that host code gets");
+        object reader = refused.callFunction("mk_reader", it);
+        assertEq("StreamReader", reader.className());
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((reader,)), "the reader that another sandbox gets");
+        # the iterator of a sandbox that the publication refuses: whoever gets the reader
+        it = refused.callFunction("mk_iterator");
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((it,)), "the premise: it refuses this iterator");
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((it.getStreamReader(),)));
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((accepted.callFunction("mk_reader", it),)));
     }
 
     nestedTest() {

@@ -100,8 +100,20 @@ string sub program_set_global_code() {
     return program_set_global(tenant_code());
 }
 
+#! a Queue of the tenant's Program with its code in it, or with plain data
+string sub program_set_global_full_queue(bool with_code) {
+    Queue q = host_queue();
+    q.push(with_code ? tenant_code() : 1);
+    return program_set_global(q);
+}
+
 string sub program_set_global_host_queue() {
     return program_set_global(host_queue());
+}
+
+#! the tenant adds its code to the Queue that its host lends it
+sub push_host_queue() {
+    host_queue().push(tenant_code());
 }
 
 #! a global variable of the tenant, which it imports into the Program that its host lends it
@@ -169,6 +181,8 @@ string sub program_parse() {
             \storeOtherThreadTest());
         addTestCase("a registration of another thread reads what a store of plain data recorded",
             \storeOtherThreadDataTest());
+        addTestCase("a registration of another thread checks the contents of a Queue that a store recorded",
+            \storeOtherThreadQueueContentsTest());
         addTestCase("a store that a registration marked before it recorded its values checks them",
             \storeBeforeRecordTest());
         addTestCase("a registration of another thread accepts what a store that ended before its mark stored",
@@ -410,6 +424,68 @@ string sub program_parse() {
         Program rp = get_app_registry(sprintf("q6948fu8-other-thread-host-value-%d", getpid()));
         assertEq(lent_queue, rp.getGlobalVariable("g"));
         assertTrue(SandboxManager::isRegisteredObject(hp));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the tenant stores a Queue of the host with a closure of the tenant in it while the host registers the Program:
+    #! the walk marks the Queue that the store recorded, and does not read what a Queue holds; the check that follows
+    #! the marks reads it, as it does for a Queue that is in the Program already, also when the store has not ended yet
+    #! (qore#9569: the registration was accepted, and a later one refused)
+    storeOtherThreadQueueContentsTest() {
+%ifdef QoreDebug
+        # a registration, one of a value that holds the Program, and a publication of the host
+        foreach string kind in ("registration", "nested", "publication", "strict publication", "in a Queue",
+                "publication in a Queue") {
+            code reg = kind =~ /publication/
+                ? sub (string key, auto obj) {
+                    # a strict one does not require the values that a store puts in the private data of an object to
+                    # be frozen, before or after the store has ended
+                    SandboxManager::freezePublishedObjects(obj,
+                        kind =~ /strict/ ? ("StoreRaceHolder", "Program") : ("StoreRaceHolder",), kind =~ /strict/);
+                }
+                : \register();
+            foreach bool with_code in ((True, False)) {
+                string label = sprintf("%s: %s", kind, with_code ? "code" : "data");
+                lent_queue = new Queue();
+                Program t = tenant();
+                Program hp = hostProgram();
+                # also when the walk reaches the Program through a value that holds it
+                auto v = kind == "registration" ? hp : {"p": (hp,)};
+                if (kind =~ /Queue/) {
+                    # the first walk marks this Queue and does not read it: the check finds the Program in it, and the
+                    # walk that marks the Program then finds the value that the store recorded
+                    Queue holder();
+                    holder.push(hp);
+                    v = {"q": holder};
+                }
+                string name = sprintf("queue-contents-%s-%d", kind, with_code);
+                *string store;
+                hash<auto> r = registerDuringCall(name, v, sub () {
+                    store = t.callFunction("program_set_global_full_queue", with_code);
+                }, 1, NOTHING, reg);
+                assertTrue(r.hooked, label);
+                assertEq("\"set\"", store, label + ": the store is made, as the Program was not registered");
+                *hash<ExceptionInfo> later;
+                try {
+                    reg(name + "-later", v);
+                } catch (hash<ExceptionInfo> ex) {
+                    later = ex;
+                }
+                if (with_code) {
+                    assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, label + ": refused during the store");
+                    assertEq("SANDBOX-REGISTRATION-ERROR", later.err, label + ": refused after the store");
+                    assertNothing(get_app_registry(sprintf("q6948fu8-%s-%d", name, getpid())), label);
+                } else {
+                    assertNothing(r.reg_ex, label + ": accepted during the store");
+                    assertNothing(later, label + ": accepted after the store");
+                    assertTrue(SandboxManager::isRegisteredObject(lent_queue), label + ": the Queue is registered");
+                    # what the tenant adds to the Queue later is checked
+                    assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { t.callFunction("push_host_queue"); });
+                }
+            }
+        }
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif

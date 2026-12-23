@@ -4111,8 +4111,9 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
 
     @throw UNKNOWN-CLASS a class path cannot be resolved
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described above)
-    or runs the code of a sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
+    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described
+    above) or runs the code of a sandboxed %Program (the description names the cause and its remedy; see
+    @ref sandbox_published_objects), or one
     that cannot be checked, or the check was stopped by a limit or a cancellation, or with \a strict, the value
     reaches an object that the publication does not freeze and that is not frozen
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the publication, which can be made
@@ -4197,8 +4198,9 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     publish
 
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described above)
-    or runs the code of a sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
+    isolation domain governs it, or the value holds an object or callback that records a sandbox (except as described
+    above) or runs the code of a sandboxed %Program (the description names the cause and its remedy; see
+    @ref sandbox_published_objects), or one
     that cannot be checked, or the check
     was stopped by a limit or a cancellation
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the check, which can be made again
