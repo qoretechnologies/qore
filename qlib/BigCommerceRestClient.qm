@@ -109,6 +109,7 @@ printf("Product count: %d\n", result.body.data.product_count);
     @subsection bigcommercerestclientv1_1 BigCommerceRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
       callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
+    - a login response changes the store only if its \c context is \c "stores/" and a plain store hash
 
     @subsection bigcommercerestclientv1_0 BigCommerceRestClient v1.0
     - initial release
@@ -217,14 +218,16 @@ public class BigCommerceRestClientBase {
     #! Returns the store hash from the \c context value of a BigCommerce OAuth2 token response, if any
     /** @param ctx the \c context value from the OAuth2 token response (ex: \c "stores/g5cd38")
 
-        @return the store hash, if any
+        @return the store hash, if any; a value of another form than \c "stores/" and ASCII letters, digits, \c "_" and
+        \c "-" has none
     */
     static *string getStoreHashFromContext(auto ctx) {
         # Use .val() to handle empty strings (a proxy may return context: "")
         if (ctx.typeCode() != NT_STRING || !ctx.val()) {
             return;
         }
-        return (ctx =~ x/stores\/([^\/]+)/)[0];
+        # \z: "$" would also match before a final newline
+        return (ctx =~ x/^\/?stores\/([A-Za-z0-9_-]+)\/?\z/)[0];
     }
 
     #! Returns the store API path for the given store hash
@@ -604,15 +607,13 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
         # NOTE: BigCommerce requires `context` in the token exchange request body,
         # but the generic OAuth2 proxy may not forward it; in that case BigCommerce
         # returns context: "" and store_hash must be provided as a connection option
-        if (resp.context.val()) {
-            *string store_hash = (resp.context =~ x/stores\/(.+)/)[0];
-            if (store_hash && store_hash != real_opts.store_hash) {
-                new_opts.store_hash = store_hash;
-                # Update the connection URL with the discovered store_hash
-                new_opts.url = RestConnection::selectEndpointUrl(url,
-                    sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
-                    store_hash), (DefaultConnectionUrl,), getName());
-            }
+        *string store_hash = BigCommerceRestClientBase::getStoreHashFromContext(resp.context);
+        if (store_hash && store_hash != real_opts.store_hash) {
+            new_opts.store_hash = store_hash;
+            # Update the connection URL with the discovered store_hash
+            new_opts.url = RestConnection::selectEndpointUrl(url,
+                sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
+                store_hash), (DefaultConnectionUrl,), getName());
         }
         return new_opts;
     }

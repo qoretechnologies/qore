@@ -91,6 +91,8 @@ printf("%Y\n", ans.body);
     @subsection NetSuiterestclientv1_2 NetSuiteRestClient v1.2
     - code that is lent a connection now gets its OAuth2 options instead of \c PERMISSION-DENIED: lending an object
       lends everything that it holds (see @ref sandbox_lent_ownership)
+    - a login response with an invalid account ID changes nothing, also not the token of the client; a response without
+      an account, and a connection with an empty \c account_id, keep working
 
     @subsection NetSuiterestclientv1_1 NetSuiteRestClient v1.1
     - @ref NetSuiteRestClient::NetSuiteRestConnection::getOAuth2Options() "NetSuiteRestConnection::getOAuth2Options()"
@@ -326,10 +328,13 @@ NetSuiteRestClient rest(opts);
     /** @since %RestClient 2.0
     */
     private setOAuth2LoginInfo(hash<auto> h) {
-        RestClient::setOAuth2LoginInfo(h);
-        if (exists h.company && h.company != account_id) {
-            # the account ID, which the login response gives, is checked before it is put into any host (qore#9124)
+        # the account ID, which the login response gives, is checked before anything is changed; an answer to a refresh
+        # can be without one (qore#9124)
+        if (h.company.val()) {
             NetSuiteRestClientBase::checkAccountId(h.company);
+        }
+        RestClient::setOAuth2LoginInfo(h);
+        if (h.company.val() && h.company != account_id) {
             # the URL of the account that the login response gave is another origin than the URL of the client
             # unless it is on its origin: the TLS settings of the client that apply only to its origin are not used
             # for it; the account is set only when the client is pointed at it, so that a refusal is repeated at the
@@ -676,7 +681,7 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
     */
     private string getUrlOption(string opt, *bool allow_relative) {
         string url = RestConnection::getUrlOption(opt, allow_relative);
-        if (exists (*string account_id = real_opts.account_id)) {
+        if ((*string account_id = real_opts.account_id).val()) {
             url = NetSuiteRestClientBase::getAccountTemplateUrl(url, account_id);
         } else if (exists real_opts.login_account_id && url =~ /\{\{account_id\}\}/) {
             # the account that a login response gave (qore#9124)
@@ -723,7 +728,7 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
         sets the real HTTP URL for HTTP-based connections
     */
     private setRealUrl(*string url) {
-        if (exists url && exists opts.account_id) {
+        if (exists url && opts.account_id.val()) {
             real_url = NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultUrl,
                 opts.account_id);
         } else {

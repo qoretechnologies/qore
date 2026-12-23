@@ -197,6 +197,9 @@ rc.bulkJobClose(h.id);
       @ref SalesforceRestClient::SalesforceRestConnection "SalesforceRestConnection", and
       @ref SalesforceRestClient::SalesforceRestClientIo "SalesforceRestClientIo"
       (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>)
+    - the URLs in the login response must be plain HTTPS URLs; others are refused with a \c SALESFORCE-INSTANCE-ERROR
+      exception
+      (@ref SalesforceRestClient::check_salesforce_login_url() "check_salesforce_login_url()")
 
     @subsection salesforcerestclientv2_2 SalesforceRestClient v2.2
     - the \c SALESFORCE-REST-OPTION-ERROR exception of
@@ -317,6 +320,35 @@ rc.bulkJobClose(h.id);
 
 #! the SalesforceRestClient namespace contains all the objects in the SalesforceRestClient module
 public namespace SalesforceRestClient {
+#! Checks a URL that an OAuth2 login response gives
+/** The URL must have the \c https scheme (or \c http, if the token URL has it), a host name or an IPv4 address, and
+    optionally a port and a plain path; it has no user information, query or fragment
+
+    @param name the name of the value in the response
+    @param url the URL to check
+    @param token_url the token URL
+
+    @throw SALESFORCE-INSTANCE-ERROR the URL does not have this form
+
+    @since %SalesforceRestClient 2.3
+*/
+public sub check_salesforce_login_url(string name, auto url, *string token_url) {
+    # \z: "$" would also match before a final newline
+    if (url.typeCode() != NT_STRING
+        || url !~ /^https?:\/\/[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?(:[0-9]{1,5})?(\/[A-Za-z0-9._\/-]*)?\z/
+        || (url !~ /^https:/ && token_url !~ /^http:/)) {
+        throw "SALESFORCE-INSTANCE-ERROR", sprintf("the %y value of the Salesforce login response is not a plain "
+            "HTTPS URL", name);
+    }
+}
+
+#! Checks the URLs that an OAuth2 login response gives; see @ref check_salesforce_login_url()
+/** @since %SalesforceRestClient 2.3
+*/
+public sub check_salesforce_login_urls(hash<auto> h, *string token_url) {
+    map check_salesforce_login_url($1, h{$1}, token_url), ("instance_url", "id"), h{$1}.val();
+}
+
 #! Validates a server-supplied Salesforce instance URL (qore#9545)
 sub check_salesforce_instance_url(string url) {
     hash<UrlInfo> info = parse_url(url);
@@ -1466,10 +1498,8 @@ sfrest.logout();
     /** @since %SalesforceRestClient 2.0
     */
     private setOAuth2LoginInfo(hash<auto> h) {
+        check_salesforce_login_urls(h, oauth2_token_url);
         RestClient::setOAuth2LoginInfo(h);
-        if (h.instance_url.val()) {
-            check_salesforce_instance_url(h.instance_url);
-        }
         if (h.instance_url != instance_url) {
             instance_url = h.instance_url;
             debug("SalesforceRestClient: set instance URL to %y from OAuth2 response",
@@ -1518,9 +1548,9 @@ sfrest.logout();
     /** @since %SalesforceRestClient 2.0
     */
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
+        check_salesforce_login_urls(h, oauth2_token_url);
         *hash<auto> new_opts = RestClient::getUpdateOptionsAfterLogin(h);
         if (h.instance_url) {
-            check_salesforce_instance_url(h.instance_url);
             if (h.instance_url != instance_url) {
                 new_opts.instance_url = h.instance_url;
                 instance_url = h.instance_url;
@@ -1792,12 +1822,12 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
     #! Processes OAuth2 login responses and returns updated options
     private *hash<auto> processOAuth2TokenResponseImpl(hash<auto> resp) {
         # if the request was made with Accept: text/xml, the top-level key will be "OAuth"
-        if (resp.OAuth) {
+        if (!resp.access_token.val() && resp.OAuth.typeCode() == NT_HASH) {
             resp = resp.OAuth;
         }
+        check_salesforce_login_urls(resp, real_opts.oauth2_token_url);
         *hash<auto> new_opts = RestConnection::processOAuth2TokenResponseImpl(resp);
         if (resp.instance_url) {
-            check_salesforce_instance_url(resp.instance_url);
             if (resp.instance_url != real_opts.instance_url) {
                 new_opts.instance_url = resp.instance_url;
             }
@@ -2086,8 +2116,8 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
         @since %SalesforceRestClient 2.1
     */
     private hash<auto> gotOAuth2LoginInfo(hash<auto> h) {
+        check_salesforce_login_urls(h, oauth2_token_url);
         if (h.instance_url.val()) {
-            check_salesforce_instance_url(h.instance_url);
             if (h.instance_url != instance_url) {
                 instance_url = h.instance_url;
                 # the cached API client is rooted at the old instance; drop it so the next call
