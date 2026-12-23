@@ -3126,6 +3126,65 @@ static bool qore_program_created_by_module_code(const qore_program_private* cp) 
         || cp->pwo.parse_options.load().hasAny(QoreParseOptions(PO_IN_MODULE));
 }
 
+//! The flag of the URL parse mode of a Program that marks a mode set by code that a restricting sandbox governs: the
+//! mode is a floor, and the process-wide mode applies when it is stricter (qore#8827)
+static constexpr int Q_URL_PARSE_MODE_FLOOR = 0x10;
+
+//! Returns the mode (QORE_URL_PARSE_*) of a stored URL parse mode, or -1 if none is set
+static int q_url_parse_mode_value(int stored) {
+    return stored < 0 ? -1 : (stored & ~Q_URL_PARSE_MODE_FLOOR);
+}
+
+//! Merges the URL parse mode of a creator into the one stored for a Program: the stricter mode is kept, with the
+//! floor flag of either side, so that creating a Program never makes a mode less strict, now or when the
+//! process-wide mode is made stricter later (a Program whose parent or creator has a floor follows the process-wide
+//! mode as that one does)
+static int q_url_parse_mode_merge(int stored, int creator) {
+    if (stored < 0) {
+        return creator;
+    }
+    int mode = q_url_parse_mode_value(stored);
+    int creator_mode = q_url_parse_mode_value(creator);
+    return (creator_mode > mode ? creator_mode : mode) | ((stored | creator) & Q_URL_PARSE_MODE_FLOOR);
+}
+
+void qore_program_private_base::inheritUrlParseMode(const QoreProgram& creator) {
+    int creator_mode = creator.priv->url_parse_mode.load(std::memory_order_acquire);
+    if (creator_mode < 0) {
+        return;
+    }
+    int stored = url_parse_mode.load(std::memory_order_acquire);
+    while (true) {
+        int merged = q_url_parse_mode_merge(stored, creator_mode);
+        if (merged == stored || url_parse_mode.compare_exchange_weak(stored, merged, std::memory_order_acq_rel)) {
+            break;
+        }
+    }
+}
+
+int qore_program_get_url_parse_mode(const QoreProgram* pgm) {
+    int stored = qore_program_private::get(*const_cast<QoreProgram*>(pgm))->url_parse_mode
+        .load(std::memory_order_acquire);
+    int mode = q_url_parse_mode_value(stored);
+    if (mode >= 0 && (stored & Q_URL_PARSE_MODE_FLOOR)) {
+        // a mode set by code that a restricting sandbox governs is never less strict than the process-wide mode
+        int global = qore_global_url_parse_mode.load(std::memory_order_acquire);
+        if (global > mode) {
+            return global;
+        }
+    }
+    return mode;
+}
+
+void qore_program_set_url_parse_mode(QoreProgram* pgm, int mode, bool floor) {
+    assert(mode >= -1 && mode <= QORE_URL_PARSE_STRICT);
+    if (mode >= 0) {
+        qore_url_parse_mode_program_set.store(true, std::memory_order_release);
+    }
+    qore_program_private::get(*pgm)->url_parse_mode.store(mode >= 0 && floor ? mode | Q_URL_PARSE_MODE_FLOOR : mode,
+        std::memory_order_release);
+}
+
 void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     assert(creator_ids.empty());
     // the creator chain: the creator first, then the Programs that created it
@@ -3164,6 +3223,9 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
     //    p_pgm->priv->pwo.parse_options & PO_NO_CHILD_PO_RESTRICTIONS);
 
     TZ.store(p_pgm->currentTZ(), std::memory_order_release);
+    // the URL parse mode of the creator is inherited, so that code that a sandbox governs cannot leave the mode that
+    // the creator has by creating a Program (qore#8827)
+    url_parse_mode.store(p_pgm->priv->url_parse_mode.load(std::memory_order_acquire), std::memory_order_release);
 
     setCreatorChain(*p_pgm);
 

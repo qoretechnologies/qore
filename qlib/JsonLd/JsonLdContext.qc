@@ -313,6 +313,13 @@ public class JsonLdContext {
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
                 "remote context URL must not contain user information");
         }
+        # the URL is loaded with the host and the user information that both readings of a URL read, so that a
+        # relative reference cannot name another host for the user information of the base URL (qore#8827)
+        if (!urlReadingsAgree(resolved_url)) {
+            throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
+                "remote context URL has an ambiguous authority: the strict reading of the URL and the reading of the "
+                "URL parse mode in effect do not read the same host, port and user information");
+        }
     }
 
     #! Processes a remote context reference

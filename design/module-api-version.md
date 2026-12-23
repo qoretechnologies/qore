@@ -310,6 +310,15 @@ owned-copy counterparts to `getDefaultPath()` and `getConnectionPath()` taken un
 `QoreHttpClientObject` and all existing methods are unchanged, and a module built with the previous headers does not
 use them.  The header record (`cmake/module-api-headers.txt`) is updated without an API increment.
 
+`QURL_MODE_COMPAT`, `QURL_MODE_WARN`, `QURL_MODE_STRICT` and `QURL_MODE_MASK` (qore/QoreURL.h) add macros under API 2.4
+(#8827): the URL parse mode as a field of two bits (bits 4 and 5) of the options of `QoreURL`; no existing declaration,
+inline code or layout changes, and a module built with the previous headers does not use them.  Unlike a missing
+export, nothing fails when the headers and the library differ: an earlier 2.4 library ignores the bits, so a module
+built with the macros that asks for `QURL_MODE_STRICT` (or `QURL_MODE_WARN`) silently gets the compatibility reading
+there, which accepts URLs that the strict reading refuses or reads with another host.  A module that depends on the
+strict reading for a security decision must therefore be paired with a library that has the modes (Qore 3.0 as
+released).
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

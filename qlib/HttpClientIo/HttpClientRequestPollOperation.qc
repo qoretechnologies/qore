@@ -370,7 +370,11 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         self.method = method;
         # a target given separately is never joined to the URL and parsed with it, where a ':' and an '@' in it could
         # be read as user information and the text after the '@' as the host (qore#8827)
-        path = HttpRedirectFollower::encodeTarget(exists self.opts.path ? self.opts.path : (parts[2] ?? ""));
+        # the target comes from the reading of parse_url(), which gives the server: the text after the authority is
+        # not the target where the reading takes user information past it (ex: a raw '/' in a password) (qore#9640)
+        path = HttpRedirectFollower::encodeTarget(exists self.opts.path
+            ? self.opts.path
+            : (get_http_url_reading(url).target ?? ""));
         if (path !~ /^\//) {
             path = "/" + path;
         }
@@ -1231,12 +1235,27 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     }
 
     #! Returns a URL without user information and with its sensitive query values masked, for error messages
+    /** User information is removed only if @ref Qore::parse_url() "parse_url()" finds some.  Otherwise the URL is
+        given as @ref Qore::get_masked_url() "get_masked_url()" gives it, as an '@' after the host is not the end of
+        user information; that function can mask the text before such an '@', so the result does not always show the
+        host that is read (ex: <tt>ftp://[::1]/p#a\@b</tt> is given as <tt>ftp://[:&lt;masked&gt;\@b</tt>)
+    */
     private static string safeUrl(string url) {
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
         try {
+            string masked = get_masked_url(url);
+            # the text of an exception of the parser is not used: it is not given in the message
+            *hash<UrlInfo> h;
+            try {
+                h = parse_url(url);
+            } catch () {
+            }
+            if (h && !exists h.username && !exists h.password) {
+                return http_client_diagnostic_target(masked);
+            }
             # any password is masked first, as the expression ends the user information at a '/', '?' or '#', which
             # a password can have (a raw '#' as before Qore 3; qore#8827)
-            return http_client_diagnostic_target(regex_subst(get_masked_url(url), "^([^:/?#]+://)[^/?#]*@", "$1"));
+            return http_client_diagnostic_target(regex_subst(masked, "^([^:/?#]+://)[^/?#]*@", "$1"));
         } catch () {
             return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
         }

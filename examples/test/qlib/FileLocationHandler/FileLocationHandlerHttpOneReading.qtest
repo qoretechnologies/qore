@@ -1,0 +1,489 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The HTTP and REST locations of FileLocationHandler, HttpClientDataProvider, the requests and pings of
+    HttpConnection, get_http_endpoint_url() and the store URLs of BigCommerceRestClient take the origin, the path and
+    the user information of a URL from one reading of it (get_http_url_reading()): for a URL whose readings name
+    two servers (A and B), the request goes to the server that the reading of parse_url() in the URL parse mode in
+    effect names, with the user information of the same reading, and the other server receives nothing; in the
+    strict mode, which refuses such a URL, no request is made (qore#8827)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires FileLocationHandler
+%requires HttpClientIo
+%requires RestClientIo
+%requires Util
+%requires ConnectionProvider
+%requires HttpClientDataProvider
+%requires BigCommerceRestClient
+
+%exec-class FileLocationHandlerHttpOneReadingTest
+
+class ReadingRecorder inherits AbstractHttpRequestHandler {
+    public {
+        string name;
+        # each request received, as "<method> <raw target> <Host header> <Authorization header>"
+        Queue q();
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        q.push(sprintf("%s %s %s %s", hdr.method, cx.raw_path, hdr.host, hdr.authorization ?? "-"));
+        return makeResponse(200, name, {"Content-Type": MimeTypeText});
+    }
+}
+
+public class FileLocationHandlerHttpOneReadingTest inherits QUnit::Test {
+    private {
+        HttpServer sa;
+        HttpServer sb;
+        ReadingRecorder ha("A");
+        ReadingRecorder hb("B");
+        # host:port of A and B
+        string a;
+        string b;
+        HttpClientConnectionManager mgr;
+    }
+
+    # the fake user information of the URLs
+    const Pass = "FAKEPW8827";
+
+    constructor() : QUnit::Test("FileLocationHandlerHttpOneReading", "1.0", \ARGV) {
+        addTestCase("unbound handler", \unboundTest());
+        addTestCase("handler bound to a connection manager", \boundManagerTest());
+        addTestCase("ordinary URLs", \ordinaryTest());
+        addTestCase("REST location", \restTest());
+        addTestCase("the origin of a bound REST client without a scheme", \restNoSchemeTest());
+        addTestCase("HTTP client data provider", \dataProviderTest());
+        addTestCase("HTTP connection", \connectionTest());
+        addTestCase("endpoint URLs", \endpointTest());
+        addTestCase("store URLs", \storeUrlTest());
+        addTestCase("URLs without a port, a path or a query", \noPortTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        sa = new HttpServer(<HttpServerOptionInfo>{});
+        sb = new HttpServer(<HttpServerOptionInfo>{});
+        sa.setDefaultHandler("a", ha);
+        sb.setDefaultHandler("b", hb);
+        a = sprintf("127.0.0.1:%d", sa.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        b = sprintf("127.0.0.1:%d", sb.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+    }
+
+    globalTearDown() {
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        if (mgr) {
+            mgr.closeAll();
+        }
+        delete sa;
+        delete sb;
+    }
+
+    setUp() {
+        ha.q.clear();
+        hb.q.clear();
+    }
+
+    # the locations (without the scheme) whose readings name A and B
+    private list<string> getLocations() {
+        return (
+            a + "/a:" + Pass + "@" + b + "/p",
+            a + "/x/a:" + Pass + "@" + b + "/p?q=1",
+            a + "?t=a:" + Pass + "@" + b + "/p",
+            a + "#u:" + Pass + "@" + b + "/p",
+            "u:" + Pass + "@" + a + "/a:b@" + b + "/p",
+            "u:" + Pass + "@" + a + "#@" + b + "/p",
+            "u:" + Pass + "@" + a + "?x=y@" + b + "/p",
+            "u@" + a + "/x@" + b + "/p",
+            # the other way round: the reading names A
+            "u:" + Pass + "@" + b + "/x:y@" + a + "/p",
+        );
+    }
+
+    # the locations of check() for the HTTP location handler: those that have a path in each reading
+    private list<string> getPathLocations() {
+        return getLocations()[0..2];
+    }
+
+    # checks that the one server that the reading of the URL in the mode in effect names gets the request, with
+    # the user information of the same reading, and the other server nothing, or that no request is made if the mode
+    # refuses the URL
+    private checkOneRequest(string url, string label, code call, bool ignore_response_errors = False) {
+        foreach hash<auto> mi in (getModes().pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            ha.q.clear();
+            hb.q.clear();
+            string msg = sprintf("%s %s %y", label, mi.key, replace(url, Pass, "<pw>"));
+            *hash<UrlInfo> h0;
+            try {
+                h0 = parse_url(url);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (!h0) {
+                bool refused;
+                try {
+                    call();
+                } catch (hash<ExceptionInfo> ex) {
+                    refused = True;
+                }
+                assertTrue(refused, msg + ": refused");
+                assertEq(0, ha.q.size() + hb.q.size(), msg + ": no request");
+                continue;
+            }
+            try {
+                call();
+            } catch (hash<ExceptionInfo> ex) {
+                if (!ignore_response_errors) {
+                    rethrow;
+                }
+            }
+            list<auto> exp = expected(url, "GET");
+            ReadingRecorder other = exp[0] == ha ? hb : ha;
+            *string rec = exp[0].q.get(30s);
+            assertEq(exp[1].split(" ")[2..], rec.split(" ")[2..], msg + ": the origin and the user information of one "
+                "reading");
+            assertEq(0, other.q.size(), msg + ": the other server gets nothing");
+        }
+    }
+
+    # the URL parse modes that accept the locations, and the strict mode, which refuses them
+    private hash<string, UrlParseMode> getModes() {
+        return {
+            "Compat": UrlParseMode::Compat,
+            "Warn": UrlParseMode::Warn,
+            "Strict": UrlParseMode::Strict,
+        };
+    }
+
+    # the request that the reading of the URL in the mode in effect gives, and its recorder
+    private list<auto> expected(string url, string method) {
+        hash<UrlInfo> h = parse_url(url);
+        string hostport = sprintf("%s:%d", h.host, h.port);
+        string auth = h.username.val()
+            ? "Basic " + make_base64_string(decode_url_userinfo(h.username) + ":"
+                + (decode_url_userinfo(h.password, True) ?? ""))
+            : "-";
+        string path = h.path ?? "/";
+        if (path !~ /^\//) {
+            path = "/" + path;
+        }
+        ReadingRecorder r = hostport == a ? ha : hb;
+        assertTrue(hostport == a || hostport == b, url + ": the reading names A or B");
+        return (r, sprintf("%s %s %s %s", method, path, hostport, auth));
+    }
+
+    # checks the one request of a location, or that none was made if the URL parse mode refuses it
+    private check(AbstractFileLocationHandler h, string loc, string url, string label) {
+        foreach hash<auto> mi in (getModes().pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            string msg = sprintf("%s %s %y", label, mi.key, replace(loc, Pass, "<pw>"));
+            *hash<UrlInfo> h0;
+            try {
+                h0 = parse_url(url);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (!h0) {
+                assertThrows("PARSE-URL-ERROR", \h.getTextFile(), ("http", loc), msg + ": refused");
+                assertEq(0, ha.q.size() + hb.q.size(), msg + ": no request");
+                continue;
+            }
+            list<auto> exp = expected(url, "GET");
+            ReadingRecorder other = exp[0] == ha ? hb : ha;
+            assertEq(exp[0].name, h.getTextFile("http", loc), msg + " getTextFile()");
+            assertEq(exp[1], exp[0].q.get(30s), msg + ": the server of the reading gets the request");
+            assertEq(0, exp[0].q.size(), msg + ": one request");
+            assertEq(0, other.q.size(), msg + ": the other server gets nothing");
+
+            exp = expected(url, "POST");
+            other = exp[0] == ha ? hb : ha;
+            h.writeFile("http", loc, "w");
+            assertEq(exp[1], exp[0].q.get(30s), msg + " writeFile(): the server of the reading gets the request");
+            assertEq(0, other.q.size(), msg + " writeFile(): the other server gets nothing");
+        }
+    }
+
+    unboundTest() {
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("http");
+        # the locations whose readings name different servers are refused in every mode: check() checks that no
+        # request is made
+        foreach string loc in (getPathLocations()) {
+            check(h, loc, "http://" + loc, "unbound handler");
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(), ("http://" + loc, QURL_MODE_COMPAT),
+                replace(loc, Pass, "<pw>"));
+        }
+        # the same text with the '@' percent-encoded is a path on B in every reading: B gets the request, and A
+        # nothing
+        int to_b;
+        foreach string loc in (b + "/a:" + Pass + "%40" + a + "/p", b + "/x/a:" + Pass + "%40" + a + "/p?q=1") {
+            check(h, loc, "http://" + loc, "unbound handler");
+            hash<UrlInfo> uh = parse_url("http://" + loc);
+            to_b += sprintf("%s:%d", uh.host, uh.port) == b ? 1 : 0;
+        }
+        assertEq(2, to_b);
+    }
+
+    boundManagerTest() {
+        foreach string loc in (getPathLocations()) {
+            string url = "http://" + loc;
+            foreach hash<auto> mi in (getModes().pairIterator()) {
+                set_global_url_parse_mode(mi.value);
+                on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+                string msg = sprintf("manager-bound handler %s %y", mi.key, replace(loc, Pass, "<pw>"));
+                *hash<UrlInfo> h0;
+                try {
+                    h0 = parse_url(url);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                if (!h0) {
+                    assertThrows("PARSE-URL-ERROR", \FileLocationHandler::getHttpHandlerForClient(), (mgr, url),
+                        msg + ": refused");
+                    continue;
+                }
+                AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(mgr, url);
+                # the location is a path on the origin of the reading of the bound URL
+                list<auto> exp = expected(url, "GET");
+                ReadingRecorder other = exp[0] == ha ? hb : ha;
+                assertEq(exp[0].name, h.getTextFile("http", "/f"), msg);
+                *string rec = exp[0].q.get(30s);
+                assertEq(exp[1].split(" ")[2..], rec.split(" ")[2..], msg + ": the origin and the user information of "
+                    "one reading");
+                assertEq(0, other.q.size(), msg + ": the other server gets nothing");
+            }
+        }
+    }
+
+    # an ordinary URL keeps its origin, path and user information
+    ordinaryTest() {
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("http");
+        assertEq("A", h.getTextFile("http", "u:" + Pass + "@" + a + "/p?q=1#f"));
+        assertEq(sprintf("GET /p?q=1 %s Basic %s", a, make_base64_string("u:" + Pass)), ha.q.get(30s));
+        assertEq("B", h.getTextFile("http", b + "/"));
+        assertEq(sprintf("GET / %s -", b), hb.q.get(30s));
+        assertEq(0, ha.q.size() + hb.q.size());
+    }
+
+    restTest() {
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("rest");
+        foreach string loc in (getLocations()) {
+            checkOneRequest("http://" + loc, "REST location", sub () { h.getTextFile("rest", loc); }, True);
+        }
+    }
+
+    #! The goal of a request of a bound REST client gives no origin for a client URL without a scheme
+    restNoSchemeTest() {
+        foreach list<auto> row in ((("fake-user:" + Pass + "@" + a + "/x", "^REST GET <masked>/"),
+                ("http://fake-user:" + Pass + "@" + a + "/x", "^REST GET http://127\\.0\\.0\\.1:[0-9]+/"))) {
+            AbstractFileLocationHandler h = FileLocationHandler::getRestHandlerForClient(new RestClientIo({
+                "url": row[0],
+                "connect_timeout": 1000,
+                "timeout": 1000,
+            }));
+            AbstractPollOperation op = h.getIoPollerForLocation("rest", "p", NOTHING);
+            on_exit {
+                op.abort();
+            }
+            string goal = op.getGoal();
+            assertRegex(row[1], goal, row[0]);
+            assertFalse(goal.contains(Pass), row[0]);
+            if (row[0] !~ /^http:/) {
+                assertFalse(goal.contains("http://"), row[0]);
+            }
+        }
+    }
+
+    dataProviderTest() {
+        foreach string loc in (getLocations()) {
+            string url = "http://" + loc;
+            checkOneRequest(url, "HTTP client data provider", sub () {
+                HttpClientDataProvider prov({"url": url});
+                prov.getChildProviderEx("get").doRequest({"path": ""});
+            }, True);
+        }
+    }
+
+    connectionTest() {
+        foreach string loc in (getLocations()) {
+            string url = "http://" + loc;
+            checkOneRequest(url, "HTTP connection ping", sub () {
+                HttpConnection c("c", "c", url, {"monitor": False}, {"ping_method": "GET", "ping_path": "/p"});
+                FileLocationHandlerHttpOneReadingTest::runPoller(c.startPollConnect());
+            }, True);
+            checkOneRequest(url, "HTTP connection request", sub () {
+                HttpConnection c("c", "c", url, {"monitor": False});
+                FileLocationHandlerHttpOneReadingTest::runPoller(c.startPollRequest("GET", "", NOTHING));
+            }, True);
+        }
+    }
+
+    #! Drives a poll operation on this thread until it completes
+    static runPoller(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(30s);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete", op.getGoal());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+    }
+
+    # an endpoint whose readings name two servers is refused in every mode; an ordinary one with a fragment is not
+    endpointTest() {
+        foreach string loc in (getLocations()) {
+            string url = "http://" + loc;
+            foreach hash<auto> mi in (getModes().pairIterator()) {
+                set_global_url_parse_mode(mi.value);
+                on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+                assertThrows("HTTP-ENDPOINT-URL-ERROR", \get_http_endpoint_url(), (url, "/RPC2"),
+                    sprintf("%s %y", mi.key, replace(url, Pass, "<pw>")));
+            }
+        }
+        assertEq("http://u:" + Pass + "@" + a + "/RPC2?x=1",
+            get_http_endpoint_url("http://u:" + Pass + "@" + a + "?x=1#top", "/RPC2"));
+    }
+
+    # the store URL names the server and the user information of the reading of the URL
+    storeUrlTest() {
+        foreach string loc in (getLocations()) {
+            string url = "http://" + loc;
+            foreach hash<auto> mi in (getModes().pairIterator()) {
+                set_global_url_parse_mode(mi.value);
+                on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+                string msg = sprintf("%s %y", mi.key, replace(url, Pass, "<pw>"));
+                *hash<UrlInfo> h0;
+                try {
+                    h0 = parse_url(url);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                if (!h0) {
+                    assertThrows("PARSE-URL-ERROR", \BigCommerceRestClientBase::getStoreUrl(), (url, "S"), msg);
+                    continue;
+                }
+                hash<UrlInfo> s = parse_url(BigCommerceRestClientBase::getStoreUrl(url, "S"));
+                assertEq(h0{"host", "port"}, s{"host", "port"}, msg + ": the server of the reading");
+                assertEq(decode_url_userinfo(h0.username), decode_url_userinfo(s.username), msg + ": the user name");
+                assertEq(decode_url_userinfo(h0.password, True), decode_url_userinfo(s.password, True),
+                    msg + ": the password");
+                assertRegex("/stores/S$", s.path, msg + ": the store path");
+            }
+        }
+        # an ordinary URL keeps its text
+        assertEq("https://u:" + Pass + "@" + a + "/v3/stores/S",
+            BigCommerceRestClientBase::getStoreUrl("https://u:" + Pass + "@" + a + "/v3?x=1#f", "S"));
+    }
+
+    # a fragment or a query after a host without a port or a path is not part of the host: the compatibility reading
+    # takes it for the host, the origin is the host before it; a URL with only a fragment or a query has no host
+    noPortTest() {
+        # URL: origin, target
+        hash<string, list<string>> rows = {
+            "http://h#f": ("http://h", ""),
+            "http://u:" + Pass + "@h#f": ("http://h", ""),
+            "http://h?x": ("http://h", "?x"),
+            "https://h?q=1#f": ("https://h", "?q=1"),
+            "http://u:" + Pass + "@h?x#f": ("http://h", "?x"),
+            "http://[::1]#f": ("http://[::1]", ""),
+            "http://socket=%2Ftmp%2Fs.sock#f": ("http://socket=%2Ftmp%2Fs.sock", ""),
+            "http://h:8080#f": ("http://h:8080", ""),
+        };
+        foreach hash<auto> mi in (getModes().pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach hash<auto> i in (rows.pairIterator()) {
+                string msg = sprintf("%s %y", mi.key, replace(i.key, Pass, "<pw>"));
+                hash<HttpUrlReading> r = get_http_url_reading(i.key);
+                assertEq(i.value[0], r.origin, msg + ": origin");
+                assertEq(i.value[1], r.target, msg + ": target");
+                assertTrue(r.same, msg + ": the text of the URL");
+                assertEq(i.key =~ /@/ ? replace(i.value[0], "://", "://u:" + Pass + "@") : i.value[0],
+                    r.userinfo_origin, msg + ": the origin with the user information");
+                assertEq(i.value[0], HttpClientIoPollOperation::splitUrl(i.key).origin, msg + ": HttpConnection");
+                assertEq(i.value[0] + i.value[1], (new HttpClientDataProvider({"url": i.key})).getUrl(),
+                    msg + ": HttpClientDataProvider");
+                # the store URL keeps the user information
+                assertEq(r.userinfo_origin + "/stores/S", BigCommerceRestClientBase::getStoreUrl(i.key, "S"),
+                    msg + ": store URL");
+            }
+            foreach string url in ("http://#x", "http://?x", "http://#" + Pass) {
+                string msg = sprintf("%s %y", mi.key, replace(url, Pass, "<pw>"));
+                assertEq(NOTHING, get_http_url_reading(url), msg + ": no host");
+                assertThrows("HTTP-CLIENT-URL-ERROR", "has no host", \HttpClientIoPollOperation::splitUrl(), (url,),
+                    msg + ": HttpConnection");
+                assertThrows("CONSTRUCTOR-ERROR", "has no host", sub () { new HttpClientDataProvider({"url": url}); },
+                    NOTHING, msg + ": HttpClientDataProvider");
+                assertThrows("LOCATION-ERROR", "has no host", \FileLocationHandler::getTextFileFromLocation(),
+                    ("rest://" + url.substr(7) + "/p",), msg + ": REST location");
+            }
+        }
+        # a '#' after a port: the strict reading accepts the URL, so the fragment is not part of the host in any mode
+        # (qore#9640)
+        foreach hash<auto> mi in (getModes().pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            hash<HttpUrlReading> r = get_http_url_reading("http://127.0.0.1:8080#:3128");
+            assertTrue(r.same, mi.key + ": the text of the URL");
+            assertEq("http://127.0.0.1:8080", r.origin, mi.key + ": the origin before the '#'");
+            assertEq("", r.target, mi.key + ": no target");
+        }
+        # the Qore 2 reading of a raw '/' in a password, which Strict refuses: the origin and the target of the reading
+        string url = "http://u:pa/" + Pass + "@h/p";
+        foreach hash<auto> mi in (getModes().pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            if (mi.key == "Strict") {
+                assertThrows("PARSE-URL-ERROR", \get_http_url_reading(), url, mi.key);
+                continue;
+            }
+            hash<HttpUrlReading> r = get_http_url_reading(url);
+            assertFalse(r.same, mi.key + ": not the text of the URL");
+            assertEq(("http://h", "/p", "u", "pa/" + Pass), (r.origin, r.target, r.username, r.password),
+                mi.key + ": the reading of parse_url()");
+        }
+    }
+}

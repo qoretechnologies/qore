@@ -56,6 +56,8 @@ method Program setTempDir
 method Program setSandboxManager o.sm
 method Program getSandboxManager
 method Program setExecMode EM_AST
+method Program setUrlParseMode UrlParseMode::Strict
+method Program getUrlParseMode
 method Program define "D9125", 1
 method Program undefine "D9125"
 method Program isDefined "D9125"

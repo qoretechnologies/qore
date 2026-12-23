@@ -57,6 +57,10 @@ public class UrlSchemeRefuseTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("URL scheme refusal test", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("parse_url() refuses", \parseUrlRefuseTest());
         addTestCase("parseURL() refuses", \parseURLRefuseTest());
         addTestCase("get_safe_url() refuses", \getSafeUrlRefuseTest());

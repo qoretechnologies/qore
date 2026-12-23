@@ -102,6 +102,8 @@ class A2aServerHandlerTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("A2aServerHandler test", "1.0") {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("agent card serving test", \agentCardServingTest());
         addTestCase("agent card update test", \agentCardUpdateTest());
         addTestCase("extended agent card test", \extendedAgentCardTest());

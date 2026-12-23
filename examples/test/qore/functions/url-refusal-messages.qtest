@@ -91,6 +91,10 @@ public class UrlRefusalMessagesTest inherits QUnit::Test {
     }
 
     constructor() : Test("URL refusal message test", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         ui = user + ":" + secret + "@";
 
         addTestCase("parse_url()", \parseUrlTest());

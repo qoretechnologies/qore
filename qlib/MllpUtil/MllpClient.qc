@@ -152,8 +152,10 @@ public namespace MllpUtil {
                     sock.connect(target, connect_timeout);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                throw "MLLP-CONNECT-ERROR", sprintf("could not connect to MLLP endpoint %s:%d: %s", host, port,
-                    ex.desc);
+                # a host that can hold credentials is masked: the compatibility reading of a URL can take text of
+                # its user information for the host (qore#8827)
+                throw "MLLP-CONNECT-ERROR", sprintf("could not connect to MLLP endpoint %s:%d: %s",
+                    get_masked_host(host) ?? "", port, ex.desc);
             }
         }
 

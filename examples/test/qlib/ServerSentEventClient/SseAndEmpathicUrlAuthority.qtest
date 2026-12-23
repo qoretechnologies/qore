@@ -42,6 +42,10 @@ class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
     }
 
     constructor() : Test("SseAndEmpathicUrlAuthorityTest", "1.0", \ARGV) {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("ServerSentEventClientIo refuses ambiguous URLs with token/Authorization without connecting",
             \testSseClientRefusesAmbiguousUrls());
         addTestCase("ServerSentEventClientIo strips valid userinfo on the wire (kills M1/M2)",
