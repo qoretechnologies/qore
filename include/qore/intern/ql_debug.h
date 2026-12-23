@@ -46,6 +46,9 @@
 #include <sys/types.h>
 #endif
 
+class ResolvedCallReferenceNode;
+class ExceptionSink;
+
 DLLLOCAL void init_debug_functions(QoreNamespace& qns);
 
 //! Holds the lock that protects the error or another value recorded by a poll operation, for a read of it
@@ -306,6 +309,29 @@ DLLLOCAL extern std::atomic<qore_dbg_removed_object_scan_hook_t> qore_dbg_remove
 
 typedef void (*qore_dbg_closure_var_decide_hook_t)(const char* name);
 DLLLOCAL extern std::atomic<qore_dbg_closure_var_decide_hook_t> qore_dbg_closure_var_decide_hook;
+
+//! called by ClosureVarValue::revokeFrameReference() when the frame that created a closure-bound variable that holds an
+//! object releases it, before it releases its own reference to the object; called with no lock held; set by
+//! dbg_hold_closure_var_release() and dbg_closure_stack_release()
+typedef void (*qore_dbg_closure_var_release_hook_t)(const char* name);
+DLLLOCAL extern std::atomic<qore_dbg_closure_var_release_hook_t> qore_dbg_closure_var_release_hook;
+
+//! the ways to release the entry of a variable of a closure variable stack; see qore_dbg_closure_stack_release()
+enum qore_dbg_closure_stack_release_t {
+    //! ThreadClosureVariableStack::uninstantiate()
+    QDCSR_UNINSTANTIATE = 0,
+    //! ThreadClosureVariableStack::popFrameBoundary() with a variable left above the boundary
+    QDCSR_POP_FRAME_BOUNDARY = 1,
+    //! ThreadClosureVariableStack::del()
+    QDCSR_DEL = 2,
+};
+
+//! Releases a variable holding an object on a closure variable stack of its own; see dbg_closure_stack_release()
+/** @return the number of the \a below variables that were on the stack with their values after the release (after
+    del(), \a below if the stack was empty), or -1 if an exception was raised
+*/
+DLLLOCAL int64 qore_dbg_closure_stack_release(const ResolvedCallReferenceNode& maker,
+        qore_dbg_closure_stack_release_t how, int64 below, ExceptionSink* xsink);
 
 //! called in UserClosureVariant::evalClosure() before the call of a closure created in a method takes a reference
 //! to its object (qore#7555)
