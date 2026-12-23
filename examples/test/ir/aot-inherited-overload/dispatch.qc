@@ -18,6 +18,11 @@ class Child inherits Parent {
     static string pick(int n) { return "int"; }
     static string byRef(auto v) { return "value"; }
     static string hidden(auto v) { return "visible"; }
+    # qore#9765: a string result can be bound even when the parent accepts NOTHING.
+    string expressions(string s, int i, bool c) {
+        return reply(i, "x" + i) + "/" + method(i, "a" + s + "b") + "/" + self.method(i, s[99..99])
+            + "/" + Child::reply(i, c ? "x" + s : s);
+    }
     string inside(string s) {
         return method(1, "x" + s) + "/" + self.method(1, "x" + s) + "/" + reply(1, "x" + s);
     }
@@ -203,6 +208,29 @@ hashdecl Init {
 }
 
 
+
+class ValueKind {
+    static string kind(string s) { return "string"; }
+    static string kind(list<auto> l) { return "list"; }
+    static string kind(int i) { return "int"; }
+    static string kind(nothing n) { return "nothing"; }
+
+    # On the second iteration the string variable is absent, so s + i gives an int.
+    static string removed(string s, bool c) {
+        string result = "";
+        for (int i = 0; i < 2; ++i) {
+            result += kind(s + i) + "/" + kind("x" + s) + "/" + kind(c ? "x" + s : s) + "/";
+            remove s;
+        }
+        return result;
+    }
+
+    static string check(string s, *string opt, auto v, list<auto> l) {
+        return kind("x" + l) + "/" + kind(l + "x") + "/" + kind("x" + v) + "/" + kind(exists opt ? "x" + s : opt)
+            + "/" + kind(s[99..99]);
+    }
+}
+
 public class Check {
     static string foreign(auto v) {
         try {
@@ -230,6 +258,9 @@ public class Check {
         printf("static %s %s %s %s\n", Child::reply(1, "x" + s), Child::reply(1, s[0..0]),
             Child::reply(1, s), Child::reply(1, "x" + s, {"k": 1}));
         printf("instance %s %s\n", c.inside(s), c.method(1, "x" + s));
+        printf("expressions %s %s\n", c.expressions(s, 1, True), c.expressions("", 2, False));
+        printf("values %s %s\n", ValueKind::check(s, NOTHING, (1,), (1,)), ValueKind::check(s, s, s, (1,)));
+        printf("removed %s\n", ValueKind::removed(s, False));
         printf("references %s %s %s\n", f(1, "x" + s), m(1, "x" + s), Child::byRef(\s));
         printf("parents %s %s %s %s %d\n", Child::pick("x" + s), Child::hidden("x" + s),
             Multi::reply(1, "x" + s), (new Concrete()).method(1, "x" + s), (new BuiltinChild()).check(s));

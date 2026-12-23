@@ -4040,6 +4040,8 @@ public:
     /** @param drop_pass true for the search made again when no variant matches a call that gives more arguments than
         some variants have parameters: only a variant that leaves an argument that always has a value unused is a
         candidate then; such a variant ranks below every variant that takes all the arguments (qore#8433)
+        @param deferred_candidate receives the positional candidate deferred by parseOtherVariantMayMatch(), if any,
+        for a stronger check of argument values after the ordinary parse checks (qore#9765)
     */
     DLLLOCAL const AbstractQoreFunctionVariant* parseFindVariant(const QoreProgramLocation* loc,
             const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
@@ -4047,7 +4049,8 @@ public:
             QoreTypeParamInstantiation* type_param_inst = nullptr,
             const type_vec_t* explicit_type_args = nullptr,
             const arg_value_vec_t* args_with_value = nullptr,
-            const QoreTypeInfo** deferred_rt = nullptr, bool drop_pass = false) const;
+            const QoreTypeInfo** deferred_rt = nullptr, bool drop_pass = false,
+            const AbstractQoreFunctionVariant** deferred_candidate = nullptr) const;
 
     //! Finds a variant using parse-time type-vector semantics without emitting parse diagnostics.
     /** @param runtime_possible if not nullptr, set to true if no variant is returned because the variant is selected
