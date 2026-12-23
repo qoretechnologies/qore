@@ -92,9 +92,9 @@ class PerfBuildTargetsTest(unittest.TestCase):
         self.assertEqual(sorted(perf_tests()), sorted(str(ROOT / line) for line in out.stdout.split()))
         self.assertRegex(
             build,
-            r"perf-build-targets\.py build \$\{PERF_TESTS\} \$\{EARLY_CHECK_QTESTS\} bin/qore-data-provider-i18n\)",
+            r"perf-build-targets\.py build \$\{PERF_TESTS\}\)",
         )
-        self.assertIn("examples/test/docker_test/whole-tree-checks.txt", build)
+        self.assertNotIn("whole-tree-checks.txt", build)
         self.assertRegex(build, r"make -j\$\{MAKE_JOBS\} \$\{PERF_TARGETS\}")
         self.assertRegex(test, r"qore_ci_suite \"[^\"]*\" \./run_tests\.sh -P\n")
         # the partial build is not installed
