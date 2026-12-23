@@ -32,6 +32,8 @@
 
 #include <cmath>
 #include <cassert>
+#include <climits>
+#include <limits>
 #include <vector>
 #include <string>
 #include <cinttypes>
@@ -43,6 +45,663 @@
 
 // Interrupt check interval (iterations between checks) - same as JSON
 #define CBOR_INTERRUPT_CHECK_INTERVAL JSON_INTERRUPT_CHECK_INTERVAL
+
+// Default CBOR parse limits (matching YAML parse limit defaults where applicable)
+static constexpr uint64_t CBOR_DEFAULT_MAX_BIGNUM_BYTES = 4096;
+static constexpr uint64_t CBOR_DEFAULT_MAX_NUMBER_EXPONENT = 10000;
+static constexpr uint64_t CBOR_DEFAULT_MAX_REFERENCE_NODES = 500000;
+static constexpr uint64_t CBOR_DEFAULT_MAX_REFERENCE_BYTES = 64ULL * 1024ULL * 1024ULL;
+static constexpr uint64_t CBOR_DEFAULT_MAX_DEPTH = 256;
+
+const TypedHashDecl* hashdeclCborParseOptions = nullptr;
+
+struct CborParseLimits {
+    uint64_t max_bignum_bytes = CBOR_DEFAULT_MAX_BIGNUM_BYTES;
+    uint64_t max_number_exponent = CBOR_DEFAULT_MAX_NUMBER_EXPONENT;
+    uint64_t max_reference_nodes = CBOR_DEFAULT_MAX_REFERENCE_NODES;
+    uint64_t max_reference_bytes = CBOR_DEFAULT_MAX_REFERENCE_BYTES;
+    uint64_t max_depth = CBOR_DEFAULT_MAX_DEPTH;
+};
+
+static inline uint64_t cbor_sat_add(uint64_t a, uint64_t b) {
+    return (std::numeric_limits<uint64_t>::max() - a < b)
+        ? std::numeric_limits<uint64_t>::max()
+        : (a + b);
+}
+
+static inline uint64_t cbor_sat_mul(uint64_t a, uint64_t b) {
+    if (a == 0 || b == 0) {
+        return 0;
+    }
+    return (std::numeric_limits<uint64_t>::max() / a < b)
+        ? std::numeric_limits<uint64_t>::max()
+        : (a * b);
+}
+
+// Total converted bignum byte budget for one document: allows legitimate literal bignums
+// (up to 4x input size) and small reference counts (at least 4x max_bignum_bytes), while
+// stopping repeated stringref-to-bignum expansion (e.g. 68 KB -> 65 MB) in bounded time.
+static inline uint64_t cbor_max_bignum_total_bytes(const CborParseLimits& limits, size_t input_size) {
+    if (limits.max_bignum_bytes == 0) {
+        return 0;
+    }
+    return std::max<uint64_t>(cbor_sat_mul(limits.max_bignum_bytes, 4),
+        cbor_sat_mul(static_cast<uint64_t>(input_size), 4));
+}
+
+#ifdef DEBUG
+static thread_local bool cbor_dbg_skip_precheck = false;
+
+void qore_cbor_dbg_set_skip_precheck(bool skip) {
+    cbor_dbg_skip_precheck = skip;
+}
+#endif
+
+static int cbor_extract_limit_opt(const QoreHashNode* options, const char* key, uint64_t& out,
+        ExceptionSink* xsink) {
+    bool exists = false;
+    QoreValue v = options->getKeyValueExistence(key, exists);
+    if (!exists || v.isNullOrNothing()) {
+        return 0;
+    }
+    int64 val = v.getAsBigInt();
+    if (val < 0) {
+        xsink->raiseException("CBOR-OPTION-ERROR", "invalid %s option: " QLLD " (must be >= 0)", key, val);
+        return -1;
+    }
+    out = static_cast<uint64_t>(val);
+    return 0;
+}
+
+static int cbor_extract_parse_limits(const QoreHashNode* options, CborParseLimits& limits, ExceptionSink* xsink) {
+    if (!options) {
+        return 0;
+    }
+    if (cbor_extract_limit_opt(options, "max_bignum_bytes", limits.max_bignum_bytes, xsink)
+            || cbor_extract_limit_opt(options, "max_number_exponent", limits.max_number_exponent, xsink)
+            || cbor_extract_limit_opt(options, "max_reference_nodes", limits.max_reference_nodes, xsink)
+            || cbor_extract_limit_opt(options, "max_reference_bytes", limits.max_reference_bytes, xsink)
+            || cbor_extract_limit_opt(options, "max_depth", limits.max_depth, xsink)) {
+        return -1;
+    }
+    return 0;
+}
+
+static inline size_t cbor_typed_array_elem_size(uint64_t tag) {
+    // RFC 8746 typed arrays (tags 64..87)
+    switch (tag) {
+        case 64: case 68: case 72:
+            return 1;
+        case 65: case 69: case 73: case 77: case 80: case 84:
+            return 2;
+        case 66: case 70: case 74: case 78: case 81: case 85:
+            return 4;
+        case 67: case 71: case 75: case 79: case 82: case 86:
+            return 8;
+        case 83: case 87:
+            return 16;
+        default:
+            return 0;
+    }
+}
+
+// Reads a CBOR head byte and its optional uint argument; returns false if truncated or invalid AI (28-30).
+static inline bool cbor_read_head(const uint8_t* ptr, size_t sz, size_t& pos,
+        uint8_t& major, uint64_t& arg, bool& indef) {
+    if (pos >= sz) {
+        return false;
+    }
+    uint8_t ib = ptr[pos++];
+    major = ib >> 5;
+    uint8_t ai = ib & 0x1f;
+    indef = false;
+    if (ai < 24) {
+        arg = ai;
+        return true;
+    }
+    if (ai == 24) {
+        if (pos + 1 > sz) {
+            return false;
+        }
+        arg = ptr[pos++];
+        return true;
+    }
+    if (ai == 25) {
+        if (pos + 2 > sz) {
+            return false;
+        }
+        arg = (static_cast<uint64_t>(ptr[pos]) << 8) | ptr[pos + 1];
+        pos += 2;
+        return true;
+    }
+    if (ai == 26) {
+        if (pos + 4 > sz) {
+            return false;
+        }
+        arg = (static_cast<uint64_t>(ptr[pos]) << 24)
+            | (static_cast<uint64_t>(ptr[pos + 1]) << 16)
+            | (static_cast<uint64_t>(ptr[pos + 2]) << 8)
+            | ptr[pos + 3];
+        pos += 4;
+        return true;
+    }
+    if (ai == 27) {
+        if (pos + 8 > sz) {
+            return false;
+        }
+        arg = (static_cast<uint64_t>(ptr[pos]) << 56)
+            | (static_cast<uint64_t>(ptr[pos + 1]) << 48)
+            | (static_cast<uint64_t>(ptr[pos + 2]) << 40)
+            | (static_cast<uint64_t>(ptr[pos + 3]) << 32)
+            | (static_cast<uint64_t>(ptr[pos + 4]) << 24)
+            | (static_cast<uint64_t>(ptr[pos + 5]) << 16)
+            | (static_cast<uint64_t>(ptr[pos + 6]) << 8)
+            | ptr[pos + 7];
+        pos += 8;
+        return true;
+    }
+    if (ai == 31) {
+        arg = 0;
+        indef = true;
+        return true;
+    }
+    // ai 28..30 are not well-formed CBOR
+    return false;
+}
+
+// Linear-time O(N) wire pre-validator that enforces bignum byte length, total converted bignum bytes,
+// decimal exponent, stringref (tags 25/256) node and byte limits (including typed-array element expansion),
+// strict forms for tags 4, 5, 40, and 1040, and nesting depth BEFORE jsoncons runs costly conversions or
+// expansions.  Fails closed: any malformed head, invalid additional info (28-30 or disallowed 31),
+// truncated input, misplaced break, or invalid tag form raises CBOR-PARSE-ERROR and returns false.
+// On success, sets end_pos to the byte offset immediately following the top-level CBOR item.
+static bool cbor_validate_limits(const uint8_t* ptr, size_t sz, const CborParseLimits& limits,
+        QoreSandboxManager* sm, size_t& end_pos, ExceptionSink* xsink) {
+    end_pos = 0;
+    if (sz == 0) {
+        xsink->raiseException("CBOR-PARSE-ERROR", "unexpected end of CBOR data");
+        return false;
+    }
+
+    struct ContainerFrame {
+        bool indef;
+        bool pop_strref_ns;
+        bool expect_mdarray_data;
+        uint64_t remaining; // for definite containers (2*len for maps, len for arrays)
+    };
+    std::vector<ContainerFrame> containers;
+    std::vector<std::vector<size_t>> strref_stack;
+
+    uint64_t ref_nodes = 0;
+    uint64_t ref_bytes = 0;
+    uint64_t bignum_total_bytes = 0;
+    const uint64_t max_bignum_total = cbor_max_bignum_total_bytes(limits, sz);
+    size_t pos = 0;
+    unsigned iteration = 0;
+
+    bool has_item_tag = false;
+    uint64_t pending_item_tag = 0;
+    bool pending_strref = false;
+    bool pending_strref_ns = false;
+    bool top_done = false;
+
+    auto clear_tags = [&]() {
+        has_item_tag = false;
+        pending_item_tag = 0;
+        pending_strref = false;
+        pending_strref_ns = false;
+    };
+
+    auto check_bignum_len = [&](uint64_t len) -> bool {
+        if (limits.max_bignum_bytes > 0 && len > limits.max_bignum_bytes) {
+            xsink->raiseException("CBOR-LIMIT-ERROR",
+                "CBOR bignum byte length %" PRIu64 " exceeds max_bignum_bytes limit of %" PRIu64,
+                len, limits.max_bignum_bytes);
+            return false;
+        }
+        if (max_bignum_total > 0) {
+            bignum_total_bytes = cbor_sat_add(bignum_total_bytes, len);
+            if (bignum_total_bytes > max_bignum_total) {
+                xsink->raiseException("CBOR-LIMIT-ERROR",
+                    "CBOR total converted bignum byte length exceeds limit of %" PRIu64,
+                    max_bignum_total);
+                return false;
+            }
+        }
+        return true;
+    };
+
+    auto check_depth = [&](size_t new_depth) -> bool {
+        if (limits.max_depth > 0 && new_depth > limits.max_depth) {
+            xsink->raiseException("CBOR-LIMIT-ERROR",
+                "CBOR nesting depth exceeds max_depth limit of %" PRIu64, limits.max_depth);
+            return false;
+        }
+        if (sm && new_depth > static_cast<size_t>(CBOR_MAX_NESTING_DEPTH)) {
+            xsink->raiseException("CBOR-PARSE-ERROR",
+                "maximum nesting depth (%d) exceeded during parsing", CBOR_MAX_NESTING_DEPTH);
+            return false;
+        }
+        return true;
+    };
+
+    auto finish_item = [&]() {
+        while (!containers.empty()) {
+            ContainerFrame& top = containers.back();
+            if (top.indef) {
+                return;
+            }
+            assert(top.remaining > 0);
+            --top.remaining;
+            if (top.remaining > 0) {
+                return;
+            }
+            bool pop_ns = top.pop_strref_ns;
+            containers.pop_back();
+            if (pop_ns && !strref_stack.empty()) {
+                strref_stack.pop_back();
+            }
+        }
+        top_done = true;
+    };
+
+    while (pos < sz && !top_done) {
+        if (sm && (++iteration % CBOR_INTERRUPT_CHECK_INTERVAL) == 0) {
+            if (qore_check_cancel(xsink, "parsing CBOR data")) {
+                return false;
+            }
+        }
+        // Check for break stop code (0xff) terminating an indefinite-length container
+        if (ptr[pos] == 0xff) {
+            if (pending_strref) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR stringref tag (25) must be applied to an unsigned integer inside a stringref namespace (tag 256)");
+                return false;
+            }
+            if (pending_strref_ns) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR stringref namespace tag (256) must be applied to an array or map");
+                return false;
+            }
+            if (has_item_tag) {
+                xsink->raiseException("CBOR-PARSE-ERROR", "unexpected CBOR break after tag");
+                return false;
+            }
+            if (containers.empty() || !containers.back().indef) {
+                xsink->raiseException("CBOR-PARSE-ERROR", "unexpected CBOR break stop code");
+                return false;
+            }
+            ++pos;
+            bool pop_ns = containers.back().pop_strref_ns;
+            containers.pop_back();
+            if (pop_ns && !strref_stack.empty()) {
+                strref_stack.pop_back();
+            }
+            clear_tags();
+            finish_item();
+            continue;
+        }
+
+        size_t head_pos = pos;
+        uint8_t major = 0;
+        uint64_t arg = 0;
+        bool indef = false;
+        if (!cbor_read_head(ptr, sz, pos, major, arg, indef)) {
+            xsink->raiseException("CBOR-PARSE-ERROR",
+                "malformed or truncated CBOR head at position %zu", head_pos);
+            return false;
+        }
+
+        if (major == 6) {
+            if (indef) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "invalid indefinite-length CBOR tag at position %zu", head_pos);
+                return false;
+            }
+            if (pending_strref) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR stringref tag (25) must be applied directly to an unsigned integer");
+                return false;
+            }
+            if (arg == 25) {
+                // a reference in a new and empty namespace
+                if (pending_strref_ns) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR stringref tag (25) cannot be applied directly under a stringref namespace tag (256)");
+                    return false;
+                }
+                if (strref_stack.empty()) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR stringref tag (25) is only valid inside a stringref namespace (tag 256)");
+                    return false;
+                }
+                pending_strref = true;
+            } else if (arg == 256) {
+                pending_strref_ns = true;
+            } else {
+                has_item_tag = true;
+                pending_item_tag = arg;
+            }
+            continue;
+        }
+
+        // Strict validation for tags 4 (decimal fraction) and 5 (bigfloat):
+        // Must be a definite-length array of 2: untagged integer exponent, then untagged integer or
+        // single-byte 0xc2/0xc3 tag with a definite byte string.
+        if (has_item_tag && (pending_item_tag == 4 || pending_item_tag == 5)) {
+            uint64_t tag = pending_item_tag;
+            if (pending_strref || major != 4 || indef || arg != 2) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR tag %" PRIu64 " must be applied to a definite-length array of 2 elements", tag);
+                return false;
+            }
+            if (!check_depth(containers.size() + 1)) {
+                return false;
+            }
+            // Element 0: untagged integer (major 0 or 1)
+            uint8_t emaj = 0;
+            uint64_t earg = 0;
+            bool eindef = false;
+            if (!cbor_read_head(ptr, sz, pos, emaj, earg, eindef) || eindef || (emaj != 0 && emaj != 1)) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR tag %" PRIu64 " exponent must be an untagged integer", tag);
+                return false;
+            }
+            if (tag == 4 && limits.max_number_exponent > 0) {
+                uint64_t exp_mag = (emaj == 0) ? earg : cbor_sat_add(earg, 1);
+                if (exp_mag > limits.max_number_exponent) {
+                    xsink->raiseException("CBOR-LIMIT-ERROR",
+                        "CBOR arbitrary-precision number exponent exceeds max_number_exponent limit of %" PRIu64,
+                        limits.max_number_exponent);
+                    return false;
+                }
+            }
+            // Element 1: untagged integer OR single-byte 0xc2/0xc3 + definite byte string
+            if (pos >= sz) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "unexpected end of CBOR data in tag %" PRIu64 " mantissa", tag);
+                return false;
+            }
+            if (ptr[pos] == 0xc2 || ptr[pos] == 0xc3) {
+                ++pos;
+                uint8_t mmaj = 0;
+                uint64_t marg = 0;
+                bool mindef = false;
+                if (!cbor_read_head(ptr, sz, pos, mmaj, marg, mindef) || mmaj != 2 || mindef) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR tag %" PRIu64 " bignum mantissa must be a definite-length byte string", tag);
+                    return false;
+                }
+                if (marg > sz - pos) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR tag %" PRIu64 " bignum mantissa extends past end of input", tag);
+                    return false;
+                }
+                if (!check_bignum_len(marg)) {
+                    return false;
+                }
+                pos += static_cast<size_t>(marg);
+                if (!strref_stack.empty()) {
+                    auto& table = strref_stack.back();
+                    if (marg >= jsoncons::cbor::detail::min_length_for_stringref(table.size())) {
+                        table.push_back(static_cast<size_t>(marg));
+                    }
+                }
+            } else {
+                uint8_t mmaj = 0;
+                uint64_t marg = 0;
+                bool mindef = false;
+                if (!cbor_read_head(ptr, sz, pos, mmaj, marg, mindef) || mindef || (mmaj != 0 && mmaj != 1)) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR tag %" PRIu64 " mantissa must be an untagged integer or c2/c3 bignum", tag);
+                    return false;
+                }
+            }
+            clear_tags();
+            finish_item();
+            continue;
+        }
+
+        // Strict validation for tags 40 and 1040 (multi-dimensional arrays):
+        // Must be a single-byte 0x82 definite array of 2: definite array of untagged unsigned integers (extents),
+        // followed by an array or typed array (data).
+        if (has_item_tag && (pending_item_tag == 40 || pending_item_tag == 1040)) {
+            uint64_t tag = pending_item_tag;
+            if (pending_strref || pending_strref_ns || ptr[head_pos] != 0x82) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR tag %" PRIu64 " must be applied to a 2-element definite array (0x82)", tag);
+                return false;
+            }
+            if (!check_depth(containers.size() + 1)) {
+                return false;
+            }
+            // Element 0: definite array of untagged unsigned integers
+            uint8_t xmaj = 0;
+            uint64_t xlen = 0;
+            bool xindef = false;
+            if (!cbor_read_head(ptr, sz, pos, xmaj, xlen, xindef) || xmaj != 4 || xindef) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR tag %" PRIu64 " extents must be a definite-length array", tag);
+                return false;
+            }
+            if (xlen > sz - pos) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR tag %" PRIu64 " extents array extends past end of input", tag);
+                return false;
+            }
+            for (uint64_t i = 0; i < xlen; ++i) {
+                uint8_t dmaj = 0;
+                uint64_t darg = 0;
+                bool dindef = false;
+                if (!cbor_read_head(ptr, sz, pos, dmaj, darg, dindef) || dmaj != 0 || dindef) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR tag %" PRIu64 " extents must be untagged unsigned integers", tag);
+                    return false;
+                }
+            }
+            clear_tags();
+            // Push a 1-item container expecting the data element (array or typed array)
+            containers.push_back(ContainerFrame{false, false, true, 1});
+            continue;
+        }
+
+        // If the enclosing frame is the data slot of tag 40/1040, require an array or typed array
+        if (!containers.empty() && containers.back().expect_mdarray_data) {
+            bool ok_md_data = (major == 4 && !pending_strref)
+                || (has_item_tag && cbor_typed_array_elem_size(pending_item_tag) > 0
+                    && ((major == 2 && !indef) || (major == 0 && pending_strref)));
+            if (!ok_md_data) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR multi-dimensional array data must be an array or typed array");
+                return false;
+            }
+            containers.back().expect_mdarray_data = false;
+        }
+
+        if (major == 0) {
+            if (indef) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "invalid indefinite-length CBOR unsigned integer at position %zu", head_pos);
+                return false;
+            }
+            if (pending_strref) {
+                const auto& table = strref_stack.back();
+                if (arg >= table.size()) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR stringref index %" PRIu64 " exceeds stringref table size %zu", arg, table.size());
+                    return false;
+                }
+                size_t slen = table[static_cast<size_t>(arg)];
+                size_t elem_sz = has_item_tag ? cbor_typed_array_elem_size(pending_item_tag) : 0;
+                uint64_t add_nodes = elem_sz
+                    ? std::max<uint64_t>(1, static_cast<uint64_t>(slen) / elem_sz)
+                    : 1;
+                ref_nodes = cbor_sat_add(ref_nodes, add_nodes);
+                if (limits.max_reference_nodes > 0 && ref_nodes > limits.max_reference_nodes) {
+                    xsink->raiseException("CBOR-LIMIT-ERROR",
+                        "CBOR value count of references exceeds max_reference_nodes limit of %" PRIu64,
+                        limits.max_reference_nodes);
+                    return false;
+                }
+                ref_bytes = cbor_sat_add(ref_bytes, static_cast<uint64_t>(slen));
+                if (limits.max_reference_bytes > 0 && ref_bytes > limits.max_reference_bytes) {
+                    xsink->raiseException("CBOR-LIMIT-ERROR",
+                        "CBOR expanded byte size of references exceeds max_reference_bytes limit of %" PRIu64,
+                        limits.max_reference_bytes);
+                    return false;
+                }
+                if (has_item_tag && (pending_item_tag == 2 || pending_item_tag == 3)) {
+                    if (!check_bignum_len(static_cast<uint64_t>(slen))) {
+                        return false;
+                    }
+                }
+            }
+            clear_tags();
+            finish_item();
+            continue;
+        }
+
+        if (major == 1 || major == 7) {
+            if (pending_strref) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR stringref tag (25) must be applied to an unsigned integer");
+                return false;
+            }
+            if (indef) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "invalid indefinite-length CBOR item at position %zu", head_pos);
+                return false;
+            }
+            clear_tags();
+            finish_item();
+            continue;
+        }
+
+        if (major == 2 || major == 3) {
+            if (pending_strref) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR stringref tag (25) must be applied to an unsigned integer");
+                return false;
+            }
+            uint64_t total_len = 0;
+            if (!indef) {
+                if (arg > sz - pos) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR string length %" PRIu64 " extends past end of input at position %zu", arg, head_pos);
+                    return false;
+                }
+                total_len = arg;
+                pos += static_cast<size_t>(arg);
+            } else {
+                // indefinite-length byte/text string: sum definite chunks until 0xff
+                while (true) {
+                    if (pos >= sz) {
+                        xsink->raiseException("CBOR-PARSE-ERROR",
+                            "unexpected end of CBOR indefinite-length string");
+                        return false;
+                    }
+                    if (ptr[pos] == 0xff) {
+                        ++pos;
+                        break;
+                    }
+                    if (sm && (++iteration % CBOR_INTERRUPT_CHECK_INTERVAL) == 0) {
+                        if (qore_check_cancel(xsink, "parsing CBOR data")) {
+                            return false;
+                        }
+                    }
+                    size_t cpos = pos;
+                    uint8_t cmajor = 0;
+                    uint64_t carg = 0;
+                    bool cindef = false;
+                    if (!cbor_read_head(ptr, sz, pos, cmajor, carg, cindef) || cmajor != major || cindef) {
+                        xsink->raiseException("CBOR-PARSE-ERROR",
+                            "invalid chunk in CBOR indefinite-length string at position %zu", cpos);
+                        return false;
+                    }
+                    if (carg > sz - pos) {
+                        xsink->raiseException("CBOR-PARSE-ERROR",
+                            "CBOR string chunk extends past end of input at position %zu", cpos);
+                        return false;
+                    }
+                    total_len = cbor_sat_add(total_len, carg);
+                    pos += static_cast<size_t>(carg);
+                }
+            }
+            if (major == 2 && has_item_tag && (pending_item_tag == 2 || pending_item_tag == 3)) {
+                if (!check_bignum_len(total_len)) {
+                    return false;
+                }
+            }
+            // Match jsoncons: every definite-length byte or text string (including bignums and typed arrays)
+            // is added to the active stringref namespace table; indefinite-length strings are not.
+            if (!indef && !strref_stack.empty()) {
+                auto& table = strref_stack.back();
+                if (total_len >= jsoncons::cbor::detail::min_length_for_stringref(table.size())) {
+                    table.push_back(static_cast<size_t>(total_len));
+                }
+            }
+            clear_tags();
+            finish_item();
+            continue;
+        }
+
+        if (major == 4 || major == 5) {
+            if (pending_strref) {
+                xsink->raiseException("CBOR-PARSE-ERROR",
+                    "CBOR stringref tag (25) must be applied to an unsigned integer");
+                return false;
+            }
+            if (!check_depth(containers.size() + 1)) {
+                return false;
+            }
+            bool push_ns = pending_strref_ns;
+            clear_tags();
+            if (!indef) {
+                if (arg == 0) {
+                    finish_item();
+                    continue;
+                }
+                // Guard against overflow when doubling map pair count
+                uint64_t items = (major == 5)
+                    ? ((arg > std::numeric_limits<uint64_t>::max() / 2)
+                        ? std::numeric_limits<uint64_t>::max() : (arg * 2))
+                    : arg;
+                if (items > sz - pos) {
+                    xsink->raiseException("CBOR-PARSE-ERROR",
+                        "CBOR container item count %" PRIu64 " exceeds remaining input at position %zu",
+                        items, head_pos);
+                    return false;
+                }
+                if (push_ns) {
+                    strref_stack.emplace_back();
+                }
+                containers.push_back(ContainerFrame{false, push_ns, false, items});
+            } else {
+                if (push_ns) {
+                    strref_stack.emplace_back();
+                }
+                containers.push_back(ContainerFrame{true, push_ns, false, 0});
+            }
+            continue;
+        }
+    }
+    if (pending_strref) {
+        xsink->raiseException("CBOR-PARSE-ERROR",
+            "CBOR stringref tag (25) must be applied to an unsigned integer");
+        return false;
+    }
+    if (pending_strref_ns) {
+        xsink->raiseException("CBOR-PARSE-ERROR",
+            "CBOR stringref namespace tag (256) must be applied to an array or map");
+        return false;
+    }
+    if (!top_done || !containers.empty()) {
+        xsink->raiseException("CBOR-PARSE-ERROR", "unexpected end of CBOR data");
+        return false;
+    }
+    end_pos = pos;
+    return true;
+}
 
 using namespace jsoncons;
 using namespace jsoncons::cbor;
@@ -347,8 +1006,9 @@ class CborToQoreVisitor : public jsoncons::basic_json_visitor<char> {
 public:
     using string_view_type = jsoncons::basic_json_visitor<char>::string_view_type;
 
-    CborToQoreVisitor(ExceptionSink* xs, QoreSandboxManager* sm)
-        : xsink(xs), sandbox_mgr(sm), result(xs), depth(0), iteration(0), aborted(false) {
+    CborToQoreVisitor(ExceptionSink* xs, QoreSandboxManager* sm, const CborParseLimits& lim, size_t input_sz)
+        : xsink(xs), sandbox_mgr(sm), limits(lim), input_size(input_sz),
+          result(xs), depth(0), iteration(0), total_nodes(0), total_bytes(0), plain_bytes(0), aborted(false) {
     }
 
     QoreValue getResult() {
@@ -366,10 +1026,15 @@ public:
 private:
     ExceptionSink* xsink;
     QoreSandboxManager* sandbox_mgr;
+    CborParseLimits limits;
+    size_t input_size;
     std::vector<CborStackEntry> stack;
     ValueHolder result;
     int depth;
     unsigned iteration;
+    uint64_t total_nodes;
+    uint64_t total_bytes;
+    uint64_t plain_bytes;
     // Set once this visitor has raised an exception or refused a container.  jsoncons does not
     // guarantee that returning false from a visit_begin_*() callback ends the parse immediately:
     // jsoncons 1.x still delivers the matching visit_end_*() callback, which would otherwise
@@ -380,6 +1045,93 @@ private:
     bool abort() {
         aborted = true;
         return false;
+    }
+
+    bool checkNode() {
+        total_nodes = cbor_sat_add(total_nodes, 1);
+        if (limits.max_reference_nodes > 0) {
+            uint64_t budget = cbor_sat_add(static_cast<uint64_t>(input_size), limits.max_reference_nodes);
+            if (total_nodes > budget) {
+                xsink->raiseException("CBOR-LIMIT-ERROR",
+                    "CBOR value count exceeds max_reference_nodes limit of %" PRIu64,
+                    limits.max_reference_nodes);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool checkBytes(size_t n, bool is_plain) {
+        total_bytes = cbor_sat_add(total_bytes, static_cast<uint64_t>(n));
+        if (limits.max_reference_bytes > 0) {
+            uint64_t total_budget = cbor_sat_add(cbor_sat_mul(static_cast<uint64_t>(input_size), 4),
+                limits.max_reference_bytes);
+            if (total_bytes > total_budget) {
+                xsink->raiseException("CBOR-LIMIT-ERROR",
+                    "CBOR expanded byte size exceeds max_reference_bytes limit of %" PRIu64,
+                    limits.max_reference_bytes);
+                return false;
+            }
+            if (is_plain) {
+                plain_bytes = cbor_sat_add(plain_bytes, static_cast<uint64_t>(n));
+                uint64_t plain_budget = cbor_sat_add(cbor_sat_mul(static_cast<uint64_t>(input_size), 2),
+                    limits.max_reference_bytes);
+                if (plain_bytes > plain_budget) {
+                    xsink->raiseException("CBOR-LIMIT-ERROR",
+                        "CBOR expanded byte size exceeds max_reference_bytes limit of %" PRIu64,
+                        limits.max_reference_bytes);
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool checkDecimalExponent(const string_view_type& value) {
+        if (limits.max_number_exponent == 0) {
+            return true;
+        }
+        const char* p = value.data();
+        const char* end = p + value.size();
+        const char* epos = nullptr;
+        uint64_t mantissa_digits = 0;
+        for (const char* q = p; q < end; ++q) {
+            if (*q == 'e' || *q == 'E') {
+                epos = q;
+                break;
+            }
+            if (*q >= '0' && *q <= '9') {
+                ++mantissa_digits;
+            }
+        }
+        if (!epos) {
+            return true;
+        }
+        const char* q = epos + 1;
+        bool neg_exp = false;
+        if (q < end && (*q == '+' || *q == '-')) {
+            neg_exp = (*q == '-');
+            ++q;
+        }
+        // jsoncons::prettify_string() normalizes m * 10^e to d.ddd * 10^(e + k - 1) for positive e
+        uint64_t shift = (!neg_exp && mantissa_digits > 0) ? (mantissa_digits - 1) : 0;
+        uint64_t max_allowed = cbor_sat_add(limits.max_number_exponent, shift);
+        uint64_t exp_mag = 0;
+        for (; q < end && *q >= '0' && *q <= '9'; ++q) {
+            uint64_t d = static_cast<uint64_t>(*q - '0');
+            if (exp_mag > (std::numeric_limits<uint64_t>::max() - d) / 10) {
+                exp_mag = std::numeric_limits<uint64_t>::max();
+            } else {
+                exp_mag = exp_mag * 10 + d;
+            }
+            if (exp_mag > max_allowed) {
+                xsink->raiseException("CBOR-LIMIT-ERROR",
+                    "CBOR arbitrary-precision number exponent exceeds max_number_exponent limit of %" PRIu64,
+                    limits.max_number_exponent);
+                return false;
+            }
+        }
+        return true;
     }
 
     // Takes ownership of \a val in all cases.  Returns false (and aborts) if the value cannot
@@ -427,10 +1179,18 @@ private:
         if (aborted) {
             return false;
         }
+        if (limits.max_depth > 0 && static_cast<uint64_t>(depth + 1) > limits.max_depth) {
+            xsink->raiseException("CBOR-LIMIT-ERROR",
+                "CBOR nesting depth exceeds max_depth limit of %" PRIu64, limits.max_depth);
+            return abort();
+        }
         if (sandbox_mgr && depth >= CBOR_MAX_NESTING_DEPTH) {
             xsink->raiseException("CBOR-PARSE-ERROR",
                 "maximum nesting depth (%d) exceeded during parsing",
                 CBOR_MAX_NESTING_DEPTH);
+            return abort();
+        }
+        if (!checkNode()) {
             return abort();
         }
         ++depth;
@@ -459,10 +1219,18 @@ private:
         if (aborted) {
             return false;
         }
+        if (limits.max_depth > 0 && static_cast<uint64_t>(depth + 1) > limits.max_depth) {
+            xsink->raiseException("CBOR-LIMIT-ERROR",
+                "CBOR nesting depth exceeds max_depth limit of %" PRIu64, limits.max_depth);
+            return abort();
+        }
         if (sandbox_mgr && depth >= CBOR_MAX_NESTING_DEPTH) {
             xsink->raiseException("CBOR-PARSE-ERROR",
                 "maximum nesting depth (%d) exceeded during parsing",
                 CBOR_MAX_NESTING_DEPTH);
+            return abort();
+        }
+        if (!checkNode()) {
             return abort();
         }
         ++depth;
@@ -502,6 +1270,9 @@ private:
         if (QoreHashNode::checkKey(name.data(), name.size(), "CBOR-PARSE-ERROR", "CBOR map key", xsink)) {
             return abort();
         }
+        if (!checkBytes(name.size(), true)) {
+            return abort();
+        }
         stack.back().pending_key.assign(name.data(), name.size());
         stack.back().has_key = true;
         return true;
@@ -513,7 +1284,7 @@ private:
         if (aborted) {
             return false;
         }
-        if (checkInterrupt()) {
+        if (checkInterrupt() || !checkNode()) {
             return abort();
         }
         return addValue(QoreValue());
@@ -526,7 +1297,7 @@ private:
         if (aborted) {
             return false;
         }
-        if (checkInterrupt()) {
+        if (checkInterrupt() || !checkNode()) {
             return abort();
         }
         return addValue(value);
@@ -539,7 +1310,11 @@ private:
         if (aborted) {
             return false;
         }
-        if (checkInterrupt()) {
+        if (checkInterrupt() || !checkNode()) {
+            return abort();
+        }
+        bool is_plain = (tag != semantic_tag::bigint && tag != semantic_tag::bigdec);
+        if (!checkBytes(value.size(), is_plain)) {
             return abort();
         }
         if (tag == semantic_tag::datetime) {
@@ -548,6 +1323,9 @@ private:
             SimpleRefHolder<DateTimeNode> dt(new DateTimeNode(dtstr.c_str()));
             return addValue(dt.release());
         } else if (tag == semantic_tag::bigdec) {
+            if (!checkDecimalExponent(value)) {
+                return abort();
+            }
             // CBOR tag 4: decimal fraction - the reader converts to a string representation
             QoreString numstr(value.data(), value.size(), QCS_UTF8);
             QoreNumberNode* n = new QoreNumberNode(numstr.c_str());
@@ -571,7 +1349,7 @@ private:
         if (aborted) {
             return false;
         }
-        if (checkInterrupt()) {
+        if (checkInterrupt() || !checkNode() || !checkBytes(value.size(), true)) {
             return abort();
         }
         BinaryNode* b = new BinaryNode();
@@ -588,7 +1366,7 @@ private:
         if (aborted) {
             return false;
         }
-        if (checkInterrupt()) {
+        if (checkInterrupt() || !checkNode()) {
             return abort();
         }
         if (tag == semantic_tag::epoch_second) {
@@ -619,7 +1397,7 @@ private:
         if (aborted) {
             return false;
         }
-        if (checkInterrupt()) {
+        if (checkInterrupt() || !checkNode()) {
             return abort();
         }
         if (tag == semantic_tag::epoch_second) {
@@ -638,7 +1416,7 @@ private:
         if (aborted) {
             return false;
         }
-        if (checkInterrupt()) {
+        if (checkInterrupt() || !checkNode()) {
             return abort();
         }
         if (tag == semantic_tag::epoch_second) {
@@ -659,10 +1437,63 @@ private:
     }
 };
 
-/** @defgroup cbor_functions CBOR Functions
+/** @defgroup cbor_constants CBOR Limit Constants
  */
 ///@{
 namespace Qore::Json;
+
+//! Default maximum byte length of a CBOR bignum (tags 2 and 3)
+/** @since json 3.0.0
+*/
+const DefaultMaxBignumBytes = 4096;
+
+//! Default maximum exponent magnitude of a CBOR decimal fraction (tag 4)
+/** @since json 3.0.0
+*/
+const DefaultMaxNumberExponent = 10000;
+
+//! Default maximum number of values added by CBOR stringref references (tag 25) in one document
+/** @since json 3.0.0
+*/
+const DefaultMaxReferenceNodes = 500000;
+
+//! Default maximum number of expanded string and binary bytes added by CBOR stringref references (tag 25) in one document
+/** @since json 3.0.0
+*/
+const DefaultMaxReferenceBytes = 67108864;
+
+//! Default maximum nesting depth of CBOR arrays and maps
+/** @since json 3.0.0
+*/
+const DefaultMaxDepth = 256;
+///@}
+
+//! Options controlling limits for @ref Qore::Json::parse_cbor() "parse_cbor()"
+/** All limit options accept \c 0 for unlimited or @ref nothing for the default limit; negative values raise
+    \c CBOR-OPTION-ERROR.
+
+    @since json 3.0.0
+*/
+hashdecl CborParseOptions {
+    //! Maximum byte length of a CBOR bignum (tags 2 and 3) before conversion (\c 0 = unlimited; @ref nothing = @ref DefaultMaxBignumBytes)
+    *int max_bignum_bytes;
+
+    //! Maximum exponent magnitude of a CBOR decimal fraction (tag 4) (\c 0 = unlimited; @ref nothing = @ref DefaultMaxNumberExponent)
+    *int max_number_exponent;
+
+    //! Maximum number of values added by CBOR stringref references (tag 25) in one document (\c 0 = unlimited; @ref nothing = @ref DefaultMaxReferenceNodes)
+    *int max_reference_nodes;
+
+    //! Maximum number of expanded string and binary bytes added by CBOR stringref references (tag 25) in one document (\c 0 = unlimited; @ref nothing = @ref DefaultMaxReferenceBytes)
+    *int max_reference_bytes;
+
+    //! Maximum nesting depth of CBOR arrays and maps (\c 0 = unlimited; @ref nothing = @ref DefaultMaxDepth)
+    *int max_depth;
+}
+
+/** @defgroup cbor_functions CBOR Functions
+ */
+///@{
 
 //! Serializes qore data into a CBOR (Concise Binary Object Representation) binary value
 /** @par Example:
@@ -720,11 +1551,15 @@ binary make_cbor(auto data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     @code auto data = parse_cbor(cbor_data); @endcode
 
     @param cbor_data the CBOR binary data to parse
+    @param options optional @ref CborParseOptions hash controlling bignum byte length, stringref expansion, and
+    nesting depth limits; safe defaults apply when omitted
 
     @return the Qore data structure corresponding to the input binary data
 
-    @throw CBOR-PARSE-ERROR error parsing CBOR data, maximum nesting depth exceeded, or a map key has a NUL
+    @throw CBOR-PARSE-ERROR error parsing CBOR data, sandbox nesting depth exceeded, or a map key has a NUL
     character, which a hash key cannot hold
+    @throw CBOR-LIMIT-ERROR a configured or default limit (@ref CborParseOptions) was exceeded
+    @throw CBOR-OPTION-ERROR an invalid (negative) limit option was provided
 
     @note
     - CBOR tag 0 (datetime string) is deserialized to a Qore \c date value
@@ -734,27 +1569,81 @@ binary make_cbor(auto data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     - CBOR byte strings are deserialized to Qore \c binary values
     - CBOR null/undefined are deserialized to Qore \c NOTHING
     - CBOR unsigned integers exceeding \c int64 range are deserialized to Qore \c number values
+    - Strict wire forms are enforced for CBOR tags 4 and 5 (definite-length 2-element arrays, with a definite-length
+      byte string when a bignum mantissa is used) and tags 40 and 1040 (definite-length outer array and extents; tag
+      256 directly before tag 40 or 1040 is refused)
 
     @see make_cbor()
 
-    @since json 1.11
+    @since
+    - json 1.11
+    - json 3.0.0 added the optional \a options parameter (@ref CborParseOptions) with default limits for big numbers,
+      references, and nesting depth
 */
-auto parse_cbor(binary cbor_data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+auto parse_cbor(binary cbor_data, *hash<CborParseOptions> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    CborParseLimits limits;
+    if (cbor_extract_parse_limits(options, limits, xsink)) {
+        return QoreValue();
+    }
+
     // nesting and interrupt limits of the governing sandbox; not a policy check
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
-    CborToQoreVisitor visitor(xsink, smh.get());
 
+    const uint8_t* ptr = reinterpret_cast<const uint8_t*>(cbor_data->getPtr());
+    size_t sz = cbor_data->size();
+    bool precheck_ran = false;
+    size_t precheck_end_pos = 0;
+#ifdef DEBUG
+    if (!cbor_dbg_skip_precheck)
+#endif
+    {
+        precheck_ran = true;
+        try {
+            if (!cbor_validate_limits(ptr, sz, limits, smh.get(), precheck_end_pos, xsink)) {
+                return QoreValue();
+            }
+        } catch (const std::exception& e) {
+            if (!*xsink) {
+                xsink->raiseException("CBOR-PARSE-ERROR", "CBOR parsing error: %s", e.what());
+            }
+            return QoreValue();
+        }
+    }
+
+    CborToQoreVisitor visitor(xsink, smh.get(), limits, sz);
+    cbor_options reader_opts;
+    int effective_depth = INT_MAX;
+    if (limits.max_depth > 0 && limits.max_depth < static_cast<uint64_t>(INT_MAX)) {
+        effective_depth = static_cast<int>(limits.max_depth);
+    }
+    if (smh.get() && effective_depth > CBOR_MAX_NESTING_DEPTH) {
+        effective_depth = CBOR_MAX_NESTING_DEPTH;
+    }
+    reader_opts.max_nesting_depth(effective_depth);
+    reader_opts.max_bignum_bytes(limits.max_bignum_bytes);
+    reader_opts.max_bignum_total_bytes(cbor_max_bignum_total_bytes(limits, sz));
+    reader_opts.max_number_exponent(limits.max_number_exponent);
+
+    size_t parser_end_pos = 0;
     try {
-        const uint8_t* ptr = reinterpret_cast<const uint8_t*>(cbor_data->getPtr());
-        size_t sz = cbor_data->size();
         byte_string_view bsv(ptr, sz);
         bytes_source source(bsv);
-        basic_cbor_reader<bytes_source> reader(std::move(source), visitor);
+        basic_cbor_reader<bytes_source> reader(std::move(source), visitor, reader_opts);
         reader.read();
+        parser_end_pos = reader.column();
     } catch (const jsoncons::ser_error& e) {
         if (!*xsink) {
-            xsink->raiseException("CBOR-PARSE-ERROR", "CBOR parsing error at position %zu: %s",
-                e.column(), e.what());
+            std::error_code ec = e.code();
+            if (ec == cbor_errc::bignum_limit_exceeded
+                    || ec == cbor_errc::bignum_total_limit_exceeded
+                    || ec == cbor_errc::number_exponent_limit_exceeded
+                    || (ec == cbor_errc::max_nesting_depth_exceeded && !smh.get())) {
+                xsink->raiseException("CBOR-LIMIT-ERROR", "CBOR limit exceeded at position %zu: %s",
+                    e.column(), e.what());
+            } else {
+                xsink->raiseException("CBOR-PARSE-ERROR", "CBOR parsing error at position %zu: %s",
+                    e.column(), e.what());
+            }
         }
         return QoreValue();
     } catch (const std::exception& e) {
@@ -765,6 +1654,13 @@ auto parse_cbor(binary cbor_data) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     }
 
     if (*xsink) {
+        return QoreValue();
+    }
+
+    if (precheck_ran && parser_end_pos != precheck_end_pos) {
+        xsink->raiseException("CBOR-PARSE-ERROR",
+            "CBOR parser end position %zu differs from pre-check end position %zu",
+            parser_end_pos, precheck_end_pos);
         return QoreValue();
     }
 

@@ -391,8 +391,8 @@ auto sub test(binary data) {
         p.setSandboxManager(new SandboxManager());
         p.parse(code, "sandbox-test");
 
-        # 257 levels should fail with depth error
-        assertThrows("CBOR-PARSE-ERROR", "depth", \p.callFunction(), ("test", cbor));
+        # 257 levels should fail with depth limit error (DefaultMaxDepth = 256)
+        assertThrows("CBOR-LIMIT-ERROR", "depth", \p.callFunction(), ("test", cbor));
     }
 
     # Deeply-nested lists take the visit_begin_array()/visit_end_array() path, which unwinds
@@ -406,7 +406,22 @@ auto sub test(binary data) {
         p.setSandboxManager(new SandboxManager());
         p.parse(SandboxParseCode, "sandbox-test");
 
-        assertThrows("CBOR-PARSE-ERROR", "depth", \p.callFunction(), ("test", cbor));
+        assertThrows("CBOR-LIMIT-ERROR", "depth", \p.callFunction(), ("test", cbor));
+
+        # Even with max_depth: 0, sandbox mode still enforces CBOR_MAX_NESTING_DEPTH in the visitor
+        Program p2(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p2.setSandboxManager(new SandboxManager());
+        p2.parse("
+%new-style
+%require-types
+%strict-args
+%requires json
+
+auto sub test(binary data) {
+    return parse_cbor(data, <CborParseOptions>{'max_depth': 0});
+}
+", "sandbox-visitor-depth-test");
+        assertThrows("CBOR-PARSE-ERROR", "depth", \p2.callFunction(), ("test", cbor));
     }
 
     # A depth-limit abort must leave no partially-built value tree behind: the same sandboxed
@@ -417,13 +432,33 @@ auto sub test(binary data) {
         p.setSandboxManager(new SandboxManager());
         p.parse(SandboxParseCode, "sandbox-test");
 
-        assertThrows("CBOR-PARSE-ERROR", "depth", \p.callFunction(),
+        assertThrows("CBOR-LIMIT-ERROR", "depth", \p.callFunction(),
             ("test", make_cbor(makeNestedHash(256))));
         # the same program must still parse ordinary data correctly afterwards
         assertEq({"a": 1, "b": ("x", "y")},
             p.callFunction("test", make_cbor({"a": 1, "b": ("x", "y")})));
         # ... and must still enforce the limit on a second oversized document
-        assertThrows("CBOR-PARSE-ERROR", "depth", \p.callFunction(),
+        assertThrows("CBOR-LIMIT-ERROR", "depth", \p.callFunction(),
+            ("test", make_cbor(makeNestedList(256))));
+
+        # Also exercise the visitor's own sandbox depth abort and recovery (max_depth: 0)
+        Program p2(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p2.setSandboxManager(new SandboxManager());
+        p2.parse("
+%new-style
+%require-types
+%strict-args
+%requires json
+
+auto sub test(binary data) {
+    return parse_cbor(data, <CborParseOptions>{'max_depth': 0});
+}
+", "sandbox-visitor-recovery-test");
+        assertThrows("CBOR-PARSE-ERROR", "depth", \p2.callFunction(),
+            ("test", make_cbor(makeNestedHash(256))));
+        assertEq({"a": 1, "b": ("x", "y")},
+            p2.callFunction("test", make_cbor({"a": 1, "b": ("x", "y")})));
+        assertThrows("CBOR-PARSE-ERROR", "depth", \p2.callFunction(),
             ("test", make_cbor(makeNestedList(256))));
     }
 

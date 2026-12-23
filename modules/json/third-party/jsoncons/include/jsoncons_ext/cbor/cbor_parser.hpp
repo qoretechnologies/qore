@@ -165,6 +165,39 @@ class basic_cbor_parser : public ser_context
     semantic_tag typed_array_tag_{};
     std::vector<std::size_t,size_type_allocator_type> extents_;
     std::size_t mdarray_size_{0};
+    uint64_t max_bignum_bytes_{0};
+    uint64_t max_bignum_total_bytes_{0};
+    uint64_t max_number_exponent_{0};
+    uint64_t bignum_total_bytes_{0};
+
+    bool check_bignum_bytes(std::size_t n, std::error_code& ec)
+    {
+        if (max_bignum_bytes_ > 0 && static_cast<uint64_t>(n) > max_bignum_bytes_)
+        {
+            ec = cbor_errc::bignum_limit_exceeded;
+            more_ = false;
+            return false;
+        }
+        if (max_bignum_total_bytes_ > 0)
+        {
+            uint64_t add = static_cast<uint64_t>(n);
+            if ((std::numeric_limits<uint64_t>::max)() - bignum_total_bytes_ < add)
+            {
+                bignum_total_bytes_ = (std::numeric_limits<uint64_t>::max)();
+            }
+            else
+            {
+                bignum_total_bytes_ += add;
+            }
+            if (bignum_total_bytes_ > max_bignum_total_bytes_)
+            {
+                ec = cbor_errc::bignum_total_limit_exceeded;
+                more_ = false;
+                return false;
+            }
+        }
+        return true;
+    }
 
     struct read_byte_string_from_buffer
     {
@@ -223,7 +256,10 @@ public:
          bytes_buffer_(alloc),
          state_stack_(alloc),
          stringref_map_stack_(alloc),
-         extents_(alloc)
+         extents_(alloc),
+         max_bignum_bytes_(options.max_bignum_bytes()),
+         max_bignum_total_bytes_(options.max_bignum_total_bytes()),
+         max_number_exponent_(options.max_number_exponent())
     {
         state_stack_.emplace_back(parse_mode::root,0);
     }
@@ -251,6 +287,7 @@ public:
         state_stack_.emplace_back(parse_mode::root,0);
         stringref_map_stack_.clear();
         nesting_depth_ = 0;
+        bignum_total_bytes_ = 0;
     }
 
     bool is_typed_array() const
@@ -616,6 +653,13 @@ public:
         jsoncons::cbor::detail::cbor_major_type major_type = get_major_type(c.value);
         uint8_t info = get_additional_information_value(c.value);
 
+        // a namespace (tag 256) ends with the value it is applied to: it must not reach the next array or map
+        if (major_type != jsoncons::cbor::detail::cbor_major_type::array
+                && major_type != jsoncons::cbor::detail::cbor_major_type::map)
+        {
+            other_tags_[stringref_namespace_tag] = false;
+        }
+
         switch (major_type)
         {
             case jsoncons::cbor::detail::cbor_major_type::unsigned_integer:
@@ -844,6 +888,7 @@ public:
                     switch (raw_tag_)
                     {
                         case 0x04:
+                            other_tags_[stringref_namespace_tag] = false;
                             text_buffer_.clear();
                             read_decimal_fraction(text_buffer_, ec);
                             if (JSONCONS_UNLIKELY(ec))
@@ -858,6 +903,7 @@ public:
                             more_ = !cursor_mode_;
                             break;
                         case 0x05:
+                            other_tags_[stringref_namespace_tag] = false;
                             text_buffer_.clear();
                             read_bigfloat(text_buffer_, ec);
                             if (JSONCONS_UNLIKELY(ec))
@@ -1449,7 +1495,9 @@ private:
                 break;
             }
             default:
-                break;
+                ec = cbor_errc::unknown_type;
+                more_ = false;
+                return 0;
         }
         return val;
     }
@@ -1533,6 +1581,10 @@ private:
                             val = static_cast<int64_t>(-1)- static_cast<int64_t>(x);
                             break;
                         }
+                    default:
+                        ec = cbor_errc::unknown_type;
+                        more_ = false;
+                        return 0;
                 }
                 break;
 
@@ -1672,6 +1724,19 @@ private:
             }
         }
 
+        if (max_number_exponent_ > 0)
+        {
+            uint64_t exp_mag = exponent >= 0
+                ? static_cast<uint64_t>(exponent)
+                : (static_cast<uint64_t>(-1 - exponent) + 1ULL);
+            if (exp_mag > max_number_exponent_)
+            {
+                ec = cbor_errc::number_exponent_limit_exceeded;
+                more_ = false;
+                return;
+            }
+        }
+
         string_type str(alloc_);
 
         c = source_.peek();
@@ -1733,11 +1798,19 @@ private:
                     }
                     if (tag == 2)
                     {
+                        if (!check_bignum_bytes(bytes_buffer_.size(), ec))
+                        {
+                            return;
+                        }
                         bigint n = bigint::from_bytes_be(1, bytes_buffer_.data(), bytes_buffer_.size());
                         n.write_string(str);
                     }
                     else if (tag == 3)
                     {
+                        if (!check_bignum_bytes(bytes_buffer_.size(), ec))
+                        {
+                            return;
+                        }
                         bigint n = bigint::from_bytes_be(1, bytes_buffer_.data(), bytes_buffer_.size());
                         n = -1 - n;
                         n.write_string(str);
@@ -1894,6 +1967,10 @@ private:
                     }
                     if (tag == 2)
                     {
+                        if (!check_bignum_bytes(bytes_buffer_.size(), ec))
+                        {
+                            return;
+                        }
                         str.push_back('0');
                         str.push_back('x');
                         bigint n = bigint::from_bytes_be(1, bytes_buffer_.data(), bytes_buffer_.size());
@@ -1901,6 +1978,10 @@ private:
                     }
                     else if (tag == 3)
                     {
+                        if (!check_bignum_bytes(bytes_buffer_.size(), ec))
+                        {
+                            return;
+                        }
                         str.push_back('-');
                         str.push_back('0');
                         bigint n = bigint::from_bytes_be(1, bytes_buffer_.data(), bytes_buffer_.size());
@@ -2043,6 +2124,10 @@ private:
                         more_ = false;
                         return;
                     }
+                    if (!check_bignum_bytes(bytes.size(), ec))
+                    {
+                        return;
+                    }
                     bigint n = bigint::from_bytes_be(1, bytes.data(), bytes.size());
                     text_buffer_.clear();
                     n.write_string(text_buffer_);
@@ -2056,6 +2141,10 @@ private:
                     if (JSONCONS_UNLIKELY(ec))
                     {
                         more_ = false;
+                        return;
+                    }
+                    if (!check_bignum_bytes(bytes.size(), ec))
+                    {
                         return;
                     }
                     bigint n = bigint::from_bytes_be(1, bytes.data(), bytes.size());
@@ -2654,6 +2743,10 @@ private:
         }
         major_type = get_major_type(c.value);
         info = get_additional_information_value(c.value);
+        if (major_type != jsoncons::cbor::detail::cbor_major_type::array)
+        {
+            other_tags_[stringref_namespace_tag] = false;
+        }
         state_stack_.emplace_back(parse_mode::multi_dim, 0);
         ++state_stack_.back().index;
 

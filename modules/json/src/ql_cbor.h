@@ -28,5 +28,12 @@
 #define _QORE_QL_CBOR_H
 
 DLLLOCAL void init_cbor_functions(QoreNamespace& ns);
+DLLLOCAL void init_cbor_constants(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_CborParseOptions(QoreNamespace& ns);
+DLLLOCAL extern const TypedHashDecl* hashdeclCborParseOptions;
+
+#ifdef DEBUG
+DLLLOCAL void qore_cbor_dbg_set_skip_precheck(bool skip);
+#endif
 
 #endif // _QORE_QL_CBOR_H
