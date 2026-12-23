@@ -4970,7 +4970,7 @@ printf("%d connection(s) migrated\n", migrated);
     #! Returns the parsed origin of a URL that TLS credentials are bound to, or that is checked against them
     /** The origins of TLS credentials are new in %Qore 3.0, and are read with the strict URL reading in every
         @ref url_parse_modes "URL parse mode", as the C++ @ref Qore::HTTPClient "HTTPClient" reads them.  A URL with
-        user information after a raw \c "#" or \c "?" (ex: \c "https://a.example#@b.example") is refused by
+        user information after a raw \c "#" (ex: \c "https://a.example#@b.example") is refused by
         @ref Qore::parse_url() "parse_url()" in every URL parse mode.  A URL that the URL parse mode of the caller reads
         with another origin than the strict reading, or that only the compatibility reading accepts, is refused, as a
         request reads its URL in that mode, so that a check of the strict reading cannot pass for a request that goes

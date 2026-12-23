@@ -3330,10 +3330,11 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
         }
     }
     # The clients read the endpoint again with parse_url().  An endpoint whose path or query has an '@' after a ':'
-    # is refused by parse_url() in every URL parse mode (qore#8827, qore#9640); it is refused here, with no text of
-    # it, so that the host that was checked is the host that is connected to (qore#8845): the
-    # endpoint must be accepted by the strict reading and by the reading of the URL parse mode in effect, and both
-    # must read the authority that was checked; they end it at the first '/', '?' or '#' then.
+    # is refused by parse_url() in every URL parse mode (except after an IPv6 address in brackets) (qore#8827,
+    # qore#9640); it is refused here, with no text of it, so that the host that was checked is the host that is
+    # connected to (qore#8845): the endpoint must be accepted by the strict reading and by the reading of the URL
+    # parse mode in effect, and both must read the authority that was checked; they end it at the first '/', '?' or
+    # '#' then.
     foreach bool strict in ((True, False)) {
         hash<UrlInfo> einfo;
         try {

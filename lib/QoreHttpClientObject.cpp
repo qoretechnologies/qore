@@ -4451,8 +4451,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 return -1;
             }
             // the origin that the credentials are bound to is read strictly in every URL parse mode, as their other
-            // origins are (qore_httpclient_set_owned_credentials()); a URL with user information after a raw '#' or
-            // '?' ("https://a.example#:p@b.example") is refused by the parser in every mode, and a URL that the
+            // origins are (qore_httpclient_set_owned_credentials()); a URL with user information after a raw '#'
+            // ("https://a.example#:p@b.example") is refused by the parser in every mode, and a URL that the
             // strict reading refuses (one that only the compatibility reading accepts) or that the mode in effect
             // reads with another host or port is refused here; the URL is not given, as it can hold credentials
             // (qore#8827, qore#9640)
@@ -5679,7 +5679,7 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
         }
         // the origin is read strictly in every URL parse mode, as a redirect origin is (setRedirectOriginUnlocked()),
         // so that only a URL that the strict reading accepts is an origin; a URL with user information after a raw
-        // '#' or '?' ("https://a.example#@b.example") is refused by the parser in every mode (qore#8827, qore#9640)
+        // '#' ("https://a.example#@b.example") is refused by the parser in every mode (qore#8827, qore#9640)
         QoreURL url(value.c_str(), QURL_MODE_STRICT);
         const QoreString* scheme = url.getProtocol();
         if (!url.isValid() || !url.getHost() || !scheme
