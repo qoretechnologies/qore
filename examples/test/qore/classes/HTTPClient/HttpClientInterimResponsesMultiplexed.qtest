@@ -1,0 +1,897 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 over loopback TCP and HTTP/3 over loopback UDP
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An interim response (1xx other than 101; RFC 9110 section 15.2) over HTTP/2 or HTTP/3 is never the response to a
+# request: before qore#9803, the client returned its status, over HTTP/2 with the body of the final response, whose
+# header was taken for trailers.  Every way to receive a response is tested: whole, streamed, with poll operations and
+# in a tunnel (extended CONNECT), with the interim response in the same read as the final one and alone.  The HTTP/2
+# server is RawHttp2TestServer, which sends the frames of the test as they are; the HTTP/3 server is an HttpServer that
+# dbg_quic_server_interim_responses() makes send interim responses, which needs a library-debug build.  The rules are
+# those of HTTP/1.1 (HttpClientInterimResponses.qtest).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketHandler
+%requires Mime
+%requires ServerSentEventHandler
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires ../../../RawHttp2TestServer.qm
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientInterimResponsesMultiplexedTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the number of interim responses that the client accepts before the final one
+const MaxInterim = 16;
+
+#! Returns an HPACK header block with the status and other fields, all as literals without indexing
+binary sub header_block(*int status, *hash<auto> fields) {
+    # ":status" is entry 8 of the static table
+    binary rv = exists status ? <0803> + binary(status.toString()) : binary();
+    foreach hash<auto> i in (fields.pairIterator()) {
+        rv += <00> + parse_hex_string(sprintf("%02x", i.key.size())) + binary(i.key)
+            + parse_hex_string(sprintf("%02x", i.value.size())) + binary(i.value);
+    }
+    return rv;
+}
+
+#! Returns a HEADERS frame
+binary sub headers_frame(int stream_id, *int status, *hash<auto> fields, int flags = 0) {
+    return RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders | flags, stream_id,
+        header_block(status, fields));
+}
+
+#! Returns the frame of an interim response
+binary sub interim_frame(int stream_id, int status = 103) {
+    return headers_frame(stream_id, status, {"x-interim": "1"});
+}
+
+#! Drives a poll operation to its end and returns its output
+auto sub drive(AbstractPollOperation op) {
+    while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+        if (!Socket::poll((pi,), HangGuard)) {
+            op.abort();
+            throw "TEST-HANG", "the poll operation did not end within the hang guard";
+        }
+    }
+    return op.getOutput();
+}
+
+#! An HTTP/2 server that answers its first request with a script and the others with \c "second"
+class ScriptServer {
+    public {
+        #! the error codes of the RST_STREAM frames of the client for the first request
+        Queue resets();
+        #! the error of the server's thread, if any
+        *hash<ExceptionInfo> error;
+    }
+
+    private {
+        RawHttp2Listener listener();
+        RawHttp2Connection conn;
+        code script;
+        #! run the script when the header of the first request has arrived, not when its body has
+        bool early;
+        Counter running(1);
+        int first_id;
+        bool stopped;
+    }
+
+    /** @param script called with this object and the stream ID when the first request has arrived
+        @param early if True, the script is called when the header of the request has arrived: for a tunnel, or for a
+        request whose body the script reads
+    */
+    constructor(code script, bool early = False) {
+        self.script = script;
+        self.early = early;
+        background run();
+    }
+
+    string getUrl() {
+        return listener.getUrl();
+    }
+
+    #! ends the server; the client's connection must have been closed
+    stop() {
+        stopped = True;
+        listener.close();
+        running.waitForZero();
+    }
+
+    #! sends the frames with one write
+    send(list<binary> frames) {
+        conn.sendFrames(frames);
+    }
+
+    #! returns when the client has processed everything sent before: it acknowledges a PING after it
+    sync() {
+        conn.sendFrame(FramePing, 0, 0, <0102030405060708>);
+        while (True) {
+            hash<auto> f = readFrame();
+            if (f.type == FramePing && (f.flags & FlagAck)) {
+                return;
+            }
+        }
+    }
+
+    #! returns the body of the request on the stream, read to its end
+    string readBody(int stream_id) {
+        string rv;
+        while (True) {
+            hash<auto> f = readFrame();
+            if (f.stream_id == stream_id && f.type == FrameData) {
+                rv += f.payload.toString();
+                if (f.flags & FlagEndStream) {
+                    return rv;
+                }
+            }
+        }
+    }
+
+    #! reads a frame and records a reset of the first request
+    private hash<auto> readFrame() {
+        hash<auto> f = conn.readFrame(HangGuard * 2);
+        if (f.type == FrameRstStream && f.stream_id == first_id) {
+            resets.push(get_byte(f.payload, 3));
+        }
+        return f;
+    }
+
+    private run() {
+        on_exit running.dec();
+        try {
+            conn = listener.accept(HangGuard, True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!stopped) {
+                error = ex;
+            }
+            return;
+        }
+        on_exit conn.close();
+        bool scripted;
+        try {
+            while (True) {
+                hash<auto> f = readFrame();
+                if (f.type != FrameHeaders) {
+                    continue;
+                }
+                if (!first_id) {
+                    first_id = f.stream_id;
+                    if (!early && !(f.flags & FlagEndStream)) {
+                        readBody(first_id);
+                    }
+                    script(self, first_id);
+                    scripted = True;
+                } else {
+                    conn.respond(f.stream_id, "second");
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closes the connection at the end of the test
+            if (!scripted) {
+                error = ex;
+            }
+        }
+    }
+}
+
+#! The handler of the HttpServer
+class EchoHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the path of each request
+        Queue paths();
+        #! the header, body and trailers of each request to \c "/trailers"
+        Queue requests();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /trailers/) {
+            requests.push({"hdr": hdr, "body": body, "trailers": cx.trailers});
+            return {"code": 200, "body": "final"};
+        }
+        paths.push(cx.raw_path);
+        return {"code": hdr.path =~ /fail/ ? 500 : 200, "body": "final", "hdr": {"x-final": "1"}};
+    }
+}
+
+#! A WebSocket handler of the HTTP/3 server, for tunnels
+class TunnelHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new WebSocketConnection(self);
+    }
+}
+
+#! Hands the test each response stream that the HTTP/3 server sets up, so that the test can reset it
+class StreamHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        #! receives {sock, session_id, stream_id} for each stream
+        Queue streams();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none", "heartbeat": 0}) {
+    }
+
+    HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int session_id, int stream_id, *code<nothing()> wake_callback) {
+        HttpServerAsyncIo::Http3SseStream rv = ServerSentEventHandler::setupAsyncSseConnectionHttp3(sock, cx, hdr,
+            cid, session_id, stream_id, wake_callback);
+        streams.push({"sock": sock, "session_id": session_id, "stream_id": stream_id});
+        return rv;
+    }
+}
+
+class HttpClientInterimResponsesMultiplexedTest inherits QUnit::Test {
+    private {
+        const Clients = ("HTTPClient", "HttpClientIo");
+        #! the ways to receive a response
+        const Ways = ("HTTPClient", "HttpClientIo", "HTTPClient streamed", "HTTPClient sendAndStream",
+            "HttpClientIo streamed", "poll", HeadersOnly);
+        #! HTTPClient::startPollSendAndStream() closes its request, and the connection with it, once it has the header
+        const HeadersOnly = "poll headers";
+
+        HttpServer server;
+        EchoHandler handler();
+        #! gives the test the streams of "/events"
+        StreamHandler stream_handler();
+        int port;
+    }
+
+    constructor() : QUnit::Test("HttpClientInterimResponsesMultiplexed", "1.0") {
+        foreach string way in (Ways) {
+            addTestCase("h2 " + way + ": a response without an interim response", \h2FinalTest(), (way, (), False));
+            foreach bool alone in ((False, True)) {
+                addTestCase(sprintf("h2 %s: a 103 %s the final response is skipped", way,
+                    alone ? "received before" : "in one read with"), \h2FinalTest(), (way, (103,), alone));
+            }
+            addTestCase("h2 " + way + ": 100 and 102 and 103 and 150 are skipped", \h2FinalTest(),
+                (way, (100, 102, 103, 150), False));
+            addTestCase("h2 " + way + ": as many interim responses as accepted are skipped", \h2FinalTest(),
+                (way, (map 103, xrange(MaxInterim)), True));
+            addTestCase("h2 " + way + ": more interim responses than accepted fail the request only",
+                \h2LimitTest(), way);
+            addTestCase("h3 " + way + ": a 103 is skipped", \h3FinalTest(), (way, 103, 1));
+            addTestCase("h3 " + way + ": as many interim responses as accepted are skipped", \h3FinalTest(),
+                (way, 100, MaxInterim));
+            addTestCase("h3 " + way + ": more interim responses than accepted fail the request only",
+                \h3LimitTest(), way);
+        }
+        foreach string client in (Clients) {
+            addTestCase("h2 " + client + ": trailers are trailers without an interim response", \h2TrailersTest(),
+                (client, False));
+            addTestCase("h2 " + client + ": trailers are trailers after an interim response", \h2TrailersTest(),
+                (client, True));
+            addTestCase("h2 " + client + ": a final response without a body after a 103", \h2NoBodyTest(), client);
+            foreach string what in (("101", "content-length", "end", "data", "after-final", "reset")) {
+                addTestCase(sprintf("h2 %s: malformed or cut response (%s) fails the request only", client, what),
+                    \h2MalformedTest(), (client, what));
+            }
+        }
+        addTestCase("h2 HTTPClient: an error status after a 100 is an error", \h2ErrorStatusTest());
+        addTestCase("h3 HTTPClient: an error status after a 100 is an error", \h3ErrorStatusTest());
+        addTestCase("h2: the headers of interim and final responses are reported to the event queue",
+            \h2EventsTest());
+        addTestCase("h3: the headers of interim and final responses are reported to the event queue",
+            \h3EventsTest());
+        addTestCase("h2: a 100 during an upload does not end the upload", \h2UploadTest());
+        addTestCase("h2: the trailers of a request are trailers for the server", \h2RequestTrailersTest());
+        addTestCase("h2 HTTPClient: sendHttp2Connect() returns the final response", \h2SendConnectTest());
+        addTestCase("h2: a tunnel is opened by the final response", \h2TunnelTest(), MaxInterim);
+        addTestCase("h2: more interim responses than accepted fail a tunnel", \h2TunnelTest(), MaxInterim + 1);
+        addTestCase("h3: a tunnel is opened by the final response", \h3TunnelTest(), MaxInterim);
+        addTestCase("h3: more interim responses than accepted fail a tunnel", \h3TunnelTest(), MaxInterim + 1);
+        addTestCase("h3: a 101 is an error", \h3MalformedTest(), (101, False));
+        addTestCase("h3: an interim response that ends the stream is an error", \h3MalformedTest(), (103, True));
+        addTestCase("h3: a stream that is reset after an interim response has no status", \h3ResetTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("interim", LoggerLevel::getLevelWarn()),
+        });
+        server.setHandler("ws", "^ws", NOTHING, new TunnelHandler());
+        server.setHandler("events", "^events", NOTHING, stream_handler);
+        server.setDefaultHandler("echo", handler);
+        server.waitForAsyncIo();
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": Option::HAVE_HTTP3,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    tearDown() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_quic_server_interim_responses", 100, 0, False);
+        }
+    }
+
+    #! Skips a case that needs interim responses of the HTTP/3 server
+    private requireH3() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a library-debug build (dbg_quic_server_interim_responses())");
+        }
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        while (handler.paths.size()) {
+            handler.paths.get(HangGuard);
+        }
+    }
+
+    #! Returns the URL of the HttpServer
+    private string getServerUrl() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    private HTTPClient getClient(string url, bool h3) {
+        return new HTTPClient({
+            "url": url,
+            "http_version": h3 ? "3.0" : "2.0",
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+    }
+
+    private HttpClientConnectionManager getManager(bool h3) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": h3 ? "h3" : "h2",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+            # every request of a case is made once and on one connection
+            "max_connections_per_host": 1,
+            "max_request_retries": 0,
+        });
+    }
+
+    #! Reads a stream to its end
+    /** @return a hash with \c codes (the status of each header received), \c body and \c err (the error item, if any)
+
+        A header that arrives with the start of the body is not returned by readData(); it is taken from getResponse()
+    */
+    private hash<auto> readToEnd(HttpClientStreamHandle stream) {
+        list<auto> codes = ();
+        string body = "";
+        while (True) {
+            auto d = stream.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-HANG", "the stream was not ended within the hang guard";
+            }
+            if (d.typeCode() != NT_HASH) {
+                body += d.typeCode() == NT_BINARY ? d.toString() : d;
+                continue;
+            }
+            if (d.error) {
+                return {"codes": codes, "body": body, "err": d.error};
+            }
+            if (exists d.status_code) {
+                push codes, d.status_code;
+            }
+            if (d.end_stream) {
+                if (exists d.body) {
+                    body += d.body.typeCode() == NT_BINARY ? d.body.toString() : d.body;
+                }
+                if (!codes && (*int code = stream.getResponse().status_code)) {
+                    push codes, code;
+                }
+                return {"codes": codes, "body": body};
+            }
+        }
+    }
+
+    #! Makes the first request in one of Ways and then a second one on the same connection, except for HeadersOnly
+    /** @return a hash with \c codes (the status codes received), \c body (missing if the way gives none), \c headers
+        (if the way gives them), \c ex (the exception of the request, if any) and \c second (the second response)
+    */
+    private hash<auto> request(string way, string url, bool h3) {
+        # an untyped hash: values of other types are added to it
+        hash<auto> rv = {};
+        rv.codes = ();
+        if (way =~ /^HttpClientIo/) {
+            HttpClientConnectionManager mgr = getManager(h3);
+            on_exit mgr.closeAll();
+            try {
+                if (way =~ /streamed/) {
+                    HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/first");
+                    rv += readToEnd(stream);
+                    if (rv.err) {
+                        throw rv.err.err, rv.err.desc;
+                    }
+                } else {
+                    hash<auto> resp = mgr.request(url, "POST", "/first", NOTHING, "data", HangGuard);
+                    rv += {"codes": (resp.status_code,), "body": resp.body, "headers": resp.headers};
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                rv.ex = ex;
+            }
+            rv.second = mgr.request(url, "GET", "/second", NOTHING, NOTHING, HangGuard).body;
+            return rv;
+        }
+
+        HTTPClient hc = getClient(url, h3);
+        on_exit hc.disconnect();
+        try {
+            switch (way) {
+                case "HTTPClient": {
+                    hash<auto> resp = hc.send("data", "POST", "/first", NOTHING, True);
+                    rv += {"codes": (resp.status_code,), "body": resp.body, "headers": resp.headers};
+                    break;
+                }
+                case "HTTPClient streamed": {
+                    list<auto> codes = ();
+                    string body = "";
+                    hc.sendWithRecvCallback(sub (hash<auto> h) {
+                        if (h.hdr.status_code) {
+                            push codes, h.hdr.status_code;
+                        }
+                        if (exists h.data) {
+                            body += h.data.typeCode() == NT_BINARY ? h.data.toString() : h.data;
+                        }
+                    }, NOTHING, "GET", "/first");
+                    rv += {"codes": codes, "body": body};
+                    break;
+                }
+                case "HTTPClient sendAndStream": {
+                    hash<auto> resp = hc.sendAndStream("GET", "/first");
+                    rv += {"codes": (resp.status_code,), "headers": resp.headers, "body": ""};
+                    while (*data chunk = hc.readHTTPChunk(HangGuard).body) {
+                        rv.body += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
+                    }
+                    break;
+                }
+                case "poll": {
+                    hash<auto> out = drive(hc.startPollSendRecv("GET", "/first"));
+                    rv += {"codes": (out.code,), "body": out."response-body".toString(),
+                        "headers": out.info."response-headers"};
+                    break;
+                }
+                case HeadersOnly: {
+                    hash<auto> out = drive(hc.startPollSendAndStream("GET", "/first"));
+                    rv += {"codes": (out.code,), "headers": out.info."response-headers"};
+                    break;
+                }
+                default:
+                    throw "TEST-ERROR", sprintf("unknown way %y", way);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv.ex = ex;
+        }
+        if (way != HeadersOnly) {
+            rv.second = hc.get("/second");
+        }
+        return rv;
+    }
+
+    #! Checks that the final response alone was returned
+    private checkFinal(hash<auto> r) {
+        assertNothing(r.ex, "the request succeeds");
+        assertEq((200,), r.codes, "only the status of the final response is given");
+        if (r.hasKey("body")) {
+            assertEq("final", r.body, "the body of the final response");
+        }
+        if (r.hasKey("headers")) {
+            assertEq("1", r.headers."x-final", "a header field of the final response");
+            assertNothing(r.headers."x-interim", "the header fields of an interim response are not returned");
+        }
+    }
+
+    #! Checks the error of a request
+    /** HttpClientConnectionManager::request() raises the error of the request as HTTPCLIENT-REQUEST-ERROR, whose
+        description starts with that error; the other ways raise it as it is
+    */
+    private checkError(string way, hash<auto> r, string err) {
+        string info = sprintf("%s: %s", r.ex.err, r.ex.desc);
+        if (way == "HttpClientIo") {
+            assertEq("HTTPCLIENT-REQUEST-ERROR", r.ex.err, info);
+            assertEq(err + ": ", r.ex.desc.substr(0, err.size() + 2), info);
+        } else {
+            assertEq(err, r.ex.err, info);
+        }
+    }
+
+    #! Checks that the request failed because of the number of interim responses
+    private checkLimit(string way, hash<auto> r, string err) {
+        checkError(way, r, err);
+        assertRegex("more than the maximum of 16 interim", r.ex.desc);
+        assertEq((), r.codes, "no status is given");
+    }
+
+    #! Checks the second request, which is not made for HeadersOnly
+    private checkSecond(string way, hash<auto> r, string expected) {
+        if (way != HeadersOnly) {
+            assertEq(expected, r.second, "the connection is used for the second request");
+        }
+    }
+
+    #! Checks that each request reached the HTTP/3 server once
+    private checkPaths(string way) {
+        assertEq("/first", handler.paths.get(HangGuard));
+        if (way != HeadersOnly) {
+            assertEq("/second", handler.paths.get(HangGuard));
+        }
+        assertEq(0, handler.paths.size(), "each request was made once");
+    }
+
+    #! Interim responses and then the final one over HTTP/2
+    h2FinalTest(string way, list<auto> statuses, bool alone) {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            list<binary> interim = map interim_frame(id, $1), statuses;
+            list<binary> answer = (headers_frame(id, 200, {"x-final": "1", "content-type": "text/plain"}),
+                RawHttp2Connection::makeFrame(FrameData, FlagEndStream, id, binary("final")));
+            if (alone) {
+                s.send(interim);
+                s.sync();
+                s.send(answer);
+            } else {
+                s.send(interim + answer);
+            }
+        });
+        on_exit srv.stop();
+        hash<auto> r = request(way, srv.getUrl(), False);
+        checkFinal(r);
+        checkSecond(way, r, "second");
+        assertNothing(srv.error, "the server had no error");
+    }
+
+    #! One interim response too many over HTTP/2
+    h2LimitTest(string way) {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            # the final response follows in the same read: it must not be taken after the error
+            s.send((map interim_frame(id), xrange(MaxInterim + 1))
+                + (headers_frame(id, 200, {"x-final": "1"}, FlagEndStream),));
+        });
+        on_exit srv.stop();
+        hash<auto> r = request(way, srv.getUrl(), False);
+        checkLimit(way, r, "HTTP2-RECV-ERROR");
+        checkSecond(way, r, "second");
+        if (way != HeadersOnly) {
+            # with HeadersOnly the client closes the connection with the error, maybe before the server reads the reset
+            assertEq(Cancel, srv.resets.get(HangGuard), "the client reset the stream");
+        }
+        assertNothing(srv.error, "the server had no error");
+    }
+
+    h2TrailersTest(string client, bool interim) {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            list<binary> frames = interim ? (interim_frame(id),) : ();
+            s.send(frames + (
+                headers_frame(id, 200, {"x-final": "1"}),
+                RawHttp2Connection::makeFrame(FrameData, 0, id, binary("final")),
+                headers_frame(id, NOTHING, {"x-trailer": "t"}, FlagEndStream),
+            ));
+        });
+        on_exit srv.stop();
+        hash<auto> resp;
+        if (client == "HTTPClient") {
+            HTTPClient hc = getClient(srv.getUrl(), False);
+            on_exit hc.disconnect();
+            resp = hc.send(NOTHING, "GET", "/first", NOTHING, True);
+        } else {
+            HttpClientConnectionManager mgr = getManager(False);
+            on_exit mgr.closeAll();
+            resp = mgr.request(srv.getUrl(), "GET", "/first", NOTHING, NOTHING, HangGuard);
+        }
+        assertEq(200, resp.status_code);
+        assertEq("1", resp.headers."x-final");
+        assertNothing(resp.headers."x-trailer", "a trailer is no header field");
+        assertEq({"x-trailer": "t"}, resp.trailers, "the trailers hold the trailer fields only");
+    }
+
+    h2NoBodyTest(string client) {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            s.send((interim_frame(id), headers_frame(id, 204, {"x-final": "1"}, FlagEndStream)));
+        });
+        on_exit srv.stop();
+        hash<auto> r = request(client, srv.getUrl(), False);
+        assertNothing(r.ex, "the request succeeds");
+        assertEq((204,), r.codes);
+        assertNothing(r.body, "the response has no body");
+        assertEq("1", r.headers."x-final");
+        assertEq("second", r.second);
+    }
+
+    #! A response that is malformed because of an interim response, or that ends after one
+    h2MalformedTest(string client, string what) {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            switch (what) {
+                case "101":
+                    s.send((headers_frame(id, 101),));
+                    break;
+                case "content-length":
+                    # RFC 9110 section 8.6: an interim response has no Content-Length
+                    s.send((headers_frame(id, 103, {"content-length": "5"}),));
+                    break;
+                case "end":
+                    s.send((headers_frame(id, 103, NOTHING, FlagEndStream),));
+                    break;
+                case "data":
+                    s.send((headers_frame(id, 103),
+                        RawHttp2Connection::makeFrame(FrameData, FlagEndStream, id, binary("x"))));
+                    break;
+                case "after-final":
+                    s.send((headers_frame(id, 200), headers_frame(id, 103)));
+                    break;
+                case "reset":
+                    s.send((headers_frame(id, 103),
+                        RawHttp2Connection::makeFrame(FrameRstStream, 0, id, <00000008>)));
+                    break;
+                default:
+                    throw "TEST-ERROR", sprintf("unknown response %y", what);
+            }
+        });
+        on_exit srv.stop();
+        hash<auto> r = request(client, srv.getUrl(), False);
+        checkError(client, r, "HTTP2-STREAM-RESET");
+        assertEq((), r.codes, "no status is given");
+        assertEq("second", r.second, "the connection is used for the second request");
+        if (what != "reset") {
+            # PROTOCOL_ERROR
+            assertEq(1, srv.resets.get(HangGuard), "the client refused the response");
+        }
+    }
+
+    h2ErrorStatusTest() {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            s.send((interim_frame(id, 100), headers_frame(id, 500, {"x-final": "1"}),
+                RawHttp2Connection::makeFrame(FrameData, FlagEndStream, id, binary("final"))));
+        });
+        on_exit srv.stop();
+        hash<auto> r = request("HTTPClient", srv.getUrl(), False);
+        assertEq("HTTP-CLIENT-RECEIVE-ERROR", r.ex.err, "the final status is an error");
+        assertEq(500, r.ex.arg.status_code, "the exception has the final status");
+        assertEq("second", r.second);
+    }
+
+    #! Makes a request and checks the status codes reported to the event queue
+    private checkEvents(string url, bool h3) {
+        Queue events();
+        HTTPClient hc = getClient(url, h3);
+        on_exit hc.disconnect();
+        hc.setEventQueue(events);
+        hash<auto> resp = hc.send(NOTHING, "GET", "/first", NOTHING, True);
+        assertEq(200, resp.status_code);
+        list<auto> codes = ();
+        while (events.size()) {
+            hash<auto> ev = events.get(HangGuard);
+            if (ev.event == EVENT_HTTP_MESSAGE_RECEIVED) {
+                push codes, ev.headers.status_code;
+            }
+        }
+        assertEq((103, 103, 200), codes, "each header is reported once and in order");
+    }
+
+    h2EventsTest() {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            s.send((interim_frame(id), interim_frame(id), headers_frame(id, 200, NOTHING, FlagEndStream)));
+        });
+        on_exit srv.stop();
+        checkEvents(srv.getUrl(), False);
+    }
+
+    #! The client goes on sending the body of a request after a 100, and its response is the final one
+    h2UploadTest() {
+        Queue continued();
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            s.send((interim_frame(id, 100),));
+            s.sync();
+            continued.push(True);
+            string body = s.readBody(id);
+            s.send((headers_frame(id, 200),
+                RawHttp2Connection::makeFrame(FrameData, FlagEndStream, id, binary(body))));
+        }, True);
+        on_exit srv.stop();
+        HttpClientConnectionManager mgr = getManager(False);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(srv.getUrl(), "POST", "/first",
+            NOTHING, True);
+        assertTrue(continued.get(HangGuard), "the client processed the 100");
+        stream.sendData("part 1 ");
+        stream.sendData("part 2");
+        stream.writesDone();
+        hash<auto> r = readToEnd(stream);
+        assertNothing(r.err, "the request succeeds");
+        assertEq((200,), r.codes, "only the status of the final response is given");
+        assertEq("part 1 part 2", r.body, "the server received the whole body");
+    }
+
+    #! The later header block of a request is its trailers, as before: a request has no interim header
+    h2RequestTrailersTest() {
+        HttpClientConnectionManager mgr = getManager(False);
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(getServerUrl(), "POST", "/trailers",
+            {"x-field": "f"}, True);
+        stream.sendData("data");
+        stream.setTrailers({"x-trailer": "t"});
+        stream.writesDone();
+        hash<auto> r = readToEnd(stream);
+        assertNothing(r.err, "the request succeeds");
+        assertEq((200,), r.codes);
+        hash<auto> req = handler.requests.get(HangGuard);
+        assertEq("f", req.hdr."x-field", "a header field of the request");
+        assertNothing(req.hdr."x-trailer", "a trailer is no header field");
+        assertEq("data", req.body.typeCode() == NT_BINARY ? req.body.toString() : req.body, "the request body");
+        assertEq({"x-trailer": "t"}, req.trailers, "the trailers hold the trailer fields only");
+    }
+
+    h2SendConnectTest() {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            s.send((interim_frame(id), headers_frame(id, 200, {"x-final": "1"})));
+        }, True);
+        on_exit srv.stop();
+        HTTPClient hc = getClient(srv.getUrl(), False);
+        on_exit hc.disconnect();
+        *hash<auto> resp;
+        *hash<ExceptionInfo> ex;
+        try {
+            resp = hc.sendHttp2Connect("/ws", NOTHING, "websocket");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertNothing(ex.err, sprintf("%s: %s", ex.err, ex.desc));
+        assertEq(200, resp.status_code, "the final status is returned");
+        assertEq("1", resp.headers."x-final", "a header field of the final response");
+        assertNothing(resp.headers."x-interim", "the header fields of an interim response are not returned");
+    }
+
+    #! Checks a tunnel whose request was answered with interim responses and a 200
+    private checkTunnel(HttpClientConnectionManager mgr, string url, string path, int count, string err) {
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit {
+            try {
+                stream.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                # the stream has ended
+            }
+        }
+        stream.startStreaming("CONNECT", path, {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        auto v = stream.readData(HangGuard);
+        assertEq(NT_HASH, v.typeCode(), "the response comes first");
+        if (count <= MaxInterim) {
+            assertNothing(v.error, "the tunnel is opened");
+            assertEq(200, v.status_code, "the final status opens the tunnel");
+            assertNothing(v.headers."x-interim", "the header fields of an interim response are not given");
+        } else {
+            assertEq(err, v.error.err, sprintf("%y", v));
+            assertRegex("more than the maximum of 16 interim", v.error.desc);
+        }
+    }
+
+    h2TunnelTest(int count) {
+        ScriptServer srv(sub (ScriptServer s, int id) {
+            s.send((map interim_frame(id), xrange(count)) + (headers_frame(id, 200),));
+        }, True);
+        on_exit srv.stop();
+        HttpClientConnectionManager mgr = getManager(False);
+        on_exit mgr.closeAll();
+        checkTunnel(mgr, srv.getUrl(), "/ws", count, "HTTP2-RECV-ERROR");
+    }
+
+    #! Interim responses and then the final one over HTTP/3
+    h3FinalTest(string way, int status, int count) {
+        requireH3();
+        call_function("dbg_quic_server_interim_responses", status, count, False);
+        hash<auto> r = request(way, getServerUrl(), True);
+        checkFinal(r);
+        checkSecond(way, r, "final");
+        checkPaths(way);
+    }
+
+    #! One interim response too many over HTTP/3
+    h3LimitTest(string way) {
+        requireH3();
+        call_function("dbg_quic_server_interim_responses", 103, MaxInterim + 1, False);
+        hash<auto> r = request(way, getServerUrl(), True);
+        checkLimit(way, r, "HTTP3-RECV-ERROR");
+        checkSecond(way, r, "final");
+        checkPaths(way);
+    }
+
+    h3ErrorStatusTest() {
+        requireH3();
+        call_function("dbg_quic_server_interim_responses", 100, 1, False);
+        HTTPClient hc = getClient(getServerUrl(), True);
+        on_exit hc.disconnect();
+        *hash<ExceptionInfo> ex;
+        try {
+            hc.send("data", "POST", "/fail");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, "the final status is an error");
+        assertEq(500, ex.arg.status_code, "the exception has the final status");
+    }
+
+    h3EventsTest() {
+        requireH3();
+        call_function("dbg_quic_server_interim_responses", 103, 2, False);
+        checkEvents(getServerUrl(), True);
+    }
+
+    h3TunnelTest(int count) {
+        requireH3();
+        call_function("dbg_quic_server_interim_responses", 103, count, False);
+        HttpClientConnectionManager mgr = getManager(True);
+        on_exit mgr.closeAll();
+        checkTunnel(mgr, getServerUrl(), "/ws", count, "HTTP3-RECV-ERROR");
+    }
+
+    #! A malformed response over HTTP/3: nghttp3 ends the connection, and the request fails with it
+    h3MalformedTest(int status, bool end_stream) {
+        requireH3();
+        call_function("dbg_quic_server_interim_responses", status, 1, end_stream);
+        HttpClientConnectionManager mgr = getManager(True);
+        on_exit mgr.closeAll();
+        *hash<ExceptionInfo> ex;
+        *hash<auto> resp;
+        try {
+            # not idempotent: the request is not made again on a new connection
+            resp = mgr.request(getServerUrl(), "POST", "/first", NOTHING, "data", HangGuard);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertNothing(resp, "no response is returned");
+        assertTrue(exists ex, "the request fails");
+        assertNeq("HTTPCLIENT-TIMEOUT", ex.err, "the request does not wait for its timeout");
+        assertEq("/first", handler.paths.get(HangGuard));
+        assertEq(0, handler.paths.size(), "the request was made once");
+    }
+
+    #! The server resets the stream after an interim response: a streaming reader gets the error, and no header before it
+    h3ResetTest() {
+        requireH3();
+        call_function("dbg_quic_server_interim_responses", 103, 1, False, True);
+        HTTPClient hc = getClient(getServerUrl(), True);
+        on_exit hc.disconnect();
+        Queue events();
+        hc.setEventQueue(events);
+        Queue results();
+        background sub () {
+            try {
+                results.push({"resp": hc.sendAndStream("GET", "/events", NOTHING, {"Accept": MimeTypeSse})});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"ex": ex});
+            }
+        }();
+        hash<auto> st = stream_handler.streams.get(HangGuard);
+        # a reset discards what was not sent yet: the client must have the interim response first
+        while (True) {
+            hash<auto> ev = events.get(HangGuard);
+            if (ev.event == EVENT_HTTP_MESSAGE_RECEIVED) {
+                assertEq(103, ev.headers.status_code, "the interim response");
+                break;
+            }
+        }
+        st.sock.cancelQuicStream(st.session_id, st.stream_id);
+        hash<auto> r = results.get(HangGuard);
+        assertNothing(r.resp.status_code, "no status is given");
+        assertEq("QUIC-STREAM-RESET", r.ex.err, sprintf("%s: %s", r.ex.err, r.ex.desc));
+        assertEq("final", hc.get("/second"), "the connection is used for the second request");
+        assertEq("/second", handler.paths.get(HangGuard));
+    }
+}

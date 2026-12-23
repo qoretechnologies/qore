@@ -7762,6 +7762,10 @@
       response, and fails a request answered with a \c 101 response that it did not ask for (see
       @ref httpclient_interim_responses "HTTPClient interim responses";
       <a href="https://github.com/qoretechnologies/qore/issues/7483">issue 7483</a>)
+    - the HTTP/2 and HTTP/3 clients skip interim \c 1xx responses in the same way and return the final response; they
+      returned the status of the interim response, over HTTP/2 with the body of the final one, so that an error status
+      after a \c 100 or \c 103 was not seen (see @ref httpclient_interim_responses "HTTPClient interim responses";
+      <a href="https://github.com/qoretechnologies/qore/issues/9803">issue 9803</a>)
     - the HTTP/1.x client fails a request with \c SOCKET-HTTP-ERROR and closes the connection when the status line of
       the response is invalid, such as with data before it or a status code like \c 1000 or \c 999 (see
       @ref httpclient_status_line "HTTPClient response status line";

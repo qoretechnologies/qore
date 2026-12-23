@@ -117,6 +117,9 @@ struct Http2StreamInfo {
     //! True when receiving trailer headers (after initial headers + body)
     bool receiving_trailers = false;
 
+    //! client: the number of interim (1xx) responses received; none of them is returned (qore#9803)
+    int interim_response_count = 0;
+
     //! The size of the header list received so far in the current header block (RFC 9113 section 6.5.2: the length
     //! of each name and value plus 32 bytes) (qore#6867)
     size_t header_list_size = 0;
@@ -1244,6 +1247,25 @@ public:
 
     //! Records the response header of a stream if recording is enabled; called on the I/O thread
     DLLLOCAL void recordResponseHeaderEvent(const Http2StreamInfo& stream);
+
+    //! Returns true if a HEADERS frame carries the trailers of its stream
+    /** nghttp2 gives the category \c NGHTTP2_HCAT_RESPONSE to the first header block of a response, also when it is an
+        interim (1xx) response, and \c NGHTTP2_HCAT_HEADERS to every later one: on a client, such a block is the
+        trailers only once the header of the final response has been received (qore#9803)
+
+        @param frame a HEADERS frame
+        @param stream the stream of the frame
+    */
+    DLLLOCAL bool isTrailerBlock(const nghttp2_frame& frame, const Http2StreamInfo& stream) const;
+
+    //! Client: skips an interim (1xx) response, whose header block has been received
+    /** An interim response (RFC 9110 section 15.2) is not the response to the request: its header is reported to the
+        event sink only, and the stream waits for the header of the final response.  The stream is failed with
+        \c HTTP2-RECV-ERROR when more than @ref QORE_HTTP_MAX_INTERIM_RESPONSES of them are received (qore#9803).
+
+        @param stream the stream, whose status code and headers are those of the interim response
+    */
+    DLLLOCAL void skipInterimResponse(Http2StreamInfo& stream);
 
     //! Sets the stream completion callback for HTTP/2 client multiplexing
     /** When set, this callback is invoked each time a stream completes (response received,

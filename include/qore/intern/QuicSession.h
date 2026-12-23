@@ -155,6 +155,10 @@ struct QuicStreamInfo {
     //! The header list exceeded the maximum header size of the socket; the stream was rejected and error_message says
     //! so (qore#6867)
     bool header_too_large = false;
+    //! client: the number of interim (1xx) responses received; none of them is returned (qore#9803)
+    int interim_response_count = 0;
+    //! client: more interim responses than accepted were received; the stream was rejected and error_message says so
+    bool too_many_interim_responses = false;
     //! true if stream received data in 0-RTT (for server-side logging/auditing)
     bool received_0rtt_data = false;
 
@@ -3234,6 +3238,18 @@ DLLLOCAL int64_t qore_quic_test_held_client_settings();
     SETTINGS are woken (see QuicSession::waitForRemoteSettings())
 */
 DLLLOCAL int64_t qore_quic_test_idle_close_held_client_sessions();
+
+//! Debug-only: makes the server send interim responses before its next final response over HTTP/3 (qore#9803)
+/** A server never sends an interim response itself.  The setting applies to the next response of any HTTP/3 server
+    session of the process and is reset by it.
+
+    @param status the status of the interim responses
+    @param count the number of interim responses; 0: none
+    @param end_stream if true, the last one ends the stream, which is malformed, and the final response is not sent
+    @param hold_final if true, the final response is not sent, and the stream stays open until it is reset
+*/
+DLLLOCAL void qore_quic_test_server_interim_responses(uint16_t status, uint16_t count, bool end_stream,
+        bool hold_final);
 
 //! Debug-only: waits until \a count threads of the process wait in QuicSession::waitForRemoteSettings(); returns
 //! false on timeout

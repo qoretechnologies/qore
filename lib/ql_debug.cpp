@@ -37084,6 +37084,28 @@ static QoreValue f_dbg_quic_server_active_cid_limit(const QoreListNode* params, 
     return qore_quic_test_server_active_cid_limit(limit);
 }
 
+//! Debug-only: makes the server send interim responses before its next final response over HTTP/3 (qore#9803)
+/** @param status the status of the interim responses, from 100 to 199
+    @param count the number of interim responses, up to 1000; 0 for none
+    @param end_stream if @ref True, the last one ends the stream, and the final response is not sent
+    @param hold_final if @ref True, the final response is not sent, and the stream stays open until it is reset
+
+    See qore_quic_test_server_interim_responses()
+*/
+static QoreValue f_dbg_quic_server_interim_responses(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t status = get_param_value(params, 0).getAsBigInt();
+    int64_t count = get_param_value(params, 1).getAsBigInt();
+    if (status < 100 || status > 199 || count < 0 || count > 1000) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_server_interim_responses(): invalid status %lld or "
+            "count %lld", (long long)status, (long long)count);
+        return QoreValue();
+    }
+    qore_quic_test_server_interim_responses(static_cast<uint16_t>(status), static_cast<uint16_t>(count),
+        get_param_value(params, 2).getAsBool(), get_param_value(params, 3).getAsBool());
+    return QoreValue();
+}
+
 //! Debug-only: holds back the server's HTTP/3 SETTINGS from the client sessions, or releases them
 /** See qore_quic_test_hold_client_settings()
 */
@@ -65556,6 +65578,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_server_active_cid_limit", f_dbg_quic_server_active_cid_limit,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntOrNothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
+    qns.addBuiltinVariant("dbg_quic_server_interim_responses", f_dbg_quic_server_interim_responses,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "status",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", boolTypeInfo, QORE_PARAM_NO_ARG, "end_stream", boolTypeInfo,
+        QoreValue(false), "hold_final");
     qns.addBuiltinVariant("dbg_quic_hold_client_settings", f_dbg_quic_hold_client_settings,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "hold");

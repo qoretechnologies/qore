@@ -110,7 +110,54 @@ static std::atomic<int64_t> quic_test_server_active_cid_limit{0};
 int64_t qore_quic_test_server_active_cid_limit(int64_t limit) {
     return quic_test_server_active_cid_limit.exchange(limit, std::memory_order_acq_rel);
 }
+
+// see qore_quic_test_server_interim_responses(): bits 0-15: the status; 16-31: the number of responses; 32: the last
+// one ends the stream; 33: the final response is held; 0: none
+static std::atomic<int64_t> quic_test_server_interim_responses{0};
+
+void qore_quic_test_server_interim_responses(uint16_t status, uint16_t count, bool end_stream, bool hold_final) {
+    quic_test_server_interim_responses.store(count
+        ? (static_cast<int64_t>(hold_final) << 33) | (static_cast<int64_t>(end_stream) << 32)
+            | (static_cast<int64_t>(count) << 16) | status : 0,
+        std::memory_order_release);
+}
 #endif
+
+//! Submits the final response on a server stream; the caller holds the lock of the session
+/** In a debug build, the interim responses of qore_quic_test_server_interim_responses() are submitted before it
+
+    @return 0 for success or an nghttp3 error code
+*/
+static int quic_submit_response(nghttp3_conn* conn, int64_t stream_id, const nghttp3_nv* nva, size_t nvlen,
+        const nghttp3_data_reader* dr) {
+#ifdef DEBUG
+    if (int64_t interim = quic_test_server_interim_responses.exchange(0, std::memory_order_acq_rel)) {
+        // nghttp3 copies the fields
+        std::string status = std::to_string(interim & 0xffff);
+        auto make_nv = [](const char* name, const char* value) -> nghttp3_nv {
+            return {const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(name)),
+                const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(value)), strlen(name), strlen(value),
+                NGHTTP3_NV_FLAG_NONE};
+        };
+        nghttp3_nv interim_nva[] = {make_nv(":status", status.c_str()), make_nv("x-interim", "1")};
+        for (int64_t count = (interim >> 16) & 0xffff; count > 0; --count) {
+            bool end = count == 1 && ((interim >> 32) & 1);
+            // a response without a data reader ends the stream
+            int rv = end
+                ? nghttp3_conn_submit_response(conn, stream_id, interim_nva, 2, nullptr)
+                : nghttp3_conn_submit_info(conn, stream_id, interim_nva, 2);
+            if (rv || end) {
+                return rv;
+            }
+        }
+        // the final response is held: the stream stays open until the test resets it
+        if ((interim >> 33) & 1) {
+            return 0;
+        }
+    }
+#endif
+    return nghttp3_conn_submit_response(conn, stream_id, nva, nvlen, dr);
+}
 
 extern qore_classid_t CID_ASYNCIOCONTROLLER;
 
@@ -4414,7 +4461,7 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
         body_data_[stream_id] = {std::vector<uint8_t>(bp, bp + body_len), 0};
     }
 
-    int rv = nghttp3_conn_submit_response(h3_conn_, stream_id, nva.data(), nva.size(), drp);
+    int rv = quic_submit_response(h3_conn_, stream_id, nva.data(), nva.size(), drp);
     if (rv != 0) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "nghttp3_conn_submit_response failed: %s",
                               nghttp3_strerror(rv));
@@ -4539,7 +4586,7 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
     sbd.no_body = rule.noBody();
     sbd.content_length = rule.streamLength();
 
-    int rv = nghttp3_conn_submit_response(h3_conn_, stream_id, nva.data(), nva.size(), &dr);
+    int rv = quic_submit_response(h3_conn_, stream_id, nva.data(), nva.size(), &dr);
     if (rv != 0) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "nghttp3_conn_submit_response failed: %s",
                               nghttp3_strerror(rv));
@@ -5081,7 +5128,7 @@ int QuicSession::submitConnectResponse(int64_t stream_id, int status_code,
         sbd.content_length = rule.streamLength();
     }
 
-    int rv = nghttp3_conn_submit_response(h3_conn_, stream_id, nva.data(), nva.size(), &dr);
+    int rv = quic_submit_response(h3_conn_, stream_id, nva.data(), nva.size(), &dr);
     if (rv != 0) {
         xsink->raiseException("QUIC-HTTP3-ERROR",
             "nghttp3_conn_submit_response failed for CONNECT stream: %s",
@@ -7985,9 +8032,28 @@ int QuicSession::h3EndHeadersCallback(nghttp3_conn* /* conn */, int64_t stream_i
     try {
         auto* session = static_cast<QuicSession*>(conn_user_data);
         auto* stream = session->getOrCreateStream(stream_id);
-        if (stream->header_too_large) {
-            // the header list was larger than the limit and was dropped (see h3CheckHeaderListSize()): the stream is
-            // reset, so that the request is not dispatched; a client's request ends with the error (qore#6867)
+        // an interim response (RFC 9110 section 15.2) is not the response to the request: it is reported to the event
+        // sink only, and the client waits for the final response, whose header nghttp3 delivers as another header
+        // block; if FIN comes with the interim response, nghttp3 closes the connection for the malformed message
+        // (qore#9803)
+        if (!session->is_server_ && !stream->header_too_large && !stream->too_many_interim_responses
+                && qore_http_is_interim_status(stream->status_code)) {
+            session->recordResponseHeaderEvent(*stream);
+            // nothing of an interim response applies to the final one
+            stream->headers.clear();
+            stream->status_code = 0;
+            if (++stream->interim_response_count <= QORE_HTTP_MAX_INTERIM_RESPONSES) {
+                return 0;
+            }
+            stream->too_many_interim_responses = true;
+            stream->error_message = "the server sent more than the maximum of "
+                + std::to_string(QORE_HTTP_MAX_INTERIM_RESPONSES) + " interim (1xx) responses on HTTP/3 stream "
+                + std::to_string(stream_id) + " without sending a final response";
+        }
+        if (stream->header_too_large || stream->too_many_interim_responses) {
+            // the header list was larger than the limit and was dropped (see h3CheckHeaderListSize()), or no final
+            // response came: the stream is reset, so that the request is not dispatched; a client's request ends with
+            // the error (qore#6867)
             nghttp3_conn_shutdown_stream_read(session->h3_conn_, stream_id);
             int rv = session->is_server_
                 ? ngtcp2_conn_shutdown_stream(session->conn_, 0, stream_id, NGHTTP3_H3_EXCESSIVE_LOAD)
@@ -7997,6 +8063,9 @@ int QuicSession::h3EndHeadersCallback(nghttp3_conn* /* conn */, int64_t stream_i
                     ngtcp2_strerror(rv));
             }
             if (!session->is_server_) {
+                // the error ends a tunnel that waits for its response: takeCompletedStream() gives no error for a
+                // tunnel that is still active
+                stream->connect_tunnel_active = false;
                 session->markStreamComplete(stream_id);
             }
             return 0;

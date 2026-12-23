@@ -895,11 +895,11 @@ private:
     /** Each one is read with the size limit of a response header, so the bytes a server can send before the final
         response are bounded too.
     */
-    static constexpr int MAX_INTERIM_RESPONSES = 16;
+    static constexpr int MAX_INTERIM_RESPONSES = QORE_HTTP_MAX_INTERIM_RESPONSES;
 
     //! Returns true if the status is that of an interim response: 1xx other than 101 (RFC 9110 section 15.2)
     DLLLOCAL static constexpr bool isInterimStatus(int code) {
-        return code >= 100 && code < 200 && code != 101;
+        return qore_http_is_interim_status(code);
     }
 
     // --- Internal methods (I/O thread only) ---

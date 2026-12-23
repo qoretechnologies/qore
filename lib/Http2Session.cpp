@@ -2418,6 +2418,25 @@ void Http2Session::recordResponseHeaderEvent(const Http2StreamInfo& stream) {
     pending_header_events.push_back({stream.stream_id, stream.status_code, stream.headers});
 }
 
+bool Http2Session::isTrailerBlock(const nghttp2_frame& frame, const Http2StreamInfo& stream) const {
+    assert(frame.hd.type == NGHTTP2_HEADERS);
+    return frame.headers.cat == NGHTTP2_HCAT_HEADERS && (is_server || stream.headers_complete);
+}
+
+void Http2Session::skipInterimResponse(Http2StreamInfo& stream) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    assert(!is_server && !stream.headers_complete);
+    recordResponseHeaderEvent(stream);
+    // nothing of an interim response applies to the final one
+    stream.headers.clear();
+    stream.status_code = 0;
+    if (++stream.interim_response_count > QORE_HTTP_MAX_INTERIM_RESPONSES) {
+        failStream(stream.stream_id, "HTTP2-RECV-ERROR", "the server sent more than the maximum of "
+            + std::to_string(QORE_HTTP_MAX_INTERIM_RESPONSES) + " interim (1xx) responses on HTTP/2 stream "
+            + std::to_string(stream.stream_id) + " without sending a final response");
+    }
+}
+
 void Http2Session::takeResponseHeaderEvents(const std::unordered_set<int32_t>& stream_ids,
         std::vector<Http2ResponseHeaderEvent>& out) {
     std::lock_guard<std::recursive_mutex> lg(m);
@@ -3218,7 +3237,7 @@ int Http2Session::onFrameRecvCallback(nghttp2_session* session,
             if (frame->hd.flags & NGHTTP2_FLAG_END_HEADERS) {
                 Http2StreamInfo* stream = h2->getStream(frame->hd.stream_id);
                 if (stream) {
-                    if (frame->headers.cat == NGHTTP2_HCAT_HEADERS) {
+                    if (h2->isTrailerBlock(*frame, *stream)) {
                         // Trailer HEADERS frame (after initial headers + body data)
                         stream->receiving_trailers = false;
                         if (!h2->is_server) {
@@ -3239,8 +3258,12 @@ int Http2Session::onFrameRecvCallback(nghttp2_session* session,
                             stream->body_complete = true;
                             h2->markStreamComplete(frame->hd.stream_id);
                         }
+                    } else if (!h2->is_server && qore_http_is_interim_status(stream->status_code)) {
+                        // nghttp2 resets a stream that an interim response ends
+                        assert(!(frame->hd.flags & NGHTTP2_FLAG_END_STREAM));
+                        h2->skipInterimResponse(*stream);
                     } else {
-                        // Initial HEADERS (request or response)
+                        // Initial HEADERS (request or final response)
                         stream->headers_complete = true;
                         if (!h2->is_server && stream->status_code >= 200) {
                             stream->client_recv_header_bytes =
@@ -4048,9 +4071,9 @@ int Http2Session::onBeginHeadersCallback(nghttp2_session* session,
 
     if (frame->hd.type == NGHTTP2_HEADERS) {
         if (frame->headers.cat == NGHTTP2_HCAT_HEADERS) {
-            // Trailer HEADERS frame (NGHTTP2_HCAT_HEADERS = non-initial HEADERS after body)
+            // not the first header block of the stream: trailers, or the header that follows an interim response
             Http2StreamInfo* stream = h2->getStream(frame->hd.stream_id);
-            if (stream) {
+            if (stream && h2->isTrailerBlock(*frame, *stream)) {
                 stream->receiving_trailers = true;
             }
         } else if (h2->is_server) {

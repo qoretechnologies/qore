@@ -823,7 +823,7 @@ private:
     //! Maximum number of interim responses of the proxy accepted before its final response to CONNECT
     /** The same limit as that of the HTTP/1.x client; each one is read with the size limit of a response header.
     */
-    static constexpr int MAX_PROXY_INTERIM_RESPONSES = 16;
+    static constexpr int MAX_PROXY_INTERIM_RESPONSES = QORE_HTTP_MAX_INTERIM_RESPONSES;
 
     // --- Internal methods (I/O thread only) ---
 

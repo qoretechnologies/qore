@@ -1581,6 +1581,8 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
             err_code = "HTTP3-REQUEST-REJECTED";
         } else if (cached_stream->header_too_large) {
             err_code = "HTTP-HEADER-TOO-LARGE";
+        } else if (cached_stream->too_many_interim_responses) {
+            err_code = "HTTP3-RECV-ERROR";
         } else if (cached_stream->body_too_large) {
             err_code = "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE";
         } else if (cached_stream->error_message.find("exceeded maximum size")

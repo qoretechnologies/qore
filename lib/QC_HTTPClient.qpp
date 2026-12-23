@@ -189,14 +189,18 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     it with HTTPClient::setPersistent().
 
     @anchor httpclient_interim_responses
-    An HTTP/1.x interim response, which is any response with a \c 1xx status other than \c 101 (such as
+    An interim response, which is any response with a \c 1xx status other than \c 101 (such as
     <tt>100 Continue</tt>, <tt>102 Processing</tt> or <tt>103 Early Hints</tt>, and the \c 1xx codes not defined yet;
-    RFC 9110 section 15.2), is never returned as the response to a request: it is skipped, and the final response
-    that follows it on the connection is read and returned, and decides whether the connection is kept.  The header
-    of each interim response is reported to an event queue (see HTTPClient::setEventQueue()) as a
-    @ref EVENT_HTTP_MESSAGE_RECEIVED event, as that of any response is.  A request fails with an
-    \c HTTP1-RECV-ERROR exception, and the connection is closed, when the server sends more than 16 interim responses
-    before the final one, and when it sends a \c 101 response to a request that did not ask for a protocol upgrade with
+    RFC 9110 section 15.2), is never returned as the response to a request, whatever the HTTP version: it is skipped,
+    and the final response that follows it is read and returned, and decides whether an HTTP/1.x connection is kept.
+    The header of each interim response is reported to an event queue (see HTTPClient::setEventQueue()) as a
+    @ref EVENT_HTTP_MESSAGE_RECEIVED event, as that of any response is.  A request fails when the server sends more
+    than 16 interim responses before the final one: over HTTP/2 with an \c HTTP2-RECV-ERROR exception and over HTTP/3
+    with an \c HTTP3-RECV-ERROR exception, and only the stream of the request is reset (see
+    <a href="https://github.com/qoretechnologies/qore/issues/9803">issue 9803</a>); over HTTP/1.x with an
+    \c HTTP1-RECV-ERROR exception, and the connection is closed.  HTTP/2 and HTTP/3 have no \c 101 response: one is a
+    protocol error.  Over HTTP/1.x, a request fails with \c HTTP1-RECV-ERROR and the connection is closed also when
+    the server sends a \c 101 response to a request that did not ask for a protocol upgrade with
     an \c Upgrade header (RFC 9110 section 7.8), as such a request, streamed or not, has no use for the connection
     after it.
 
