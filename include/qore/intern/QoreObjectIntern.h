@@ -196,15 +196,29 @@ DLLLOCAL int qore_registered_store_mark(const QoreObject* obj, bool refuse_gover
         void (*mark)(qore_object_private* opriv, void* arg), void* arg, std::vector<QoreValue>* recorded = nullptr,
         std::string* attach_desc = nullptr);
 
+//! What qore_registered_store_governed_attach() tests
+enum QoreGovernedAttachTest {
+    //! the changes by name: not a parse or a commit, which makes the Program a sandboxed one
+    QGAT_BY_NAME,
+    //! as QGAT_BY_NAME; if there is none, the object is marked as a handle that a registration accepted, under the same
+    //! lock (AG_REGISTERED_HANDLE): a later change by name of governed code is refused (qore#9790)
+    QGAT_MARK_HANDLE,
+    //! every change, also a parse or a commit: for an object that is no handle
+    QGAT_ANY,
+};
+
 //! Returns true if code that a sandbox governs attaches code to \a obj by name now (a pin of the change), or did when
 //! it was not registered (qore#9569)
 /** Tested under the lock of the entry of \a obj, as qore_registered_store_mark() tests it, but without marking
-    \a obj: for an object that a walk accepts without marking it (the opaque handle of a sandboxed Program)
+    \a obj: for an object that a walk accepts without marking it (the opaque handle of a sandboxed Program), and for a
+    check that marks nothing
 
     @param attach_desc if not null, gets the description of a change that is being made (the description of one that
     ended is qore_object_governed_attach_desc())
+    @param test the changes that count and what is marked, see QoreGovernedAttachTest
 */
-DLLLOCAL bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc = nullptr);
+DLLLOCAL bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc = nullptr,
+        QoreGovernedAttachTest test = QGAT_BY_NAME);
 
 #ifdef DEBUG
 //! Runs the code that qore_dbg_set_registered_store_hook() set once, if any, and if it was set for this point
@@ -284,9 +298,21 @@ public:
     */
     DLLLOCAL void endAttach(const char* what, bool attaches = true);
 
+protected:
+    //! Refuses a change of governed code that attaches code by name to a Program that a registration accepted as a
+    //! handle before the pin was made (qore#9790); returns -1 if an exception was raised
+    /** Such a Program is not marked as registered, as its contents are its own, but what is attached to it by name
+        would run for whoever reaches the Program through the registry.  A registration that accepts the Program after
+        the pin was made finds the pin and is refused instead.  A parse or a commit is not refused: the Program's own
+        rules decide who can make it, before and after the registration.
+    */
+    DLLLOCAL int checkHandle(const char* what, ExceptionSink* xsink) const;
+
 private:
     const QoreObject* self;
     bool was_registered = false;
+    //! true if a registration had accepted the object as a handle when the pin was made (qore#9790)
+    bool was_handle = false;
     bool pinned = false;
     //! true for a change that attaches code or storage by name (the \c Attach constructor)
     bool attach = false;
@@ -313,7 +339,8 @@ private:
     friend int qore_registered_store_mark(const QoreObject* obj, bool refuse_governed_attach,
         void (*mark)(qore_object_private* opriv, void* arg), void* arg, std::vector<QoreValue>* recorded,
         std::string* attach_desc);
-    friend bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc);
+    friend bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc,
+        QoreGovernedAttachTest test);
 
     //! Links the pin, under the lock of the entry of the pin table, unless \a self is registered
     DLLLOCAL void pin();
@@ -369,6 +396,9 @@ public:
 
     //! Checks the change; returns -1 if an exception was raised (nothing is changed)
     DLLLOCAL int check() {
+        if (attaches && checkHandle(what, xsink)) {
+            return -1;
+        }
         if (QoreRegisteredStore::check(QRCK_ATTACH, nullptr, 0, what, xsink)) {
             return -1;
         }
@@ -1242,7 +1272,14 @@ public:
     //! while code attached by name stays in the Program after such a parse, so the test made before a Program is
     //! taken as a handle is of this bit (qore#9569)
     static constexpr uint8_t AG_GOVERNED_ATTACH_BY_NAME = 2;
-    static_assert((AG_GOVERNED_ATTACH & AG_GOVERNED_ATTACH_BY_NAME) == 0, "the attach_gate bits must not overlap");
+    //! attach_gate: a registration of code that no sandbox governs accepted the object, a sandboxed Program, as a
+    //! handle, which it does not mark as registered: code that a sandbox governs attaches no code to it by name from
+    //! then on (qore#9790; see qore_registered_store_governed_attach()); set under the lock of the entry of the pin
+    //! table of the object
+    static constexpr uint8_t AG_REGISTERED_HANDLE = 4;
+    static_assert((AG_GOVERNED_ATTACH & AG_GOVERNED_ATTACH_BY_NAME) == 0
+        && (AG_REGISTERED_HANDLE & (AG_GOVERNED_ATTACH | AG_GOVERNED_ATTACH_BY_NAME)) == 0,
+        "the attach_gate bits must not overlap");
 
     //! write_gate: the object is shared by every Program of the process; set once, never cleared (qore#6843)
     static constexpr uint8_t WG_SHARED = 1;
@@ -1491,6 +1528,16 @@ public:
     //! AG_GOVERNED_ATTACH_BY_NAME; qore#9569)
     DLLLOCAL bool hasGovernedAttachByName() const {
         return attach_gate.load(std::memory_order_acquire) & AG_GOVERNED_ATTACH_BY_NAME;
+    }
+
+    //! Marks the object as a handle that a registration accepted (see AG_REGISTERED_HANDLE; qore#9790)
+    DLLLOCAL void setRegisteredHandle() {
+        attach_gate.fetch_or(AG_REGISTERED_HANDLE, std::memory_order_release);
+    }
+
+    //! Returns true if a registration accepted the object as a handle (see AG_REGISTERED_HANDLE; qore#9790)
+    DLLLOCAL bool isRegisteredHandle() const {
+        return attach_gate.load(std::memory_order_acquire) & AG_REGISTERED_HANDLE;
     }
 
     //! Returns true if governed code attached code to the object (see AG_GOVERNED_ATTACH; qore#9569)

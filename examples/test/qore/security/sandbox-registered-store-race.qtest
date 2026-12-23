@@ -183,6 +183,8 @@ string sub program_parse() {
             \storeOtherThreadDataTest());
         addTestCase("a registration of another thread checks the contents of a Queue that a store recorded",
             \storeOtherThreadQueueContentsTest());
+        addTestCase("a check of another thread that marks nothing refuses a Program that code without external "
+            "information parses into", \checkOnlyParseRaceTest());
         addTestCase("a store that a registration marked before it recorded its values checks them",
             \storeBeforeRecordTest());
         addTestCase("a registration of another thread accepts what a store that ended before its mark stored",
@@ -491,6 +493,32 @@ string sub program_parse() {
 %endif
     }
 
+    #! a check that marks nothing refuses a Program that code that may not read external information, with no sandbox,
+    #! is parsing code into: the parse makes it no sandboxed Program, so it is no handle, and the check reads it as any
+    #! Program (qore#9790: the check accepted it while the parse ran, and refused it afterwards)
+    checkOnlyParseRaceTest() {
+%ifdef QoreDebug
+        Program t(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        t.importFunction("host_program");
+        t.parse("sub do_parse() { host_program().parse('sub parsed() {}', 'np'); }", "no-external-info");
+        Program hp(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        lent_program = hp;
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(hp), "accepted before the parse");
+        *bool allowed;
+        hash<auto> r = registerDuringCall("check-only-parse", hp, sub () { t.callFunction("do_parse"); }, 1, NOTHING,
+            sub (string key, auto obj) {
+                allowed = SandboxManager::isProcessWideRegistrationAllowedFor(obj);
+            });
+        assertTrue(r.hooked, "the parse made a pinned check");
+        assertNothing(r.call_ex, "the parse is made");
+        assertFalse(allowed, "refused while the parse runs");
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(hp), "refused after the parse");
+        assertFalse(SandboxManager::isRegisteredObject(hp), "nothing marked");
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
     #! the same store once the host has registered the Program: the store sees the mark and checks its value before
     #! it stores it, so the refusal stores nothing (qore#9569)
     storeAfterMarkRefusedTest() {
@@ -629,15 +657,22 @@ string sub program_parse() {
     handleAttachRaceTest(string func, string what) {
 %ifdef QoreDebug
         Program t = tenant();
-        # a Program with nothing parsed yet, as the tenant's parse is its first
-        Program hp(PO_NEW_STYLE);
-        lent_program = hp;
-        assertEq("\"done\"", t.callFunction("program_parse"), "the tenant's parse");
-        # an opaque handle now: accepted before the change
         string name = "handle-" + func;
-        string k = register(name + "-pre", hp);
-        assertFalse(SandboxManager::isRegisteredObject(hp), "a handle is not marked");
-        set_app_registry(k, NOTHING);
+        Program hp;
+        foreach bool pre in ((True, False)) {
+            # a Program with nothing parsed yet, as the tenant's parse is its first
+            hp = new Program(PO_NEW_STYLE);
+            lent_program = hp;
+            assertEq("\"done\"", t.callFunction("program_parse"), "the tenant's parse");
+            if (pre) {
+                # control: an opaque handle now, accepted before the change; its registration refuses the change from
+                # then on, also once the registry does not hold the Program any more (qore#9790)
+                string k = register(name + "-pre", hp);
+                assertFalse(SandboxManager::isRegisteredObject(hp), "a handle is not marked as registered");
+                set_app_registry(k, NOTHING);
+                assertEq("error: SANDBOX-REGISTRATION-ERROR", t.callFunction(func), "refused for a handle");
+            }
+        }
         hash<auto> r = registerDuringStore(t, name, hp, func);
         assertTrue(r.hooked, "the change made a pinned check");
         assertEq("\"done\"", r.store);

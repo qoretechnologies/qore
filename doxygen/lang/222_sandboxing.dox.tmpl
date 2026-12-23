@@ -2475,11 +2475,12 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       rollback of its pending code, a saved object), is accepted, as is one that sandboxed code parsed code into,
       which makes it a sandboxed %Program: a registration of host code accepts it as a handle (see
       @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, while the parse is
-      refused in a %Program registered before it.  A registration does not mark a %Program that it accepts as a handle,
-      as its contents belong to the %Program and are not part of the registration: an import or a module load that
-      such code makes into it after the registration follows the rules of the %Program itself.  Host code
-      should therefore not register a %Program that code that a sandbox governs can parse or import code into.  A
-      registration never waits for a builtin method that stores a value in an object that it reaches, or attaches code
+      refused in a %Program registered before it.  A registration does not mark a %Program that it accepts as a handle
+      as registered, as its contents belong to the %Program and are not part of the registration, but such code cannot
+      import into it or load a module into it from then on (\c SANDBOX-REGISTRATION-ERROR): what it attached would run
+      for whoever reaches the %Program through the registry; a parse or a commit follows the rules of the %Program
+      itself.  Host code should therefore not register a %Program that code that a sandbox governs can parse code into.
+      A registration never waits for a builtin method that stores a value in an object that it reaches, or attaches code
       to it: it marks the object at once and reads the value that the method is storing with the contents of the
       object, or fails if code that a sandbox governs is attaching code to the object or removing code from it (the
       method is not refused: it was made to an object that was not registered; a registration that fails while such

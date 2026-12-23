@@ -3037,7 +3037,10 @@ void QoreRegisteredStore::pin() {
     // tested under the lock of the entry, under which every walk marks the object (qore_registered_store_mark()): the
     // store of a registered object checks its values (it is not pinned), and a walk that marks the object while it is
     // pinned sees the pin
-    was_registered = qore_object_private::get(*self)->isRegistered();
+    const qore_object_private* opriv = qore_object_private::get(*self);
+    was_registered = opriv->isRegistered();
+    // under the same lock: a registration that accepts the object as a handle after this sees the pin (qore#9790)
+    was_handle = opriv->isRegisteredHandle();
     if (!was_registered) {
         pin_tid = q_gettid();
         st.link(this);
@@ -3191,7 +3194,20 @@ static bool qore_governed_attach_by_name(const char* what) noexcept {
     return !what || (strcmp(what, "parse code into") && strcmp(what, "commit code into"));
 }
 
-bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc) {
+int QoreRegisteredStore::checkHandle(const char* what, ExceptionSink* xsink) const {
+    if (!was_handle || !governed_attach || !qore_governed_attach_by_name(what)) [[likely]] {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s' that a process-wide "
+        "registration accepted as the handle of a sandboxed Program: the calling code is governed by a sandbox, and "
+        "what it attaches would run for whoever reaches the Program through the registry; make the change before the "
+        "Program is registered, or let code that no sandbox governs make it", what ? what : "change",
+        self->getClassName());
+    return -1;
+}
+
+bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc,
+        QoreGovernedAttachTest test) {
     assert(obj);
     QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
     const char* what = nullptr;
@@ -3201,8 +3217,10 @@ bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* a
         std::lock_guard<std::mutex> lk(st.m);
         for (const QoreRegisteredStore* rs = st.head; rs; rs = rs->pin_next) {
             // a governed parse or commit that runs now is tested as one that has ended: it makes the Program a
-            // sandboxed one, which is accepted as a handle (as the mark that its end sets is not by name)
-            if (rs->self == obj && rs->governed_attach && qore_governed_attach_by_name(rs->attach_what)) {
+            // sandboxed one, which is accepted as a handle (as the mark that its end sets is not by name); it counts
+            // for an object that is no handle
+            if (rs->self == obj && rs->governed_attach
+                    && (test == QGAT_ANY || qore_governed_attach_by_name(rs->attach_what))) {
                 what = rs->attach_what;
                 has_pgm = rs->attach_has_pgm;
                 pgm_id = rs->attach_pgm_id;
@@ -3211,7 +3229,14 @@ bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* a
         }
         // the mark of a change that ended is set before its pin is released, under this lock
         if (!what) {
-            return qore_object_private::get(*obj)->hasGovernedAttachByName();
+            const qore_object_private* opriv = qore_object_private::get(*obj);
+            if (test == QGAT_ANY ? opriv->hasGovernedAttach() : opriv->hasGovernedAttachByName()) {
+                return true;
+            }
+            if (test == QGAT_MARK_HANDLE) {
+                const_cast<qore_object_private*>(opriv)->setRegisteredHandle();
+            }
+            return false;
         }
     }
     if (attach_desc) {

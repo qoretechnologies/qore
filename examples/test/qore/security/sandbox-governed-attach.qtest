@@ -113,6 +113,8 @@ string sub clear_object() { return run(sub () { return host_program().clearObjec
         addTestCase("a tenant's expression in the Program attaches nothing by name", \expressionTest());
         addTestCase("two attaches of tenants: the registration names the first", \twoChangesTest());
         addTestCase("a tenant cannot give the Program to a module that it loads", \loadApplyTest());
+        addTestCase("a sandboxed Program registered as a handle refuses a tenant's later attach", \handleTest());
+        addTestCase("a handle in a registered object refuses a tenant's later attach", \handleStoreTest());
         set_return_value(main());
     }
 
@@ -453,6 +455,72 @@ string sub clear_object() { return run(sub () { return host_program().clearObjec
         hp.setGlobalVarValue("g", 42);
         assertEq(42, hp.getGlobalVariable("g"), "the Program is still the host's");
         assertGovernedAttach(registerEx("load-apply-private", hp), "load a module in", t);
+    }
+
+    #! a sandboxed Program that the host registered as a handle is not marked as registered, as its contents are its
+    #! own; what a tenant attaches to it by name afterwards would run for whoever reaches it through the registry, and
+    #! is refused with nothing attached; host code still attaches, and a parse and a removal follow the Program's own
+    #! rules (qore#9790)
+    handleTest() {
+        # a sandboxed Program of the host that the tenant attached nothing to
+        Program t = tenant();
+        Program hp = hostProgram(False);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        hp.setSandboxManager(sm);
+        # before the registration the tenant's attach is made (see launderTest() for the registration after it)
+        string key = register("handle", hp);
+        assertFalse(SandboxManager::isRegisteredObject(hp), "a handle is not marked as registered");
+        foreach hash<auto> k in ((
+                {"func": "import_fn", "what": "import a function into"},
+                {"func": "import_global", "what": "import a global variable into"},
+                {"func": "import_class", "what": "import a class into"},
+                {"func": "import_hashdecl", "what": "import a hashdecl into"},
+                {"func": "load_mod", "what": "load a module in"},
+                )) {
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot " + k.what + " an object of class 'Program' that "
+                "a process-wide registration accepted as the handle", t.callFunction(k.func), k.func);
+        }
+        Program rp = get_app_registry(key);
+        assertThrows("NO-FUNCTION", \rp.callFunction(), "tenant_fn");
+        assertEq(NOTHING, hp.getGlobalVariable("tg"));
+        assertFalse(hp.getFeatureList().contains("Util"), "no module loaded");
+        # nothing was attached, so the Program is still accepted
+        register("handle-again", hp);
+        # a removal is made
+        assertEq("\"done\"", t.callFunction("parse_rollback"));
+        # the host's own changes are made
+        hp.importFunction("host_program");
+        hp.loadModule("Util");
+        assertTrue(hp.existsFunction("host_program"));
+        assertTrue(hp.getFeatureList().contains("Util"));
+        # a parse of the tenant is no attach by name: as before the registration
+        assertEq("\"done\"", t.callFunction("parse_code"));
+        assertEq("PARSED", rp.callFunction("parsed_fn"));
+        # a check that registers nothing leaves the Program as it is
+        Program checked = tenant();
+        lent_program = checked;
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(checked));
+        Program other = tenant();
+        assertEq("\"done\"", other.callFunction("load_mod"));
+        assertGovernedAttach(registerEx("handle-checked", checked), "load a module in", other);
+    }
+
+    #! the same for a handle that the host stores in an object that it registered before, or that a value holds
+    handleStoreTest() {
+        Holder9569 h();
+        register("handle-holder", h);
+        foreach bool list_value in ((False, True)) {
+            Program t = tenant();
+            Program handle = tenant();
+            lent_program = handle;
+            assertNothing(storeEx(h, list_value ? (1, {"p": handle}) : handle), "the store of the handle");
+            assertFalse(SandboxManager::isRegisteredObject(handle));
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot load a module in", t.callFunction("load_mod"));
+            assertFalse(handle.getFeatureList().contains("Util"));
+        }
     }
 
     #! stores \a v in the member of \a h and returns the exception of the store, if any

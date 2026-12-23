@@ -7210,9 +7210,11 @@ private:
             held.values.push_back(QoreValue());
             // governed code attached code to the object (also by a parse or a commit that did not make it a sandboxed
             // Program, which the handle rule above takes): no registration accepts it, also one that did not mark it
-            // yet (qore#9569)
-            if (qore_object_private::get(*obj)->hasGovernedAttach()) {
-                return failGovernedAttach(obj);
+            // yet; also while such a change is made, as a check that marks nothing is not followed by a walk that
+            // finds it (qore#9569, qore#9790)
+            std::string attach_desc;
+            if (qore_registered_store_governed_attach(obj, &attach_desc, QGAT_ANY)) {
+                return failGovernedAttach(obj, attach_desc.empty() ? nullptr : &attach_desc);
             }
             qore_private_data_visit_busy = false;
             qore_private_data_visit_decl_values = false;
@@ -8581,8 +8583,10 @@ private:
             }
             if (handle) {
                 // again for a handle, as such a change can have started while the walk waited for the lock; one of
-                // another object is tested when it is marked (qore#9569)
-                if (qore_registered_store_governed_attach(obj, &attach_desc)) [[unlikely]] {
+                // another object is tested when it is marked (qore#9569).  The Program is not marked as registered,
+                // but as a handle that a registration accepted: governed code attaches nothing to it by name from
+                // then on (qore#9790)
+                if (qore_registered_store_governed_attach(obj, &attach_desc, QGAT_MARK_HANDLE)) [[unlikely]] {
                     setGovernedAttachFailure(obj, attach_desc.empty() ? nullptr : &attach_desc);
                     return -1;
                 }
