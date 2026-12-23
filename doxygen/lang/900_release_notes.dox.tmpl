@@ -5126,6 +5126,8 @@
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
+    - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
+      an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)
     - @ref Qore::HTTPClient "HTTPClient" now raises \c HTTP-CLIENT-URL-ERROR when a non-empty proxy URL names no host (a
       host with a path needs \c http://) and \c HTTP-CLIENT-OPTION-ERROR when the \c proxy option is not a string (see
       @ref Qore::HTTPClient::setProxyURL() "HTTPClient::setProxyURL()"), instead of ignoring it and connecting directly

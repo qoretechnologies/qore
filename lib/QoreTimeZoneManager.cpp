@@ -1223,7 +1223,7 @@ int QoreTimeZoneManager::setLocalTZ(std::string fname, AbstractQoreZoneInfo* tzi
 }
 
 // to set the local time zone information from a file
-int QoreTimeZoneManager::setLocalTZ(QoreString fname) {
+int QoreTimeZoneManager::setLocalTZ(QoreString fname, bool quiet) {
     if (fname.empty()) {
         return -1;
     }
@@ -1249,7 +1249,9 @@ int QoreTimeZoneManager::setLocalTZ(QoreString fname) {
         const AbstractQoreZoneInfo* tzi = loadRegion(region, &xsink, false);
         if (!tzi) {
             xsink.clear();
-            printd(0, "ERROR: cannot read the local time zone region %s\n", region);
+            if (!quiet) {
+                printd(0, "ERROR: cannot read the local time zone region %s\n", region);
+            }
             return -1;
         }
         localtz = const_cast<AbstractQoreZoneInfo*>(tzi);
@@ -1263,7 +1265,9 @@ int QoreTimeZoneManager::setLocalTZ(QoreString fname) {
         const AbstractQoreZoneInfo* tzi = processFile(region, false, &xsink);
         if (!tzi) {
             xsink.clear();
-            printd(0, "ERROR: cannot read the local time zone region %s\n", region);
+            if (!quiet) {
+                printd(0, "ERROR: cannot read the local time zone region %s\n", region);
+            }
             return -1;
         }
         localtz = const_cast<AbstractQoreZoneInfo*>(tzi);
@@ -1283,14 +1287,18 @@ int QoreTimeZoneManager::setLocalTZ(QoreString fname) {
         fd = qore_move_internal_descriptor(open(fnamestr.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
-        printd(0, "ERROR: cannot open localtime file %s: %s\n", fnamestr.c_str(), strerror(errno));
+        if (!quiet) {
+            printd(0, "ERROR: cannot open localtime file %s: %s\n", fnamestr.c_str(), strerror(errno));
+        }
         return -1;
     }
     ON_BLOCK_EXIT(close, fd);
     std::string data;
     struct stat sbuf;
     if (read_zone_fd(fd, data, sbuf)) {
-        printd(0, "ERROR: cannot read localtime file %s\n", fnamestr.c_str());
+        if (!quiet) {
+            printd(0, "ERROR: cannot read localtime file %s\n", fnamestr.c_str());
+        }
         return -1;
     }
     std::unique_ptr<QoreZoneInfo> tzi(new QoreZoneInfo(fnamestr, reinterpret_cast<const unsigned char*>(data.data()),
@@ -1300,7 +1308,9 @@ int QoreTimeZoneManager::setLocalTZ(QoreString fname) {
 #endif
     if (!*(tzi.get())) {
         xsink.clear();
-        printd(0, "ERROR: cannot read localtime file %s\n", fnamestr.c_str());
+        if (!quiet) {
+            printd(0, "ERROR: cannot read localtime file %s\n", fnamestr.c_str());
+        }
         return -1;
     }
 
@@ -2122,27 +2132,47 @@ void QoreWindowsZoneInfo::getTransitions(int year, int64 &dst, int64 &std) const
 }
 #endif
 
+namespace {
+// A rule supplied by TZ applies at every instant, just like the footer of a TZif file without transitions.
+class PosixLocalZone final : public AbstractQoreZoneInfo {
+    QorePosixTzRule rule;
+
+    int getUTCOffsetImpl(int64 epoch_offset, bool& is_dst, const char*& zone_name,
+            QoreUTCOffsetSpan* span) const override {
+        return rule.getUTCOffset(epoch_offset, is_dst, zone_name, nullptr, span);
+    }
+
+public:
+    PosixLocalZone(const std::string& spec, QorePosixTzRule&& r)
+            : AbstractQoreZoneInfo(spec, r.getStandardOffset()), rule(std::move(r)) {
+        has_dst = rule.hasDST();
+    }
+};
+}
+
 void QoreTimeZoneManager::init_intern(QoreString& TZ) {
-    // unix-style zoneinfo initialization
     if (SysEnv.get("TZ", TZ)) {
         setFromLocalTimeFile();
         return;
     }
 
-    if (!TZ.strlen()) {
+    const char* spec = TZ.c_str();
+    if (*spec == ':') {
+        ++spec;
+    }
+    // Empty TZ means UTC. Prefer a zoneinfo file for names like EST5EDT that can also be rules.
+    if (!*spec || !setLocalTZ(spec, true)) {
         return;
     }
 
-    if (TZ.c_str()[0] == ':') {
-        TZ.trim_single_leading(':');
-        setLocalTZ(TZ);
+    ExceptionSink xsink;
+    QorePosixTzRule rule;
+    if (!rule.parse(spec, strlen(spec), "TZ", &xsink)) {
+        setLocalTZ(spec, new PosixLocalZone(spec, std::move(rule)));
         return;
     }
-
-    if (setLocalTZ(TZ)) {
-        // try to interpret as time zone rule specification
-        printd(1, "QoreTimeZoneManager::init_intern(): cannot find zone: %s\n", TZ.c_str());
-    }
+    xsink.clear();
+    fprintf(stderr, "warning: unknown time zone TZ='%s', using UTC\n", TZ.c_str());
 }
 
 void QoreTimeZoneManager::init() {

@@ -6,13 +6,38 @@
 
     @section unix_time_zones UNIX Time Zone Handling
 
-    If the \c TZ environment variable is defined, then the contents of that variable are used to find a zoneinfo file that contains the time zone definition. If this file cannot be found, then the default time zone will default to \c UTC.
+    If \c TZ is unset, %Qore reads the system zoneinfo file (normally \c /etc/localtime), falling back to UTC
+    if it cannot be loaded. An empty \c TZ selects UTC.
 
-    If the \c TZ environment variable is not defined or is empty, then the %Qore library tries to find the default zoneinfo definition file (normally \c /etc/localtime). If found, this file is read in and provides the information about the local time zone. If not found, the default time zone will default to \c UTC.
+    For a nonempty \c TZ, %Qore skips an optional leading colon and looks for a zoneinfo region or an absolute
+    path to a zoneinfo file. If no file can be loaded, it tries a POSIX rule of the form
+    <tt>std offset [dst [offset] [,start,end]]</tt>. An unknown value produces a warning on standard error at
+    startup and selects UTC.
 
-    When a zoneinfo file is found, information about local time zone names and daylight savings time is available for times tagged with that time zone.
+    Specify both transition dates when the same rule must work across systems. For Central Europe, use
+    <tt>CET-1CEST,M3.5.0,M10.5.0/3</tt> in place of <tt>CET-1CEST</tt>. Standard time is one hour east
+    of UTC (the offset is added to local time to obtain UTC). Daylight saving time starts on the last Sunday
+    of March at 02:00 and ends on the last Sunday of October at 03:00. With these explicit dates, %Qore and
+    the host C library agree at both transitions in 2024.
 
-    Note that posix-style time zone rules are not understood if assigned to the \c TZ environment variable, only file names to a zoneinfo file can be processed at the moment. Furthermore if the zoneinfo file contains leap second information, it is currently ignored.
+    |!Transition instant (UTC)|!%Qore offset before and after|!C library offset before and after
+    |2024-03-31 01:00:00|+01:00 to +02:00|+01:00 to +02:00
+    |2024-10-27 01:00:00|+02:00 to +01:00|+02:00 to +01:00
+
+    The daylight offset defaults to one hour ahead of standard time. Times default to 02:00 local time
+    before the change. POSIX leaves the default dates to the implementation. If both dates are omitted,
+    %Qore uses the second Sunday of March and the first Sunday of November even on systems where the C
+    library consults a local \c posixrules file.
+
+    %Qore accepts a leading colon before a rule such as <tt>:&lt;+03&gt;-3</tt> (UTC+03:00), which some
+    C libraries treat as a file name. %Qore also accepts transition hours from -167 to 167, including
+    <tt>J60/-1</tt> (23:00 on the day before March 1), even where the C library rejects extended times.
+
+    A rule applies to all years. @ref Qore::TimeZone::region() "TimeZone::region()" returns the rule without
+    the leading colon. The @ref Qore::TimeZone "TimeZone" constructor recognizes this local name in the same
+    process. Use a zoneinfo region for historical changes to the rules.
+
+    Leap second information in zoneinfo files is ignored.
 
     @subsection zoneinfo_files Zoneinfo Files
 

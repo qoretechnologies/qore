@@ -1,0 +1,58 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - TZ is read at startup in a new interpreter for each execution mode
+# test-platform: macos - local time zone selection from TZ and the host zoneinfo directory
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%exec-class TzEnvironmentTest
+
+# qore#9900: the name of the local zone must also work in the TimeZone constructor.
+class TzEnvironmentTest inherits QUnit::Test {
+    constructor() : QUnit::Test("TZ at startup", "1.0", \ARGV) {
+        addTestCase("POSIX rules", \rules());
+        addTestCase("region and UTC fallback", \fallback());
+        set_return_value(main());
+    }
+
+    private check(string spec, string args, string expected, string err = "") {
+        string bin = TestInterpreter::qore_interpreter();
+        string dir = ENV.QORE_LIBDIR ?? dirname(bin);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string cmd = sprintf("TZ='%s' LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' '%s' --exec-mode=%s "
+                "'%s/tz-environment/probe.q' %s", spec, dir, dir, bin, mode, get_script_dir(), args);
+            hash<auto> r = ExecModeHarness::run_command(cmd);
+            assertEq(0, r.rc, cmd + r.stderr);
+            assertEq(expected, r.stdout, cmd);
+            assertEq(err, r.stderr, cmd);
+        }
+    }
+
+    private rules() {
+        check(":<+03>-3", "0", "<+03>-3 10800 0\n10800 0 +03\n");
+        # 2024-03-31 and 2024-10-27 at 01:00 UTC
+        check("CET-1CEST,M3.5.0,M10.5.0/3", "1711846799 1711846800 1729990799 1729990800",
+            "CET-1CEST,M3.5.0,M10.5.0/3 3600 1\n3600 0 CET\n7200 1 CEST\n7200 1 CEST\n3600 0 CET\n");
+        # Default US rules, 02:00 standard time in March and 02:00 daylight time in November
+        check("QST5QDT", "1710053999 1710054000 1730613599 1730613600",
+            "QST5QDT -18000 1\n-18000 0 QST\n-14400 1 QDT\n-14400 1 QDT\n-18000 0 QST\n");
+        check("AST-10ADT-11,M10.1.0,M4.1.0/3", "1704067200 1719792000",
+            "AST-10ADT-11,M10.1.0,M4.1.0/3 36000 1\n39600 1 ADT\n36000 0 AST\n");
+        # J60 skips February 29, day 59 counts it. Both times cross midnight.
+        check("QST0QDT,J60/-1,J300/26", "1709247599 1709247600",
+            "QST0QDT,J60/-1,J300/26 0 1\n0 0 QST\n3600 1 QDT\n");
+        check("QST0QDT,59/25,300", "1709254799 1709254800",
+            "QST0QDT,59/25,300 0 1\n0 0 QST\n3600 1 QDT\n");
+    }
+
+    private fallback() {
+        check(":Europe/Prague", "", "Europe/Prague 3600 1\n");
+        check("", "", "UTC 0 0\n");
+        foreach string spec in (("Nowhere/Land", ":Nowhere/Land", "QST0QDT,M13.1.0,M4.1.0")) {
+            check(spec, "", "UTC 0 0\n", sprintf("warning: unknown time zone TZ='%s', using UTC\n", spec));
+        }
+    }
+}
