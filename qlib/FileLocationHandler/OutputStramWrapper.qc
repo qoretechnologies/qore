@@ -431,10 +431,16 @@ public class ProviderOutputStream inherits Qore::OutputStream {
 
         @param os the output stream; it must not be used after this call
         @param data the data
+        @param completed called when the stream is closed, before the end of background output is waited for: the receiver
+        has the complete data then, also if this method raises an error of the background output, such as the answer of a
+        server
     */
-    static writeAll(OutputStreamWrapper os, binary data) {
+    static writeAll(OutputStreamWrapper os, binary data, *code completed) {
         ProviderOutputStream::writeTo(os, data);
         os.close();
+        if (completed) {
+            completed();
+        }
         os.waitForIo();
     }
 
