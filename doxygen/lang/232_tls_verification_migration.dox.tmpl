@@ -217,6 +217,13 @@ ftp.setSslVerifyCert(False);
       \c bool or a recognized boolean string, not an \c int (see @ref connectionprovider_bool_options); and raw
       protocol clients (SMTP, POP3, IMAP, Redis, Memcached, MLLP) require a \c bool.  Empty or malformed strings
       raise an option error rather than silently disabling verification.
+    - The opt-out holds only for the client's own origin: an HTTP redirect to another HTTPS origin verifies that
+      server (see @ref httpclient_redirects), so a server with a private or self-signed certificate behind such a
+      redirect is refused unless the client has its CA.
+    - A stored connection from an older version can have \c ssl_verify_cert set to @ref False "False" although nobody
+      chose it, as this was the default value of the option.  It counts as an opt-out: remove it, so that the
+      process-wide mode applies, which verifies the connection's own server too by default, or give the CA
+      certificates (with \c ssl_ca_file, for example).
     - Calling @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()" clears an explicit
       @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" setting so the socket returns to
       following the process-wide mode.
@@ -259,6 +266,10 @@ set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
       @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()", and \c ssl_ca_file / \c ssl_ca_path do
       not turn verification on by themselves under \c TlsVerifyMode::Tolerant: set \c SSL_VERIFY_PEER /
       \c ssl_verify_cert: \c True explicitly or remove \c TlsVerifyMode::Tolerant.
+    - <b>A per-connection opt-out is not extended:</b> \c TlsVerifyMode::Tolerant does not apply to a connection that
+      has \c ssl_verify_cert set to @ref False "False", so its redirect to another origin still verifies the server
+      there.  Remove the option from the connection for \c TlsVerifyMode::Tolerant to apply (see
+      @ref tls_migration_opt_out).
     - <b>Only new setups are affected:</b> changing the mode affects connections established afterward (and
       established sockets whose verification settings are explicitly changed); already-established connections
       are not re-verified.
