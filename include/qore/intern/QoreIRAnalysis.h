@@ -138,12 +138,14 @@ struct QoreIRControlFlowGraph {
     //! @param include_exception_edges include instruction exception-handler edges in the graph
     //! @param code if not null, the graph is that of the code of the function, without the paths of the debugger's
     //! flow requests (QoreIRCodeBlocks): its block ids are those of the blocks of \a code
+    //! @param may_cancel if false, a cancellation of the thread does not stop the construction (\a cancelled is then
+    //! never set); for a caller that needs the graph for the function to be correct, not only for an optimization
     explicit QoreIRControlFlowGraph(const QoreIRFunction& func, bool include_exception_edges = false,
-        const QoreIRCodeBlocks* code = nullptr);
+        const QoreIRCodeBlocks* code = nullptr, bool may_cancel = true);
 
     //! @param dominator candidate dominator block ID
     //! @param block candidate dominated block ID
-    //! @return true if @p dominator dominates @p block
+    //! @return true if @p dominator dominates @p block; false for every block of a graph that was cancelled
     bool dominates(size_t dominator, size_t block) const;
 
     std::vector<QoreIRBasicBlock*> blocks;
