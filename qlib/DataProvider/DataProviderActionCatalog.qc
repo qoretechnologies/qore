@@ -1525,7 +1525,9 @@ AbstractDataProviderType output_type = action.output_type;
     uses the application while another thread initializes it waits until the initialization has ended.  A thread
     does not wait if it is loading a module, or if the wait would close a cycle with a thread initializing another
     application that waits for this one; a thread that holds the catalog lock runs no deferred registration.  These
-    threads read what has been registered so far.
+    threads read what has been registered so far.  The registration of an action does not wait either when its
+    application is registered already: the thread can be the one that the initialization waits for, such as a thread
+    that starts the application for a module.
 
     A lazy registration that raises an exception is not run again, and the exception is retained as an
     initialization failure of the application (kind \c "app"); see getInitializationFailures().  When the actions
@@ -5070,7 +5072,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         # a pending app is initialized before the catalog lock is taken: its initialization registers through the
         # catalog, and can read other apps, whose deferred initializations are not run under the lock
-        DataProviderActionCatalog::initPending(action.app, InitPendingApp);
+        DataProviderActionCatalog::initPendingForRegistration(action.app);
 
         DataProviderCatalogLock al = deliver
             ? new DataProviderCatalogLock(lck, \DataProviderActionCatalog::deliverCatalogChanges())
@@ -5192,7 +5194,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         foreach hash<DataProviderActionInfo> action in (actions) {
             if (action.app.typeCode() == NT_STRING && !apps{action.app}) {
                 apps{action.app} = True;
-                DataProviderActionCatalog::initPending(action.app, InitPendingApp);
+                DataProviderActionCatalog::initPendingForRegistration(action.app);
             }
         }
 %ifdef QoreDebug
@@ -5259,7 +5261,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         # Initialize any pending apps outside lck
         foreach string app_name in (app_order) {
-            DataProviderActionCatalog::initPending(app_name, InitPendingApp);
+            DataProviderActionCatalog::initPendingForRegistration(app_name);
         }
 
         # The list is registered in three steps, so that a refusal anywhere leaves nothing of it registered for any
@@ -9424,6 +9426,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         DataProviderActionCatalog::runPending(app, what, action, filter);
         delete scope;
+    }
+
+    #! Initializes a pending app, if it is not registered, for a registration of its actions
+    /** The registration of an action needs only that its app is registered.  When it is, the caller does not wait for
+        another thread that initializes the app: the caller can be the code that this thread waits for, such as a
+        module that starts each of its apps once, also when the app's connection scheme is looked up first, and that
+        registers the app and then its actions.  An action that another thread registers meanwhile for the app can
+        therefore be registered before the one with the same name that the app's initialization registers; if they
+        differ, the later one is refused.
+    */
+    private:internal static initPendingForRegistration(string app) {
+        if (!appcache{app}) {
+            DataProviderActionCatalog::initPending(app, InitPendingApp);
+        }
     }
 
     #! Runs the deferred registrations of an app that a filter selects, in their order: the pending app, the lazy
