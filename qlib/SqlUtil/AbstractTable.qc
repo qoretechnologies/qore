@@ -18110,8 +18110,26 @@ on_exit printf("SQL> %s\n", sql);
     private execData(AbstractSQLStatement stmt, *hash<auto> opt, *list<auto> args) {
         if (opt.sqlarg_callback)
             opt.sqlarg_callback(stmt.getSQL(), args);
-        on_error rethrow $1.err, sprintf("%s (SQL: %s)", $1.desc, stmt.getSQL());
+        on_error rethrow $1.err, getErrorTextWithSql($1, stmt.getSQL());
         stmt.execArgs(args);
+    }
+
+    #! Returns the text of an error of a statement with the statement, for the person who debugs it
+    /** An error whose argument has a true \c hide_sql key keeps its text: the datasource that raised it conceals what
+        the database is asked from the caller.
+
+        @param ex the error
+        @param sql the statement
+        @param args the statement's arguments, if they are to be shown
+    */
+    private static string getErrorTextWithSql(hash<ExceptionInfo> ex, *string sql, *list<auto> args) {
+        if (ex.arg.typeCode() == NT_HASH && ({} + ex.arg).hide_sql === True) {
+            return ex.desc;
+        }
+        return exists args
+            # the values are described if they are not valid in their encoding (qore#9006)
+            ? sprintf("%s (SQL: %s args: %s)", ex.desc, sql, DataProvider::AbstractDataProvider::getErrorValue(args))
+            : sprintf("%s (SQL: %s)", ex.desc, sql);
     }
 
     #! returns the driver's AbstractTable object for the given table

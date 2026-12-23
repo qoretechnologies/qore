@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.28
+%requires SqlUtil >= 3.29.0
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.28";
+    version = "1.29";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,15 @@ module PgsqlSqlUtilBase {
     empty list.
 
     To list the objects of a schema outside the \c search_path, use a connection whose \c search_path names it.
+
+    @section pgsql_error_sql Statement and Upsert Error Texts
+
+    PostgreSQL upserts (\c UpsertAuto, \c UpsertInsertOnly, \c UpsertInsertFirst, and \c UpsertUpdateFirst)
+    append <tt>(SQL: ... args: ...)</tt> to driver errors by default; when the datasource or statement exception
+    argument is a hash with <tt>hide_sql === True</tt>, the driver's original error code, argument hash, and
+    description are preserved unchanged (see @ref sqlutil_error_sql).  Note that \c hide_sql does not remove
+    text that the PostgreSQL server itself writes into the driver's error message (such as
+    <tt>Failing row contains (...)</tt> on a \c CHECK constraint violation, which includes the full row).
 
     @section pgsql_schema_management Schema Management on PostgreSQL
 
@@ -327,6 +336,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_29 PgsqlSqlUtilBase v1.29
+    - upsert errors keep the driver error text without appending SQL text or bind values when the datasource exception
+      argument sets \c hide_sql to \c True
 
     @section pgsqlsqlutilbasev1_28 PgsqlSqlUtilBase v1.28
     - the closure of \c getBulkUpdateClosure() supports a column that is both set and compared
@@ -9565,8 +9578,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return int sub (hash<auto> crow) {
             list<auto> args = crow.values() + crow{updc}.values();
             # the values are described if they are not valid in their encoding (qore#9006)
-            on_error rethrow $1.err, sprintf("%s (SQL: %s args: %s)", $1.desc, sql,
-                DataProvider::AbstractDataProvider::getErrorValue(args));
+            on_error rethrow $1.err, getErrorTextWithSql($1, sql, args);
             ds.vexec(sql, args);
             return UR_Verified;
         };
@@ -9588,8 +9600,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return int sub (hash<auto> row) {
             list<auto> args = row.values();
             # the values are described if they are not valid in their encoding (qore#9006)
-            on_error rethrow $1.err, sprintf("%s (SQL: %s args: %s)", $1.desc, sql,
-                DataProvider::AbstractDataProvider::getErrorValue(args));
+            on_error rethrow $1.err, getErrorTextWithSql($1, sql, args);
             return ds.vexec(sql, args) > 0 ? UR_Inserted : UR_Unchanged;
         };
     }
