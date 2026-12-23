@@ -5813,14 +5813,10 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
 
         before = needs_scan(old_value);
 
+        // takeKeyValueIntern() and setKeyValue() keep the scan count of this object
         qore_hash_private::get(*odata)->setKeyValue(key, val, this, xsink);
         // with the lock held (qore#8992)
         noteSharedChange(key, [class_ctx]() { return class_ctx ? class_ctx : runtime_get_class(); });
-
-        // calculate and apply delta
-        int dt = before ? (after ? 0 : -1) : (after ? 1 : 0);
-        if (dt)
-            incScanCount(dt);
 
         // only set before if there was an object requiring a scan and the current object might have had a recursive reference
         if (before && !mightHaveRecursiveReferences())
