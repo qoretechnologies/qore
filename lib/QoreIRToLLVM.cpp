@@ -26058,6 +26058,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
 
                 auto create_uses = operand_remaining_uses.find(closure_id);
                 if (local->closureUse() || !func.ir_only_locals.count(local_key)
+                        // a block exit handler can assign the local another closure out of line (qore#9875)
+                        || func.handler_ir_locals.count(local_key)
                         || store->opcode != QoreIROpcode::StoreLocal
                         || create_uses == operand_remaining_uses.end()
                         || create_uses->second != 1

@@ -393,6 +393,43 @@ sub hashdecl_from_call(int x) {
     fail(x);
 }
 
+# a handler assigns another closure to the variable that the function calls after a catch
+sub closure_assigned_by_handler(int x) {
+    code c = int sub () { return 1; };
+    int sum = 0;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            on_error c = int sub () { return 10; };
+            fail(x);
+        } catch () {
+        }
+        sum += c();
+    }
+    printf("closure_assigned_by_handler %d\n", sum);
+}
+sub hashdecl_closure_assigned_by_handler(int x) {
+    code c = hash<HD> sub (int i) { return <HD>{"n": i}; };
+    int sum = 0;
+    for (int i = 0; i < 3; ++i) {
+        hash<HD> v = c(i);
+        sum += v.n;
+        try {
+            on_error c = hash<HD> sub (int i) { return <HD>{"n": i * 100}; };
+            fail(x);
+        } catch () {
+        }
+    }
+    printf("hashdecl_closure_assigned_by_handler %d\n", sum);
+}
+
+# a handler calls the closure that the function called before
+sub closure_called_by_handler(int x) {
+    code c = int sub (int i) { return i + 1; };
+    int k = c(x);
+    on_exit printf("closure_called_by_handler %d (%d)\n", c(x), k);
+    fail(x);
+}
+
 # hashdecls and flags with int, float and bool values only
 hashdecl Point {
     int x = 0;
@@ -447,6 +484,7 @@ list<code> tests = (
     \thrown_here(), \thrown_below(), \member_assigned(), \member_assigned_later(), \element_assigned_later(),
     \hashdecl_member_assigned_later(), \assigned_again(), \changed_by_closure(), \changed_by_reference(),
     \hash_from_call(), \typed_hash_from_call(), \list_from_call(), \hashdecl_from_call(), \point(), \flags(),
+    \closure_assigned_by_handler(), \hashdecl_closure_assigned_by_handler(), \closure_called_by_handler(),
     \assigned_by_handler(), \list_assigned_by_handler(), \index_assigned_by_handler(), \read_in_catch(),
     \obj.method(), \C::static_method(),
 );
