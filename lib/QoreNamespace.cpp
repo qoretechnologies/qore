@@ -708,8 +708,8 @@ void QoreNamespace::addInitialNamespace(QoreNamespace* ns) {
     priv->addNamespace(ns->priv);
 }
 
-qore_ns_private::qore_ns_private(const QoreProgramLocation* loc) : loc(loc), constant(this), pub(false),
-        builtin(false) {
+qore_ns_private::qore_ns_private(const QoreProgramLocation* loc) : loc(loc), pub(false), builtin(false),
+        constant(this) {
     new QoreNamespace(this);
     name = parse_pop_ns_name(path);
     setModuleName();

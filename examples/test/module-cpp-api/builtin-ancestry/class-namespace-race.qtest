@@ -55,11 +55,15 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         assertEq("NsRace::NsRaceClass", h.path_before);
         # the reader had read the namespace when the declaring Program destroyed it
         assertTrue(h.paused);
-        # and then found that it is gone, without using it
-        assertTrue(h.result_null);
+        # and then found that it is gone, without using it; the class keeps its path (qore#8784)
+        if (point == 3) {
+            assertEq("NsRace::NsRaceClass", h.path_read);
+        } else {
+            assertTrue(h.result_null);
+        }
         assertTrue(h.program_after_null);
         assertTrue(h.namespace_after_null);
-        assertEq("", h.path_after);
+        assertEq("NsRace::NsRaceClass", h.path_after);
     }
 
     enteredTest() {
@@ -78,9 +82,9 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
         # the root namespace cleared the namespace of the class before it waited for the reader, which found it gone
         # when it continued and did not use it; a class whose Program has been deleted has no static methods to find
         # (qore#8592), as for a lookup made after the deletion (as enteredLookupTest() of
-        # qore/classes/Program/decl-owner-lifetime/decl-owner-lifetime.qtest)
+        # qore/classes/Program/decl-owner-lifetime/decl-owner-lifetime.qtest); the class keeps its path (qore#8784)
         assertFalse(h.static_found);
-        assertEq("", h.path_after);
+        assertEq("NsRace::NsRaceClass", h.path_after);
     }
 
     methodCallTest() {
@@ -134,6 +138,8 @@ class ClassNamespaceRaceTest inherits QUnit::Test {
     concurrentTest() {
         hash<auto> h = AncestryProbe::classNamespaceConcurrent(Threads, Rounds, Reads);
         assertEq(0, h.failures);
+        # every read finds the path of the class, before and after its namespace is destroyed (qore#8784)
+        assertEq(0, h.wrong_paths);
         # every copy finds no namespace once the declaring Program has been destroyed
         assertTrue(h.all_null_after);
         # a thread that Qore does not know reads the namespace under the class's lock, and finds none once the

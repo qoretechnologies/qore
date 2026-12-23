@@ -4352,7 +4352,8 @@ QoreValue f_class_namespace_race(const QoreListNode* args, RuntimeConfig&, Excep
             rv->setKeyValue("result_null", ns_read == nullptr, xsink);
             break;
         default:
-            rv->setKeyValue("result_null", path_read.empty(), xsink);
+            // the path is kept when the namespace is destroyed (qore#8784)
+            rv->setKeyValue("path_read", new QoreStringNode(path_read), xsink);
             break;
     }
     rv->setKeyValue("program_after_null", copy->getProgram() == nullptr, xsink);
@@ -4736,12 +4737,16 @@ QoreValue f_class_namespace_method_call(const QoreListNode* args, RuntimeConfig&
     return rv.release();
 }
 
+//! the path of the class of create_ns_race_class(), which its copies keep when its namespace is destroyed (qore#8784)
+static constexpr const char* NS_RACE_CLASS_PATH = "NsRace::NsRaceClass";
+
 //! AncestryProbe::classNamespaceConcurrent(int threads, int rounds, int reads): in each round, a Program declares a
 //! class in one of its namespaces; \a threads threads add copies of the class to Programs of their own
 //! (QoreNamespace::addSystemClass(), sharing its private data) and read the namespace of their copies \a reads times
 //! (getProgram(), getNamespace(), getNamespacePath()) while the declaring Program is destroyed with its namespaces
-//! (qore#8155); returns the number of reads that found the namespace, of the threads that failed, and whether every
-//! copy found no namespace once the Program was destroyed
+//! (qore#8155); returns the number of reads that found the namespace, of the threads that failed, of the reads that
+//! found another path than the one of the class, and whether every copy found no namespace, but still the path
+//! (qore#8784), once the Program was destroyed
 QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     int threads = static_cast<int>(HARD_QORE_VALUE_INT(args, 0));
     int rounds = static_cast<int>(HARD_QORE_VALUE_INT(args, 1));
@@ -4752,6 +4757,8 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
     }
     std::atomic<int64> found{0};
     std::atomic<int64> failures{0};
+    //! the reads that found another path than the one of the class
+    std::atomic<int64> wrong_paths{0};
     bool all_null_after = true;
     //! the reads of a thread unknown to Qore (getNamespace() and getNamespacePath() read under the class's lock)
     std::atomic<int64> unregistered_found{0};
@@ -4827,8 +4834,8 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
                             if (copy->getNamespace()) {
                                 ++found;
                             }
-                            if (!copy->getNamespacePath().empty()) {
-                                ++found;
+                            if (copy->getNamespacePath() != NS_RACE_CLASS_PATH) {
+                                ++wrong_paths;
                             }
                         }
                     } catch (...) {
@@ -4859,15 +4866,16 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
                         if (copy->getNamespace()) {
                             ++unregistered_found;
                         }
-                        if (!copy->getNamespacePath().empty()) {
-                            ++unregistered_found;
+                        if (copy->getNamespacePath() != NS_RACE_CLASS_PATH) {
+                            ++wrong_paths;
                         }
                     }
                     {
                         std::unique_lock<std::mutex> l(m);
                         cond.wait(l, [&]() { return deleted; });
                     }
-                    bool ok = !copy->getProgram() && !copy->getNamespace() && copy->getNamespacePath().empty();
+                    bool ok = !copy->getProgram() && !copy->getNamespace()
+                        && copy->getNamespacePath() == NS_RACE_CLASS_PATH;
                     std::lock_guard<std::mutex> l(m);
                     unregistered_after_ok = ok;
                 });
@@ -4888,7 +4896,8 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
             unregistered_null_after = false;
         }
         for (QoreClass* copy : copies) {
-            if (!copy || copy->getProgram() || copy->getNamespace() || !copy->getNamespacePath().empty()) {
+            if (!copy || copy->getProgram() || copy->getNamespace()
+                    || copy->getNamespacePath() != NS_RACE_CLASS_PATH) {
                 all_null_after = false;
             }
         }
@@ -4899,6 +4908,7 @@ QoreValue f_class_namespace_concurrent(const QoreListNode* args, RuntimeConfig&,
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("found", found.load(), xsink);
     rv->setKeyValue("failures", failures.load(), xsink);
+    rv->setKeyValue("wrong_paths", wrong_paths.load(), xsink);
     rv->setKeyValue("all_null_after", all_null_after, xsink);
     rv->setKeyValue("unregistered_found", unregistered_found.load(), xsink);
     rv->setKeyValue("unregistered_null_after", unregistered_null_after, xsink);
