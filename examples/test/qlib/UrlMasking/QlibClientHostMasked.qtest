@@ -223,8 +223,7 @@ public class QlibClientHostMaskedTest inherits QUnit::Test {
     }
 
     #! each client is created with URLs whose host in the compatibility reading (the default URL parse mode) holds
-    #! the fake password, and connects; neither its log messages nor its error give the password (the blind review of
-    #! qore#8827 on GI, seat 1 B1)
+    #! the fake password, and connects; neither its log messages nor its error give the password (qore#8827)
     clientTest() {
         if (!dns) {
             testSkip("dbg_cares_set_servers() needs a debug build of the library");
@@ -304,8 +303,7 @@ public class QlibClientHostMaskedTest inherits QUnit::Test {
 
     #! The safe URLs of the Redis and memcached clients and of a connection give a host that can hold credentials as
     #! "<masked>" in the modes Compat and Warn, which take it from the user information of a URL; the mode Strict
-    #! refuses such a URL; a host that cannot hold credentials is given as it is in every mode (the blind review of
-    #! qore#8827 on b2107ca706, seat 1 NB1; qore#9640)
+    #! refuses such a URL; a host that cannot hold credentials is given as it is in every mode (qore#8827, qore#9640)
     safeUrlTest() {
         on_exit set_global_url_parse_mode(UrlParseMode::Compat);
         # "u:<pw>", "nx.<pw>]" and "dual.<pw>]" for the host in the compatibility reading
@@ -361,7 +359,7 @@ public class QlibClientHostMaskedTest inherits QUnit::Test {
 
     #! A host list, which the strict reading of a URL gives as the host too, is given as it is in the safe URL and in
     #! the information of a connection in every mode, also with user information: it was not taken from user
-    #! information, though get_masked_host() masks it (the review of qore#9640, B1)
+    #! information, though get_masked_host() masks it (qore#9640)
     hostListTest() {
         on_exit set_global_url_parse_mode(UrlParseMode::Compat);
         # the URL, then its safe URL

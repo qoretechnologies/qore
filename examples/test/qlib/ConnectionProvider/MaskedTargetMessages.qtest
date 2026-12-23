@@ -1,0 +1,231 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The messages and the safe URLs of clients made from a URL whose compatibility reading takes text of the user
+    information for the host or the path show no more of it than get_masked_url() of the URL: the error of a REST
+    request ("REST URL"), the safe URL and the information of an HTTP connection, and the target in the debug log of
+    SmtpClient and TelnetClient (qore#9640)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires ConnectionProvider
+%requires SmtpClient
+%requires TelnetClient
+
+%exec-class MaskedTargetMessagesTest
+
+class ErrorHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(500, "error", {"Content-Type": MimeTypeText});
+    }
+}
+
+public class MaskedTargetMessagesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        # host:port of the server, which answers every request with an error
+        string hp;
+    }
+
+    # the fake secrets of the URLs
+    const Pass = "FAKEPW9640";
+    const Pass2 = "FAKEQX9640";
+
+    # the URL parse modes
+    const Modes = {
+        "Compat": UrlParseMode::Compat,
+        "Warn": UrlParseMode::Warn,
+        "Strict": UrlParseMode::Strict,
+    };
+
+    constructor() : QUnit::Test("MaskedTargetMessages", "1.0", \ARGV) {
+        addTestCase("REST request error", \restErrorTest());
+        addTestCase("HTTP connection", \connectionTest());
+        addTestCase("SmtpClient target", \smtpTest());
+        addTestCase("TelnetClient target", \telnetTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("e", new ErrorHandler());
+        hp = sprintf("127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+            "service": 0}).port);
+    }
+
+    globalTearDown() {
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        delete server;
+    }
+
+    # the URLs (before the host given) whose compatibility reading takes text of the user information for the host
+    # or the path
+    private static list<string> getForms() {
+        return (
+            "http://u/x:" + Pass + "/" + Pass2 + "@",
+            "http://u/x:/" + Pass + Pass2 + "@",
+            "http://u/x:" + Pass + Pass2 + "/@",
+            "http://u/x:" + Pass + "//" + Pass2 + "@",
+            "http://u/x:1/2" + Pass + Pass2 + "@",
+            "http://u/x:8080/" + Pass + Pass2 + "@",
+            "http://u:x:1/2" + Pass + Pass2 + "@",
+            "http://u:x:8080/" + Pass + Pass2 + "@",
+            "http://u/x:" + Pass + "@h/" + Pass2 + "@",
+        );
+    }
+
+    # the most occurrences of one of the secrets in a text
+    private static int shown(string text) {
+        return max(text.size() ? (map text.split($1).size() - 1, (Pass, Pass2)) : (0,)) ?? 0;
+    }
+
+    private static string label(string mode, string url) {
+        return sprintf("%s: %s", mode, replace(replace(url, Pass, "<pw>"), Pass2, "<pw2>"));
+    }
+
+    private static string exText(hash<ExceptionInfo> ex) {
+        return sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+    }
+
+    restErrorTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            # the host of the URL given as in the reports and as the server of the test
+            list<string> urls = ();
+            map urls += ($1 + "127.0.0.1/", $1 + hp + "/"), getForms();
+            foreach string url in (urls) {
+                string text;
+                try {
+                    RestClient rc({"url": url, "connect_timeout": 500, "timeout": 5s}, True);
+                    rc.get("x");
+                    text = "no error";
+                } catch (hash<ExceptionInfo> ex) {
+                    text = MaskedTargetMessagesTest::exText(ex);
+                }
+                assertLe(MaskedTargetMessagesTest::shown(get_masked_url(url)), MaskedTargetMessagesTest::shown(text),
+                    MaskedTargetMessagesTest::label(mi.key, url) + ": no more of a secret than get_masked_url(): "
+                    + replace(replace(text, Pass, "<pw>"), Pass2, "<pw2>"));
+            }
+            # an ordinary URL is still given
+            RestClient rc({"url": "http://u:" + Pass + "@" + hp + "/api", "timeout": 5s}, True);
+            hash<ExceptionInfo> ex;
+            try {
+                rc.get("x");
+                fail(mi.key + ": ordinary URL: expected an exception");
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            assertEq("REST-RESPONSE-ERROR", ex.err, mi.key + ": ordinary URL: the error");
+            assertEq(0, MaskedTargetMessagesTest::shown(MaskedTargetMessagesTest::exText(ex)), mi.key
+                + ": ordinary URL: no password");
+            assertRegex("REST URL \"http://u@" + hp + "/api/x\"", ex.desc, mi.key + ": ordinary URL: readable");
+        }
+    }
+
+    connectionTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string url in (map $1 + "127.0.0.1/", getForms()) {
+                HttpConnection c;
+                try {
+                    c = new HttpConnection({"name": "c", "desc": "d", "url": url});
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(0, MaskedTargetMessagesTest::shown(MaskedTargetMessagesTest::exText(ex)),
+                        MaskedTargetMessagesTest::label(mi.key, url) + ": the error has no secret");
+                    continue;
+                }
+                int masked = MaskedTargetMessagesTest::shown(get_masked_url(url));
+                assertLe(masked, MaskedTargetMessagesTest::shown(c.safe_url), MaskedTargetMessagesTest::label(mi.key,
+                    url) + ": the safe URL shows no more than get_masked_url(): "
+                    + replace(replace(c.safe_url, Pass, "<pw>"), Pass2, "<pw2>"));
+                assertLe(masked, MaskedTargetMessagesTest::shown(sprintf("%y", c.getInfo())),
+                    MaskedTargetMessagesTest::label(mi.key, url) + ": the information shows no more than "
+                    "get_masked_url()");
+            }
+            # an ordinary URL is still given
+            HttpConnection c({"name": "c", "desc": "d", "url": "http://u:" + Pass + "@" + hp + "/api"});
+            assertEq("http://u:<masked>@" + hp + "/api", c.safe_url, mi.key + ": ordinary URL: readable");
+            assertEq(0, MaskedTargetMessagesTest::shown(sprintf("%y", c.getInfo())), mi.key
+                + ": ordinary URL: no password in the information");
+        }
+    }
+
+    smtpTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            list<string> log = ();
+            code dbg = sub (string msg) { log += msg; };
+            # a socket path with the text of user information (the debug log gave it as "/user:<pw>:80")
+            string url = "smtp://socket=" + encode_url("/user:" + Pass + ":80", True);
+            try {
+                SmtpClient s(url, NOTHING, dbg);
+            } catch (hash<ExceptionInfo> ex) {
+                log += MaskedTargetMessagesTest::exText(ex);
+            }
+            assertEq(0, MaskedTargetMessagesTest::shown(log.join("\n")), MaskedTargetMessagesTest::label(mi.key, url)
+                + ": no secret in the log: " + replace(log.join("|"), Pass, "<pw>"));
+            assertRegex("server: \"<masked>\"", log.join("\n"), MaskedTargetMessagesTest::label(mi.key, url)
+                + ": the target is masked");
+            # an ordinary target and a socket path are still given
+            log = ();
+            SmtpClient s1("smtp://127.0.0.1:2525", NOTHING, dbg);
+            SmtpClient s2("smtp://socket=" + encode_url("/run/qore-test/smtp.sock", True), NOTHING, dbg);
+            assertRegex("server: \"127.0.0.1:2525\"", log.join("\n"), mi.key + ": ordinary target");
+            assertRegex("server: \"/run/qore-test/smtp.sock", log.join("\n"), mi.key + ": socket path");
+        }
+    }
+
+    telnetTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            list<string> log = ();
+            code dbg = sub (string msg) { log += msg; };
+            string target = "//user:8080/" + Pass + "@127.0.0.1";
+            try {
+                TelnetClient t(target, NOTHING, dbg);
+            } catch (hash<ExceptionInfo> ex) {
+                log += MaskedTargetMessagesTest::exText(ex);
+            }
+            assertEq(0, MaskedTargetMessagesTest::shown(log.join("\n")), MaskedTargetMessagesTest::label(mi.key,
+                target) + ": no secret in the log: " + replace(log.join("|"), Pass, "<pw>"));
+            # an ordinary target and a socket path are still given
+            log = ();
+            TelnetClient t1("127.0.0.1:2323", NOTHING, dbg);
+            TelnetClient t2("telnet://socket=" + encode_url("/run/qore-test/telnet.sock", True), NOTHING, dbg);
+            assertRegex("server: \"127.0.0.1:2323\"", log.join("\n"), mi.key + ": ordinary target");
+            assertRegex("server: \"/run/qore-test/telnet.sock", log.join("\n"), mi.key + ": socket path");
+        }
+    }
+}

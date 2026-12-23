@@ -922,9 +922,11 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         # method has no cancellation point and raises nothing (the target is split with string functions, as the
         # extraction of a regular expression is a cancellation point), and a target that cannot be given is masked
         try {
-            # a UNIX domain socket path is given as it is
+            # a UNIX domain socket path is given as get_masked_host() gives it: whole unless it holds an '@' or a ':',
+            # as the compatibility reading can take a target that starts with a '/' from user information (ex:
+            # "/user:password:80" of "smtp:///user:password:80/x")
             if (connect =~ /^\//) {
-                return connect;
+                return get_masked_host(connect) ?? "<masked>";
             }
             int colon = connect.rfind(":");
             string port = colon >= 0 ? connect.substr(colon + 1) : "";

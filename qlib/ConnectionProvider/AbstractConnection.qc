@@ -4086,6 +4086,16 @@ scheme://user:pass@hostname:port/path
             return SafeUrlMask;
         }
         string url = AbstractConnection::buildSafeUrl(urlh, self.url);
+        # where get_masked_url() of the URL's text hides more than the password that parse_url() found in it, and
+        # parse_url() found user information in it or the URL rebuilt from the parts shows the text that
+        # get_masked_url() hides (ex: the path "/SECRET@host" of "http://u:x:8080/SECRET@host"), the URL is given as
+        # get_masked_url() gives it, or as "<masked>" if that has a query, ";" parameters or a fragment, whose
+        # sensitive values these rules mask and get_masked_url() does not (qore#9640)
+        if (urlh == self.urlh
+            && AbstractConnection::maskedTextRuleApplies(self.url, urlh, string sub () { return url; })) {
+            string masked = get_masked_url(self.url);
+            return masked =~ /[?;#]/ ? SafeUrlMask : masked;
+        }
         # other parts than those of the connection's URL, such as those of the root directory that
         # FilesystemConnection gives (qore#7954), make a URL that is given as get_masked_url() gives it: "<masked>"
         # for one that parse_url() refuses, such as one with user information and no host; one with nothing after
@@ -4142,6 +4152,80 @@ scheme://user:pass@hostname:port/path
             url += h.path;
         }
         return url;
+    }
+
+    #! Returns @ref True "True" if the safe URL of a URL is the result of get_masked_url() (qore#9640)
+    /** @param url the text of the URL
+        @param urlh the result of @ref Qore::parse_url() "parse_url()" for \a url
+        @param safe returns the safe URL that the other rules make of \a urlh; called only if it is needed
+
+        @return @ref True "True" if @ref Qore::get_masked_url() "get_masked_url()" of \a url hides more than its
+        password (see maskedTextHidesMore()), and \a urlh has user information (a user name, a password, or a host
+        that can hold credentials: see @ref Qore::get_masked_host() "get_masked_host()") or \a safe shows the
+        hidden text; a URL without user information in this reading whose safe URL does not show it, such as
+        <tt>https://h/v1/m:gen?email=a\@b</tt>, keeps the safe URL of the other rules
+    */
+    private:internal static bool maskedTextRuleApplies(string url, hash<auto> urlh, code<string()> safe) {
+        bool userinfo = exists urlh.username || exists urlh.password
+            || (urlh.host.typeCode() == NT_STRING && get_masked_host(urlh.host) == SafeUrlMask);
+        # without user information in this reading, get_masked_url() can hide text of the safe URL only where an '@'
+        # can end user information in another reading
+        if (!userinfo && url.find("@") < 0) {
+            return False;
+        }
+        string masked = get_masked_url(url);
+        # get_masked_url() hides nothing (the case of most URLs)
+        if (masked == url) {
+            return False;
+        }
+        *string hidden = AbstractConnection::maskedTextHidden(url, masked, urlh.password);
+        if (!exists hidden) {
+            return False;
+        }
+        return userinfo || (hidden.val() && safe().find(hidden) >= 0);
+    }
+
+    #! Returns @ref True "True" if get_masked_url() of a URL hides more of its text than its password (qore#9640)
+    /** @param url the text of the URL
+        @param password the raw password that @ref Qore::parse_url() "parse_url()" found in it, if any
+
+        @return @ref True "True" if the text that @ref Qore::get_masked_url() "get_masked_url()" hides, the text
+        between the longest common prefix and the longest common suffix of \a url and of its result, is not exactly
+        \a password (as HTTPClient decides it for its safe URL); fails safe: a password that cannot be told apart
+        from the mask (ex: one that starts with \c '<'), and a mask that hides no text, give @ref True "True"; the
+        texts are compared as bytes
+    */
+    private:internal static bool maskedTextHidesMore(string url, auto password) {
+        string masked = get_masked_url(url);
+        return masked != url && exists AbstractConnection::maskedTextHidden(url, masked, password);
+    }
+
+    #! Returns the text that get_masked_url() of a URL hides if it is more than its password (qore#9640)
+    /** @param url the text of the URL
+        @param masked the result of get_masked_url() for \a url, which differs from it
+        @param password the raw password that @ref Qore::parse_url() "parse_url()" found in \a url, if any
+
+        @return the hidden text (see maskedTextHidesMore()), which can be empty, or @ref nothing if it is exactly the
+        password
+    */
+    private:internal static *string maskedTextHidden(string url, string masked, auto password) {
+        binary u = binary(url);
+        binary m = binary(masked);
+        int prefix = 0;
+        while (prefix < m.size() && prefix < u.size() && m[prefix] == u[prefix]) {
+            ++prefix;
+        }
+        int suffix = 0;
+        while (suffix < m.size() - prefix && suffix < u.size() - prefix
+                && m[m.size() - 1 - suffix] == u[u.size() - 1 - suffix]) {
+            ++suffix;
+        }
+        binary hidden = u.substr(prefix, u.size() - prefix - suffix);
+        if (hidden.size() && password.typeCode() == NT_STRING && hidden == binary(password)) {
+            return;
+        }
+        # the hidden bytes are a part of the text of the URL
+        return hidden.toString(url.encoding());
     }
 
     #! Returns @ref True "True" if \a masked is \a url with no part or with parts of it masked (qore#9317)
@@ -4269,6 +4353,12 @@ scheme://user:pass@hostname:port/path
     */
     private:internal hash<auto> getSafeUrlHash(*hash<auto> urlh) {
         if (!urlh || !AbstractConnection::isUrlParsed(self.url)) {
+            return {};
+        }
+        # the parts of a URL of which get_masked_url() hides more than the password are not given, as the safe URL is
+        # not made of them then (see getSafeUrl(hash); qore#9640)
+        if (AbstractConnection::maskedTextRuleApplies(self.url, urlh,
+                string sub () { return AbstractConnection::buildSafeUrl(urlh, self.url); })) {
             return {};
         }
         hash<SafeUrlWork> work();

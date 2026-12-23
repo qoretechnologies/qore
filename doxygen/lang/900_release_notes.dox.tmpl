@@ -3577,6 +3577,9 @@
       - see @ref csvutil_v1_12 for all changes
 
     - @ref connectionproviderintro "ConnectionProvider" module
+      - the safe URL of a URL whose masked form (@ref Qore::get_masked_url() "get_masked_url()") hides more than its
+        password is that masked form, or \c "<masked>" (see @ref connectionprovider_3_16;
+        <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
       - the safe URL of a connection masks a host that can hold credentials
         (@ref connectionprovider_3_16; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
@@ -3797,6 +3800,8 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - one reading of the URL gives the origin, the path and the user information of an HTTP or REST location
+        (see @ref filelocationhandler_v3_6; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;
@@ -3861,6 +3866,8 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - a host that can hold credentials is masked in the URL of the log messages
+        (see @ref ftppollerv2_6; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
       - @ref FtpPoller::FtpPoller::updateOptions() "updateOptions()" and the \c updateConnectionObjects() method of the
         data providers raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object
         (see @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
@@ -3924,6 +3931,8 @@
       - see @ref Googlerestclientv1_0_1 for all changes
 
     - @ref httpclientdataproviderintro "HttpClientDataProvider" module
+      - one reading of the URL gives the origin, the path and the user information of the requests
+        (see @ref httpclientdataprovider_v1_5; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked
         (see @ref httpclientdataprovider_v1_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -4461,6 +4470,9 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
+      - the new @ref Util::get_http_url_reading() "get_http_url_reading()" gives the origin, the target and the user
+        information of an HTTP URL from one reading of it, and @ref Util::get_http_endpoint_url()
+        "get_http_endpoint_url()" uses it (see @ref util_3_8; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
         @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)

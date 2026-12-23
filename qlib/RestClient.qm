@@ -7887,6 +7887,59 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return rv;
     }
 
+    #! Returns the URL of a request for an error message: the origin and the user name of the URL of the client
+    #! followed by the request path, masked as a whole by get_masked_url()
+    /** The text is made from the URL of the client, not from its safe URL, and masked once, as a whole: a request path
+        given after a safe URL that is read as a URL again can show text that the mask of the whole URL hides (ex:
+        the path \c "/PW" of the URL \c "http://u:x:8080/PW"); where the safe URL of the client is not made of the
+        parts of its URL (as get_masked_url() of its text hides more than its password), it is given without the
+        request path, and \c "<masked>" is returned if the safe URL is \c "<masked>" or if the URL cannot be read
+        with a host (qore#9640)
+
+        @note this method does not throw exceptions; it is called in exception handlers, where an exception would
+        replace the one that is handled
+    */
+    private string getDiagnosticRequestUrl(string path) {
+        try {
+            string safe = getSafeURL();
+            if (safe == "<masked>") {
+                return "<masked>";
+            }
+            *string url = getURL();
+            if (!url.val()) {
+                return "<masked>";
+            }
+            hash<UrlInfo> url_info = parse_url(url);
+            if (!url_info.host.val()) {
+                return "<masked>";
+            }
+            # the scheme is given only if it is one (qore#8912)
+            string scheme = sprintf("%s://", get_masked_url_scheme(url_info.protocol));
+            # parse_url() returns an IPv6 address literal without its brackets (qore#8645); a host that can hold
+            # credentials is masked, as the compatibility reading can take text of the user information for it
+            # (qore#8827)
+            string hostport = format_url_host(get_masked_host(url_info.host));
+            if (url_info.port && (url_info.port != 80 || url_info.protocol != "http") && (url_info.port != 443
+                || url_info.protocol != "https")) {
+                hostport += sprintf(":%d", url_info.port);
+            }
+            # where the safe URL of the client is not the URL made of these parts with its password masked (the safe
+            # URL is then get_masked_url() of the text of the URL, which hides more than its password), the safe URL
+            # is given without the request path, which can repeat what it hides (ex: "/PW2@host/x" of
+            # "//user:PW@h/PW2@host")
+            string userinfo = (url_info.username ?? "") + (exists url_info.password ? ":" + url_info.password : "");
+            if (safe != get_masked_url(scheme + (userinfo.val() ? userinfo + "@" : "") + hostport
+                + (url_info.path ?? ""))) {
+                return safe;
+            }
+            # the user name, but not the password
+            return get_masked_url(scheme + (url_info.username.val() ? url_info.username + "@" : "") + hostport
+                + maskDiagnosticPath(path));
+        } catch () {
+            return "<masked>";
+        }
+    }
+
     #! Makes a REST request and returns the result
     private hash<auto> doRequestIntern(string m, string path, auto body, *reference<hash<auto>> info,
             softbool decode_errors = True, *hash<auto> hdr, *string assume_content_type, *string shdr, *code signer,
@@ -7903,36 +7956,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         preparePath(\path);
 
         on_error {
-            # the safe URL is the result of get_masked_url() of the URL where the URL rebuilt from its parts would
-            # show text that get_masked_url() hides, which can be "<masked>": a safe URL that is not read as a URL is
-            # given as it is, so that the error handled here is not replaced (qore#9640)
-            string safe_url = getSafeURL();
-            *hash<UrlInfo> url_info;
-            try {
-                url_info = parse_url(safe_url);
-            } catch (hash<ExceptionInfo> ex) {
-                # the safe URL is not read as a URL: it is not given
-            }
-            if (!url_info) {
-                rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, "<masked>");
-            }
-            # the scheme is given only if it is one (qore#8912)
-            string url = sprintf("%s://", get_masked_url_scheme(url_info.protocol));
-            if (url_info.username.val()) {
-                url += sprintf("%s@", url_info.username);
-            }
-            if (url_info.host.val()) {
-                # parse_url() returns an IPv6 address literal without its brackets (qore#8645); a host that can hold
-                # credentials is masked, as the compatibility reading can take text of the user information for it
-                # (qore#8827)
-                url += format_url_host(get_masked_host(url_info.host));
-            }
-            if (url_info.port && (url_info.port != 80 || url_info.protocol != "http") && (url_info.port != 443
-                || url_info.protocol != "https")) {
-                url += sprintf(":%d", url_info.port);
-            }
-            url += maskDiagnosticPath(path);
-            rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, url);
+            rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, getDiagnosticRequestUrl(path));
         }
 
         return sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors, assume_content_type, shdr, signer,

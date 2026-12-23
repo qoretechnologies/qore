@@ -330,7 +330,7 @@ nothing sub set_program_mode(Program p, UrlParseMode mode) {
 
     #! A child whose parent and creating code set different modes takes the stricter mode, and keeps the floor of
     #! either: it is never less strict than its parent or its creator, also after the host makes the process-wide
-    #! mode stricter (the delta review of qore#8827)
+    #! mode stricter (qore#8827)
     floorMergeTest() {
         # 1: the parent has a floor, the creator's mode (a pin) is stricter
         {
@@ -418,7 +418,7 @@ nothing sub set_program_mode(Program p, UrlParseMode mode) {
 
     #! A Warn warning of restricted code goes only to a queue that the host set: without one, restricted code that
     #! reads more unique URLs than the record holds, and a URL whose host has a newline, writes nothing to the
-    #! standard error output; the host's own warning is written (the blind review of qore#8827, seat 2 B2); restricted
+    #! standard error output; the host's own warning is written (qore#8827); restricted
     #! code that reads URLs whose percent-decoding fails gets the exception, and nothing is written for it (the
     #! independent review of the qore#8827 fix-up, BL2); the child (url-parse-mode-sandbox-stderr.q) runs without a
     #! queue

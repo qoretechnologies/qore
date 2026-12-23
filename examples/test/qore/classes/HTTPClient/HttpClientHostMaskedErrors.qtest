@@ -356,6 +356,9 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         #! hosts that are masked; each holds the fake password
         const MaskedHosts = (
             "u:" + Secret,
+            # a socket path with a ':' or an '@', which the compatibility reading can take from user information
+            # (qore#9640)
+            "/run/a:" + Secret + "@c.sock",
             "[u:" + Secret + "]",
             "x@" + Secret,
             "[x@" + Secret + "]",
@@ -398,7 +401,6 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
             "[fe80::1%25]",
             "nx.example.invalid",
             "/run/qore-8827.sock",
-            "/run/a:b@c.sock",
         );
     }
 
@@ -419,6 +421,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         addTestCase("FTP client connection errors", \ftpClientTest());
         addTestCase("redirect location hosts", \redirectTest());
         addTestCase("request URLs in messages", \requestUrlMessageTest());
+        addTestCase("request targets in redirect messages", \requestTargetMessageTest());
         addTestCase("connect-wait timeout of a stream", \connectWaitTimeoutTest());
         addTestCase("connect timeout through a stalled proxy", \stalledProxyConnectTimeoutTest());
         addTestCase("errors and logs of every client in every URL parse mode", \messageAuditTest());
@@ -617,7 +620,58 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
                 }
             }, "proxied " + api, False);
             assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, ex.desc);
-            assertRegex("from 'http://<masked>:8080/x' \\(code 302\\) has an invalid host", ex.desc);
+            # the target after a masked host is masked too (qore#9640)
+            assertRegex("from 'http://<masked>:8080/<masked>' \\(code 302\\) has an invalid host", ex.desc);
+        }
+    }
+
+    #! the request target of a redirect error is masked where it can hold text of user information: a target given
+    #! to the request, one that a relative redirect location makes from such a target, and the target after a chain of
+    #! relative redirects; an ordinary target is given as it is (qore#9640)
+    requestTargetMessageTest() {
+        string pt = "/user:8080/" + Secret + "@host";
+        # the default redirect, for any target without a route, is to an invalid host
+        peer.setDefaultRedirect("http://a<b>/x");
+        on_exit peer.setDefaultRedirect();
+        HTTPClient hc({"url": url, "connect_timeout": 10s, "timeout": 10s});
+        # each request target, with the routes of its redirects, and whether the request URL of the error is masked
+        list<hash<auto>> cases = (
+            {"target": pt, "routes": {}, "masked": True},
+            {"target": "/" + pt, "routes": {}, "masked": True},
+            {"target": "http:///" + pt.substr(1), "routes": {}, "masked": True},
+            {"target": pt, "routes": {pt: "?x=1"}, "masked": True},
+            {"target": pt + "/d", "routes": {pt + "/d": "next"}, "masked": True},
+            {"target": pt, "routes": {pt: "/plain"}, "masked": False, "readable": "/plain'"},
+            # (the value of the query parameter is masked by the rules for sensitive values)
+            {"target": "/login?next=http://k/x", "routes": {}, "masked": False, "readable": "/login\\?next="},
+            # two relative redirects: the second keeps the mask of the first
+            {"target": "/r1/x", "routes": {"/r1/x": "./y:" + Secret + "@z", "/r1/y:" + Secret + "@z": "w"},
+                "masked": True},
+        );
+        foreach hash<auto> c in (cases) {
+            foreach hash<auto> r in (c.routes.pairIterator()) {
+                peer.setRedirect(r.key, r.value);
+            }
+            string label = replace(c.target, Secret, "<pw>");
+            hash<ExceptionInfo> ex;
+            try {
+                hc.get(c.target);
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            string all = sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+            assertEq(-1, all.find(Secret), label + ": no password: " + replace(all, Secret, "<pw>"));
+            if (ex.err == "HTTP-CLIENT-REDIRECT-ERROR") {
+                if (c.masked) {
+                    assertRegex("from '" + url + "/<masked>'", ex.desc, label + ": the target is masked");
+                } else {
+                    assertRegex("from '" + url + c.readable, ex.desc, label + ": the target is readable");
+                }
+            } else {
+                # a target that the client refuses before a request is made
+                assertTrue(c.masked, label + ": " + replace(all, Secret, "<pw>"));
+            }
         }
     }
 
@@ -686,7 +740,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
 
     #! The connect timeout of an HTTP/1.1 connection through a proxy names the target, which is the host of the
     #! request URL: a host that can hold credentials is masked in the error and in its argument, also in the errors
-    #! of the earlier attempts that the timeout of the request gives (both delta reviews of qore#8827, SF1)
+    #! of the earlier attempts that the timeout of the request gives (qore#8827)
     stalledProxyConnectTimeoutTest() {
         if (PlatformOS == "Darwin") {
             # macOS does not answer a connection to a port whose accept queue is full; the connection is refused
@@ -770,7 +824,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! No exception (with its chain and arguments), log message of the clients (at every level, also of the async
     #! I/O logger) or warning of the mode Warn gives the text of a host that can hold credentials, in every URL parse
     #! mode, through every client: hosts with a stray bracket and hosts with user information, which the
-    #! compatibility reading takes from a URL (the blind review of qore#8827 on GI, seat 1 B1); the requests go to
+    #! compatibility reading takes from a URL (qore#8827); the requests go to
     #! hosts that a local name server does not know, to a proxy that does not accept (Linux only), to a proxy that
     #! accepts and never answers, and to such hosts as the proxy
     messageAuditTest() {
@@ -951,7 +1005,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! HTTPClient connects to the proxy host and port that parse_url() reads in the URL parse mode of the code that
     #! sets the proxy: in Compat, "http://127.0.0.1:<port>#:9" has the host "127.0.0.1:<port>#" and the port 9, which
     #! no proxy URL can give, so no connection is made to the listener (it connected to it, as the strict reading
-    #! reads the URL; the blind review of qore#8827 on GI, seat 1 N1); in Strict, it is the listener
+    #! reads the URL; qore#8827); in Strict, it is the listener
     proxyReadingTest() {
         string proxy = sprintf("http://127.0.0.1:%d#:9", port);
         hash<UrlInfo> compat = parse_url(proxy, QURL_MODE_COMPAT);
@@ -976,7 +1030,8 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
 
     #! The timeout of a WebSocket connect whose time runs out after an attempt failed names the target with the host
     #! masked (WebSocketClient::getHcioTargetKey()): the protocol of a wss connect is negotiated in the acquisition
-    #! of its stream, whose first attempt fails at once (a local name server does not know the host), and a test hook of a debug build holds the retry's acquisition until the deadline of the
+    #! of its stream, whose first attempt fails at once (a local name server does not know the host), and a test hook
+    #! of a debug build holds the retry's acquisition until the deadline of the
     #! connect has passed, so the timeout is raised by the client, not by the manager (qore#8309, qore#8827)
     webSocketAttemptTimeoutTest() {
         skipWithoutDns();
@@ -1048,8 +1103,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! The safe URLs (get_safe_url(), HTTPClient::getSafeURL(), HTTPClient::getSafeProxyURL(),
     #! RestClient::getSafeUrl()) give a host that can hold credentials as "<masked>" in the modes Compat and Warn, which
     #! take it from the user information of a URL, and the mode Strict refuses such a URL; a host that cannot hold
-    #! credentials is given as it is, and a password is masked as before, in every mode (the blind review of
-    #! qore#8827 on b2107ca706, seat 1 NB1; qore#9640)
+    #! credentials is given as it is, and a password is masked as before, in every mode (qore#8827, qore#9640)
     safeUrlTest() {
         on_exit set_global_url_parse_mode(UrlParseMode::Compat);
         string s = Secret + "S2";
@@ -1110,9 +1164,13 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         }
     }
 
-    #! the number of the halves of the fake password text that a text gives
+    #! the number of the occurrences of the halves of the fake password text in a text
     private static int halves(string text) {
-        return (text.find(SecretA) >= 0 ? 1 : 0) + (text.find(SecretB) >= 0 ? 1 : 0);
+        # the occurrences, as the same text can be in a URL twice (ex: "http://u:PW@h/x:PW@g")
+        if (!text.size()) {
+            return 0;
+        }
+        return (text.split(SecretA).size() - 1) + (text.split(SecretB).size() - 1);
     }
 
     #! the safe URL that an API gives for a URL, or the text of the exception that it raises
@@ -1153,6 +1211,8 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         string s = SecretA + SecretB;
         # the URLs that the compatibility reading reads with text of the password outside of its password
         list<string> urls = (
+            # the same text as the password and in the path
+            "http://u:" + SecretA + "@h/x:" + SecretA + "@g",
             # the host is masked, and the path holds the password
             "http:user:8080/" + s + "@host",
             "http://u:x:8080/" + s + "@127.0.0.1/",
@@ -1236,7 +1296,8 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
 
         # the URL given for the text of a URL is not given once a part of the connection is changed: it is not the
         # URL of the connection then
-        string u = urls[3];
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        string u = "//user:" + SecretA + "@h/" + SecretB + "@host";
         assertNeq("<masked>", get_masked_url(u), "the masked text of the URL is not only the mask");
         HTTPClient hc({"url": u});
         assertEq(get_masked_url(u), hc.getSafeURL(), "before the change");
@@ -1293,7 +1354,8 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         code pick = auto sub (list<auto> l) {
             seed = (seed * 1103515245 + 12345) & 0x7fffffff;
             # the first element half of the time
-            if (!(seed & 1)) {
+            # a high bit: the low bit of this generator alternates
+            if (!((seed >> 16) & 1)) {
                 return l[0];
             }
             seed = (seed * 1103515245 + 12345) & 0x7fffffff;
@@ -1303,6 +1365,12 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         while (seen.size() < 1500) {
             string u = pick(schemes) + pick(users) + pick(sep) + SecretA + pick(mid) + SecretB + pick(ats)
                 + pick(hosts) + pick(tails);
+            seen{u} = True;
+        }
+        # the same text twice, as the password and in the path (ex: "http://u:PW@h/x:PW@g")
+        while (seen.size() < 1800) {
+            string u = pick(schemes) + pick(users) + pick(sep) + SecretA + pick(ats) + pick(hosts) + pick(mid)
+                + pick(sep) + SecretA + pick(ats) + pick(tails);
             seen{u} = True;
         }
         list<string> urls = keys seen;
@@ -1325,7 +1393,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
 
     #! The request information of a failed connection is masked whatever the type of its hashes
     /** a copy of a typed hash keeps its type, which a masked value may not have: the connection error gave only the
-        status code, and the server-sent event client threw RUNTIME-TYPE-ERROR (the delta review of qore#9640)
+        status code, and the server-sent event client threw RUNTIME-TYPE-ERROR (qore#9640)
     */
     typedInfoTest() {
         hash<string, hash<string, int>> th = {"headers": {"Host": 5, "X-Count": 1}};
@@ -1377,7 +1445,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! information in the errors and logs of the clients (the server-sent event client, the connections): a host that
     #! can hold credentials is masked, also when its password is all digits and so looks like a port, and a host that
     #! cannot is given as it is; the names Host and :authority are matched in any case, list values are masked, and
-    #! other headers and values that are not hashes are not changed (the review of qore#9640, S2; the delta review)
+    #! other headers and values that are not hashes are not changed (qore#9640)
     sseHostValueTest() {
         hash<string, string> rows = {
             # a password of digits: not a port (more than 5 digits or above 65535), or followed by a port
@@ -1416,7 +1484,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         assertEq(NOTHING, http_mask_host_headers(), "nothing");
 
         # arguments of every type: the result is a new hash<auto> with the keys in their order, so that a masked value
-        # can replace a value of another type, and the function does not throw (the delta review of qore#9640)
+        # can replace a value of another type, and the function does not throw (qore#9640)
         string pwhost = "[u:" + Secret + "]";
         assertEq({"Host": "<masked>"}, http_mask_host_headers({"Host": 5}), "an integer");
         hash<string, hash<auto>> hh = {"Host": {"a": "u:" + Secret}, "X": {"b": 1}};
@@ -1492,10 +1560,20 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
                         if (mi.key != "Strict" && code == 200 && scheme == "sse") {
                             # the client checks the content type: the error names the URL, with the host masked
                             assertEq("SSE-ERROR", err.err, label + "the wrong content type: " + replace(all, s, "<pw>"));
-                            # (the user information of the compatibility reading is given with its password masked)
-                            assertRegex(sprintf("^HTTP server at URL \"http://([^\"@]*:<masked>@)?<masked>:%d/\" did "
-                                "not return Content-Type", proxy_port), err.desc,
-                                label + "the URL of the error: " + replace(err.desc, s, "<pw>"));
+                            # (the user information of the compatibility reading is given with its password masked);
+                            # where get_masked_url() of the URL that the client requests hides more than its password
+                            # (ex: "http://u:<pw>:<port>/", whose mask is "<masked>"), the URL is given as
+                            # get_masked_url() gives it (the safe URL of HTTPClient; qore#9640)
+                            string hu = regex_subst(u, "^sse", "http");
+                            if (get_masked_url(hu) == "<masked>") {
+                                assertEq("HTTP server at URL \"<masked>\" did not return Content-Type: "
+                                    "text/event-stream; got \"text/plain\" instead", err.desc,
+                                    label + "the URL of the error: " + replace(err.desc, s, "<pw>"));
+                            } else {
+                                assertRegex(sprintf("^HTTP server at URL \"http://([^\"@]*:<masked>@)?<masked>:%d/\" "
+                                    "did not return Content-Type", proxy_port), err.desc,
+                                    label + "the URL of the error: " + replace(err.desc, s, "<pw>"));
+                            }
                             ++checked;
                         }
                         if (mi.key != "Strict" && code == 404 && scheme == "sse") {
@@ -1520,7 +1598,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! ("sse://fakeuser:4321:80/"), through a proxy that answers 404 and one that answers 200 to the CONNECT of sses:
     #! HTTPClient wrote the effective-url of the request info with the default port left out ("http://fakeuser:4321/"),
     #! which every reading reads as the host "fakeuser" with the password for the port, so that get_masked_url()
-    #! masked nothing in it (the delta review of qore#9640, D-B1)
+    #! masked nothing in it (qore#9640)
     sseDefaultPortTest() {
         on_exit set_global_url_parse_mode(UrlParseMode::Compat);
         SseProxyPeer peer();
@@ -1583,7 +1661,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! the same host and port: a host with a ':', which the compatibility reading takes from user information
     #! ("fakeuser:4321" in "http://fakeuser:4321:80/"), is followed by its port also when it is the default port, so
     #! that it is not read as the host "fakeuser" with the password for the port; other hosts are written as before
-    #! (the delta review of qore#9640, D-B1)
+    #! (qore#9640)
     writtenUrlTest() {
         on_exit set_global_url_parse_mode(UrlParseMode::Compat);
         # URLs written as before: a host without a ':', an IPv6 address and a UNIX domain socket
@@ -1652,7 +1730,11 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
                     bool tls = u =~ /^https/;
                     string exp_origin = (tls ? "https" : "http") + "://<masked>"
                         + (ui.value[1] != (tls ? 443 : 80) ? ":" + ui.value[1] : "");
-                    assertEq(exp_origin, (mu =~ x/^([^\/]*\/\/[^\/]*)/)[0],
+                    # or as get_masked_url() gives it where that hides more than the password (qore#9640)
+                    if (get_masked_url(u) == "<masked>") {
+                        exp_origin = "<masked>";
+                    }
+                    assertEq(exp_origin, (mu =~ x/^([^\/]*\/\/[^\/]*)/)[0] ?? mu,
                         label + "getURL(UC_MASK_PASSWORD): " + replace(mu, pw, "<pw>"));
                 }
                 if (mi.key != "Strict") {
@@ -1717,7 +1799,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! the compatibility reading takes from user information with a password of digits and the default port, has no
     #! password once masked for an error of a connection (HttpClientIoPollOperation::getMaskedErrorArg(), which masks
     #! the effective-url of the request info with get_masked_url()); the ping of a connection to such a URL is refused
-    #! with no text of it (the delta review of qore#9640, D-B1)
+    #! with no text of it (qore#9640)
     httpBasedConnectionTest() {
         on_exit set_global_url_parse_mode(UrlParseMode::Compat);
         DefaultPortProxyPeer peer();
@@ -1801,7 +1883,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! The request information that RestClient gives for a failed request and its diagnostic helpers
     #! (RestDiagnostics::headers(), used by the debug log of a failed OAuth2 token request and by getSafeHeaders(), and
     #! RestDiagnostics::redact(), used for the request information of a failed request) mask the host of the Host and
-    #! :authority headers if it can hold credentials (the delta review of qore#9640, the audit of the request headers)
+    #! :authority headers if it can hold credentials (qore#9640)
     restClientInfoTest() {
         on_exit set_global_url_parse_mode(UrlParseMode::Compat);
         string host = "[" + DigitUser + ":" + DigitSecrets[0] + "]";
@@ -1924,7 +2006,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     #! The backstop timeouts of the connection manager of HTTPClient (its wait for a connection that it created, and
     #! for the ALPN negotiation through a proxy) name the target with a host that can hold credentials masked: with a
     #! connect timeout of 0, the wait for a connection through a proxy that never accepts ends at once while the
-    #! connection is still connecting (the blind review of qore#8827 on b2107ca706, seat 1 S-a; qore#9640)
+    #! connection is still connecting (qore#8827, qore#9640)
     backstopTimeoutTest() {
         if (PlatformOS == "Darwin") {
             # macOS does not answer a connection to a port whose accept queue is full; the connection is refused
@@ -1982,8 +2064,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     }
 
     #! A connection that drains (the server ended it with GOAWAY) before a request could use it gives its host masked
-    #! in its HTTPCLIENT-STATE-ERROR if it can hold credentials (the blind review of qore#8827 on b2107ca706, seat 1
-    #! S-a; qore#9640)
+    #! in its HTTPCLIENT-STATE-ERROR if it can hold credentials (qore#8827, qore#9640)
     drainingConnectionTest() {
         string s = Secret + "S5";
         foreach string host in ("u:" + s, "nx." + s + "]", "[x:y@nx." + s + "]") {

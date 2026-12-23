@@ -28,7 +28,7 @@
 
 %modern
 
-%requires(reexport) Util >= 3.1
+%requires(reexport) Util >= 3.8
 %requires Logger >= 1.5
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
@@ -265,6 +265,14 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     as <tt>scheme://[user:&lt;masked&gt;\@]host[:port][path][?query][\#fragment]</tt>:
     - a URL that @ref Qore::parse_url() "parse_url()" refuses is given as \c "<masked>", and its \c url_hash is empty,
       also when the \c parseUrl() of the connection accepts it
+    - a URL in which @ref Qore::parse_url() "parse_url()" finds user information (a user name, a password, or a
+      host that can hold credentials, see @ref Qore::get_masked_host() "get_masked_host()") and of which
+      @ref Qore::get_masked_url() "get_masked_url()" hides more than that password is given as
+      @ref Qore::get_masked_url() "get_masked_url()" gives it, as a URL rebuilt from the parts could show the text
+      that it hides (ex: the path \c "/SECRET\@host" of <tt>http://u:x:8080/SECRET\@host</tt>, whose result is
+      \c "<masked>"), or as \c "<masked>" if that result has a query, a fragment or \c ";" parameters, whose
+      sensitive values the rules below mask and @ref Qore::get_masked_url() "get_masked_url()" does not, and its
+      \c url_hash is empty (since ConnectionProvider 3.16)
     - the password is masked as \c "<masked>" and is not in the \c url_hash
     - the query, the fragment and the \c ";" parameters of the path, the user name and the host (the text after their
       first \c ";") are sections of parameters separated by \c "&" (query and fragment) or \c ";"
@@ -422,9 +430,15 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_16 ConnectionProvider 3.16
+    - the origin and the request target of an HTTP connection's requests come from the reading of its URL that gives
+      the user information of the request (see @ref Util::get_http_url_reading() "get_http_url_reading()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - security fix: the safe URL of a connection masks a host that can hold credentials (see
       @ref Qore::get_masked_host() "get_masked_host()"), which the compatibility reading of a URL can take from its user
       information, unless the strict reading of the URL gives the same host, such as a host list (see
+      @ref connectionprovider_safe_urls; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
+    - security fix: a URL with user information of which @ref Qore::get_masked_url() "get_masked_url()" hides more
+      than its password is given as @ref Qore::get_masked_url() "get_masked_url()" gives it, or as \c "<masked>" (see
       @ref connectionprovider_safe_urls; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
     - security fix: @ref ConnectionProvider::HttpClientIoPollOperation::getMaskedErrorArg()
       "HttpClientIoPollOperation::getMaskedErrorArg()" masks such a host in the \c Host and \c :authority request

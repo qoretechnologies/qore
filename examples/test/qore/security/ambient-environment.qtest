@@ -151,9 +151,8 @@ auto sub download(string url) {
     proxyCredentialHostTest() {
         hash<string, Program> pgms = AmbientCallers::make_programs(Source, "proxy-host");
         # fake values only: no proxy listens at these addresses, and only the URLs are compared
-        # a host that can hold credentials in the default reading: "fakeuser:FAKEPW8827" and "FAKEPW8827]" (the blind
-        # review of qore#8827 on GI, seat 1 S1: these reach the check of the host in
-        # http_proxy_url_without_credentials())
+        # a host that can hold credentials in the default reading: "fakeuser:FAKEPW8827" and "FAKEPW8827]" (these
+        # reach the check of the host in http_proxy_url_without_credentials(); qore#8827)
         list<string> cred_hosts = ("http://fakeuser:FAKEPW8827:3128", "http://[x:y@FAKEPW8827]:3128");
         foreach string p in (cred_hosts) {
             assertEq("<masked>", get_masked_host(parse_url(p).host), p + ": the default reading has a masked host");

@@ -104,8 +104,7 @@ class UrlParseModesTest inherits QUnit::Test {
     }
 
     #! the default mode is checked in a child process: setUp() sets the process-wide mode Compat before each test
-    #! case, so a check in this process would only check what setUp() set (both blind reviews of qore#8827: seat 1
-    #! SF1, seat 2 S2)
+    #! case, so a check in this process would only check what setUp() set (qore#8827)
     defaultModeTest() {
         assertTrue(Option::HAVE_URL_PARSE_MODE, "the option is set");
         # the process-wide mode, the mode in effect, the reading of a URL that the strict reading refuses, and the
@@ -233,7 +232,7 @@ class UrlParseModesTest inherits QUnit::Test {
         w = q.get(-1);
         assertEq("URL-STRICT-REFUSED", w.err, "an unbracketed IPv6 address");
         assertEq("http://[::1]:8080", w.origin, "the origin of the Compat reading, with the IPv6 host in brackets");
-        # a fragment or a query, which can hold a token, is not given (the blind review of qore#8827, seat 2 S1)
+        # a fragment or a query, which can hold a token, is not given (qore#8827)
         hash<string, string> origins = {
             "https://app.example#access_token=Xyzzy30&x=1": "https://app.example",
             "http://host3?x=a/b#sid=Xyzzy31": "http://host3",
@@ -292,7 +291,7 @@ class UrlParseModesTest inherits QUnit::Test {
             "http://host:8080?x=a/b": {"host": "host", "port": 8080, "path": "?x=a/b"},
             # a query after an IPv6 address in brackets without a port, and a fragment after an IPv6 address with an
             # RFC 6874 zone, with and without a port: the compatibility reading refuses the text after the ']', and
-            # the strict reading decodes the zone (the blind review of qore#8827 on GI, seat 1 B2)
+            # the strict reading decodes the zone (qore#8827)
             "http://[::1]?a=b/c": {"host": "::1", "path": "?a=b/c"},
             "http://[fe80::1%25lo]#frag": {"host": "fe80::1%lo", "path": "#frag"},
             "http://[fe80::1%25lo]:8080#frag": {"host": "fe80::1%lo", "port": 8080, "path": "#frag"},
@@ -326,8 +325,8 @@ class UrlParseModesTest inherits QUnit::Test {
             "a query after a port without a '/' keeps the Compat reading");
 
         # any other URL that the compatibility reading refuses and the strict reading accepts is read as the strict
-        # reading reads it too, so that Compat and Warn refuse no URL that Strict accepts (the blind review of
-        # qore#8827 on GI, seat 1 B2): a path with a ':' before a '?' and an '@', which Qore 2 read in the
+        # reading reads it too, so that Compat and Warn refuse no URL that Strict accepts (qore#8827): a path with a
+        # ':' before a '?' and an '@', which Qore 2 read in the
         # authority, and URLs whose authority as Qore 2 took it has the shape of a class above but whose host in the
         # strict reading is another one
         list<string> strict_only = (
@@ -651,8 +650,8 @@ class UrlParseModesTest inherits QUnit::Test {
     #! A host with a ':' that is not an IPv6 address, which the compatibility reading takes for the host when a port
     #! follows it, can hold user information ("user:password:3128"); the origin of its warning gives "<masked>" for
     #! the host on each path that reports a URL: parse_url() (to the queue and to the standard error output), the URL
-    #! and the proxy URL of an HTTPClient, and the proxy URL of an HttpClientConnectionManager (both blind reviews of
-    #! qore#8827, B1); such text in brackets is refused in every mode (see bracketIpv6OnlyTest())
+    #! and the proxy URL of an HTTPClient, and the proxy URL of an HttpClientConnectionManager (qore#8827); such text
+    #! in brackets is refused in every mode (see bracketIpv6OnlyTest())
     warnCredentialHostTest() {
         Queue q();
         set_url_parse_warning_queue(q);
@@ -740,7 +739,7 @@ class UrlParseModesTest inherits QUnit::Test {
 
     #! The compatibility reading takes characters for the host that no rule of every mode refuses: a warning gives the
     #! host and the description with control characters and line separators escaped and capped, so that it is one line
-    #! of bounded length (both blind reviews of qore#8827: seat 1 B1, seat 2 B2); a raw '\\' or control character in
+    #! of bounded length (qore#8827); a raw '\\' or control character in
     #! the host of a URL with a scheme other than "file", with user information or with a port is refused in every
     #! mode (qore#9545), as is any text in brackets that is not an IPv6 address, so the control characters reach the
     #! origin only in the host of a "file" URL, and the line separators in any host
@@ -858,7 +857,7 @@ class UrlParseModesTest inherits QUnit::Test {
     #! A URL that the strict reading refuses, in which the reading of release 2.2.1 takes the user information up to
     #! the '@' (the password then starts with "8088"), while the compatibility reading ends the authority at the '/'
     #! or '?', and takes the start of that password for the port: the origin gives "<masked>" for the port, which
-    #! only the masking of the URL finds (both blind reviews of qore#8827: seat 1 SF2, seat 2 S3); the host "u[x" has a
+    #! only the masking of the URL finds (qore#8827); the host "u[x" has a
     #! '[' that does not enclose an IPv6 address, which can come from user information, so it is masked too
     #! (qore_msg_host_masked())
     warnPasswordPortTest() {
