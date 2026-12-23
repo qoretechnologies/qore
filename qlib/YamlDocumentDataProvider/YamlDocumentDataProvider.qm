@@ -224,13 +224,6 @@ while (iter.next()) {
 }
 @endcode
 
-@section yamldocumentdataprovider_v1_2 Release notes for version 1.2
-    - The write provider resolves a relative output path when it is created, so that a later change of the current
-      directory cannot redirect the write
-      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
-    - After a failed write to a location, the receiver of the data gets an error, not a partial output as complete data
-      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
-
 @section yamldocclasses Classes
 
 - @ref YamlDocumentDataProvider::YamlDocumentReadDataProvider "YamlDocumentReadDataProvider"
@@ -238,6 +231,14 @@ while (iter.next()) {
 - @ref YamlDocumentDataProvider::YamlDocumentDataProviderFactory "YamlDocumentDataProviderFactory"
 - @ref YamlDocumentDataProvider::YamlDocumentWriteDataProviderFactory "YamlDocumentWriteDataProviderFactory"
 
+@section yamldocumentdataprovider_relnotes Release Notes
+
+@subsection yamldocumentdataprovider_v1_2 YamlDocumentDataProvider v1.2
+    - The write provider resolves a relative output path when it is created, so that a later change of the current
+      directory cannot redirect the write
+      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - After a failed write to a location, the receiver of the data gets an error, not a partial output as complete data
+      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
 */
 
 public namespace YamlDocumentDataProvider {
