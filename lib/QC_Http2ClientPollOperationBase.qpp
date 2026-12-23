@@ -176,6 +176,81 @@ bool Http2ClientPollOperationPriv::scanMembers(RObject& obj, RSetHelper& rsh) {
     return false;
 }
 
+int Http2ClientPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    // the last references to the operation and the actions are released by a callback worker, after the locks
+    QorePollOpOffThreadRef<SocketPollOperationBase> op;
+    {
+        // held by the I/O thread only to set the pointer
+        QorePollOperationValueLock ol(op_lock);
+        if (!ol) {
+            return -1;
+        }
+        if (current_op) {
+            current_op->ref();
+            op = current_op;
+        }
+    }
+    QoreAsyncActionCheckRefs actions;
+    {
+        // an action stays here while the I/O thread executes it
+        QorePollOperationValueLock sl(stream_lock);
+        if (!sl) {
+            return -1;
+        }
+        for (const auto& i : stream_actions) {
+            actions.add(i.second);
+        }
+        for (const auto& i : completed_channel_actions) {
+            actions.add(i.second);
+        }
+        for (const auto& i : io_dispatch) {
+            actions.add(i.second.action);
+            if (i.second.arg) {
+                values.push(i.second.arg.refSelf(), nullptr);
+            }
+        }
+        if (error_info) {
+            values.push(error_info->refSelf(), nullptr);
+        }
+    }
+    {
+        // both containers are read in one critical section, as in scanMembers(): the I/O thread moves a pending
+        // registration to stream_queues with both locks held
+        QorePollOperationValueLock ql(stream_queues_lock);
+        if (!ql) {
+            return -1;
+        }
+        QorePollOperationValueLock pl(sq_lock);
+        if (!pl) {
+            return -1;
+        }
+        // the walk reads the contents of a queue with its object; the pending data of a stream is binary data
+        auto add_stream = [&values](const StreamQueueInfo& info) {
+            if (info.queue_obj) {
+                values.push(info.queue_obj->refSelf(), nullptr);
+            }
+            if (info.notifier_obj) {
+                values.push(info.notifier_obj->refSelf(), nullptr);
+            }
+            return info.queue_obj || !info.queue;
+        };
+        for (const auto& i : stream_queues) {
+            if (!add_stream(i.second)) {
+                return -1;
+            }
+        }
+        for (const auto& i : pending_stream_registrations) {
+            if (!add_stream(i.second)) {
+                return -1;
+            }
+        }
+    }
+    if (actions.getValuesForCheck(values)) {
+        return -1;
+    }
+    return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
+}
+
 void Http2ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     // Clean up stream queues
     clearStreamQueues(xsink);
@@ -3188,7 +3263,8 @@ qclass Http2ClientPollOperationBase [
     ns=Qore;
     dom=NETWORK;
     arg=Http2ClientPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<auto>
+    vparent=SocketPollOperationBase<auto>;
+    values_visitor=qore_poll_operation_check_values
 ];
 
 //! Creates the HTTP/2 client poll operation base
@@ -3559,7 +3635,7 @@ int Http2ClientPollOperationBase::submitRequest(string method, string path,
 
     // Create PromiseAction — caller creates with refcount 1,
     // priv->submitRequest takes ownership (stores or derefs on failure)
-    PromiseAction* action = new PromiseAction(*promise, promise_obj);
+    PromiseAction* action = new ObjectPromiseAction(*promise, promise_obj);
     return (int)priv->submitRequest(method->c_str(), path->c_str(), headers,
         body_ptr, body_len, false, action, (int)max_streams, xsink);
 }

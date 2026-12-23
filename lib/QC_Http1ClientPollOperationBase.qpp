@@ -132,8 +132,11 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     std::deque<QoreStringNode*> old_send_body_queue;
     QoreHashNode* old_send_trailers;
     QoreHandedOffEnd old_handed_off_end;
+    QoreObject* old_protocol_switched_listener;
     {
         AutoLocker al(stream_lock);
+        old_protocol_switched_listener = protocol_switched_listener;
+        protocol_switched_listener = nullptr;
         old_error_info = error_info;
         error_info = nullptr;
         has_error.store(false, std::memory_order_release);
@@ -205,9 +208,8 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         response_body->deref(xsink);
         response_body = nullptr;
     }
-    if (protocol_switched_listener) {
-        protocol_switched_listener->deref(xsink);
-        protocol_switched_listener = nullptr;
+    if (old_protocol_switched_listener) {
+        old_protocol_switched_listener->deref(xsink);
     }
     if (connection_link) {
         connection_link->deref();
@@ -223,6 +225,53 @@ void Http1ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
         sock_obj->deref(xsink);
         sock_obj = nullptr;
     }
+}
+
+int Http1ClientPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    // the last references to the operations and actions are released by a callback worker, after the locks
+    QorePollOpOffThreadRef<SocketPollOperationBase> op, sop;
+    {
+        // held by the I/O thread only to set the pointers
+        QorePollOperationValueLock ol(op_lock);
+        if (!ol) {
+            return -1;
+        }
+        if (current_op) {
+            current_op->ref();
+            op = current_op;
+        }
+        if (send_op) {
+            send_op->ref();
+            sop = send_op;
+        }
+    }
+    QoreAsyncActionCheckRefs actions;
+    {
+        // an action stays here while the I/O thread executes it.  The trailers to send are strings
+        // (Http1ClientPollOperationBase::setTrailers()), the data to send are strings and binary data, and the response
+        // in progress, which only the I/O thread uses, is made of data received from the network
+        QorePollOperationValueLock sl(stream_lock);
+        if (!sl) {
+            return -1;
+        }
+        actions.add(stream_action);
+        actions.add(completed_channel_action);
+        actions.add(io_handed_off_end.action);
+        if (io_handed_off_end.arg) {
+            values.push(io_handed_off_end.arg.refSelf(), nullptr);
+        }
+        if (error_info) {
+            values.push(error_info->refSelf(), nullptr);
+        }
+        if (protocol_switched_listener) {
+            values.push(protocol_switched_listener->refSelf(), nullptr);
+        }
+    }
+    if (actions.getValuesForCheck(values)
+            || (op && qore_poll_operation_add_inner_values(*op, values))) {
+        return -1;
+    }
+    return sop ? qore_poll_operation_add_inner_values(*sop, values) : 0;
 }
 
 const char* Http1ClientPollOperationPriv::getStateImpl() const {
@@ -4927,7 +4976,8 @@ qclass Http1ClientPollOperationBase [
     ns=Qore;
     dom=NETWORK;
     arg=Http1ClientPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<auto>
+    vparent=SocketPollOperationBase<auto>;
+    values_visitor=qore_poll_operation_check_values
 ];
 
 //! Creates the HTTP/1.1 client poll operation base
@@ -5284,7 +5334,7 @@ int Http1ClientPollOperationBase::submitRequest(string method, string path,
 
     // Create PromiseAction - caller creates with refcount 1,
     // priv->submitRequest takes ownership (stores or derefs on failure)
-    PromiseAction* action = new PromiseAction(*promise, promise_obj);
+    PromiseAction* action = new ObjectPromiseAction(*promise, promise_obj);
     return (int)priv->submitRequest(method->c_str(), path->c_str(), headers,
         body_ptr, body_len, false, action, (int)max_streams, false, xsink);
 }

@@ -19511,16 +19511,12 @@ AbstractAsyncAction* createPromiseWithNotifierAction(QoreObject* promise_obj,
     }
 
     // Build CompositeAction: PromiseAction resolves first, then EventNotifierAction wakes poll loop
-    CompositeAction* composite = new CompositeAction();
-    PromiseAction* pa = new PromiseAction(promise, promise_obj);
-    promise->deref(xsink);  // PromiseAction refs internally
-    EventNotifierAction* ena = new EventNotifierAction(en);
-    en->deref(xsink);       // EventNotifierAction refs internally
-    composite->add(pa);
-    pa->deref(xsink);       // composite holds ref
-    composite->add(ena);
-    ena->deref(xsink);      // composite holds ref
-    return composite;
+    // each action references what it uses; the references here are released when the function returns
+    ReferenceHolder<QorePromise> promise_holder(promise, xsink);
+    ReferenceHolder<QoreEventNotifier> en_holder(en, xsink);
+    ReferenceHolder<ObjectPromiseAction> pa(new ObjectPromiseAction(promise, promise_obj), xsink);
+    ReferenceHolder<EventNotifierAction> ena(new EventNotifierAction(en), xsink);
+    return new ObjectPromiseNotifierAction(*pa, *ena);
 }
 
 // --- End of out-of-line implementations ---
@@ -20195,6 +20191,10 @@ public:
         }
     }
 };
+
+const std::type_info& qore_http_client_ssl_upgrade_type() {
+    return typeid(HttpClientSslUpgradePollOperation);
+}
 
 SocketUpgradeClientSslPollOperation* qore_http_client_ssl_upgrade(ExceptionSink* xsink,
         QoreSocketObject* sock, SslUpgradeMode mode, QoreSSLCertificate* certificate, QoreSSLPrivateKey* private_key,

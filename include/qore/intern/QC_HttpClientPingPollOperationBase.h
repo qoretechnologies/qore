@@ -36,6 +36,7 @@
 #include "qore/SocketPollOperationBase.h"
 #include "qore/ReferenceHolder.h"
 #include "qore/QoreThreadLock.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
 #include <string>
@@ -57,7 +58,7 @@
 
     @since %Qore 3.0
 */
-class HttpClientPingPollOperationPriv : public SocketPollOperationBase {
+class HttpClientPingPollOperationPriv : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     //! Creates the ping/verify poll operation
     /** @param self the QoreObject wrapping this private data
@@ -109,6 +110,12 @@ public:
     DLLLOCAL QoreHashNode* getErrorInfo() const;
 
     DLLLOCAL void cleanup(ExceptionSink* xsink);
+
+    //! Gives the values that the operation holds to the registration checks (qore#9868)
+    /** Can be called from any thread; it never waits for the I/O thread, which holds the locks taken here only to change
+        what they protect
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
     //! Releases the operation's state (cleanup()) with its last reference
     /** An async I/O controller that holds the operation can still continue it after the destructor of its object

@@ -195,6 +195,47 @@ Http3ClientPollOperationPriv::~Http3ClientPollOperationPriv() {
     }
 }
 
+int Http3ClientPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    // the last references to the actions are released by a callback worker, after the lock
+    QoreAsyncActionCheckRefs actions;
+    {
+        // an action stays here while the I/O thread executes it; the responses that wait for the registration of their
+        // stream are made of data received from the network
+        QorePollOperationValueLock sl(stream_lock);
+        if (!sl) {
+            return -1;
+        }
+        for (const auto& i : stream_actions) {
+            actions.add(i.second);
+        }
+        for (const auto& i : completed_channel_actions) {
+            actions.add(i.second);
+        }
+        for (const auto& i : buffered_dispatch) {
+            actions.add(i.second.cancelled_action);
+        }
+        if (error_info) {
+            values.push(error_info->refSelf(), nullptr);
+        }
+    }
+    {
+        QorePollOperationValueLock ml(migration_lock);
+        if (!ml) {
+            return -1;
+        }
+        for (const auto& i : migration_requests) {
+            if (i.second->arg) {
+                values.push(i.second->arg.refSelf(), nullptr);
+            }
+        }
+    }
+    if (actions.getValuesForCheck(values)) {
+        return -1;
+    }
+    // set by the constructor and released with the last reference to this operation
+    return inner_op ? qore_poll_operation_add_inner_values(inner_op, values) : 0;
+}
+
 void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     // a requester waiting for a migration must not wait for an operation that is gone
     failMigrations();
@@ -3146,7 +3187,8 @@ qclass Http3ClientPollOperationBase [
     ns=Qore;
     dom=NETWORK;
     arg=Http3ClientPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<auto>
+    vparent=SocketPollOperationBase<auto>;
+    values_visitor=qore_poll_operation_check_values
 ];
 
 //! Creates the HTTP/3 client poll operation base
@@ -3607,7 +3649,7 @@ nothing Http3ClientPollOperationBase::setStreamStreaming(int stream_id) [flags=N
     // Create a PromiseAction — pure C++ dispatch, no execValue on I/O thread
     QoreObject* promise_obj = const_cast<QoreObject*>(
         get_param_value(args, 1).get<const QoreObject>());
-    ReferenceHolder<PromiseAction> action(new PromiseAction(*promise, promise_obj), xsink);
+    ReferenceHolder<PromiseAction> action(new ObjectPromiseAction(*promise, promise_obj), xsink);
     // Ownership contract: priv->registerStream TAKES the caller's refcount
     // on success (matches Http2ClientPollOperationPriv::submitRequest
     // semantics).  If buffered responses exist, registerStream() also takes a

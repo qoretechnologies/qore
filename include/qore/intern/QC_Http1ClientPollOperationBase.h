@@ -35,6 +35,7 @@
 
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
 #include "qore/intern/AbstractHttpPollConnectionLink.h"
@@ -62,7 +63,7 @@ class HttpClientEventSink;
 
     @since %Qore 3.0
 */
-class DLLLOCAL Http1ClientPollOperationPriv : public SocketPollOperationBase {
+class DLLLOCAL Http1ClientPollOperationPriv : public SocketPollOperationBase, public QorePollOperationValues {
     friend class Http1DuplexSendFailureTest;
 public:
     //! HTTP/1.1 connection states
@@ -322,13 +323,19 @@ public:
     }
 
     DLLLOCAL void setProtocolSwitchedListener(QoreObject* listener, ExceptionSink* xsink) {
-        if (protocol_switched_listener) {
-            protocol_switched_listener->deref(xsink);
-        }
         if (listener) {
             listener->ref();
         }
-        protocol_switched_listener = listener;
+        QoreObject* old_listener;
+        {
+            AutoLocker al(stream_lock);
+            old_listener = protocol_switched_listener;
+            protocol_switched_listener = listener;
+        }
+        // released after the lock, as its release can run code that uses this operation again
+        if (old_listener) {
+            old_listener->deref(xsink);
+        }
     }
 
     //! Can be called from any thread: reads @ref has_error, which is set when the error is stored under the stream lock
@@ -462,6 +469,12 @@ public:
     }
 
     DLLLOCAL void cleanup(ExceptionSink* xsink);
+
+    //! Gives the values that the operation holds to the registration checks (qore#9868)
+    /** Can be called from any thread; it never waits for the I/O thread, which holds the locks taken here only to change
+        what they protect
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
     //! Releases the operation's state (cleanup()) with its last reference
     /** An async I/O controller that holds the operation can still continue it after the destructor of its object

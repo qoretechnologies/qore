@@ -902,7 +902,17 @@ void AsyncIoControllerPriv::postDeletedOpCancel(SocketPollOperationBase* op, int
     }
 }
 
-void AsyncIoControllerPriv::releaseOpOnWorker(SocketPollOperationBase* op) {
+void AsyncIoControllerPriv::dispatchDeferredRelease(AsyncIoDeferredRelease* refs) {
+    std::unique_ptr<AsyncIoDeferredRelease> holder(refs);
+    ensureCallDispatcher();
+    call_dispatcher.load(std::memory_order_acquire)->dispatchReleaseAsync(holder.release());
+}
+
+//! Releases the given (last) reference of an operation or an action on a callback worker of the global controller
+/** See AsyncIoControllerPriv::releaseOpOnWorker()
+*/
+template <typename T>
+static void async_io_release_on_worker(T* op, T* AsyncIoDeferredRelease::* member) {
     // the global controller's workers release it; the controller is not created here (a new controller in a child
     // created with fork(), or one after the library's cleanup, or the creation of objects and threads in a scan of the
     // garbage collector).  The operation's own controller does not hold it any more: an attached operation is
@@ -911,11 +921,10 @@ void AsyncIoControllerPriv::releaseOpOnWorker(SocketPollOperationBase* op) {
     if (ctrl) {
         ExceptionSink xsink;
         if (!ctrl->forked()) {
-            ctrl->ensureCallDispatcher();
             // the release runs in the Program of the operation's object; see AsyncIoDeferredRelease::getProgram()
             std::unique_ptr<AsyncIoDeferredRelease> refs(new AsyncIoDeferredRelease);
-            refs->spop_base = op;
-            ctrl->call_dispatcher.load(std::memory_order_acquire)->dispatchReleaseAsync(refs.release());
+            refs.get()->*member = op;
+            ctrl->dispatchDeferredRelease(refs.release());
             op = nullptr;
         }
         // the global controller is referenced by its object until the library's cleanup
@@ -929,6 +938,23 @@ void AsyncIoControllerPriv::releaseOpOnWorker(SocketPollOperationBase* op) {
     // exception that the operation's cleanup raises is reported by the sink, as there is no caller to take it
     ExceptionSink xsink;
     op->deref(&xsink);
+}
+
+void AsyncIoControllerPriv::releaseOpOnWorker(SocketPollOperationBase* op) {
+    async_io_release_on_worker(op, &AsyncIoDeferredRelease::spop_base);
+}
+
+void AsyncIoControllerPriv::releaseActionOnWorker(AbstractAsyncAction* action) {
+    async_io_release_on_worker(action, &AsyncIoDeferredRelease::action);
+}
+
+void qore_async_action_deref_off_thread(AbstractAsyncAction* action) {
+    if (!action->ROdereference()) {
+        return;
+    }
+    // the last reference, as in qore_socket_poll_op_deref_off_thread(): it is taken again here and handed over
+    action->ROreference();
+    AsyncIoControllerPriv::releaseActionOnWorker(action);
 }
 
 void qore_socket_poll_op_deref_off_thread(SocketPollOperationBase* op) {
@@ -1283,6 +1309,10 @@ void AsyncIoDeferredRelease::release(ExceptionSink* xsink) {
     if (spop_base) {
         spop_base->deref(xsink);
         spop_base = nullptr;
+    }
+    if (action) {
+        action->deref(xsink);
+        action = nullptr;
     }
     udata.discard(xsink);
     udata = QoreValue();

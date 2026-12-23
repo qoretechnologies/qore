@@ -65,6 +65,7 @@
 class QoreObject;
 class QoreSocketObject;
 class SocketPollOperationBase;
+class AbstractAsyncAction;
 
 // AsyncIoController class id, defined in QC_AsyncIoController.cpp; declared here
 // so connection TUs can use getReferencedPrivateData(CID_ASYNCIOCONTROLLER, ...)
@@ -170,6 +171,7 @@ struct AsyncIoDeferredRelease {
     Queue* state_queue = nullptr;                    //!< State event queue (referenced, or nullptr)
     QoreObject* state_queue_obj = nullptr;           //!< State event queue object (referenced, or nullptr)
     SocketPollOperationBase* spop_base = nullptr;    //!< C++ poll operation (referenced, or nullptr)
+    AbstractAsyncAction* action = nullptr;           //!< Action of an asynchronous request (referenced, or nullptr)
     QoreValue udata;                                 //!< Timer user data, e.g. a callback (referenced)
     //! True if the references belong to work that the module cleanup handed over
     //! (QoreSandboxContext::module_cleanup_delegate): release() then runs with the delegation, wherever it runs (a
@@ -209,7 +211,7 @@ struct AsyncIoDeferredRelease {
     //! Returns True if no references are held
     DLLLOCAL bool empty() const {
         return !sock_obj && !sock && !spop_obj && !poll_info && !other && !queue && !queue_obj && !state_queue
-            && !state_queue_obj && !spop_base && !udata.hasNode();
+            && !state_queue_obj && !spop_base && !action && !udata.hasNode();
     }
 
     //! Returns the program the released objects belong to, if known
@@ -1532,6 +1534,12 @@ public:
         released in the calling thread if there is no controller (in a child process created with fork())
     */
     DLLLOCAL static void releaseOpOnWorker(SocketPollOperationBase* op);
+
+    //! Releases the given (last) reference of the action of an asynchronous request, as releaseOpOnWorker()
+    DLLLOCAL static void releaseActionOnWorker(AbstractAsyncAction* action);
+
+    //! Hands references over to a callback worker, which releases them; takes ownership of \a refs
+    DLLLOCAL void dispatchDeferredRelease(AsyncIoDeferredRelease* refs);
 
     //! Returns true if the Qore object of the given C++ poll operation was deleted (see opObjectDeleted())
     /** Called by an I/O thread before each step of an operation; a single atomic load

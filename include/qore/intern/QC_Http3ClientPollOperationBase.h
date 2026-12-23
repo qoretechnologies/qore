@@ -35,6 +35,7 @@
 
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
 #include "qore/intern/AbstractHttpPollConnectionLink.h"
@@ -70,7 +71,7 @@ class Http3ClientConnection;
 
     @since %Qore 3.0
 */
-class DLLLOCAL Http3ClientPollOperationPriv : public SocketPollOperationBase {
+class DLLLOCAL Http3ClientPollOperationPriv : public SocketPollOperationBase, public QorePollOperationValues {
 #ifdef DEBUG
     friend class Http3ClientResponseRegistrationTest;
     friend class Http3ClientClosedRegistrationTest;
@@ -470,6 +471,12 @@ public:
 
     //! Cleanup all referenced objects (must be called before destructor)
     DLLLOCAL void cleanup(ExceptionSink* xsink);
+
+    //! Gives the values that the operation holds to the registration checks (qore#9868)
+    /** Can be called from any thread; it never waits for the I/O thread, which holds the locks taken here only to change
+        what they protect
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
     //! Releases the operation's state (cleanup()) with its last reference
     /** An async I/O controller that holds the operation can still continue it after the destructor of its object

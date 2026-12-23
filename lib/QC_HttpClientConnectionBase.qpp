@@ -79,6 +79,7 @@ qclass HttpClientConnectionBase [
     ns=Qore;
     arg=HttpClientConnectionBase* priv;
     vparent=AbstractHttpPollConnection;
+    values_visitor=qore_http_poll_connection_check_values;
 ];
 
 //! Default constructor
