@@ -1,0 +1,109 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ReplacedElementReleaseTest
+
+#! Tests a store to a list element or a hash key whose replaced value has a destructor that changes the container
+/** The destructor reaches the container through a weak reference.  The store is complete when it runs: the new value is
+    in place, the value of the assignment is the value stored, and what the destructor then does to the container (it
+    reads the element, removes the other one, empties the container, adds so many that its storage is allocated again,
+    removes the element or assigns it) stays.
+
+    replaced-element-release.q does this for lists and hashes in local, global and closure-bound variables, members
+    and other containers, with and without a declared type, with the value of the assignment used and not used, and for
+    the operators that remove an element; also with a destructor that raises an exception (the store stays) and with a
+    new value that the container refuses (its destructor finds the container as it was).  Its output must be the one in
+    replaced-element-release.expected, which the AST interpreter prints, in every execution mode, on the IR tier and in
+    a program compiled with qcc.
+
+    element-copy-failure.q stores a list that a weak reference designates, of which the container takes a copy, while
+    the allocation of the copy fails: the store raises the error, and the list and the container are as they were.  It
+    needs a debug build.
+*/
+class ReplacedElementReleaseTest inherits QUnit::Test {
+    public {
+        #! the output of element-copy-failure.q: the error, the size and the whole elements of the value, the list, the
+        #! value of the assignment
+        const CopyFailureExpected =
+            "list unused: MEMORY-ALLOCATION-ERROR / 2000 2000 / [1, [2], \"x\"]\n"
+            "list used: MEMORY-ALLOCATION-ERROR / 2000 2000 / [1, [2], \"x\"] \"not assigned\"\n"
+            "hash unused: MEMORY-ALLOCATION-ERROR / 2000 2000\n"
+            "hash used: MEMORY-ALLOCATION-ERROR / 2000 2000\n";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/replaced-element-release.q";
+        string expected = ReadOnlyFile::readTextFile(get_script_dir() + "/replaced-element-release.expected");
+        string copy_fixture = get_script_dir() + "/element-copy-failure.q";
+    }
+
+    constructor() : QUnit::Test("release of replaced elements", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                assertEq(expected, ExecModeHarness::run(command(execution_mode)));
+            });
+        }
+        addTestCase("IR tier", sub () {
+            assertEq(expected, ExecModeHarness::run_ir_tier(command("tiered")));
+        });
+        addTestCase("qcc", \testQcc());
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("failed copy of the new value, execution mode " + mode, sub () {
+                skipWithoutDebugging();
+                assertEq(CopyFailureExpected, ExecModeHarness::run(copyCommand(execution_mode)));
+            });
+        }
+        addTestCase("failed copy of the new value, IR tier", sub () {
+            skipWithoutDebugging();
+            assertEq(CopyFailureExpected, ExecModeHarness::run_ir_tier(copyCommand("tiered")));
+        });
+
+        set_return_value(main());
+    }
+
+    testQcc() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string program = dir + "/replaced-element-release";
+        string output = backquote(sprintf("%s -O2 -o %s %s 2>&1", shellQuote(TestInterpreter::require_qcc_compiler()),
+            shellQuote(program), shellQuote(fixture)));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program));
+        assertEq(0, r.rc, "exit status");
+        assertEq(expected, r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    private string command(string mode) {
+        return sprintf("%s --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
+    }
+
+    private string copyCommand(string mode) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(copy_fixture));
+    }
+
+    #! the library that the children use is the one of this process
+    private skipWithoutDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("allocations can be made to fail only in debug builds");
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

@@ -11078,10 +11078,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_impl(
         // the list is grown before it takes the element, which memory that cannot be allocated leaves to be released
         // here (qore#7466)
         if (!*xsink && !qore_list_private::get(*l)->reserve(static_cast<size_t>(index) + 1, xsink)) {
-            l->setEntry(index, entry, xsink);
-            // the value of the assignment is the value stored, which the element type can convert (qore#7589)
-            if (res && !*xsink) {
-                *res = l->retrieveEntry(index).refSelf();
+            // the value of the assignment is the value stored, which the element type can convert (qore#7589); it is
+            // read before the value replaced is released, whose destructor can change the list
+            if (res) {
+                qore_list_private::setEntry(*l, index, entry, xsink, *res);
+            } else {
+                l->setEntry(index, entry, xsink);
             }
         } else {
             entry.discard(xsink);
@@ -11214,10 +11216,12 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_list_index_store_cow_aot_impl(
         // the list is grown before it takes the element, which memory that cannot be allocated leaves to be released
         // here (qore#7466)
         if (!*xsink && !qore_list_private::get(*l)->reserve(static_cast<size_t>(index) + 1, xsink)) {
-            l->setEntry(index, entry, xsink);
-            // the value of the assignment is the value stored, which the element type can convert (qore#7589)
-            if (res && !*xsink) {
-                *res = l->retrieveEntry(index).refSelf();
+            // the value of the assignment is the value stored, which the element type can convert (qore#7589); it is
+            // read before the value replaced is released, whose destructor can change the list
+            if (res) {
+                qore_list_private::setEntry(*l, index, entry, xsink, *res);
+            } else {
+                l->setEntry(index, entry, xsink);
             }
         } else {
             entry.discard(xsink);
