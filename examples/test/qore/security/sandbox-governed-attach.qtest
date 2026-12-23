@@ -399,6 +399,8 @@ string sub call_back(string how) {
     return run(sub () { return host_program().callFunction('own_call_back', sub () { call_through(how,
         'set_thread_init', value('closure')); }); });
 }
+# a closure that stores a closure in the Program when it is called
+code sub storing_closure() { return sub () { host_program().setThreadInit(value('closure')); }; }
 string sub host_in_the_middle() { return run(sub () { host_stores(); return 'done'; }); }
 string sub host_then_tenant() {
     return run(sub () { host_stores(); call_through('callFunction', 'set_thread_init', value('closure')); return 'done';
@@ -1846,6 +1848,13 @@ bool sub own_closure_local() {
         assertRegex(refused, t.callFunction("host_in_the_middle"));
         assertRegex(refused, t.callFunction("host_then_tenant"));
         assertFalse(hp.setThreadInit(), "nothing stored");
+        # the host calls a builtin function through the handle, which calls the tenant's closure: the closure makes the
+        # store, not the host
+        code storing = t.callFunction("storing_closure");
+        foreach string func in (("call_function", "call_function_args")) {
+            assertThrows("SANDBOX-REGISTRATION-ERROR", \hp.callFunction(), (func, storing), func);
+            assertFalse(hp.setThreadInit(), func + ": nothing stored");
+        }
         # a refused call and a failed call of the host leave no record behind
         assertThrows("NO-FUNCTION", \hp.callFunction(), ("call_function", "no_such_function"));
         assertRegex(refused, t.callFunction("call_thread_init", "callFunction", "closure"));
