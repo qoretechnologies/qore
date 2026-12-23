@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An element of a list of native catalogs can be a weak reference to a hash (qore#9705).
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires i18n
+
+%exec-class I18nCatalogElementsTest
+
+class I18nCatalogElementsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("i18n catalog elements", "1.0", \ARGV) {
+        addTestCase("weak references", \testWeak());
+        addTestCase("freed references", \testFreed());
+        addTestCase("wrong types", \testTypes());
+        set_return_value(main());
+    }
+
+    private static hash<auto> catalog(string id, string text) {
+        return {"schema_version": 1, "locales": {"en": {"messages": {id: text}}}};
+    }
+
+    testWeak() {
+        hash<auto> c0 = catalog("greeting", "hello");
+        hash<auto> c1 = catalog("farewell", "goodbye");
+        foreach int i in (0, 1) {
+            list<hash<auto>> l = (c0, c1);
+            l[i] := i ? c1 : c0;
+            foreach MessageCatalog cat in ((new MessageCatalog(l), new MessageCatalog(l, {"use_unreviewed": True}))) {
+                assertEq("hello", cat.tc("greeting", "", "en"), sprintf("greeting, element %d", i));
+                assertEq("goodbye", cat.tc("farewell", "", "en"), sprintf("farewell, element %d", i));
+            }
+        }
+    }
+
+    testFreed() {
+        # a weak reference to a hash that is gone leads to an empty hash, which is no catalog
+        hash<auto> c0 = catalog("greeting", "hello");
+        list<hash<auto>> l = (c0, c0);
+        {
+            hash<auto> tmp = catalog("farewell", "goodbye");
+            l[1] := tmp;
+        }
+        foreach *hash<auto> opts in ((NOTHING, {"use_unreviewed": True})) {
+            assertThrows("I18N-CATALOG-ERROR", "schema_version must be 1",
+                sub () { MessageCatalog cat = opts ? new MessageCatalog(l, opts) : new MessageCatalog(l); });
+        }
+    }
+
+    testTypes() {
+        # the declared parameter type refuses elements of other types before the constructor gets the list, so the check
+        # of the constructor itself is not reached from here
+        foreach auto v in ("a string that is not stored inline", 1, (1, 2), NOTHING) {
+            list<auto> l = (catalog("a", "b"), v);
+            assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { create_object_args("MessageCatalog", (l,)); });
+        }
+    }
+}

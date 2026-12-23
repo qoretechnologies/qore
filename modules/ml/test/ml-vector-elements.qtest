@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An element of a list of vectors can be a weak reference to a list (qore#9705).
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+
+%exec-class MlVectorElementsTest
+
+class MlVectorElementsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ml vector elements", "1.0", \ARGV) {
+        addTestCase("weak references", \testWeak());
+        addTestCase("wrong types", \testTypes());
+        set_return_value(main());
+    }
+
+    testWeak() {
+        list<float> v0 = (1.0, 6.0);
+        list<float> v1 = (3.0, 4.0);
+        foreach int i in (0, 1) {
+            list<list<float>> l = (v0, v1);
+            l[i] := i ? v1 : v0;
+            assertEq((2.0, 5.0), ml_mean_pool(l, (1, 1)), sprintf("mean, element %d", i));
+            assertEq((3.0, 6.0), ml_max_pool(l, (1, 1)), sprintf("max, element %d", i));
+            list<float> scores = ml_cosine_similarity_batch((3.0, 4.0), l);
+            assertEq(2, scores.size());
+            assertFloatEq(27.0 / (5.0 * sqrt(37.0)), scores[0], 1e-10, sprintf("similarity 0, element %d", i));
+            assertFloatEq(1.0, scores[1], 1e-10, sprintf("similarity 1, element %d", i));
+        }
+
+        # a weak reference in a row that the mask leaves out
+        list<list<float>> m = (v0, v1);
+        m[1] := v1;
+        assertEq((1.0, 6.0), ml_mean_pool(m, (1, 0)));
+        assertEq((1.0, 6.0), ml_max_pool(m, (1, 0)));
+
+        # the list that the weak reference led to is gone: an empty list is no vector
+        list<list<float>> l = (v0, v1);
+        {
+            list<float> tmp = (5.0, 5.0);
+            l[1] := tmp;
+        }
+        assertThrows("ML-DATA-ERROR", \ml_mean_pool(), (l, (1, 1)));
+        assertThrows("ML-DATA-ERROR", \ml_max_pool(), (l, (1, 1)));
+        assertThrows("ML-DATA-ERROR", \ml_cosine_similarity_batch(), ((3.0, 4.0), l));
+    }
+
+    testTypes() {
+        # the declared parameter types refuse elements of other types before the functions get the list, so the checks
+        # of the functions themselves are not reached from here
+        foreach auto v in ("a string that is not stored inline", 1, {"a": 1}, NOTHING) {
+            list<auto> l = ((1.0, 2.0), v);
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \ml_mean_pool(), (l, (1, 1)));
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \ml_max_pool(), (l, (1, 1)));
+            assertThrows("RUNTIME-OVERLOAD-ERROR", \ml_cosine_similarity_batch(), ((3.0, 4.0), l));
+        }
+    }
+}
