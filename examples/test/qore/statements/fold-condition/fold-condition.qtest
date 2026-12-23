@@ -36,6 +36,8 @@ class FoldConditionTest inherits QUnit::Test {
                     "assigned converted 222",
                 "text: select right twice choice branch map while3 do3 for3 yes",
                 "false: while0 do1 for0 no not 000",
+                "number: less not-less float differ select sum call while1 for2 yes",
+                "buffer: less zero differ select call while0 for1 no",
             ),
         };
 

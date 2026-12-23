@@ -829,7 +829,54 @@ static bool expressionGivesBool(const QoreValue& val) {
     return cmp && !comparisonOperandMayBeBuffer(cmp->getLeft()) && !comparisonOperandMayBeBuffer(cmp->getRight());
 }
 
-static bool conditionValueSurvivesDiscardTemps(const QoreValue& val) {
+//! returns true if the instruction that made the value of a condition is a comparison of ints or floats
+/** Its value is a bool for certain, whatever its operands hold, also where their types do not prove it (see
+    expressionGivesBool()): the instruction takes an int or a float out of the value of each operand (0 for a value that
+    has none, such as a buffer) before the temporaries are released, and its result is that of the comparison of the two
+    numbers, a bool in the IR interpreter and an i1 in native code, which refers to no operand.  The comparisons of
+    values of any type (QoreIROpcode::EqAny and others), which can give a buffer, and of plugins, which can give an
+    object, are not listed, and those of strings are not needed here; a Phi or an Invoke is not a comparison.
+
+    The optimizer finds the bound of a loop in a branch on the value of such a comparison (i < l.size()), which a
+    conversion between them would hide.
+*/
+static bool conditionMadeByNativeComparison(QoreIRBuilder& builder, QoreIRValue cond) {
+    const QoreIRBasicBlock* block = builder.getBlock();
+    if (!block) {
+        return false;
+    }
+    for (auto i = block->instructions.rbegin(), e = block->instructions.rend(); i != e; ++i) {
+        const QoreIRInstruction* inst = i->get();
+        if (!inst || !inst->result.isValid()) {
+            continue;
+        }
+        // only the instruction that defines the value: every value is defined once
+        if (inst->result.id != cond.id) {
+            return false;
+        }
+        switch (inst->opcode) {
+            case QoreIROpcode::EqInt:
+            case QoreIROpcode::NeInt:
+            case QoreIROpcode::LtInt:
+            case QoreIROpcode::LeInt:
+            case QoreIROpcode::GtInt:
+            case QoreIROpcode::GeInt:
+            case QoreIROpcode::EqFloat:
+            case QoreIROpcode::NeFloat:
+            case QoreIROpcode::LtFloat:
+            case QoreIROpcode::LeFloat:
+            case QoreIROpcode::GtFloat:
+            case QoreIROpcode::GeFloat:
+                return true;
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
+//! returns true if the value \a cond of the condition \a val is a bool that the release of the temporaries leaves alone
+static bool conditionValueSurvivesDiscardTemps(QoreIRBuilder& builder, const QoreValue& val, QoreIRValue cond) {
     // A condition value survives the discard.temps emitted just before the
     // branch only if it can never be a refcounted heap temporary that
     // discard.temps would free.  Integers are deliberately excluded here even
@@ -843,7 +890,8 @@ static bool conditionValueSurvivesDiscardTemps(const QoreValue& val) {
     // still live, so only an operator that gives a bool qualifies, not every
     // expression of the parse type bool: any other condition is converted, which
     // costs one instruction, and only where the condition has temporaries.
-    return QoreTypeInfo::isType(getExprTypeInfo(val), NT_BOOLEAN) && expressionGivesBool(val);
+    return conditionMadeByNativeComparison(builder, cond)
+        || (QoreTypeInfo::isType(getExprTypeInfo(val), NT_BOOLEAN) && expressionGivesBool(val));
 }
 
 static QoreIRPluginOperationRef pluginOperationRefFromInfo(const QorePluginResolvedOperationInfo& info,
@@ -2573,7 +2621,8 @@ bool QoreIRLowering::lowerIfStatement(const IfStatement* if_stmt, std::string& e
         abandon_if_lvars();
         return false;
     }
-    QoreIRValue cond_bool = !condition_needs_cleanup || conditionValueSurvivesDiscardTemps(if_stmt->getCond())
+    QoreIRValue cond_bool = !condition_needs_cleanup
+            || conditionValueSurvivesDiscardTemps(builder, if_stmt->getCond(), cond)
         ? cond
         : builder.createUnaryOp(QoreIROpcode::ToBool, cond, if_stmt->loc)->result;
     if (condition_needs_cleanup) {
@@ -2696,7 +2745,8 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
         return false;
     }
     // Convert node values to scalar bool so the branch operand survives DiscardTemps.
-    QoreIRValue cond_bool = !condition_needs_cleanup || conditionValueSurvivesDiscardTemps(do_stmt->getCond())
+    QoreIRValue cond_bool = !condition_needs_cleanup
+            || conditionValueSurvivesDiscardTemps(builder, do_stmt->getCond(), cond)
         ? cond
         : builder.createUnaryOp(QoreIROpcode::ToBool, cond, stmt->loc)->result;
     if (condition_needs_cleanup) {
@@ -2801,7 +2851,7 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
         }
         // Convert node values to scalar bool so the branch operand survives DiscardTemps.
         QoreIRValue cond_bool = !condition_needs_cleanup
-                || conditionValueSurvivesDiscardTemps(while_stmt->getCond())
+                || conditionValueSurvivesDiscardTemps(builder, while_stmt->getCond(), cond)
             ? cond
             : builder.createUnaryOp(QoreIROpcode::ToBool, cond, while_stmt->loc)->result;
         if (condition_needs_cleanup) {
@@ -2990,7 +3040,8 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
         }
         // Convert node values to scalar bool so the branch operand survives DiscardTemps.
         QoreIRValue cond_bool = (!condition_needs_cleanup
-                || !cond_expr || cond_expr.isNothing() || conditionValueSurvivesDiscardTemps(cond_expr))
+                || !cond_expr || cond_expr.isNothing()
+                || conditionValueSurvivesDiscardTemps(builder, cond_expr, cond_value))
             ? cond_value
             : builder.createUnaryOp(QoreIROpcode::ToBool, cond_value, stmt->loc)->result;
         if (condition_needs_cleanup) {
@@ -4571,7 +4622,7 @@ bool QoreIRLowering::lowerSwitchStatement(const SwitchStatement* switch_stmt, st
             if (!cond.isValid()) {
                 return false;
             }
-            match_value = !cmp_needs_cleanup || conditionValueSurvivesDiscardTemps(cmp)
+            match_value = !cmp_needs_cleanup || conditionValueSurvivesDiscardTemps(builder, cmp, cond)
                 ? cond
                 : builder.createUnaryOp(QoreIROpcode::ToBool, cond, node->loc)->result;
             if (cmp_needs_cleanup) {

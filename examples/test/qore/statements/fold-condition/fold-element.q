@@ -130,10 +130,30 @@ string sub given(string k, int i) {
     return r + ((select (foldl $1 == $2, (map make(k, $1), (i,))), True) ? " yes" : " no");
 }
 
+# comparisons of operands with the type int or float, which the code compares as ints or floats, when the value of an
+# operand is another one: the element of the fold
+string sub numbers(string k, int i) {
+    string r = "";
+    if ((foldl 1, (map make(k, $1), (i,))) < 3) { r += "less "; }
+    if ((foldl 1, (map make(k, $1), (i,))) >= 1) { r += "not-less "; }
+    if (0 == (foldr 1, (map make(k, $1), (i,)))) { r += "zero "; }
+    if ((foldl 1.5, (map make(k, $1), (i,))) > 0.5) { r += "float "; }
+    if (0.5 != (foldl 1.5, (map make(k, $1), (i,)))) { r += "differ "; }
+    if ((select (foldl 1, (map make(k, $1), (i,))), True) <= 2) { r += "select "; }
+    if ((foldl 1, (map make(k, $1), (i,))) + 1 > 1) { r += "sum "; }
+    if ((foldl 1, (map make(k, $1), (i,))) < make("text", i).size()) { r += "call "; }
+    int n = 0;
+    while (n < (foldl 1, (map make(k, $1), (i,)))) { if (++n == 3) { break; } }
+    r += "while" + n;
+    for (n = 0; n <= (foldl 1, (map make(k, $1), (i,))); ++n) { if (n == 3) { break; } }
+    r += " for" + n;
+    return r + ((foldl 1, (map make(k, $1), (i,))) > 0 ? " yes" : " no");
+}
+
 int rounds = (ARGV[0] ?? "1").toInt();
 for (int i = 0; i < rounds; ++i) {
     foreach string kind in (Kinds) {
-        foreach code c in ((\expressions(), \sources(), \places(), \given())) {
+        foreach code c in ((\expressions(), \sources(), \places(), \given(), \numbers())) {
             string r;
             try { r = c(kind, i); } catch (hash<ExceptionInfo> ex) { r = ex.err; }
             printf("%s: %s\n", kind, r);
