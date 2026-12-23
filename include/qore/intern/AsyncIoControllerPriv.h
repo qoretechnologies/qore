@@ -3786,8 +3786,10 @@ public:
         DBG_CANCEL_STOP_WAITS = 7,
         //! not a pause: an I/O thread that is otherwise idle stays because a cancellation waits for a step's result
         DBG_CANCEL_AUTOSTOP_KEPT = 8,
+        //! an idle I/O thread waits right before its atomic autostop decision lock (qore#9851)
+        DBG_CANCEL_BEFORE_AUTOSTOP_DECISION = 9,
         //! the number of points
-        DBG_CANCEL_POINT_COUNT = 9,
+        DBG_CANCEL_POINT_COUNT = 10,
     };
 
     //! Debug-only: requests a pause at the given point of the cancellation of a Program's operations, or ends it
@@ -3802,6 +3804,9 @@ public:
     //! Debug-only: waits until a thread has taken the pause requested at the given point; returns false if none did
     //! when \a timeout_ms elapsed
     DLLLOCAL static bool dbgWaitCancelPointTaken(int point, int timeout_ms);
+
+    //! Debug-only: returns true if a pause is currently requested at the given point (lock-free fast check)
+    DLLLOCAL static bool dbgCancelPauseArmed(int point);
 
     //! Debug-only: pauses the calling thread at the given point if a pause was requested there, until it is ended
     DLLLOCAL static void dbgTakeCancelPause(int point);
@@ -3958,6 +3963,14 @@ private:
     /** @return true if the I/O thread should exit
     */
     DLLLOCAL bool processCommands(IoThreadContext& t, ExceptionSink* xsink);
+
+    //! Check whether an idle I/O thread should autostop; re-checks all shared state atomically under m
+    /** @param t the calling I/O thread context
+        @param has_pending_deliveries true if deferred deliveries or aborts are pending in this iteration
+        @param poll_deadline_us updated with the autostop grace deadline if the thread stays alive in its grace window
+        @return true if the I/O thread has committed to exiting (exiting=true, running=false)
+    */
+    DLLLOCAL bool checkAutostop(IoThreadContext& t, bool has_pending_deliveries, int64& poll_deadline_us);
 
     //! Releases all refcounted resources on a command that will not be
     //! processed — used to avoid leaks when the I/O thread is shutting
