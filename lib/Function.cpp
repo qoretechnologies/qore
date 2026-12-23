@@ -70,6 +70,7 @@
 #include "qore/intern/QoreAmbientDateLiteral.h"
 
 #include <algorithm>
+#include <iterator>
 #include <atomic>
 #include <bit>
 #include <cassert>
@@ -6990,11 +6991,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             }
         }
 
-        if (runtime_match) {
-            assert(!variant);
-            break;
+        // Finish the class first: a later variant can break a tie. If several candidates remain
+        // and no winner is known, a better score in a parent must not decide the call (qore#9774).
+        if (!variant && npv > 1 && std::next(aqfi) != aqfe) {
+            runtime_match = true;
+            if (type_param_inst) {
+                type_param_inst->clear();
+            }
         }
-        if (variant) {
+        if (variant || runtime_match) {
             break;
         }
     }
@@ -7590,11 +7595,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
             }
         }
 
-        if (runtime_match) {
-            assert(!variant);
-            break;
+        // Finish the class first: a later variant can break a tie. If several candidates remain
+        // and no winner is known, a better score in a parent must not decide the call (qore#9774).
+        if (!variant && npv > 1 && std::next(aqfi) != aqfe) {
+            runtime_match = true;
+            if (type_param_inst) {
+                type_param_inst->clear();
+            }
         }
-        if (variant) {
+        if (variant || runtime_match) {
             break;
         }
     }
@@ -8801,20 +8810,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
             }
         }
 
-        // stop searching if we have to match at runtime
-        if (runtime_match) {
-            assert(!variant);
-            break;
-        }
-
-        if (runtime_match) {
-            if (variant) {
-                variant = nullptr;
+        // Finish the class first: a later variant can break a tie. If several candidates remain
+        // and no winner is known, a better score in a parent must not decide the call (qore#9774).
+        if (!variant && npv > 1 && std::next(aqfi) != aqfe) {
+            runtime_match = true;
+            if (type_param_inst) {
+                type_param_inst->clear();
             }
-            break;
         }
-        // issue 1229: stop searching the class hierarchy if a match found
-        if (variant) {
+        if (variant || runtime_match) {
             break;
         }
     }

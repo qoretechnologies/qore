@@ -41579,6 +41579,34 @@ static void ut_parse_find_variant_no_args_type_param_inst(UnitTestCounters& c) {
     pgm->waitForTerminationAndDeref(&xsink);
 }
 
+//! An ambiguous child method must not yield a parent's return type in the search without diagnostics (qore#9774).
+static void ut_parse_find_variant_ambiguous_child(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    QoreProgram* pgm = new QoreProgram(PO_NO_CHILD_PO_RESTRICTIONS);
+    pgm->parse("%modern\n"
+        "class Parent { *string m(string v, ...) { return \"parent\"; } }\n"
+        "class Child inherits Parent {\n"
+        "    string m(softfloat v) { return \"child\"; }\n"
+        "    string m(softint v) { return \"integer\"; }\n"
+        "}\n", "ambiguous-child-test", &xsink, nullptr, 0);
+    UT_ASSERT(c, !xsink, "the program with competing child variants parses");
+    const QoreClass* cls = xsink ? nullptr : pgm->findClass("Child", &xsink);
+    const QoreMethod* method = cls ? cls->findLocalMethod("m") : nullptr;
+    UT_ASSERT(c, method, "the child method is found");
+    if (method) {
+        QoreProgramContextHelper pch(pgm);
+        bool runtime_possible = false;
+        const QoreFunction* func = qore_method_private::get(*method)->getFunction();
+        const AbstractQoreFunctionVariant* variant = func->parseFindVariantNoDiagnostics(
+            type_vec_t{stringTypeInfo}, nullptr, nullptr, nullptr, nullptr, &runtime_possible);
+        UT_ASSERT(c, !variant, "the exact parent match is not selected");
+        UT_ASSERT(c, runtime_possible, "the call can be resolved at run time");
+    }
+    xsink.handleExceptions();
+    xsink.clear();
+    pgm->waitForTerminationAndDeref(&xsink);
+}
+
 // --- qore#8278: a synchronous pool hit waits for a connection that is still connecting ---
 
 //! A pooled connection with no I/O that is connecting until a test makes it ready or closes it; it has room for
@@ -43148,6 +43176,7 @@ static QoreValue f_dbg_run_variant_search_tests(const QoreListNode* params, Runt
         ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_parse_find_variant_no_args_type_param_inst(c);
+    ut_parse_find_variant_ambiguous_child(c);
     return make_unit_test_result(c, xsink);
 }
 

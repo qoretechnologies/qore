@@ -90,6 +90,11 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Ambiguous Overloads in a Derived Class
+    When several @ref overloaded_methods "method variants" in a derived class match and the parser cannot choose
+    between them, it now leaves the choice to run time instead of selecting a better match in a parent class
+    (<a href="https://github.com/qoretechnologies/qore/issues/9774">issue 9774</a>).
+
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
