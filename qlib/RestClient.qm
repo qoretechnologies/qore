@@ -55,7 +55,7 @@
 %requires json
 
 module RestClient {
-    version = "2.19";
+    version = "2.20";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -351,6 +351,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_20 RestClient v2.20
+    - the \c oauth2_token_expiry_hint option gives the lifetime of a token in minutes everywhere where it is used
+      (<a href="https://github.com/qoretechnologies/qore/issues/9818">issue 9818</a>)
 
     @section restclientv2_19 RestClient v2.19
     - the constructors of a REST connection take the token signer in the \c alt_token_signer and

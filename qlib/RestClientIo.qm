@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.10";
+    version = "1.11";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,10 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_11 Version 1.11
+    - the \c oauth2_token_expiry_hint option gives the lifetime of a token in minutes everywhere where it is used
+      (<a href="https://github.com/qoretechnologies/qore/issues/9818">issue 9818</a>)
 
     @subsection restclientio_v1_10 Version 1.10
     - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
