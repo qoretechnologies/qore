@@ -202,6 +202,7 @@ PgsqlSqlUtilBase::PgsqlTable method getSqlValueImpl(auto v) private
 PgsqlSqlUtilBase::PgsqlTable method getTableCommentSqlImpl(*string comment) private
 PgsqlSqlUtilBase::PgsqlTable method getTruncatePartitionSqlImpl(string partition_name, *hash<auto> opt) private
 PgsqlSqlUtilBase::PgsqlTable method getUpdateSql(hash<auto> set, *hash<auto> cond) public
+PgsqlSqlUtilBase::PgsqlTable method getUpsertSelectSql(hash<auto> row, object<::SqlUtil::Columns> cols, reference<list<string>> updc, *hash<auto> opt, *hash<string, string> compare_sql) private
 PgsqlSqlUtilBase::PgsqlTable method getWhereColumnComparisonIntern(reference<hash<::SqlUtil::QueryInfo>> info, string cn, string column_name, *string cprefix, string op, auto arg) private
 PgsqlSqlUtilBase::PgsqlTable method hasPgsqlArrayBind() private
 PgsqlSqlUtilBase::PgsqlDatabase method getAlignSqlImpl(hash schema_hash, *hash opt) private
