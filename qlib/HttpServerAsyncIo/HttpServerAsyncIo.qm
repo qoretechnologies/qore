@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.3";
+    version = "1.4";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,12 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_4 Version 1.4
+    - the registration of a stream's listener ends with the stream: the server gives the handler of an HTTP/2 or HTTP/3
+      WebSocket the code that removes the listener (\c deregister_stream_listener in the connection's \c header-info)
+    - @ref HttpServerAsyncIo::Http2PollOperation::registerStreamListener() "registerStreamListener()" notifies the
+      listener of an HTTP/2 stream once, also if nothing has arrived for the stream yet
 
     @subsection httpserverasyncio_v1_3 Version 1.3
     - SSE streams are bounded by a minimum rate at which the client must take the data that waits for it, on

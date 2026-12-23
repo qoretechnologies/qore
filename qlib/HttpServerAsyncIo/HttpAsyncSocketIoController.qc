@@ -5058,6 +5058,27 @@ public class HttpAsyncSocketIoController {
         return map $1.getStreamRegistrationInfo(), ops;
     }
 
+    #! Returns the numbers of the stream registrations of the open HTTP/2 connections (for diagnostics)
+    /** @return a list of hashes, one for each HTTP/2 connection, as given by
+        @ref Http2PollOperation::getStreamRegistrationInfo()
+
+        @since %HttpServerAsyncIo 1.4
+    */
+    list<hash<string, int>> getHttp2StreamRegistrationInfo() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        list<Http2PollOperation> ops = ();
+        {
+            AutoReadLock al(m_pin);
+            foreach hash<auto> i in (connections.pairIterator()) {
+                if (i.value.stream_op instanceof Http2PollOperation) {
+                    push ops, cast<Http2PollOperation>(i.value.stream_op);
+                }
+            }
+        }
+        return map $1.getStreamRegistrationInfo(), ops;
+    }
+
     #! Returns the total number of operations in all I/O controller caches (useful for testing cleanup)
     /** This method returns the sum of cache sizes across all I/O threads. A non-zero value
         after connections are closed indicates a cache leak (poll operations not properly cancelled).
@@ -6500,6 +6521,10 @@ public class HttpAsyncSocketIoController {
                 },
                 "register_stream_listener": sub (object listener) {
                     h3op.registerStreamListener(session_id, stream_id, listener);
+                },
+                # removes the listener of a stream that has ended
+                "deregister_stream_listener": sub () {
+                    h3op.deregisterStreamListener(session_id, stream_id);
                 },
                 # Wires an SSE response stream to the QUIC stream-teardown
                 # notification.  QUIC multiplexes every session onto the shared
@@ -11076,6 +11101,10 @@ public class HttpAsyncSocketIoController {
                 "stream_data_queue": stream_data_queue,
                 "stream_uses_frame_state": stream_uses_frame_state,
                 "register_stream_listener": register_stream_listener,
+                # removes the listener of a stream that has ended
+                "deregister_stream_listener": sub () {
+                    dispatch_h2op.deregisterStreamListener(dispatch_stream_id);
+                },
                 "send_stream_data": send_stream_data,
                 "io_wake": sub () { controller.wakeSocket(dispatch_sock); },
             },

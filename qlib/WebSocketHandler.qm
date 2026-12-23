@@ -143,6 +143,7 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - on HTTP/3, a broadcast (@ref WebSocketHandler::WebSocketHandler::sendAll() "WebSocketHandler::sendAll()") goes on
       to the other connections after a connection whose client reset its stream, and that connection is closed
       (<a href="https://github.com/qoretechnologies/qore/issues/9740">issue 9740</a>)
+    - the listener of a stream is removed when the stream ends
     - an HTTP/2 or HTTP/3 connection that the server closes while it is being set up, for example for its first message,
       waits for the client's close frame up to the close timeout, as at any other time
 
@@ -2116,6 +2117,9 @@ class WebSocketStreamProcessor {
         #! a frame (see @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()",
         #! qore#9323); decided once, for the handler of the stream
         bool tld_frame;
+
+        #! Removes this object as the stream's data listener; called once, when the stream is closed
+        *code<nothing()> deregister;
     }
 
     #! Logs why a message received fails the stream, with the logError() of the handler
@@ -2139,9 +2143,13 @@ class WebSocketStreamProcessor {
         @ref HttpServer::AbstractHttpSocketHandlerInterface::grantServerStart() "grantServerStart()"); only then can
         the handler verify the frames of its messages (see @ref HttpServer::ServerFrameMarker "ServerFrameMarker",
         qore#9079)
+        @param stream_ctx the stream context that the handler created for the connection
+        @param deregister removes this object as the stream's data listener; called when the stream is closed, after
+        which @ref notifyIo() does nothing (since %WebSocketHandler 2.13)
     */
     constructor(WebSocketConnection wsc, WebSocketHandler handler, Counter done, bool server_started = False,
-            *AsyncSocketIo::AbstractStreamContext stream_ctx) {
+            *AsyncSocketIo::AbstractStreamContext stream_ctx, *code<nothing()> deregister) {
+        self.deregister = deregister;
         self.wsc = wsc;
         self.stream_ctx = stream_ctx;
         self.handler = handler;
@@ -2196,6 +2204,7 @@ class WebSocketStreamProcessor {
     private bool markClosedOnce() {
         *int close_timer;
         *code<nothing()> cb;
+        *code<nothing()> dereg;
         {
             AutoLock al(close_lock);
             if (closed) {
@@ -2204,6 +2213,7 @@ class WebSocketStreamProcessor {
             closed = True;
             close_timer = remove close_timer_id;
             cb = remove done_callback;
+            dereg = remove deregister;
         }
         # on the thread that processes the frames (which holds process_mutex), the frames not read yet are read for
         # the client's close frame before the end of the stream reports the close code (connectionClosed() runs on
@@ -2218,6 +2228,16 @@ class WebSocketStreamProcessor {
             } catch () {}
         }
         cancelHeartbeatTimer();
+        # a closed stream needs no notification (see notifyIo()): the HTTP connection, which can outlive any number of
+        # streams, does not keep this object and the WebSocket connection
+        if (dereg) {
+            try {
+                dereg();
+            } catch (hash<ExceptionInfo> ex) {
+                handler.logError("exception removing the listener of an ended WebSocket stream: %s",
+                    log_get_masked_exception_string(ex));
+            }
+        }
         done.dec();
         if (cb) {
             try {
@@ -4208,7 +4228,9 @@ handler.setCloseTimeout(2s);
         *code<nothing(code<nothing()>)> submit_end = server_info.ws_submit;
         *code<nothing()> accept_end = server_info.ws_accept_end;
         Counter stream_done(1);
-        WebSocketStreamProcessor stream_proc(wsc, self, stream_done, server_started, ws_stream_ctx);
+        *code<nothing()> deregister_listener = server_info.deregister_stream_listener;
+        WebSocketStreamProcessor stream_proc(wsc, self, stream_done, server_started, ws_stream_ctx,
+            deregister_listener);
         # set before the listener is registered: a message can stop the connection from then on
         stream_proc.setCloseTimeout(get_duration_milliseconds(close_timeout));
         wsc.setStreamProcessor(stream_proc);
@@ -4220,6 +4242,11 @@ handler.setCloseTimeout(2s);
         # The I/O controller dispatches onStreamData() to a worker for both H2 and H3
         *code<nothing(object)> register_listener =
             server_info.register_stream_listener;
+        # an exception, a cancellation of the thread, or a stream that closed before its listener was registered: the
+        # stream processor has removed no listener then, or removed it too early
+        on_exit if (deregister_listener && (!deferred || stream_proc.isClosed())) {
+            deregister_listener();
+        }
         if (register_listener) {
             logDebug("WebSocketHandler: registering stream listener for cid %y (h2=%y h3=%y)",
                 cid, is_http2, is_http3);
@@ -4252,6 +4279,9 @@ handler.setCloseTimeout(2s);
                 endAsyncConnection(NOTHING, end_wsc, cid, lid, server_end, server_hold, server_started);
             };
             deferred = True;
+            on_error if (deregister_listener) {
+                deregister_listener();
+            }
             accept_end();
             stream_proc.setDoneCallback(sub () {
                 # the end is handed over to the thread that runs it (qore#7986): the stream processor keeps this
