@@ -154,7 +154,13 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
     private {
         #! the writer object
         FixedLengthAbstractWriter writer;
+    }
+
+    private:internal {
+        #! The output, if a path was given
         *ProviderOutputStream output;
+
+        #! The path given as an argument, not with the \c path option
         *string file_name;
     }
 

@@ -102,9 +102,17 @@ public namespace EdifactUtil {
             #! The writer
             EdifactAbstractWriter m_writer;
 
+            #! Options
+            *hash<auto> m_opts;
+
+            #! File path
+            *string m_path;
+
+        }
+
+        private:internal {
             #! The checked output destination
             ProviderOutputStream output;
-
         }
 
         #! Creates the data provider
@@ -122,6 +130,8 @@ public namespace EdifactUtil {
 
         private:internal initOutput(string path, *hash<auto> opts) {
             check_creator_file_access("the path of an EDIFACT file writer");
+            m_opts = opts;
+            m_path = path;
             output = new ProviderOutputStream(path, opts.file_flags ?? (O_CREAT | O_WRONLY | O_TRUNC), 0644);
             m_writer = new EdifactWriter(output, opts);
         }
