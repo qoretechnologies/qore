@@ -213,13 +213,18 @@ int qore_queue_private::waitReadIntern(ExceptionSink *xsink, int timeout_ms) {
             }
             // Check for interrupt
             if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                // the signal of a value can have woken this thread: it is for the next reader then
+                if (head && getReadWaitingIntern()) {
+                    read_cond.signal();
+                }
                 return QW_ERROR;  // Exception already raised
             }
         } else {
             rc = QORE_COND_RESULT_TIMEOUT;
         }
 
-        if (rc == QORE_COND_RESULT_TIMEOUT) {
+        // a value that came when the timeout ended is taken, as its signal can have woken this thread
+        if (rc == QORE_COND_RESULT_TIMEOUT && !head && getLenIntern() != Queue_Deleted) {
 #ifdef DEBUG
             // if an error has occurred, then it must be due to a timeout
             if (!timeout_ms)
@@ -268,13 +273,18 @@ int qore_queue_private::waitWriteIntern(ExceptionSink *xsink, int timeout_ms) {
             }
             // Check for interrupt
             if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                // the signal of an entry that became free can have woken this thread: it is for the next writer then
+                if (getLenIntern() != Queue_Deleted && getLenIntern() < max) {
+                    signalWritersIntern(1);
+                }
                 return QW_ERROR;  // Exception already raised
             }
         } else {
             rc = QORE_COND_RESULT_TIMEOUT;
         }
 
-        if (rc == QORE_COND_RESULT_TIMEOUT) {
+        // an entry that became free when the timeout ended is used, as its signal can have woken this thread
+        if (rc == QORE_COND_RESULT_TIMEOUT && getLenIntern() >= max) {
 #ifdef DEBUG
             // if an error has occurred, then it must be due to a timeout
             if (!timeout_ms)
@@ -689,10 +699,9 @@ void qore_queue_private::clear(ExceptionSink* xsink, QoreObject* self) {
         takeAllIntern(values);
         setLenIntern(0);
         roomIntern(rn);
-
-        if (getWriteWaitingIntern()) {
-            write_cond.signal();
-        }
+        // every entry of the queue is free, however many values it held (it can hold more than its maximum; see
+        // tryPush())
+        signalWritersIntern(max);
     }
 }
 

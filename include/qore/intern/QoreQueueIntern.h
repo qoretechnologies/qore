@@ -229,6 +229,16 @@ private:
         return write_waiting.load(std::memory_order_relaxed);
     }
 
+    //! Wakes the writers that can store a value now; called with the lock held after entries became free
+    /** @param entries the number of entries that became free: one writer is woken for each, as a writer that is woken
+        for an entry that another one takes only waits again
+    */
+    DLLLOCAL void signalWritersIntern(int entries) {
+        for (int i = QORE_MIN(entries, static_cast<int>(getWriteWaitingIntern())); i > 0; --i) {
+            write_cond.signal();
+        }
+    }
+
     // called in the lock; returns -1 if not possible (cannot write to the queue) or 0 of OK
     DLLLOCAL int checkWriteIntern(ExceptionSink* xsink, bool always_error = false);
 
