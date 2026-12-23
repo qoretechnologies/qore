@@ -1,0 +1,1193 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GraphQL
+
+%exec-class GraphQLFragmentComplexityTest
+
+class GraphQLFragmentComplexityTest inherits QUnit::Test {
+    private {
+        const HangGuardMs = 60000;
+        GraphQLSchema schema;
+    }
+
+    constructor() : Test("GraphQLFragmentComplexityTest", "1.0", \ARGV) {
+        schema = new GraphQLSchema(
+            "input Inp { a: [Int] b: Inp } "
+            "type Query { ok(x: String): String ints(x: [Int]): Int obj(x: Inp): Int other: Int node: Query } "
+            "type Mutation { buy: String first: Query second: Query insertRows(rows: [Int]): Int "
+            "insertTwo(a: [Int], b: [Int]): Int } "
+            "type Subscription { events(x: [Int]): Int }");
+        addTestCase("memoized fragment complexity rejects over-limit chains quickly", \fragmentChainOverLimitTest());
+        addTestCase("valid fragment chains below limit still pass", \fragmentChainValidTest());
+        addTestCase("deep nesting, aliases, cycles, and variable propagation", \edgeCasesTest());
+        addTestCase("fragment first reached at depth limit is not memoized as 0", \deepFirstUseMemoTest());
+        addTestCase("fragment cycles without fields are rejected immediately with bounded output", \cycleWithoutFieldsTest());
+        addTestCase("depth limit checked across fragment reuse before mutation execution", \depthLimitBeforeMutationTest());
+        addTestCase("merge check is linear on repeated fields and nested fragment merges", \mergeCheckLinearTest());
+        addTestCase("linear cycle detection on 400- and 800-fragment chains", \longFragmentChainTest());
+        addTestCase("very large max_complexity does not overflow work limit or cap", \largeMaxComplexityTest());
+        addTestCase("argument, directive, variable, and default values count in complexity", \argumentValueComplexityTest());
+        addTestCase("first use of variables and list defaults is free for values; repeated use charges",
+            \firstUseFreeVariableAndDefaultTest());
+        addTestCase("directives cost 1 plus arguments and validate uniqueness and required if",
+            \directiveComplexityAndValidationTest());
+        addTestCase("validation and execution stay linear on multi-op defaults, vars+frags, dup keys, and merges",
+            \linearValidationAndExecutorTest());
+        addTestCase("iterative value walkers handle deep nested lists and objects", \iterativeValueWalkersTest());
+        addTestCase("fragment spreads and inline fragments count 1 and collectFields is iterative",
+            \spreadAndInlineFragmentCostTest());
+        addTestCase("executor converts field arguments once per operation with copy-on-write and per-item errors",
+            \memoizedFieldArgumentCoercionTest());
+        addTestCase("regression coverage for directives, multi-op vars/defaults, merge work, valuesEqual, and collectFields",
+            \mutantCoverageTest());
+        set_return_value(main());
+    }
+
+    private string makeChain(int n) {
+        string q = "query { ...f0 }\n";
+        for (int i = 0; i < n; ++i) {
+            q += sprintf("fragment f%d on Query { ...f%d ...f%d }\n", i, i + 1, i + 1);
+        }
+        q += sprintf("fragment f%d on Query { ok }\n", n);
+        return q;
+    }
+
+    fragmentChainOverLimitTest() {
+        GraphQLValidator v(schema, schema.getTypes());
+        # 2^15 = 32768, 2^20 = 1048576, 2^40 >> DefaultMaxComplexity (10000)
+        foreach int n in ((15, 20, 40)) {
+            date t0 = now_us();
+            auto doc = GraphQLParser::parse(makeChain(n));
+            list<auto> errs = v.validate(doc);
+            int ms = get_duration_milliseconds(now_us() - t0);
+            assertTrue(errs.size() > 0, sprintf("chain=%d rejected", n));
+            assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", errs[0].message,
+                sprintf("chain=%d reports complexity with number", n));
+            assertTrue(ms < HangGuardMs, sprintf("chain=%d completed within hang guard (%d ms)", n, ms));
+        }
+
+        # Exact boundary with custom max_complexity = 95: each spread and field counts 1, so makeChain(n)
+        # has 3 * 2^n - 1 complexity: chain=5 has 95 (OK), chain=6 has 191 (rejected)
+        GraphQLValidator v95(schema, schema.getTypes(), 95);
+        assertEq(0, v95.validate(GraphQLParser::parse(makeChain(5))).size());
+        list<auto> errs6 = v95.validate(GraphQLParser::parse(makeChain(6)));
+        assertTrue(errs6.size() > 0);
+        assertRegex("query complexity 191 exceeds the maximum of 95", errs6[0].message);
+
+        # High max_complexity with 30-level chain (3 * 2^30 - 1 = 3221225471 > 1e9): memoization keeps check linear
+        GraphQLValidator vHigh(schema, schema.getTypes(), 1000000000);
+        date t0 = now_us();
+        list<auto> errs30 = vHigh.validate(GraphQLParser::parse(makeChain(30)));
+        int ms = get_duration_milliseconds(now_us() - t0);
+        assertTrue(errs30.size() > 0);
+        assertRegex("query complexity 3221225471 exceeds the maximum of 1000000000", errs30[0].message);
+        assertTrue(ms < HangGuardMs, sprintf("high-budget chain=30 completed within hang guard (%d ms)", ms));
+    }
+
+    fragmentChainValidTest() {
+        GraphQLValidator v(schema, schema.getTypes());
+        # chain=5 (32 fields) and chain=10 (1024 fields) are below DefaultMaxComplexity (10000)
+        assertEq(0, v.validate(GraphQLParser::parse(makeChain(5))).size());
+        assertEq(0, v.validate(GraphQLParser::parse(makeChain(10))).size());
+
+        # Conflicting field merge inside a shared fragment is still detected
+        string conflict = "query { ...f0 }\n"
+            "fragment f0 on Query { ...f1 ...f2 }\n"
+            "fragment f1 on Query { a: ok }\n"
+            "fragment f2 on Query { a: other }\n";
+        list<auto> cerrs = v.validate(GraphQLParser::parse(conflict));
+        assertTrue(cerrs.size() > 0);
+        assertRegex("conflict", cerrs[0].message);
+    }
+
+    edgeCasesTest() {
+        GraphQLValidator v(schema, schema.getTypes());
+
+        # Deep nesting hits MaxDepth
+        string deep = "query " + strmul("{ node ", 100) + "{ ok }" + strmul(" }", 100);
+        list<auto> derrs = v.validate(GraphQLParser::parse(deep));
+        assertTrue(derrs.size() > 0);
+        assertRegex("depth", derrs[0].message);
+
+        # Many aliases exceeding max_complexity
+        GraphQLValidator v100(schema, schema.getTypes(), 100);
+        string aliases = "query { " + (foldl $1 + " " + $2, (map sprintf("a%d: ok", $1), xrange(101))) + " }";
+        list<auto> aerrs = v100.validate(GraphQLParser::parse(aliases));
+        assertTrue(aerrs.size() > 0);
+        assertRegex("query complexity 101 exceeds the maximum of 100", aerrs[0].message);
+
+        # Fragment cycle is reported without infinite recursion
+        string cyc = "query { ...a } fragment a on Query { ...b } fragment b on Query { ...a }";
+        list<auto> cycerrs = v.validate(GraphQLParser::parse(cyc));
+        assertTrue(cycerrs.size() > 0);
+        assertRegex("cycle", cycerrs[0].message);
+
+        # Variable usage inside a fragment spread twice is still propagated
+        string varq = "query($v: String) { ...f ...f } fragment f on Query { ok(x: $v) }";
+        assertEq(0, v.validate(GraphQLParser::parse(varq)).size());
+
+        # Undeclared variable inside a fragment spread twice is still caught
+        string badvar = "query { ...f ...f } fragment f on Query { ok(x: $missing) }";
+        list<auto> bverrs = v.validate(GraphQLParser::parse(badvar));
+        assertTrue(bverrs.size() > 0);
+        assertRegex("missing", bverrs[0].message);
+    }
+
+    deepFirstUseMemoTest() {
+        GraphQLValidator v(schema, schema.getTypes());
+        # B1 (hoppy): fragment first reached at depth 64, then at root, with 40-level doubling chain
+        string q = "query { " + strmul("node { ", 64) + "...f0 " + strmul("} ", 64) + "...f0 }\n";
+        for (int i = 0; i < 40; ++i) {
+            q += sprintf("fragment f%d on Query { a: node { ...f%d } b: node { ...f%d } }\n", i, i + 1, i + 1);
+        }
+        q += "fragment f40 on Query { ok }\n";
+        date t0 = now_us();
+        list<auto> errs = v.validate(GraphQLParser::parse(q));
+        int ms = get_duration_milliseconds(now_us() - t0);
+        assertTrue(errs.size() > 0, "B1 rejected");
+        string joined = (map $1.message, errs).join("; ");
+        assertRegex("depth", joined, "B1 reports depth");
+        assertRegex("complexity", joined, "B1 reports complexity");
+        assertTrue(ms < HangGuardMs, sprintf("B1 completed within hang guard (%d ms)", ms));
+
+        # B1 variant (lasie deepmemo2): two named operations, first reaches f0 at depth 55, second at root
+        string q2 = "query a { " + strmul("node { ", 55) + "...f0 " + strmul("} ", 55) + "} query b { ...f0 }\n";
+        for (int i = 0; i < 40; ++i) {
+            q2 += sprintf("fragment f%d on Query { x: node { ...f%d } y: node { ...f%d } }\n", i, i + 1, i + 1);
+        }
+        q2 += "fragment f40 on Query { ok }\n";
+        t0 = now_us();
+        list<auto> errs2 = v.validate(GraphQLParser::parse(q2));
+        ms = get_duration_milliseconds(now_us() - t0);
+        assertTrue(errs2.size() > 0, "deepmemo2 rejected");
+        string joined2 = (map $1.message, errs2).join("; ");
+        assertRegex("depth", joined2, "deepmemo2 reports depth");
+        assertRegex("complexity", joined2, "deepmemo2 reports complexity");
+        assertTrue(ms < HangGuardMs, sprintf("deepmemo2 completed within hang guard (%d ms)", ms));
+    }
+
+    cycleWithoutFieldsTest() {
+        GraphQLValidator v(schema, schema.getTypes());
+        # B2 (hoppy + lasie MUST 1): doubling cycle of 24 and 40 fragments with no fields
+        foreach int n in ((24, 40)) {
+            string q = "query { ok ...f0 }\n";
+            for (int i = 0; i < n; ++i) {
+                q += sprintf("fragment f%d on Query { ...f%d ...f%d }\n", i, (i + 1) % n, (i + 1) % n);
+            }
+            date t0 = now_us();
+            list<auto> errs = v.validate(GraphQLParser::parse(q));
+            int ms = get_duration_milliseconds(now_us() - t0);
+            assertTrue(errs.size() > 0, sprintf("cycle n=%d rejected", n));
+            assertRegex("cycle", errs[0].message, sprintf("cycle n=%d reports cycle", n));
+            assertTrue(ms < HangGuardMs, sprintf("cycle n=%d completed within hang guard (%d ms)", n, ms));
+        }
+
+        # Early return on cycle: operations are not expanded after a cycle is detected
+        string cycEarly = "query { nonexistentField ...a } fragment a on Query { ...b } fragment b on Query { ...a }";
+        list<auto> eerrs = v.validate(GraphQLParser::parse(cycEarly));
+        assertEq(1, eerrs.size(), "cycle returns immediately before validating operations");
+        assertRegex("cycle", eerrs[0].message);
+
+        # Quadratic cycle-message guard: 1,000-fragment cyclic graph returns 1 bounded error
+        string cycMsg = "query { ok ...f0 }\n";
+        for (int i = 0; i < 999; ++i) {
+            cycMsg += sprintf("fragment f%d on Query { ...f%d }\n", i, i + 1);
+        }
+        cycMsg += "fragment f999 on Query { "
+            + (foldl $1 + " " + $2, (map sprintf("...f%d", $1), xrange(999))) + " }\n";
+        date t0 = now_us();
+        list<auto> cerrs = v.validate(GraphQLParser::parse(cycMsg));
+        int ms = get_duration_milliseconds(now_us() - t0);
+        assertEq(1, cerrs.size(), "stops at first cycle");
+        assertTrue(cerrs[0].message.size() < 512, sprintf("cycle message bounded (%d bytes)", cerrs[0].message.size()));
+        assertTrue(ms < HangGuardMs, sprintf("large cyclic graph completed within hang guard (%d ms)", ms));
+    }
+
+    depthLimitBeforeMutationTest() {
+        # B3 (hoppy): mutation with fragment reused at shallow depth then deeper than MaxDepth
+        # Validator must reject BEFORE execution so buy() resolver is called 0 times
+        string q = "mutation { buy first { ...f1 } second { ...f0 } }\n"
+            "fragment f0 on Query { " + strmul("node { ", 40) + "...f1 " + strmul("} ", 40) + "}\n"
+            "fragment f1 on Query { " + strmul("node { ", 40) + "ok " + strmul("} ", 40) + "}\n";
+
+        int buy_calls = 0;
+        hash<auto> resolvers = {
+            "Mutation": {
+                "buy": string sub (auto p, hash<auto> a, auto c) {
+                    ++buy_calls;
+                    return "bought";
+                },
+                "first": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+                "second": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+            },
+            "Query": {
+                "ok": string sub (auto p, hash<auto> a, auto c) { return "ok"; },
+                "node": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+            },
+        };
+        GraphQLExecutor ex(schema, resolvers);
+        hash<auto> res = ex.execute(q);
+        assertEq(0, buy_calls, "B3: buy resolver must not run when depth exceeds MaxDepth");
+        assertTrue(res.errors.size() > 0, "B3: returns validation error");
+        assertRegex("maximum nesting depth of 64", res.errors[0].message, "B3: reports depth error");
+
+        # lasie depthskip: fragments used at top level then chained deeper than 64
+        string q2 = "{ ...f0 ...f1 ...f2 }\n"
+            "fragment f0 on Query { " + strmul("a: node { ", 30) + "ok " + strmul("} ", 30) + "}\n"
+            "fragment f1 on Query { " + strmul("a: node { ", 30) + "...f0 " + strmul("} ", 30) + "}\n"
+            "fragment f2 on Query { " + strmul("a: node { ", 30) + "...f1 " + strmul("} ", 30) + "}\n";
+        int ok_calls = 0;
+        GraphQLExecutor ex2(schema, {
+            "Query": {
+                "ok": string sub (auto p, hash<auto> a, auto c) { ++ok_calls; return "ok"; },
+                "node": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+            },
+        });
+        hash<auto> res2 = ex2.execute(q2);
+        assertEq(0, ok_calls, "depthskip: resolver must not run");
+        assertTrue(res2.errors.size() > 0, "depthskip: returns validation error");
+        assertRegex("maximum nesting depth of 64", res2.errors[0].message, "depthskip: reports depth error");
+    }
+
+    mergeCheckLinearTest() {
+        GraphQLValidator v(schema, schema.getTypes());
+
+        # S1 (hoppy + lasie MUST 2): 2,000 identical fields in one selection set
+        string same2000 = "{ " + strmul("ok ", 2000) + "}";
+        date t0 = now_us();
+        list<auto> errs = v.validate(GraphQLParser::parse(same2000));
+        int ms = get_duration_milliseconds(now_us() - t0);
+        assertEq(0, errs.size(), "same 2000 is valid");
+        assertTrue(ms < HangGuardMs, sprintf("same 2000 completed within hang guard (%d ms)", ms));
+
+        # S1: 2,000 distinct fragments selecting the same field
+        string wide2000 = "{ ...f0 } fragment f0 on Query { "
+            + (foldl $1 + " " + $2, (map sprintf("...g%d", $1), xrange(2000))) + " } "
+            + (foldl $1 + " " + $2, (map sprintf("fragment g%d on Query { ok }", $1), xrange(2000)));
+        t0 = now_us();
+        errs = v.validate(GraphQLParser::parse(wide2000));
+        ms = get_duration_milliseconds(now_us() - t0);
+        assertEq(0, errs.size(), "wide 2000 is valid");
+        assertTrue(ms < HangGuardMs, sprintf("wide 2000 completed within hang guard (%d ms)", ms));
+
+        # S1 (lasie samedeep n=11): 10 doubling levels + leaf fragment = 6,143 complexity (fields + spreads, < DefaultMaxComplexity)
+        string samedeep = "{ ...f0 }\n";
+        for (int i = 0; i < 10; ++i) {
+            samedeep += sprintf("fragment f%d on Query { node { ...f%d } node { ...f%d } }\n", i, i + 1, i + 1);
+        }
+        samedeep += "fragment f10 on Query { ok }\n";
+        t0 = now_us();
+        errs = v.validate(GraphQLParser::parse(samedeep));
+        ms = get_duration_milliseconds(now_us() - t0);
+        assertEq(0, errs.size(), "samedeep 11 is valid");
+        assertTrue(ms < HangGuardMs, sprintf("samedeep 11 completed within hang guard (%d ms)", ms));
+
+        # Ensure merge conflicts are still detected with the linear merge check
+        string argConflict = "{ ok(x: \"a\") ok(x: \"b\") }";
+        errs = v.validate(GraphQLParser::parse(argConflict));
+        assertTrue(errs.size() > 0, "argument conflict caught");
+        assertRegex("different arguments", errs[0].message);
+    }
+
+    longFragmentChainTest() {
+        GraphQLValidator v(schema, schema.getTypes());
+        # S2 (hoppy + lasie SHOULD 3): 400- and 800-fragment chains used once (must be linear, not quadratic)
+        foreach int n in ((400, 800)) {
+            string q = "{ ...f0 }\n";
+            for (int i = 0; i < n; ++i) {
+                q += sprintf("fragment f%d on Query { %s }\n", i,
+                    i == n - 1 ? "ok" : sprintf("...f%d", i + 1));
+            }
+            date t0 = now_us();
+            list<auto> errs = v.validate(GraphQLParser::parse(q));
+            int ms = get_duration_milliseconds(now_us() - t0);
+            assertTrue(errs.size() > 0, sprintf("line n=%d exceeds MaxDepth", n));
+            assertRegex("maximum nesting depth of 64", errs[0].message, sprintf("line n=%d reports depth", n));
+            assertTrue(ms < HangGuardMs, sprintf("line n=%d completed within hang guard (%d ms)", n, ms));
+        }
+    }
+
+    largeMaxComplexityTest() {
+        auto doc = GraphQLParser::parse("{ ok node { ok } }");
+        foreach int lim in ((MAXINT, 1 << 62)) {
+            GraphQLValidator v(schema, schema.getTypes(), lim);
+            list<auto> errs = v.validate(doc);
+            assertEq(0, errs.size(), sprintf("max_complexity=%d accepts valid query", lim));
+        }
+        auto argDoc = GraphQLParser::parse("query($v: [Int] = [1, 2]) { ints(x: $v) }");
+        foreach int lim in ((MAXINT, 1 << 62)) {
+            GraphQLValidator v(schema, schema.getTypes(), lim);
+            assertEq(0, v.validate(argDoc, {"v": (1, 2, 3)}).size(),
+                sprintf("max_complexity=%d accepts query with args and vars", lim));
+        }
+        foreach int lim in ((0, -1)) {
+            GraphQLValidator v(schema, schema.getTypes(), lim);
+            assertTrue(v.validate(argDoc, {"v": (1, 2, 3)}).size() > 0,
+                sprintf("max_complexity=%d rejects query with args", lim));
+        }
+    }
+
+    argumentValueComplexityTest() {
+        # Exact boundary: field(1) + list(1) + 3 ints(3) = 5
+        auto listDoc = GraphQLParser::parse("{ ints(x: [1, 2, 3]) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 5)).validate(listDoc).size(),
+            "exact argument list complexity 5 accepted at limit 5");
+        list<auto> errs4 = (new GraphQLValidator(schema, schema.getTypes(), 4)).validate(listDoc);
+        assertTrue(errs4.size() > 0, "argument list complexity 5 rejected at limit 4");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 4", errs4[0].message);
+
+        # Exact boundary for nested input object: field(1) + obj(1) + list(1) + 2 ints(2) + inner obj(1) + list(1) + 1 int(1) = 8
+        auto objDoc = GraphQLParser::parse("{ obj(x: { a: [1, 2], b: { a: [3] } }) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 8)).validate(objDoc).size(),
+            "exact nested input object complexity 8 accepted at limit 8");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 7)).validate(objDoc).size() > 0,
+            "nested input object complexity 8 rejected at limit 7");
+
+        # Repeated fragment with constant list argument: 500 x 2,000 rejected before execution
+        int calls = 0;
+        GraphQLExecutor ex(schema, {
+            "Query": {
+                "node": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+                "ints": int sub (auto p, hash<auto> a, auto c) { ++calls; return a.x ? a.x.size() : 0; },
+                "obj": int sub (auto p, hash<auto> a, auto c) { ++calls; return 1; },
+            },
+        });
+        string aliases500 = (map sprintf("a%d: node { ...f }", $1), xrange(500)).join(" ");
+        string const2000 = sprintf("{ %s } fragment f on Query { ints(x: [%s]) }",
+            aliases500, (map "1", xrange(2000)).join(" "));
+        hash<auto> r = ex.execute(const2000);
+        assertEq(0, calls, "constant fragment list attack executes 0 resolvers");
+        assertTrue(r.errors.size() > 0, "constant fragment list attack rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", r.errors[0].message);
+
+        # Exact boundary at DefaultMaxComplexity (10000):
+        # 500 * (node:1 + spread:1 + ints:1 + list:1 + 16:16) = 10000
+        string const16 = sprintf("{ %s } fragment f on Query { ints(x: [%s]) }",
+            aliases500, (map "1", xrange(16)).join(" "));
+        hash<auto> r16 = ex.execute(const16);
+        assertEq(NOTHING, r16.errors, "500x16 (complexity 10000) accepted");
+        assertEq(500, calls, "500x16 executes all 500 resolvers");
+        calls = 0;
+
+        string const17 = sprintf("{ %s } fragment f on Query { ints(x: [%s]) }",
+            aliases500, (map "1", xrange(17)).join(" "));
+        hash<auto> r17 = ex.execute(const17);
+        assertEq(0, calls, "500x17 executes 0 resolvers");
+        assertTrue(r17.errors.size() > 0, "500x17 (complexity 10500) rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", r17.errors[0].message);
+
+        # Repeated fragment with variable elements in list: [$v, $v, ...]
+        string varLst2000 = sprintf("query($v: Int) { %s } fragment f on Query { ints(x: [%s]) }",
+            aliases500, (map "$v", xrange(2000)).join(" "));
+        hash<auto> rvl = ex.execute(varLst2000, {"v": 1});
+        assertEq(0, calls, "variable-list fragment attack executes 0 resolvers");
+        assertTrue(rvl.errors.size() > 0, "variable-list fragment attack rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rvl.errors[0].message);
+
+        # Repeated fragment with direct runtime list variable: ok(x: $v) and ok(x: { a: $v })
+        string rtVarDirect = sprintf("query($v: [Int]) { %s } fragment f on Query { ints(x: $v) }", aliases500);
+        list<int> bigList = map 1, xrange(2000);
+        hash<auto> rrt = ex.execute(rtVarDirect, {"v": bigList});
+        assertEq(0, calls, "runtime variable fragment attack executes 0 resolvers");
+        assertTrue(rrt.errors.size() > 0, "runtime variable fragment attack rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rrt.errors[0].message);
+
+        string rtVarWrapped = sprintf("query($v: [Int]) { %s } fragment f on Query { obj(x: { a: $v }) }", aliases500);
+        hash<auto> rrw = ex.execute(rtVarWrapped, {"v": bigList});
+        assertEq(0, calls, "wrapped runtime variable fragment attack executes 0 resolvers");
+        assertTrue(rrw.errors.size() > 0, "wrapped runtime variable fragment attack rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rrw.errors[0].message);
+
+        # Single huge runtime variable used once is accepted (first use costs 1 for ref, 0 for values);
+        # using the same variable a second time charges its full value count and is rejected
+        list<int> hugeList = map 1, xrange(12000);
+        hash<auto> rhugeOnce = ex.execute("query($v: [Int]) { ints(x: $v) }", {"v": hugeList});
+        assertEq(NOTHING, rhugeOnce.errors, "single-use 12000-element runtime variable accepted");
+        assertEq(1, calls, "single-use 12000-element runtime variable executes resolver once");
+        calls = 0;
+
+        hash<auto> rhugeTwice = ex.execute("query($v: [Int]) { a: ints(x: $v) b: ints(x: $v) }", {"v": hugeList});
+        assertEq(0, calls, "twice-used 12000-element runtime variable executes 0 resolvers");
+        assertTrue(rhugeTwice.errors.size() > 0, "twice-used 12000-element runtime variable rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rhugeTwice.errors[0].message);
+
+        # Overridden default value: runtime [1] (cost 2) overrides default [1..10] (cost 11).
+        # Used twice: a(1)+$v(1) + b(1)+$v(2) = 5 -> accepted at 5, rejected at 4
+        auto defDoc = GraphQLParser::parse(
+            "query($v: [Int] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) { a: ints(x: $v) b: ints(x: $v) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 5)).validate(defDoc, {"v": (1,)}).size(),
+            "runtime value overrides default cost: 1+1 + 1+2 = 5 accepted at 5");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 4)).validate(defDoc, {"v": (1,)}).size() > 0,
+            "runtime value overrides default cost: 5 rejected at 4");
+
+        # Un-overridden composite default value is charged on every second and subsequent reference in repeated fragments
+        string defFrag = sprintf("query($v: [Int] = [%s]) { %s } fragment f on Query { ints(x: $v) }",
+            (map "1", xrange(200)).join(" "), aliases500);
+        hash<auto> rdf = ex.execute(defFrag);
+        assertEq(0, calls, "composite default value across repeated fragments executes 0 resolvers");
+        assertTrue(rdf.errors.size() > 0, "composite default value across repeated fragments rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rdf.errors[0].message);
+
+        # Multi-operation document with composite default: single pass uses max default cost per variable name.
+        # op A uses $v once: ...f(1) + ints(1)+$v(1) = 3; op B uses literal [1]: ints(1)+[1](2) = 3 -> total 6
+        auto multiOp = GraphQLParser::parse(
+            "query A($v: [Int] = [1, 2, 3]) { ...f } query B { ints(x: [1]) } "
+            "fragment f on Query { ints(x: $v) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 6)).validate(multiOp).size(),
+            "multi-op single-use composite default exact complexity 6 accepted");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 5)).validate(multiOp).size() > 0,
+            "multi-op single-use composite default complexity 6 rejected at 5");
+
+        # Directive costs 1 plus its arguments: ok(1) + @include(1) + true(1) = 3
+        auto dirDoc = GraphQLParser::parse("{ ok @include(if: true) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 3)).validate(dirDoc).size(),
+            "directive + argument counted: complexity 3 accepted at limit 3");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 2)).validate(dirDoc).size() > 0,
+            "directive + argument counted: complexity 3 rejected at limit 2");
+
+        # Subscription validation passes runtime variable_values: repeated use rejected, single use accepted
+        hash<auto> subRes = ex.executeSubscription(
+            "subscription($v: [Int]) { events(x: [$v, $v]) }", {"v": hugeList});
+        assertTrue(subRes.errors.size() > 0, "subscription rejects repeated over-limit runtime variable");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", subRes.errors[0].message);
+    }
+
+    firstUseFreeVariableAndDefaultTest() {
+        int calls = 0;
+        GraphQLExecutor ex(schema, {
+            "Query": {
+                "ints": int sub (auto p, hash<auto> a, auto c) { ++calls; return a.x.size(); },
+                "node": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+            },
+            "Mutation": {
+                "insertRows": int sub (auto p, hash<auto> a, auto c) { ++calls; return a.rows.size(); },
+                "insertTwo": int sub (auto p, hash<auto> a, auto c) { ++calls; return a.a.size() + a.b.size(); },
+            },
+        });
+
+        # 1. Bulk mutation with 12,000 values (> DefaultMaxComplexity 10,000) used once is accepted by default
+        list<int> bulk = map $1, xrange(12000);
+        hash<auto> rBulk = ex.execute("mutation($rows: [Int]) { insertRows(rows: $rows) }", {"rows": bulk});
+        assertEq(NOTHING, rBulk.errors, "bulk mutation with 12000 runtime values accepted on single use");
+        assertEq(12000, rBulk.data.insertRows, "bulk mutation returns all 12000 rows");
+        assertEq(1, calls, "bulk mutation executes resolver once");
+        calls = 0;
+
+        # 2. Same 12,000-value variable used twice in a mutation is rejected before execution
+        hash<auto> rBulk2 = ex.execute(
+            "mutation($rows: [Int]) { a: insertRows(rows: $rows) b: insertRows(rows: $rows) }",
+            {"rows": bulk});
+        assertEq(0, calls, "twice-used bulk mutation executes 0 resolvers");
+        assertTrue(rBulk2.errors.size() > 0, "twice-used bulk mutation rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rBulk2.errors[0].message);
+
+        # 3. Same 12,000-value variable used once via a single fragment spread is accepted; twice via 2 spreads rejected
+        hash<auto> rFrag1 = ex.execute(
+            "query($v: [Int]) { ...f } fragment f on Query { ints(x: $v) }", {"v": bulk});
+        assertEq(NOTHING, rFrag1.errors, "bulk variable used once through fragment spread accepted");
+        assertEq(1, calls, "single fragment spread executes once");
+        calls = 0;
+
+        hash<auto> rFrag2 = ex.execute(
+            "query($v: [Int]) { a: node { ...f } b: node { ...f } } fragment f on Query { ints(x: $v) }",
+            {"v": bulk});
+        assertEq(0, calls, "bulk variable used twice through fragment spreads executes 0 resolvers");
+        assertTrue(rFrag2.errors.size() > 0, "bulk variable used twice through fragment spreads rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rFrag2.errors[0].message);
+
+        # 4. Two distinct 12,000-value variables each used once in the same mutation are both accepted
+        hash<auto> rTwo = ex.execute(
+            "mutation($a: [Int], $b: [Int]) { insertTwo(a: $a, b: $b) }",
+            {"a": bulk, "b": bulk});
+        assertEq(NOTHING, rTwo.errors, "two distinct 12000-value variables each used once accepted");
+        assertEq(24000, rTwo.data.insertTwo, "both bulk variables passed to resolver");
+        assertEq(1, calls, "insertTwo executes once");
+        calls = 0;
+
+        # 5. Bulk list default (> 10,000 elements) used once is accepted by default; used twice is rejected
+        string bigDefStr = (map "1", xrange(10500)).join(",");
+        hash<auto> rDef1 = ex.execute(
+            sprintf("mutation($rows: [Int] = [%s]) { insertRows(rows: $rows) }", bigDefStr));
+        assertEq(NOTHING, rDef1.errors, "10500-element list default accepted on single use");
+        assertEq(10500, rDef1.data.insertRows, "10500-element list default passed to resolver");
+        assertEq(1, calls, "list default single use executes once");
+        calls = 0;
+
+        hash<auto> rDef2 = ex.execute(
+            sprintf("mutation($rows: [Int] = [%s]) { a: insertRows(rows: $rows) b: insertRows(rows: $rows) }",
+                bigDefStr));
+        assertEq(0, calls, "10500-element list default used twice executes 0 resolvers");
+        assertTrue(rDef2.errors.size() > 0, "10500-element list default used twice rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rDef2.errors[0].message);
+
+        # 6. Exact boundary for 2nd use: $v = [1, 2, 3] has 4 value nodes (list + 3 ints).
+        # a(1) + $v_first(1) + b(1) + $v_second(4) = 7
+        auto twoUseDoc = GraphQLParser::parse("query($v: [Int]) { a: ints(x: $v) b: ints(x: $v) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 7)).validate(twoUseDoc, {"v": (1, 2, 3)}).size(),
+            "2nd use of 4-node variable: exact complexity 7 accepted at 7");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 6)).validate(twoUseDoc, {"v": (1, 2, 3)}).size() > 0,
+            "2nd use of 4-node variable: complexity 7 rejected at 6");
+
+        # Same exact boundary for composite list default [1, 2, 3]
+        auto twoUseDefDoc = GraphQLParser::parse(
+            "query($v: [Int] = [1, 2, 3]) { a: ints(x: $v) b: ints(x: $v) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 7)).validate(twoUseDefDoc).size(),
+            "2nd use of 4-node list default: exact complexity 7 accepted at 7");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 6)).validate(twoUseDefDoc).size() > 0,
+            "2nd use of 4-node list default: complexity 7 rejected at 6");
+    }
+
+    directiveComplexityAndValidationTest() {
+        int calls = 0;
+        GraphQLExecutor ex(schema, {
+            "Query": {
+                "ok": string sub (auto p, hash<auto> a, auto c) { ++calls; return "v"; },
+                "node": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+            },
+        });
+
+        # 1. Bare directive without arguments costs 1 in complexity: ok(1) + @include(1) = 2
+        auto bareDoc = GraphQLParser::parse("{ ok @include }");
+        list<auto> bareLow = (new GraphQLValidator(schema, schema.getTypes(), 1)).validate(bareDoc);
+        assertTrue(bareLow.size() > 0, "bare @include exceeds complexity limit 1");
+        assertRegex("query complexity 2 exceeds the maximum of 1", bareLow[0].message);
+
+        # 2. Bare @include / @skip without required `if` argument is rejected even within complexity budget
+        list<auto> bareValidBudget = (new GraphQLValidator(schema, schema.getTypes(), 100)).validate(bareDoc);
+        assertTrue(bareValidBudget.size() > 0, "bare @include without if rejected by directive validation");
+        assertRegex("missing required argument \"if\"", bareValidBudget[0].message);
+
+        list<auto> bareSkip = (new GraphQLValidator(schema, schema.getTypes(), 100)).validate(
+            GraphQLParser::parse("{ ok @skip }"));
+        assertTrue(bareSkip.size() > 0, "bare @skip without if rejected by directive validation");
+        assertRegex("missing required argument \"if\"", bareSkip[0].message);
+
+        # 3. Duplicate @include / @skip on the same location is rejected
+        list<auto> dupDir = (new GraphQLValidator(schema, schema.getTypes(), 100)).validate(
+            GraphQLParser::parse("{ ok @include(if: true) @include(if: true) }"));
+        assertTrue(dupDir.size() > 0, "duplicate @include rejected");
+        assertRegex("duplicate directive @include", dupDir[0].message);
+
+        # 4. Repeated bare directives inside a spread fragment (F2 attack: on field AND on spread)
+        string spreads500 = (map sprintf("a%d: node { ...f }", $1), xrange(500)).join(" ");
+        string bare25 = (map "@include", xrange(25)).join(" ");
+        hash<auto> rFieldDirs = ex.execute(sprintf("{ %s } fragment f on Query { ok %s }", spreads500, bare25));
+        assertEq(0, calls, "repeated bare directives on field execute 0 resolvers");
+        assertTrue(rFieldDirs.errors.size() > 0, "repeated bare directives on field rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rFieldDirs.errors[0].message);
+
+        hash<auto> rSpreadDirs = ex.execute(
+            sprintf("{ %s } fragment f on Query { ...g %s } fragment g on Query { ok }", spreads500, bare25));
+        assertEq(0, calls, "repeated bare directives on spread execute 0 resolvers");
+        assertTrue(rSpreadDirs.errors.size() > 0, "repeated bare directives on spread rejected");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", rSpreadDirs.errors[0].message);
+
+        # 5. Variable-definition directives are counted in complexity and validated (V-G1)
+        string vdDirDocStr = sprintf("query($v: [Int] @bogus(a: [%s])) { ints(x: $v) }",
+            (map "1", xrange(10005)).join(","));
+        list<auto> vdDirErrs = (new GraphQLValidator(schema, schema.getTypes())).validate(
+            GraphQLParser::parse(vdDirDocStr));
+        assertTrue(vdDirErrs.size() > 0, "over-limit variable-definition directive rejected by complexity");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", vdDirErrs[0].message);
+
+        list<auto> vdBogusErrs = (new GraphQLValidator(schema, schema.getTypes())).validate(
+            GraphQLParser::parse("query($v: [Int] @bogus) { ints(x: $v) }"));
+        assertTrue(vdBogusErrs.size() > 0, "unknown variable-definition directive rejected");
+        assertRegex("unknown or unsupported directive @bogus", vdBogusErrs[0].message);
+
+        # 6. Operation and fragment-definition directives are validated
+        list<auto> opDirErrs = (new GraphQLValidator(schema, schema.getTypes())).validate(
+            GraphQLParser::parse("query @bogus { ok }"));
+        assertTrue(opDirErrs.size() > 0, "unknown operation directive rejected");
+        assertRegex("unknown or unsupported directive @bogus", opDirErrs[0].message);
+
+        list<auto> fragDirErrs = (new GraphQLValidator(schema, schema.getTypes())).validate(
+            GraphQLParser::parse("query { ...f } fragment f on Query @bogus { ok }"));
+        assertTrue(fragDirErrs.size() > 0, "unknown fragment-definition directive rejected");
+        assertRegex("unknown or unsupported directive @bogus", fragDirErrs[0].message);
+    }
+
+    linearValidationAndExecutorTest() {
+        # 1. F1: many operations with composite defaults x many fragments runs in a single fragment pass
+        string ops600 = (map sprintf("query Q%d($v: [Int] = [1]) { ok ...F%d }", $1, $1), xrange(600)).join(" ");
+        string frags600 = (map sprintf("fragment F%d on Query { other ints(x: $v) }", $1), xrange(600)).join(" ");
+        auto f1Doc = GraphQLParser::parse(ops600 + " " + frags600);
+        date t0 = now_us();
+        list<auto> f1Errs = (new GraphQLValidator(schema, schema.getTypes())).validate(f1Doc);
+        int f1Ms = get_duration_milliseconds(now_us() - t0);
+        assertEq(0, f1Errs.size(), "600 ops with composite defaults x 600 fragments validates cleanly");
+        assertTrue(f1Ms < HangGuardMs, sprintf("F1 600x600 completed within hang guard (%d ms)", f1Ms));
+
+        # 2. V-Q1: many variables + many distinct fragments does not copy saved_vars per fragment
+        string vdefs = (map sprintf("$v%d: Int", $1), xrange(1000)).join(",");
+        string vlist = (map sprintf("$v%d", $1), xrange(1000)).join(",");
+        string fspreads = (map sprintf("...a%d", $1), xrange(1000)).join(" ");
+        string fdefs = (map sprintf("fragment a%d on Query { ok }", $1), xrange(1000)).join(" ");
+        auto vq1Doc = GraphQLParser::parse(
+            sprintf("query(%s) { ints(x: [%s]) %s } %s", vdefs, vlist, fspreads, fdefs));
+        t0 = now_us();
+        list<auto> vq1Errs = (new GraphQLValidator(schema, schema.getTypes())).validate(vq1Doc);
+        int vq1Ms = get_duration_milliseconds(now_us() - t0);
+        assertEq(0, vq1Errs.size(), "1000 vars + 1000 fragments validates cleanly");
+        assertTrue(vq1Ms < HangGuardMs, sprintf("V-Q1 1000 vars x 1000 frags completed within hang guard (%d ms)", vq1Ms));
+
+        # 3. V-Q2: duplicate input-object keys in merged fields are rejected by size mismatch and bounded by merge_work
+        string dupObj = "{" + (map "a: [1]", xrange(500)).join(" ") + "}";
+        string dupMergeQ = "{ obj(x: " + dupObj + ") "
+            + (map "obj(x: { a: [1] })", xrange(200)).join(" ") + " }";
+        auto vq2Doc = GraphQLParser::parse(dupMergeQ);
+        t0 = now_us();
+        list<auto> vq2Errs = (new GraphQLValidator(schema, schema.getTypes())).validate(vq2Doc);
+        int vq2Ms = get_duration_milliseconds(now_us() - t0);
+        assertTrue(vq2Errs.size() > 0, "duplicate-key object vs single-key object rejected in merge check");
+        assertRegex("different arguments", vq2Errs[0].message);
+        assertTrue(vq2Ms < HangGuardMs, sprintf("V-Q2 duplicate-key merge check completed within hang guard (%d ms)", vq2Ms));
+
+        # Equal-size large object arguments repeated across merged fields respect merge_work_limit
+        string largeObj = "{" + (map "a: [1]", xrange(50)).join(" ") + "}";
+        string eqMergeQ = "{ " + (map "obj(x: " + largeObj + ")", xrange(40)).join(" ") + " }";
+        auto vq2EqDoc = GraphQLParser::parse(eqMergeQ);
+        list<auto> vq2EqErrs = (new GraphQLValidator(schema, schema.getTypes(), 5000)).validate(vq2EqDoc);
+        assertEq(0, vq2EqErrs.size(), "equal object arguments within merge_work_limit pass");
+
+        # 4. E-Q1 / E-Q2 / E-Q3: executor collectFields() is linear on repeated keys, inline fragments, and spreads
+        int calls = 0;
+        GraphQLExecutor ex(schema, {
+            "Query": {
+                "ok": string sub (auto p, hash<auto> a, auto c) { ++calls; return "v"; },
+                "node": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+            },
+        });
+        string eq1Q = "{ " + (map "ok", xrange(2000)).join(" ") + " }";
+        t0 = now_us();
+        hash<auto> rEq1 = ex.execute(eq1Q);
+        int eq1Ms = get_duration_milliseconds(now_us() - t0);
+        assertEq(NOTHING, rEq1.errors, "2000 duplicate keys execute cleanly");
+        assertEq(1, calls, "2000 duplicate keys resolve once");
+        assertTrue(eq1Ms < HangGuardMs, sprintf("E-Q1 2000 duplicate keys completed within hang guard (%d ms)", eq1Ms));
+
+        calls = 0;
+        string eq2Q = "{ " + (map sprintf("... { a%d: ok }", $1), xrange(2000)).join(" ") + " }";
+        t0 = now_us();
+        hash<auto> rEq2 = ex.execute(eq2Q);
+        int eq2Ms = get_duration_milliseconds(now_us() - t0);
+        assertEq(NOTHING, rEq2.errors, "2000 inline fragments execute cleanly");
+        assertEq(2000, calls, "2000 distinct aliased inline fragments resolve");
+        assertTrue(eq2Ms < HangGuardMs, sprintf("E-Q2 2000 inline fragments completed within hang guard (%d ms)", eq2Ms));
+
+        calls = 0;
+        string eq3Q = "{ " + (map "...f", xrange(500)).join(" ") + " } fragment f on Query { ok }";
+        hash<auto> rEq3 = ex.execute(eq3Q);
+        assertEq(NOTHING, rEq3.errors, "repeated fragment spreads at same selection set execute cleanly");
+        assertEq(1, calls, "E-Q3 repeated fragment spreads collected once per selection set");
+    }
+
+    iterativeValueWalkersTest() {
+        # Build a 200-level nested AST list containing $v and verify collectValueVars(),
+        # valuesEqual(), countAstValueCost(), and countRuntimeValueCost() all run iteratively
+        # without overflowing the call stack.
+        int nest = 200;
+        hash<GraphQLNode> makeNested = <GraphQLVariable>{"kind": NK_VARIABLE, "name": "v"};
+        for (int i = 0; i < nest; ++i) {
+            makeNested = <GraphQLListValue>{"kind": NK_LIST, "values": (makeNested,)};
+        }
+        hash<GraphQLNode> makeNested2 = <GraphQLVariable>{"kind": NK_VARIABLE, "name": "v"};
+        for (int i = 0; i < nest; ++i) {
+            makeNested2 = <GraphQLListValue>{"kind": NK_LIST, "values": (makeNested2,)};
+        }
+        hash<GraphQLNode> makeNestedDiff = <GraphQLVariable>{"kind": NK_VARIABLE, "name": "w"};
+        for (int i = 0; i < nest; ++i) {
+            makeNestedDiff = <GraphQLListValue>{"kind": NK_LIST, "values": (makeNestedDiff,)};
+        }
+
+        hash<GraphQLField> f1 = <GraphQLField>{
+            "kind": NK_FIELD,
+            "name": "ints",
+            "arguments": (<GraphQLArgument>{"kind": NK_ARGUMENT, "name": "x", "value": makeNested},),
+        };
+        hash<GraphQLField> f2 = <GraphQLField>{
+            "kind": NK_FIELD,
+            "name": "ints",
+            "arguments": (<GraphQLArgument>{"kind": NK_ARGUMENT, "name": "x", "value": makeNested2},),
+        };
+        hash<GraphQLField> fDiff = <GraphQLField>{
+            "kind": NK_FIELD,
+            "name": "ints",
+            "arguments": (<GraphQLArgument>{"kind": NK_ARGUMENT, "name": "x", "value": makeNestedDiff},),
+        };
+        hash<GraphQLVariableDefinition> vdV = <GraphQLVariableDefinition>{
+            "kind": NK_VARIABLE_DEFINITION,
+            "name": "v",
+            "type": <GraphQLNamedType>{"kind": NK_NAMED_TYPE, "name": "Int"},
+        };
+        hash<GraphQLVariableDefinition> vdW = <GraphQLVariableDefinition>{
+            "kind": NK_VARIABLE_DEFINITION,
+            "name": "w",
+            "type": <GraphQLNamedType>{"kind": NK_NAMED_TYPE, "name": "Int"},
+        };
+
+        # Matching 200-deep nested lists merge cleanly and propagate $v usage
+        hash<GraphQLDocument> docSame = <GraphQLDocument>{
+            "kind": NK_DOCUMENT,
+            "definitions": (
+                <GraphQLOperationDefinition>{
+                    "kind": NK_OPERATION,
+                    "operation": "query",
+                    "variableDefinitions": (vdV,),
+                    "selectionSet": <GraphQLSelectionSet>{
+                        "kind": NK_SELECTION_SET,
+                        "selections": (f1, f2),
+                    },
+                },
+            ),
+        };
+        GraphQLValidator v(schema, schema.getTypes());
+        assertEq(0, v.validate(docSame, {"v": 1}).size(),
+            "200-deep nested matching lists pass iterative valuesEqual and collectValueVars");
+
+        # Differing leaf inside 200-deep nested lists still detected by iterative valuesEqual
+        hash<GraphQLDocument> docDiff = <GraphQLDocument>{
+            "kind": NK_DOCUMENT,
+            "definitions": (
+                <GraphQLOperationDefinition>{
+                    "kind": NK_OPERATION,
+                    "operation": "query",
+                    "variableDefinitions": (vdV, vdW),
+                    "selectionSet": <GraphQLSelectionSet>{
+                        "kind": NK_SELECTION_SET,
+                        "selections": (f1, fDiff),
+                    },
+                },
+            ),
+        };
+        list<auto> derrs = v.validate(docDiff, {"v": 1, "w": 2});
+        assertTrue(derrs.size() > 0, "200-deep nested differing lists caught by iterative valuesEqual");
+        assertRegex("different arguments", derrs[0].message);
+
+        # 200-deep nested runtime hash/list variable counted iteratively without overflow:
+        # 1st use costs 1 (0 for its values): obj(1) + $v(1) = 2
+        auto rtDeep = 1;
+        for (int i = 0; i < nest; ++i) {
+            rtDeep = (i % 2 == 0) ? {"a": rtDeep} : (rtDeep,);
+        }
+        auto rtDocOnce = GraphQLParser::parse("query($v: Inp) { obj(x: $v) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 2)).validate(rtDocOnce, {"v": rtDeep}).size(),
+            "200-deep runtime value single use: exact 2 accepted");
+        # 2nd use charges all 201 runtime nodes: a(1)+$v(1) + b(1)+$v(201) = 204
+        auto rtDocTwice = GraphQLParser::parse("query($v: Inp) { a: obj(x: $v) b: obj(x: $v) }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 204)).validate(rtDocTwice, {"v": rtDeep}).size(),
+            "200-deep runtime value twice used counted iteratively: exact 204 accepted");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 203)).validate(rtDocTwice, {"v": rtDeep}).size() > 0,
+            "200-deep runtime value twice used counted iteratively: 204 rejected at 203");
+    }
+
+    spreadAndInlineFragmentCostTest() {
+        # Exact boundary: inline fragment counts 1: (... on Query { ok }) = 1 + 1 = 2
+        auto inlineDoc = GraphQLParser::parse("{ ... on Query { ok } }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 2)).validate(inlineDoc).size(),
+            "inline fragment + field exact complexity 2 accepted");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 1)).validate(inlineDoc).size() > 0,
+            "inline fragment + field complexity 2 rejected at 1");
+
+        # Exact boundary: fragment spread counts 1: ({ ...f } fragment f on Query { ok }) = 1 + 1 = 2
+        auto spreadDoc = GraphQLParser::parse("{ ...f } fragment f on Query { ok }");
+        assertEq(0, (new GraphQLValidator(schema, schema.getTypes(), 2)).validate(spreadDoc).size(),
+            "fragment spread + field exact complexity 2 accepted");
+        assertTrue((new GraphQLValidator(schema, schema.getTypes(), 1)).validate(spreadDoc).size() > 0,
+            "fragment spread + field complexity 2 rejected at 1");
+
+        # Chain of 60 fragments spread 700 times (~43,400 spreads) is rejected fast by DefaultMaxComplexity (10000)
+        string p2doc = "{ " + (map sprintf("a%d: node { ...f0 }", $1), xrange(700)).join(" ") + " }\n";
+        for (int i = 0; i < 59; ++i) {
+            p2doc += sprintf("fragment f%d on Query { ...f%d }\n", i, i + 1);
+        }
+        p2doc += "fragment f59 on Query { ok }\n";
+        date t0 = now_us();
+        list<auto> errs = (new GraphQLValidator(schema, schema.getTypes())).validate(GraphQLParser::parse(p2doc));
+        int ms = get_duration_milliseconds(now_us() - t0);
+        assertTrue(errs.size() > 0, "700 spreads of 60-fragment chain rejected by complexity limit");
+        assertRegex("query complexity [0-9]+ exceeds the maximum of 10000", errs[0].message);
+        assertTrue(ms < HangGuardMs, sprintf("700x60 chain rejected within hang guard (%d ms)", ms));
+
+        # Iterative collectFields executes a 50-fragment chain cleanly and in order
+        string chain50 = "{ ...f0 }\n";
+        for (int i = 0; i < 49; ++i) {
+            chain50 += sprintf("fragment f%d on Query { ...f%d }\n", i, i + 1);
+        }
+        chain50 += "fragment f49 on Query { ok other }\n";
+        GraphQLExecutor ex(schema, {
+            "Query": {
+                "ok": string sub (auto p, hash<auto> a, auto c) { return "yes"; },
+                "other": int sub (auto p, hash<auto> a, auto c) { return 7; },
+            },
+        });
+        hash<auto> res = ex.execute(chain50);
+        assertEq(NOTHING, res.errors);
+        assertEq({"ok": "yes", "other": 7}, res.data);
+    }
+
+    memoizedFieldArgumentCoercionTest() {
+        # Custom scalar coercer counts how many times input coercion runs for a field inside a list
+        GraphQLSchema s(
+            "scalar Tag "
+            "input Wrap { l: [Int] t: Tag } "
+            "type Item { ok(o: Wrap): Int bad(x: Int!): Int } "
+            "type TypeA { ok(x: Int): Int } "
+            "type TypeB { ok(x: Int): Int } "
+            "union UnionAB = TypeA | TypeB "
+            "type Query { items: [Item] u: [UnionAB] a: TypeA }");
+
+        int tag_coercions = 0;
+        int resolver_calls = 0;
+        list<int> big_k = map $1, xrange(2000);
+        list<hash<auto>> rows = ();
+        for (int i = 0; i < 200; ++i) {
+            push rows, {"id": i};
+        }
+
+        GraphQLExecutor ex(s, {
+            "Query": {
+                "items": list<auto> sub (auto p, hash<auto> a, auto c) { return rows; },
+                "u": list<auto> sub (auto p, hash<auto> a, auto c) {
+                    return (
+                        {"__typename": "TypeA"},
+                        {"__typename": "TypeB"},
+                    );
+                },
+                "a": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+            },
+            "Item": {
+                "ok": int sub (auto p, hash<auto> a, auto c) {
+                    ++resolver_calls;
+                    return a.o.l.size();
+                },
+                "bad": int sub (auto p, hash<auto> a, auto c) {
+                    return a.x;
+                },
+            },
+            "TypeA": {
+                "ok": int sub (auto p, hash<auto> a, auto c) {
+                    return a.x;
+                },
+            },
+            "TypeB": {
+                "ok": int sub (auto p, hash<auto> a, auto c) {
+                    return a.x;
+                },
+            },
+        }, {
+            "Tag": {
+                "input": auto sub (auto v) {
+                    ++tag_coercions;
+                    if (v == "FAIL") {
+                        throw "GRAPHQL-EXECUTION-ERROR", "bad tag";
+                    }
+                    return "tag:" + string(v);
+                },
+                "output": auto sub (auto v) { return v; },
+            },
+        });
+
+        # 1. Variable inside literal {l: $k, t: "ok"} across 200 list items:
+        #    first use still free (items:1 + ok:1 + Wrap:1 + $k:1 + "ok":1 = 5), and coerced ONCE!
+        string q1 = "query($k: [Int]) { items { ok(o: {l: $k, t: \"ok\"}) } }";
+        assertEq(0, (new GraphQLValidator(s, s.getTypes(), 5)).validate(GraphQLParser::parse(q1), {"k": big_k}).size(),
+            "first use of $k inside literal has complexity 5");
+        assertTrue((new GraphQLValidator(s, s.getTypes(), 4)).validate(GraphQLParser::parse(q1), {"k": big_k}).size() > 0,
+            "complexity 5 rejected at 4");
+
+        hash<auto> r1 = ex.execute(q1, {"k": big_k});
+        assertEq(NOTHING, r1.errors);
+        assertEq(200, resolver_calls, "resolver ran for all 200 items");
+        assertEq(1, tag_coercions, "argument coercion ran ONCE per operation, not once per list item");
+        assertEq(2000, r1.data.items[0].ok);
+        assertEq(2000, r1.data.items[199].ok);
+
+        # 2. Copy-on-write isolation: resolver mutates top-level args, nested hash, and nested list
+        list<hash<auto>> seen = ();
+        GraphQLExecutor exMut(s, {
+            "Query": {
+                "items": list<auto> sub (auto p, hash<auto> a, auto c) {
+                    return ({"id": 0}, {"id": 1}, {"id": 2}, {"id": 3});
+                },
+            },
+            "Item": {
+                "ok": int sub (auto p, hash<auto> a, auto c) {
+                    # Record what this invocation received before mutating
+                    push seen, {"first": a.o.l[0], "size": a.o.l.size(), "tag": a.o.t, "extra": a.extra};
+                    # Mutate top-level hash, nested hash, and nested list in place
+                    a.extra = "poisoned";
+                    a.o.t = "mutated";
+                    a.o.l[0] = -999;
+                    push a.o.l, 777;
+                    return a.o.l.size();
+                },
+            },
+        }, {
+            "Tag": {
+                "input": auto sub (auto v) { return "tag:" + string(v); },
+                "output": auto sub (auto v) { return v; },
+            },
+        });
+        hash<auto> rMut = exMut.execute("query($k: [Int]) { items { ok(o: {l: $k, t: \"orig\"}) } }",
+            {"k": (10, 20)});
+        assertEq(NOTHING, rMut.errors);
+        assertEq(4, seen.size());
+        for (int i = 0; i < 4; ++i) {
+            assertEq(10, seen[i].first, sprintf("item %d sees original l[0]=10", i));
+            assertEq(2, seen[i].size, sprintf("item %d sees original l.size()=2", i));
+            assertEq("tag:orig", seen[i].tag, sprintf("item %d sees original tag", i));
+            assertEq(NOTHING, seen[i].extra, sprintf("item %d sees no mutated top-level key", i));
+        }
+
+        # 3. Coercion error is reported for EVERY list item with its own path, while coercer runs ONCE
+        tag_coercions = 0;
+        rows = ({"id": 0}, {"id": 1}, {"id": 2});
+        hash<auto> rErr = ex.execute("query { items { ok(o: {l: [1], t: \"FAIL\"}) } }");
+        assertEq(1, tag_coercions, "failing argument coercion ran ONCE");
+        assertEq(3, rErr.errors.size(), "each of the 3 list items recorded its own field error");
+        assertEq(("items", 0, "ok"), rErr.errors[0].path);
+        assertEq(("items", 1, "ok"), rErr.errors[1].path);
+        assertEq(("items", 2, "ok"), rErr.errors[2].path);
+        assertEq((NOTHING, NOTHING, NOTHING), (map $1.ok, rErr.data.items));
+
+        # 4. Polymorphic union: two concrete types with the same response key but different args
+        #    must NOT collide in coerced_args_cache
+        hash<auto> rPoly = ex.execute(
+            "{ u { ... on TypeA { ok(x: 11) } ... on TypeB { ok(x: 22) } } }");
+        assertEq(NOTHING, rPoly.errors);
+        assertEq(11, rPoly.data.u[0].ok, "TypeA branch sees x=11");
+        assertEq(22, rPoly.data.u[1].ok, "TypeB branch sees x=22");
+
+        # 5. Two aliases of the same field with different args in one selection set must NOT collide
+        hash<auto> rAliases = ex.execute("{ a { first: ok(x: 11) second: ok(x: 22) } }");
+        assertEq(NOTHING, rAliases.errors);
+        assertEq(11, rAliases.data.a.first, "first alias sees x=11");
+        assertEq(22, rAliases.data.a.second, "second alias sees x=22");
+
+        # 6. Same concrete type and response key below two different parents with different args
+        #    must NOT collide
+        hash<auto> rParents = ex.execute("{ p1: a { ok(x: 101) } p2: a { ok(x: 202) } }");
+        assertEq(NOTHING, rParents.errors);
+        assertEq(101, rParents.data.p1.ok, "p1.ok sees x=101");
+        assertEq(202, rParents.data.p2.ok, "p2.ok sees x=202");
+    }
+
+    mutantCoverageTest() {
+        GraphQLSchema s(
+            "input Pair { p: Int q: Int } "
+            "type Query { ok(x: String): String ints(x: [Int]): Int pair(a: Pair): Int "
+            "many(a0: Int, a1: Int, a2: Int, a3: Int, a4: Int, a5: Int, a6: Int, a7: Int, "
+            "a8: Int, a9: Int): Int node: Query }");
+
+        # M1: directive on inline fragment counted in complexity:
+        # inline(1) + @include(1) + true(1) + ok(1) = 4
+        auto dInlineDir = GraphQLParser::parse("{ ... on Query @include(if: true) { ok } }");
+        assertEq(0, (new GraphQLValidator(s, s.getTypes(), 4)).validate(dInlineDir).size(),
+            "M1: inline fragment directive exact complexity 4 accepted");
+        assertTrue((new GraphQLValidator(s, s.getTypes(), 3)).validate(dInlineDir).size() > 0,
+            "M1: inline fragment directive complexity 4 rejected at 3");
+
+        # M2: directive on fragment definition counted in complexity (construct AST with custom directive
+        # because executable documents only validate @skip/@include, while complexity still counts any
+        # directive attached to a fragment definition):
+        # spread(1) + frag-dir(1) + arg(1) + ok(1) = 4
+        hash<GraphQLDocument> dFragDefDir = <GraphQLDocument>{
+            "kind": NK_DOCUMENT,
+            "definitions": (
+                <GraphQLOperationDefinition>{
+                    "kind": NK_OPERATION,
+                    "operation": "query",
+                    "selectionSet": <GraphQLSelectionSet>{
+                        "kind": NK_SELECTION_SET,
+                        "selections": (
+                            <GraphQLFragmentSpread>{"kind": NK_FRAGMENT_SPREAD, "name": "F"},
+                        ),
+                    },
+                },
+                <GraphQLFragmentDefinition>{
+                    "kind": NK_FRAGMENT_DEFINITION,
+                    "name": "F",
+                    "typeCondition": "Query",
+                    "directives": (
+                        <GraphQLDirective>{
+                            "kind": NK_DIRECTIVE,
+                            "name": "custom",
+                            "arguments": (
+                                <GraphQLArgument>{
+                                    "kind": NK_ARGUMENT,
+                                    "name": "v",
+                                    "value": <GraphQLIntValue>{"kind": NK_INT, "value": 1},
+                                },
+                            ),
+                        },
+                    ),
+                    "selectionSet": <GraphQLSelectionSet>{
+                        "kind": NK_SELECTION_SET,
+                        "selections": (
+                            <GraphQLField>{"kind": NK_FIELD, "name": "ok"},
+                        ),
+                    },
+                },
+            ),
+        };
+        list<auto> m2Low = (new GraphQLValidator(s, s.getTypes(), 3)).validate(dFragDefDir);
+        assertTrue((select m2Low, $1.message =~ /query complexity 4 exceeds the maximum of 3/).size() > 0,
+            "M2: fragment definition directive counted (complexity 4 rejected at 3)");
+        list<auto> m2Exact = (new GraphQLValidator(s, s.getTypes(), 4)).validate(dFragDefDir);
+        assertEq(0, (select m2Exact, $1.message =~ /query complexity/).size(),
+            "M2: fragment definition directive accepted at complexity 4");
+
+        # M3: directive on operation definition counted in complexity:
+        # op-dir(1) + arg(1) + ok(1) = 3
+        hash<GraphQLDocument> dOpDir = <GraphQLDocument>{
+            "kind": NK_DOCUMENT,
+            "definitions": (
+                <GraphQLOperationDefinition>{
+                    "kind": NK_OPERATION,
+                    "operation": "query",
+                    "directives": (
+                        <GraphQLDirective>{
+                            "kind": NK_DIRECTIVE,
+                            "name": "custom",
+                            "arguments": (
+                                <GraphQLArgument>{
+                                    "kind": NK_ARGUMENT,
+                                    "name": "v",
+                                    "value": <GraphQLIntValue>{"kind": NK_INT, "value": 1},
+                                },
+                            ),
+                        },
+                    ),
+                    "selectionSet": <GraphQLSelectionSet>{
+                        "kind": NK_SELECTION_SET,
+                        "selections": (
+                            <GraphQLField>{"kind": NK_FIELD, "name": "ok"},
+                        ),
+                    },
+                },
+            ),
+        };
+        list<auto> m3Low = (new GraphQLValidator(s, s.getTypes(), 2)).validate(dOpDir);
+        assertTrue((select m3Low, $1.message =~ /query complexity 3 exceeds the maximum of 2/).size() > 0,
+            "M3: operation directive counted (complexity 3 rejected at 2)");
+        list<auto> m3Exact = (new GraphQLValidator(s, s.getTypes(), 3)).validate(dOpDir);
+        assertEq(0, (select m3Exact, $1.message =~ /query complexity/).size(),
+            "M3: operation directive accepted at complexity 3");
+
+        # M4: first use of a variable is per operation, NOT shared across operations:
+        # op A uses $k once (cost 2), op B uses $k once (cost 2) -> total 4 even with $k of 20 elements!
+        list<int> list20 = map $1, xrange(20);
+        auto dPerOp = GraphQLParser::parse(
+            "query A($k: [Int]) { ints(x: $k) } query B($k: [Int]) { ints(x: $k) }");
+        assertEq(0, (new GraphQLValidator(s, s.getTypes(), 4)).validate(dPerOp, {"k": list20}).size(),
+            "M4: first use is per operation (complexity 4 accepted, not 24)");
+        assertTrue((new GraphQLValidator(s, s.getTypes(), 3)).validate(dPerOp, {"k": list20}).size() > 0,
+            "M4: complexity 4 rejected at 3");
+
+        # M5: largest default across operations counts (NOT last):
+        # op A declares $k = [1..10] (cost 11), op B declares $k = [1] (cost 2) and uses $k twice:
+        # op A: ok(1) = 1; op B: a(1)+$k(1) + b(1)+$k(11) = 14 -> total 15 (if last won, total would be 6!)
+        auto dMaxDef = GraphQLParser::parse(
+            "query A($k: [Int] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) { a: ints(x: $k) } "
+            "query B($k: [Int] = [1]) { a: ints(x: $k) b: ints(x: $k) }");
+        # op A: 1+1 = 2; op B: (1+1) + (1+11) = 14 -> total 16
+        assertEq(0, (new GraphQLValidator(s, s.getTypes(), 16)).validate(dMaxDef).size(),
+            "M5: largest default across ops counted (total 16 accepted)");
+        assertTrue((new GraphQLValidator(s, s.getTypes(), 15)).validate(dMaxDef).size() > 0,
+            "M5: largest default across ops counted (total 16 rejected at 15; last default would be 7)");
+
+        # M6: runtime value overrides default in BOTH directions:
+        # (a) large default [1..10], small runtime [1] (cost 2): a(1)+$k(1) + b(1)+$k(2) = 5
+        auto dRtOver = GraphQLParser::parse(
+            "query($k: [Int] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) { a: ints(x: $k) b: ints(x: $k) }");
+        assertEq(0, (new GraphQLValidator(s, s.getTypes(), 5)).validate(dRtOver, {"k": (1,)}).size(),
+            "M6a: small runtime value overrides large default (5 accepted)");
+        # (b) small default [1], large runtime [1..10] (cost 11): a(1)+$k(1) + b(1)+$k(11) = 14
+        auto dRtLarger = GraphQLParser::parse(
+            "query($k: [Int] = [1]) { a: ints(x: $k) b: ints(x: $k) }");
+        assertTrue((new GraphQLValidator(s, s.getTypes(), 13)).validate(dRtLarger, {"k": (1,2,3,4,5,6,7,8,9,10)}).size() > 0,
+            "M6b: large runtime value overrides small default (14 rejected at 13)");
+
+        # M7: argumentMap() charges merge_work:
+        # Query has 2 merged copies of many(a0..a9):
+        #   collectMergeFields(2) + fieldsInSetCanMerge(2) + argumentMap(10+10) + valuesEqual(10) = 34.
+        # Without chargeMergeWork() in argumentMap(), merge_work would be 14 (2+2+10), so limit=20
+        # must reject ONLY when argumentMap() charges merge_work.
+        auto dArgMap = GraphQLParser::parse(
+            "{ a: many(a0: 1, a1: 2, a2: 3, a3: 4, a4: 5, a5: 6, a6: 7, a7: 8, a8: 9, a9: 10) "
+            "a: many(a0: 1, a1: 2, a2: 3, a3: 4, a4: 5, a5: 6, a6: 7, a7: 8, a8: 9, a9: 10) }");
+        assertEq(0, (new GraphQLValidator(s, s.getTypes(), 100, 34)).validate(dArgMap).size(),
+            "M7: exact merge work 34 with argumentMap accepted");
+        list<auto> m7Errs = (new GraphQLValidator(s, s.getTypes(), 100, 20)).validate(dArgMap);
+        assertTrue(m7Errs.size() > 0, "M7: argumentMap charges merge_work and hits limit 20");
+        assertRegex("maximum work limit", m7Errs[0].message);
+
+        # M8: objectFieldMap() charges merge_work:
+        # Query has 2 merged copies of pair(a: {p: 1, q: 2, p: 3, q: 4, p: 5}) or wide input object:
+        GraphQLSchema sObj("input Wide { f0: Int f1: Int f2: Int f3: Int f4: Int f5: Int f6: Int f7: Int } "
+            "type Query { w(a: Wide): Int }");
+        # collectMergeFields(2) + fieldsInSetCanMerge(2) + argumentMap(1+1) + valuesEqual(obj:1 + 8 ints)
+        # + objectFieldMap(8+8) = 31. Without chargeMergeWork() in objectFieldMap(), merge_work = 15.
+        auto dObjMap = GraphQLParser::parse(
+            "{ a: w(a: {f0: 0, f1: 1, f2: 2, f3: 3, f4: 4, f5: 5, f6: 6, f7: 7}) "
+            "a: w(a: {f0: 0, f1: 1, f2: 2, f3: 3, f4: 4, f5: 5, f6: 6, f7: 7}) }");
+        assertEq(0, (new GraphQLValidator(sObj, sObj.getTypes(), 100, 31)).validate(dObjMap).size(),
+            "M8: exact merge work 31 with objectFieldMap accepted");
+        list<auto> m8Errs = (new GraphQLValidator(sObj, sObj.getTypes(), 100, 20)).validate(dObjMap);
+        assertTrue(m8Errs.size() > 0, "M8: objectFieldMap charges merge_work and hits limit 20");
+        assertRegex("maximum work limit", m8Errs[0].message);
+
+        # M9: valuesEqual() rejects equal-sized object literals with disjoint keys ({p: 1} vs {q: 1})
+        auto dDisjointObj = GraphQLParser::parse("{ a: pair(a: {p: 1}) a: pair(a: {q: 1}) }");
+        list<auto> m9Errs = (new GraphQLValidator(s, s.getTypes())).validate(dDisjointObj);
+        assertTrue(m9Errs.size() > 0, "M9: {p: 1} and {q: 1} must not merge");
+        assertRegex("different arguments", m9Errs[0].message);
+
+        # M10: executor expands duplicate fragment spread only ONCE per selection set
+        int m10_calls = 0;
+        GraphQLExecutor ex10(s, {
+            "Query": {
+                "ok": string sub (auto p, hash<auto> a, auto c) { ++m10_calls; return "hi"; },
+                "node": hash<auto> sub (auto p, hash<auto> a, auto c) { return {}; },
+            },
+        });
+        hash<auto> r10 = ex10.execute("{ ...F ...F } fragment F on Query { ok }");
+        assertEq(NOTHING, r10.errors);
+        assertEq({"ok": "hi"}, r10.data);
+        assertEq(1, m10_calls, "M10: duplicate spread ...F ...F invokes resolver only once");
+        # Directly observable in collectFields without validation: duplicate unknown spread is
+        # skipped on its second occurrence, recording only ONE "unknown fragment" error (not two)
+        GraphQLExecutor ex10NoVal(s, {
+            "Query": {
+                "ok": string sub (auto p, hash<auto> a, auto c) { return "hi"; },
+            },
+        });
+        ex10NoVal.setValidation(False);
+        hash<auto> r10DupMissing = ex10NoVal.execute("{ ...Missing ...Missing ok }");
+        assertEq({"ok": "hi"}, r10DupMissing.data);
+        assertEq(1, r10DupMissing.errors.size(),
+            "M10: duplicate ...Missing spread expanded once (1 error, not 2)");
+        assertRegex("unknown fragment", r10DupMissing.errors[0].message);
+
+        # M11: skipped spread (...F @skip(if: true) ...F) must NOT mark F as visited!
+        m10_calls = 0;
+        hash<auto> r11 = ex10.execute("{ ...F @skip(if: true) ...F } fragment F on Query { ok }");
+        assertEq(NOTHING, r11.errors);
+        assertEq({"ok": "hi"}, r11.data, "M11: second ...F still emits F's fields after skipped ...F");
+        assertEq(1, m10_calls, "M11: resolver runs once for the unskipped spread");
+
+        # M12: visited fragments from a parent selection set must NOT carry into a child selection set
+        m10_calls = 0;
+        hash<auto> r12 = ex10.execute("{ ...F node { ...F } } fragment F on Query { ok }");
+        assertEq(NOTHING, r12.errors);
+        assertEq({"ok": "hi", "node": {"ok": "hi"}}, r12.data,
+            "M12: child selection set expands F even though parent already spread F");
+        assertEq(2, m10_calls, "M12: resolver runs once at root and once in child");
+    }
+}
