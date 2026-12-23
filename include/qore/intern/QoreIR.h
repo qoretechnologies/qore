@@ -3716,8 +3716,8 @@ struct QoreIROwnedLocalVarDeleter {
     when the thread starts - the local variables, implicit arguments, member reads, find expressions, closures and
     references it uses - are the instruction's operands, evaluated by the starting code; operand \a i is the value of
     \a helper_params[i], a local variable of the helper that the new thread instantiates before calling it, as a
-    call instantiates its parameters.  A local variable of a function is its own parameter; any other value, also that
-    of a top-level local variable, is held by one of \a owned_params (issue #9669).
+    call instantiates its parameters.  \c self is its own parameter; any other value, each occurrence of a variable
+    included, is held by one of \a owned_params, in the order in which the values are evaluated (issue #9669).
 */
 class QoreIRBackgroundInstruction : public QoreIRExprInstruction {
 public:
@@ -3735,15 +3735,15 @@ public:
     QoreIRBackgroundKind kind;
     std::string name;
 
-    //! Helper only: the expression that \a helper_ir was lowered from, if it is not the instruction's expression
-    /** A copy whose references to top-level local variables are references to \a owned_params (issue #9669)
+    //! Helper only: the expression that \a helper_ir was lowered from
+    /** A copy in which the values taken when the thread starts are references to \a owned_params (issue #9669)
     */
     QoreValue helper_expr;
     //! Helper only: the function that evaluates the expression in the new thread
     std::unique_ptr<QoreIRFunction> helper_ir;
     //! Helper only: the local variables of the helper that the new thread instantiates with the operands
     std::vector<LocalVar*> helper_params;
-    //! Helper only: the parameters that hold values other than the local variables of a function
+    //! Helper only: the parameters that hold the values other than \c self
     std::vector<std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter>> owned_params;
     //! Helper only: how the new thread uses the object of the starting code, for calls of its methods
     /** The object is held for the thread's duration, as with a background call of a method of the object; it is

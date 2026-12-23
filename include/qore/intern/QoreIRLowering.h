@@ -720,6 +720,15 @@ private:
     void setJoinBlock(QoreIRBasicBlock* join_block);
     QoreIRValue loadVarRef(const VarRefNode* var, std::string& error, const char* context,
         const QoreValue& expr);
+    //! Gives an argument a reference of its own before the next argument is evaluated, and releases its source
+    /** @param value the value of the argument
+        @param loc the location of the argument
+        @param call true if the value is the temporary of a call, whose original stays in the scope of the statement
+
+        @return the captured value
+    */
+    QoreIRValue captureArgument(QoreIRValue value, const QoreProgramLocation* loc, bool call);
+
     //! Gives the load of a variable that can hold a reference the exception target in effect, if any
     /** A variable whose type allows a reference (no type or a reference type) can hold one, and its read reads the
         referenced lvalue, which raises an exception if it no longer exists (OBJECT-ALREADY-DELETED for a member of a
@@ -1801,15 +1810,14 @@ private:
 
     //! The state of the lowering of a background helper function; see lowerBackgroundHelper()
     struct BackgroundHelperLowering {
-        //! the values other than local variables of a function that the expression takes when the thread starts
-        /** Implicit arguments of the starting code, member reads, find expressions, closures, references and top-level
-            local variables; each is held by the parameter with the same index in \a params
+        //! the values that the expression takes when the thread starts, in the order in which they are evaluated
+        /** Each occurrence of a variable that is not global (except \c self), a member, an implicit argument or element
+            of the starting code, a closure, a reference or a find expression; each is held by the parameter with the
+            same index in \a params
         */
         std::vector<QoreValue> leaves;
         //! the parameter that holds each value in \a leaves
         std::vector<std::unique_ptr<LocalVar, QoreIROwnedLocalVarDeleter>> params;
-        //! maps the key of a value in \a leaves to its index, so that a value used twice is taken once
-        std::unordered_map<std::string, size_t> leaf_index;
         //! true if the expression calls a method of the object of the starting code
         bool uses_self = false;
     };
@@ -1817,8 +1825,8 @@ private:
     BackgroundHelperLowering* bg_helper = nullptr;
 
     //! Returns the index of the helper parameter that is the callee of a background expression (qore#7087)
-    /** See QoreIRBackgroundInstruction::helper_callee; \a params are the helper's parameters: the local variables of
-        the starting code, then those of \a state
+    /** See QoreIRBackgroundInstruction::helper_callee; \a params are the helper's parameters: the object of the
+        starting code, if it is used, then those of \a state
     */
     DLLLOCAL static int backgroundHelperCallee(const QoreValue& expr, const std::vector<LocalVar*>& params,
         const BackgroundHelperLowering& state);
@@ -1837,23 +1845,26 @@ private:
     //! Created by the first handler compiled; the lowerings of the handlers share their parent's
     std::shared_ptr<HandlerIRCache> handler_ir_cache;
 
-    //! Lowers a value that a background expression takes when the thread starts, while lowering its helper
-    /** @param expr the expression to lower
-        @param rv the load of the parameter holding the value (for a reference, a reference to the parameter), if
-        \a expr is such a value; invalid if an error was raised
-        @param error the error message, if lowering the use of the parameter fails
+    //! Lowers a reference to a parameter of a background helper, or a closure value, while lowering the helper
+    /** All other values that a background expression takes when the thread starts are variables in the expression that
+        the helper is lowered from (see backgroundStartValueParam())
+
+        @param expr the expression to lower
+        @param rv the value; invalid if an error was raised
+        @param error the error message, if the lowering fails
 
         @return true if \a expr is such a value, false if not
     */
     bool lowerBackgroundLeaf(const QoreValue& expr, QoreIRValue& rv, std::string& error);
 
-    //! Returns the parameter of the background helper being lowered that holds a value the expression takes when the
-    //! thread starts, created for the key if it does not exist yet (see lowerBackgroundLeaf())
-    /** @param key the key of the value
+    //! Returns a new parameter of the background helper being lowered for a value that the expression takes when the
+    //! thread starts
+    /** The starting code evaluates the values in the order in which their parameters are created
+
         @param expr the expression that gives the value
         @param type_info the type of the parameter; the default type is auto
     */
-    LocalVar* backgroundLeafParam(std::string key, const QoreValue& expr, const QoreTypeInfo* type_info = nullptr);
+    LocalVar* backgroundLeafParam(const QoreValue& expr, const QoreTypeInfo* type_info = nullptr);
 
     //! Returns a reference to a new parameter of the background helper being lowered that holds a reference
     /** The reference is taken when the thread starts; a reference to the parameter refers to the same lvalue
@@ -1865,23 +1876,13 @@ private:
     QoreValue backgroundReferenceParam(const QoreValue& expr);
 
     //! Returns the expression for a value that a background expression takes when the thread starts, in the copy of the
-    //! expression that its helper is lowered from (see copy_background_with_top_level_params())
-    /** @param expr a reference to a top-level local variable, a closure, a reference or a find expression
+    //! expression that its helper is lowered from (see copy_background_with_params())
+    /** @param expr a reference to a variable that is not global, a member, an implicit argument or element, a closure,
+        a reference or a find expression
 
-        @return the reference to the parameter that holds the value, owned by the caller
+        @return the reference to the parameter that holds the value, or \a expr itself for \c self; owned by the caller
     */
     QoreValue backgroundStartValueParam(const QoreValue& expr);
-
-    //! Extracts the access path of an lvalue (the file-level extractLValuePath() function)
-    /** In a background helper, the root of a path that is a member of the object of the code that starts the thread is
-        the value of the member that the thread took when it started, as for the AST interpreter, which the helper
-        holds in a parameter: the new thread has no object context (issue #5723: <tt>background (o.x = 1)</tt> in a
-        method of a class with an object member \c o raised "no object context for self member access")
-    */
-    //! (\a slice_ranges: required with \a allow_slice; see QoreIRLValuePathInstruction::slice_ranges)
-    bool extractLValuePath(const QoreValue& expr, std::vector<LVPathStep>& path,
-            std::vector<QoreValue>& dynamic_operands, bool allow_slice = false,
-            std::vector<bool>* slice_ranges = nullptr);
 
     //! Lowers a background expression to a helper function and the instruction starting the thread with it
     /** See QoreIRBackgroundInstruction.

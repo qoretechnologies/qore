@@ -21869,6 +21869,9 @@ load_local_done:
                 auto* find_inst = static_cast<QoreIRFindInstruction*>(inst);
                 QoreValue result = fromBits(qore_rt_find_mode(toBits(find_inst->exp),
                     toBits(find_inst->find_exp), toBits(find_inst->where), find_inst->mode, xsink));
+                // the expressions of the operator can call code that changes a variable of this frame, also if an
+                // exception is raised (qore#9669)
+                invalidateExternalCaches();
                 if (xsink && *xsink) {
                     if (branchToExceptionTarget(inst)) {
                         break;

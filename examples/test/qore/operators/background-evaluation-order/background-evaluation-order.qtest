@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class BackgroundEvaluationOrderTest
+
+#! Tests that a background expression takes its values in the order in which it is written (qore#9669)
+/** The values that a background expression takes when the thread starts can be changed by the evaluation of another one,
+    a find expression or an index in a reference: a value written before it is the one before the change, and a value
+    written after it is the one after the change, in each execution mode.
+*/
+class BackgroundEvaluationOrderTest inherits QUnit::Test {
+    private {
+        string worker = get_script_dir() + "/background-evaluation-order-worker.q";
+
+        #! the values of each expression
+        const Expected = {
+            "member, find": "[1, 7]",
+            "find, member": "[7, 2]",
+            "member, find, member": "[1, 7, 2]",
+            "member twice": "[1, 1, 7, 2, 2]",
+            "member hash": "[{a: 1}, 7, {a: 2}]",
+            "member hash element": "[1, 7, 2]",
+            "member list element": "[1, 7, 9]",
+            "member in an operator": "[11, 7, 4]",
+            "member in a conditional": "[a, 7, b]",
+            "member in a hash": "[{x: 1, y: 7, z: 2}]",
+            "member in a list": "[[1, 7, 2]]",
+            "member in a call": "[1, 7, 2]",
+            "member in a new object": "[1, 7, 2]",
+            "member in a map": "[[11, 21], 7, [12, 22]]",
+            "member, reference": "[1, ref 2, 3]",
+            "reference to a member": "[1, ref 1, 1]",
+            "two finds": "[1, 7, 2, 7, 3]",
+            "find in a find": "[1, 7, 2]",
+            "local, find": "[5, 7, 6]",
+            "find, local": "[7, 6]",
+            "local in an operator": "[6, 7, 7]",
+            "float local": "[2.0, 7, 3.0]",
+            "local without a value": "[null, 7, 3]",
+            "local loses its value": "[4, 7, null]",
+            "hash local": "[1, 7, 2]",
+            "local of a method call": "[5, 7, 6]",
+            "object local": "[1, 7, 2]",
+            "local in a map": "[[15, 25], 7, [16, 26]]",
+            "reference local": "[5, 7, 6]",
+            "implicit argument": "[30, 7, 30, 40]",
+            "two locals": "[5, 3, 7, 3, 6]",
+            "top-level, find": "[5, 7, 6]",
+            "find, top-level": "[7, 6]",
+            "top-level in an operator": "[6, 7, 7]",
+            "thread-local": "[5, 7, 6]",
+            "top-level string": "[a5, 7, a5b]",
+            "top-level string, reference": "[a5, ref 2, a5b]",
+            "call, top-level string": "[a5, 7, a5b]",
+            "call, top-level string, reference": "[a5, ref 2, a5b]",
+            "top-level list": "[[5, 1], 7, [6, 2]]",
+            "top-level list, reference": "[[5, 1], ref 2, [6, 2]]",
+            "call, top-level list": "[[5, 1], 7, [6, 2]]",
+            "call, top-level list, reference": "[[5, 1], ref 2, [6, 2]]",
+            "top-level hash": "[{a: 5}, 7, {a: 6}]",
+            "top-level hash, reference": "[{a: 5}, ref 2, {a: 6}]",
+            "call, top-level hash": "[{a: 5}, 7, {a: 6}]",
+            "call, top-level hash, reference": "[{a: 5}, ref 2, {a: 6}]",
+            "top-level object": "[5, 7, 6]",
+            "top-level object, reference": "[5, ref 2, 6]",
+            "call, top-level object": "[5, 7, 6]",
+            "call, top-level object, reference": "[5, ref 2, 6]",
+            "top-level list element": "[1, 7, 2]",
+            "top-level list element, reference": "[1, ref 2, 2]",
+            "call, top-level list element": "[1, 7, 2]",
+            "call, top-level list element, reference": "[1, ref 2, 2]",
+            "top-level hash element": "[5, 7, 6]",
+            "top-level hash element, reference": "[5, ref 2, 6]",
+            "call, top-level hash element": "[5, 7, 6]",
+            "call, top-level hash element, reference": "[5, ref 2, 6]",
+            "top-level int": "[5, 7, 6]",
+            "top-level int, reference": "[5, ref 2, 6]",
+            "call, top-level int": "[5, 7, 6]",
+            "call, top-level int, reference": "[5, ref 2, 6]",
+            "top-level list in a list": "[[[5, 1], 7, [6, 2]], [6, 2]]",
+            "string changed by a function": "[a1, 4, a14]",
+            "call, string changed by a function": "[a1, 4, a14]",
+            "string changed by a function, reference": "[a1, ref 2, a11]",
+            "call, string changed by a function, reference": "[a1, ref 2, a11]",
+            "list changed by a function": "[[1, 2], 4, [5, 2]]",
+            "call, list changed by a function": "[[1, 2], 4, [5, 2]]",
+            "list changed by a function, reference": "[[1, 2], ref 2, [2, 2]]",
+            "call, list changed by a function, reference": "[[1, 2], ref 2, [2, 2]]",
+            "hash element changed by a function": "[1, 4, 5]",
+            "call, hash element changed by a function": "[1, 4, 5]",
+            "hash element changed by a function, reference": "[1, ref 2, 2]",
+            "call, hash element changed by a function, reference": "[1, ref 2, 2]",
+            "list in a hash changed by a function": "[[1, 2], 4, [1, 2, 4]]",
+            "call, list in a hash changed by a function": "[[1, 2], 4, [1, 2, 4]]",
+            "list in a hash changed by a function, reference": "[[1, 2], ref 2, [1, 2, 1]]",
+            "call, list in a hash changed by a function, reference": "[[1, 2], ref 2, [1, 2, 1]]",
+            "values changed by a function": "[[1, 2], [[1, 2], 4, 5, 5, a14]]",
+            "call, values changed by a function": "[[1, 2], [[1, 2], 4, 5, 5, a14]]",
+            "values changed twice": "[[1, 2], [4, 5, 1, c1]]",
+            "call, values changed twice": "[[1, 2], [4, 5, 1, c1]]",
+            "values changed by a function and a reference": "[[[1, 2], 4, 5], ref 2, [6, c1]]",
+            "call, values changed by a function and a reference": "[[[1, 2], 4, 5], ref 2, [6, c1]]",
+            "values changed twice by a reference": "[[1, 2], ref 2, [6, c1]]",
+            "call, values changed twice by a reference": "[[1, 2], ref 2, [6, c1]]",
+            "exception, local": "[5, 6]",
+            "exception, top-level": "[6, a5b]",
+        };
+    }
+
+    constructor() : Test("BackgroundEvaluationOrderTest", "1.0", \ARGV) {
+        addTestCase("each execution mode", \modeTest());
+        addTestCase("a compiled program", \compiledTest());
+        set_return_value(main());
+    }
+
+    private check(string label, string output) {
+        hash<string, string> values = map {($1 =~ x/^([^:]*): /)[0]: regex_subst($1, "^[^:]*: ", "")},
+            trim(output).split("\n");
+        map assertEq($1.value, values{$1.key}, label + ": " + $1.key), Expected.pairIterator();
+        assertEq(sort(keys Expected), sort(keys values), label + ": the expressions run");
+    }
+
+    modeTest() {
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            check(mode, run(mode));
+        }
+        # the functions compiled before they run
+        check("jit (synchronous)", run("jit", "QORE_JIT_SYNC_COMPILE=1 "));
+    }
+
+    private string run(string mode, string env = "") {
+        return ExecModeHarness::run_stdout(sprintf("%s%s --exec-mode=%s %s", env, TestInterpreter::qore_interpreter(),
+            mode, worker));
+    }
+
+    compiledTest() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-background-evaluation-order-");
+        foreach string level in (("-O0", "-O3")) {
+            string exe = tmp.path + "/worker" + level;
+            int rc;
+            string out = backquote(sprintf("%s %s -o %s %s 2>&1", qcc, level, exe, worker), \rc);
+            assertEq(0, rc, level + " qcc: " + out);
+            # -b must be the first argument of a compiled program
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(exe + " -b");
+            assertEq(0, r.rc, level + " exit status; stderr: " + r.stderr);
+            check("qcc " + level, r.stdout);
+            assertEq("", r.stderr, level + " stderr");
+        }
+    }
+}
