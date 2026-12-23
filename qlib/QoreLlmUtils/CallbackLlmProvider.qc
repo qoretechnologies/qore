@@ -134,9 +134,11 @@ throw "MY-HANDOVER", "the call continues elsewhere", {CallbackLlmProvider::PassT
                 ex.desc), ex;
         }
 
+        *string raw_finish = resp.choices[0].finish_reason;
         return <LlmCompletionResult>{
             "content": resp.choices[0].message.content ?? "",
             "usage": resp.usage ?? {},
+            "stop_reason": raw_finish.val() ? CallbackLlmProvider::mapFinishReason(raw_finish) : NOTHING,
         };
     }
 
@@ -233,14 +235,46 @@ backend.chatStream(history,
                 }, opts);
             }
             # Synthesize an OpenAI-shaped terminal chunk so callers that
-            # accumulate via `event.raw` see a consistent shape.
+            # accumulate via `event.raw` see a consistent shape.  Preserve the
+            # underlying stop_reason (e.g. max_tokens -> length, content_filter,
+            # or an unknown reason verbatim) and omit finish_reason if the
+            # callback provided none (qore#9675).
+            *string raw_finish;
+            if (resp.raw.typeCode() == NT_HASH) {
+                if (resp.raw.choices.typeCode() == NT_LIST && resp.raw.choices
+                        && resp.raw.choices[0].typeCode() == NT_HASH
+                        && resp.raw.choices[0].finish_reason.val()) {
+                    raw_finish = resp.raw.choices[0].finish_reason;
+                } else if (resp.raw.stop_reason.val()) {
+                    raw_finish = resp.raw.stop_reason;
+                }
+            }
+            *string finish_reason;
+            if (raw_finish.val()) {
+                switch (resp.stop_reason) {
+                    case "end_turn":
+                        finish_reason = "stop";
+                        break;
+                    case "tool_use":
+                        finish_reason = "tool_calls";
+                        break;
+                    case "max_tokens":
+                        finish_reason = "length";
+                        break;
+                    case "content_filter":
+                        finish_reason = "content_filter";
+                        break;
+                    default:
+                        finish_reason = resp.stop_reason;
+                        break;
+                }
+            }
             hash<auto> terminal_raw = {
                 "object": "chat.completion.chunk",
                 "choices": ({
                     "index": 0,
                     "delta": {},
-                    "finish_reason": resp.tool_calls
-                        ? "tool_calls" : "stop",
+                    "finish_reason": finish_reason,
                 },),
             };
             if (resp.id.val()) {
@@ -489,34 +523,31 @@ backend.chatStream(history,
         return mergeRequestBodyOptions(body, opts);
     }
 
+    #! Maps an OpenAI-compatible \c finish_reason to the shared @ref ChatResponse::stop_reason vocabulary
+    private static string mapFinishReason(*string finish_reason) {
+        switch (finish_reason) {
+            case "stop":
+                return "end_turn";
+            case "tool_calls":
+                return "tool_use";
+            case "length":
+            # Mistral: the model's context length was reached
+            case "model_length":
+                return "max_tokens";
+            default:
+                return finish_reason ?? "end_turn";
+        }
+    }
+
     #! Parses an OpenAI-shaped chat-completions response into a @ref ChatResponse
     private static hash<ChatResponse> parseOpenAiChatResponse(hash<auto> resp) {
         hash<auto> choice = resp.choices[0];
         hash<auto> msg = choice.message;
 
-        string stop_reason;
-        switch (choice.finish_reason) {
-            case "stop":
-                stop_reason = "end_turn";
-                break;
-            case "tool_calls":
-                stop_reason = "tool_use";
-                break;
-            case "length":
-            # Mistral: the model's context length was reached
-            case "model_length":
-                stop_reason = "max_tokens";
-                break;
-            default:
-                stop_reason = choice.finish_reason ?? "end_turn";
-        }
+        string stop_reason = CallbackLlmProvider::mapFinishReason(choice.finish_reason);
 
         *list<hash<ChatToolCall>> parsed_tool_calls;
-        # A terminal output limit or content filter can leave even the first
-        # argument object unfinished.  Preserve status, usage and raw evidence
-        # without exposing any calls from this incomplete response for execution.
-        if (msg.tool_calls && stop_reason != "max_tokens"
-                && choice.finish_reason != "content_filter") {
+        if (msg.tool_calls) {
             parsed_tool_calls = ();
             foreach hash<auto> tc in (msg.tool_calls) {
                 push parsed_tool_calls, <ChatToolCall>{
@@ -531,14 +562,15 @@ backend.chatStream(history,
                 };
             }
         }
+        hash<auto> resolved = resolveTerminalToolCalls(stop_reason, parsed_tool_calls);
 
         return <ChatResponse>{
             "id": resp.id,
             "model": resp.model,
-            "stop_reason": stop_reason,
+            "stop_reason": resolved.stop_reason ?? "end_turn",
             "content": msg.content,
             "reasoning_blocks": msg.reasoning_blocks,
-            "tool_calls": parsed_tool_calls,
+            "tool_calls": resolved.tool_calls,
             "usage": resp.usage ?? {},
             "raw": resp,
             "provider_diagnostics": resp.provider_diagnostics,

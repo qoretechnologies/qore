@@ -244,10 +244,14 @@ public class LlmTelemetry {
         @return safe response summary with no raw response content
     */
     static hash<auto> completionResponseSummary(hash<LlmCompletionResult> res) {
-        return {
+        hash<auto!> rv = {
             "content_bytes": res.content.length(),
             "estimated_output_tokens": estimateTextTokens(res.content),
         };
+        if (res.stop_reason.val()) {
+            rv.stop_reason = res.stop_reason;
+        }
+        return rv;
     }
 
     #! Builds a safe summary for chat responses

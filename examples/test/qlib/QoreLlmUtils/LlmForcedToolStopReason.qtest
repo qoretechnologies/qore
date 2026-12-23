@@ -1,0 +1,499 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A request that forces a tool: the reason that the provider reported for the end of its response decides if text is
+# turned into a call of the tool, if a complete call is returned, and if the response is repaired (qore#9675).  Each
+# provider, each kind of reason, text and a complete call, and the four OpenAI-compatible facades
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires Logger
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires AnthropicRestClient
+%requires AwsEventStream
+%requires BedrockRestClient
+%requires CohereRestClient
+%requires DeepSeekRestClient
+%requires FireworksRestClient
+%requires GeminiRestClient
+%requires GrokRestClient
+%requires GroqRestClient
+%requires MistralRestClient
+%requires OllamaRestClient
+%requires OpenAiRestClient
+%requires PerplexityRestClient
+%requires SGLangRestClient
+%requires TogetherRestClient
+%requires json
+
+%exec-class LlmForcedToolStopReasonTest
+
+#! One response of a provider
+hashdecl Reply {
+    #! the stop reason in the provider's own words, or nothing if it is omitted
+    *string reason;
+    #! the text, if any
+    *string text;
+    #! True for a complete call of the forced tool
+    bool call = False;
+}
+
+#! Gives each request the next reply, in the format of the provider that is asked; the last reply is repeated
+class ReplyHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<hash<Reply>> replies;
+        int requests = 0;
+
+        const Args = {"x": 1};
+        const JsonArgs = "{\"x\": 1}";
+    }
+
+    setReplies(list<hash<Reply>> l) {
+        AutoLock al(m);
+        replies = l;
+        requests = 0;
+    }
+
+    int getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    hash<Reply> next() {
+        AutoLock al(m);
+        return replies[min(requests++, replies.size() - 1)];
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<Reply> r = next();
+        hash<auto> req = parse_json(body.typeCode() == NT_BINARY ? body.toString() : body);
+        string path = hdr.path;
+        bool stream = req.stream ?? False;
+        if (path =~ /\/messages/) {
+            return stream ? sse(anthropicEvents(r), True) : json(anthropicMessage(r));
+        }
+        if (path =~ /\/converse-stream/) {
+            return makeResponse(200, bedrockEvents(r), {"Content-Type": "application/vnd.amazon.eventstream"});
+        }
+        if (path =~ /\/converse/) {
+            return json(bedrockMessage(r));
+        }
+        if (path =~ /enerateContent/) {
+            hash<auto> msg = geminiMessage(r);
+            return path =~ /streamGenerateContent/ ? sse((msg,)) : json(msg);
+        }
+        if (path =~ /\/responses/) {
+            hash<auto> msg = responsesMessage(r);
+            return stream
+                ? sse((r.text.val() ? ({"type": "response.output_text.delta", "delta": r.text},) : ())
+                    + ({"type": msg.status == "completed" ? "response.completed" : "response.incomplete",
+                        "response": msg},), True)
+                : json(msg);
+        }
+        if (path =~ /\/v2\/chat|\/chat$/) {
+            return json(cohereMessage(r));
+        }
+        return stream ? sse(openAiChunks(r), False, True) : json(openAiMessage(r));
+    }
+
+    private hash<HttpResponseInfo> json(hash<auto> h) {
+        return makeResponse(200, make_json(h), {"Content-Type": MimeTypeJson});
+    }
+
+    private hash<HttpResponseInfo> sse(list<auto> events, bool names = False, bool done = False) {
+        string s;
+        foreach hash<auto> e in (events) {
+            s += (names ? sprintf("event: %s\n", e.type) : "") + sprintf("data: %s\n\n", make_json(e));
+        }
+        return makeResponse(200, s + (done ? "data: [DONE]\n\n" : ""), {"Content-Type": "text/event-stream"});
+    }
+
+    static hash<auto> openAiMessage(hash<Reply> r) {
+        hash<auto!> msg = {"role": "assistant", "content": r.text};
+        if (r.call) {
+            msg.tool_calls = ({"id": "c1", "type": "function",
+                "function": {"name": "emit", "arguments": JsonArgs}},);
+        }
+        hash<auto!> choice = {"index": 0, "message": msg};
+        if (r.reason) {
+            choice.finish_reason = r.reason;
+        }
+        return {"id": "r1", "object": "chat.completion", "model": "m", "choices": (choice,),
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}};
+    }
+
+    static list<hash<auto>> openAiChunks(hash<Reply> r) {
+        hash<auto!> delta = {"role": "assistant"};
+        if (r.text) {
+            delta.content = r.text;
+        }
+        if (r.call) {
+            delta.tool_calls = ({"index": 0, "id": "c1", "type": "function",
+                "function": {"name": "emit", "arguments": JsonArgs}},);
+        }
+        hash<auto> base = {"id": "r1", "object": "chat.completion.chunk", "model": "m"};
+        return (
+            base + {"choices": ({"index": 0, "delta": delta, "finish_reason": NOTHING},)},
+            base + {"choices": ({"index": 0, "delta": {}, "finish_reason": r.reason},),
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}},
+        );
+    }
+
+    private hash<auto> anthropicMessage(hash<Reply> r) {
+        list<hash<auto>> content = ();
+        if (r.text) {
+            push content, {"type": "text", "text": r.text};
+        }
+        if (r.call) {
+            push content, {"type": "tool_use", "id": "c1", "name": "emit", "input": Args};
+        }
+        hash<auto!> rv = {"id": "r1", "type": "message", "model": "m", "role": "assistant", "content": content,
+            "usage": {"input_tokens": 5, "output_tokens": 2}};
+        if (r.reason) {
+            rv.stop_reason = r.reason;
+        }
+        return rv;
+    }
+
+    private list<hash<auto>> anthropicEvents(hash<Reply> r) {
+        list<hash<auto>> rv = ({"type": "message_start", "message": {"id": "r1", "model": "m", "role": "assistant",
+            "content": (), "usage": {"input_tokens": 5, "output_tokens": 1}}},);
+        if (r.text) {
+            push rv, {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}};
+            push rv, {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": r.text}};
+            push rv, {"type": "content_block_stop", "index": 0};
+        }
+        if (r.call) {
+            push rv, {"type": "content_block_start", "index": 0,
+                "content_block": {"type": "tool_use", "id": "c1", "name": "emit", "input": {}}};
+            push rv, {"type": "content_block_delta", "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": JsonArgs}};
+            push rv, {"type": "content_block_stop", "index": 0};
+        }
+        push rv, {"type": "message_delta", "delta": r.reason ? {"stop_reason": r.reason} : {},
+            "usage": {"output_tokens": 2}};
+        push rv, {"type": "message_stop"};
+        return rv;
+    }
+
+    private hash<auto> bedrockMessage(hash<Reply> r) {
+        list<hash<auto>> content = ();
+        if (r.text) {
+            push content, {"text": r.text};
+        }
+        if (r.call) {
+            push content, {"toolUse": {"toolUseId": "c1", "name": "emit", "input": Args}};
+        }
+        hash<auto!> rv = {"output": {"message": {"role": "assistant", "content": content}},
+            "usage": {"inputTokens": 5, "outputTokens": 2, "totalTokens": 7}};
+        if (r.reason) {
+            rv.stopReason = r.reason;
+        }
+        return rv;
+    }
+
+    private static binary bedrockEvent(string type, hash<auto> h) {
+        return AwsEventStreamEncoder::encode({":message-type": "event", ":event-type": type}, binary(make_json(h)));
+    }
+
+    private binary bedrockEvents(hash<Reply> r) {
+        binary rv = bedrockEvent("messageStart", {"role": "assistant"});
+        if (r.text) {
+            rv += bedrockEvent("contentBlockDelta", {"contentBlockIndex": 0, "delta": {"text": r.text}});
+        }
+        if (r.call) {
+            rv += bedrockEvent("contentBlockStart", {"contentBlockIndex": 0,
+                "start": {"toolUse": {"toolUseId": "c1", "name": "emit"}}});
+            rv += bedrockEvent("contentBlockDelta", {"contentBlockIndex": 0,
+                "delta": {"toolUse": {"input": JsonArgs}}});
+            rv += bedrockEvent("contentBlockStop", {"contentBlockIndex": 0});
+        }
+        return rv + bedrockEvent("messageStop", r.reason ? {"stopReason": r.reason} : {})
+            + bedrockEvent("metadata", {"usage": {"inputTokens": 5, "outputTokens": 2, "totalTokens": 7}});
+    }
+
+    private hash<auto> geminiMessage(hash<Reply> r) {
+        list<hash<auto>> parts = ();
+        if (r.text) {
+            push parts, {"text": r.text};
+        }
+        if (r.call) {
+            push parts, {"functionCall": {"name": "emit", "args": Args}};
+        }
+        hash<auto!> cand = {"content": {"role": "model", "parts": parts}};
+        if (r.reason) {
+            cand.finishReason = r.reason;
+        }
+        return {"candidates": (cand,),
+            "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2, "totalTokenCount": 7}};
+    }
+
+    private hash<auto> cohereMessage(hash<Reply> r) {
+        hash<auto!> msg = {"role": "assistant"};
+        if (r.text) {
+            msg.content = ({"type": "text", "text": r.text},);
+        }
+        if (r.call) {
+            msg.tool_calls = ({"id": "c1", "type": "function",
+                "function": {"name": "emit", "arguments": JsonArgs}},);
+        }
+        hash<auto!> rv = {"id": "r1", "message": msg, "usage": {"tokens": {"input_tokens": 5, "output_tokens": 2}}};
+        if (r.reason) {
+            rv.finish_reason = r.reason;
+        }
+        return rv;
+    }
+
+    private hash<auto> responsesMessage(hash<Reply> r) {
+        list<hash<auto>> output = ();
+        if (r.text) {
+            push output, {"type": "message", "role": "assistant", "status": "completed",
+                "content": ({"type": "output_text", "text": r.text},)};
+        }
+        if (r.call) {
+            push output, {"type": "function_call", "call_id": "c1", "name": "emit", "arguments": JsonArgs,
+                "status": "completed"};
+        }
+        hash<auto!> rv = {"id": "r1", "model": "m", "status": r.reason == "completed" ? "completed" : "incomplete",
+            "output": output, "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}};
+        if (r.reason != "completed") {
+            rv.incomplete_details = {"reason": r.reason};
+        }
+        return rv;
+    }
+}
+
+class LlmForcedToolStopReasonTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ReplyHandler handler();
+        string url;
+        LlmThreadPoolExecutor executor(2);
+
+        const JsonText = "{\"x\": 1}";
+
+        const Request = {
+            "messages": ({"role": "user", "content": "hi"},),
+            "tools": ({"type": "function", "function": {"name": "emit", "description": "d",
+                "parameters": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ("x",)}}},),
+            "tool_choice": {"type": "function", "function": {"name": "emit"}},
+        };
+
+        #! The kinds of reasons, with the result: calls for JSON text and for a complete call, and the finish reason
+        #! without a call; \c "missing" and \c "unknown" are handled in expected()
+        const Kinds = {
+            "normal": {"text": 1, "call": 1},
+            "tool": {"text": 0, "call": 1, "finish": "tool_calls"},
+            "stop_sequence": {"text": 0, "call": 0, "finish": "stop"},
+            "limit": {"text": 0, "call": 0, "finish": "length"},
+            "refusal": {"text": 0, "call": 0, "finish": "content_filter"},
+            "unknown": {"text": 0, "call": 0, "finish": "some_new_reason"},
+            "missing": {"text": 0, "call": 1},
+        };
+
+        #! The reasons in the words of each provider; a kind that a provider does not report is left out
+        const OpenAiReasons = {"normal": "stop", "tool": "tool_calls", "stop_sequence": "stop_sequence",
+            "limit": "length", "refusal": "content_filter", "unknown": "some_new_reason", "missing": NOTHING};
+        const Reasons = {
+            "anthropic": {"normal": "end_turn", "tool": "tool_use", "stop_sequence": "stop_sequence",
+                "limit": "max_tokens", "refusal": "refusal", "unknown": "some_new_reason", "missing": NOTHING},
+            "bedrock": {"normal": "end_turn", "tool": "tool_use", "stop_sequence": "stop_sequence",
+                "limit": "max_tokens", "refusal": "content_filtered", "unknown": "some_new_reason",
+                "missing": NOTHING},
+            # Gemini reports STOP for a stop sequence, too
+            "gemini": {"normal": "STOP", "limit": "MAX_TOKENS", "refusal": "SAFETY", "unknown": "some_new_reason",
+                "missing": NOTHING},
+            "cohere": {"normal": "COMPLETE", "tool": "TOOL_CALL", "stop_sequence": "STOP_SEQUENCE",
+                "limit": "MAX_TOKENS", "unknown": "some_new_reason", "missing": NOTHING},
+            "responses": {"normal": "completed", "limit": "max_output_tokens", "refusal": "content_filter"},
+        };
+
+        #! The providers with OpenAI's format
+        const OpenAiModes = ("http", "mistral", "deepseek", "groq", "fireworks", "grok", "perplexity", "together",
+            "ollama", "sglang");
+
+        const Facades = ("chatCompletions", "chatCompletionsStream", "chatCompletionsAsync",
+            "chatCompletionsStreamAsync");
+    }
+
+    constructor() : Test("LlmForcedToolStopReason", "1.0", \ARGV) {
+        foreach string mode in (keys Reasons + OpenAiModes + ("callback", "callback-stream")) {
+            addTableCase(mode);
+        }
+        addTestCase("the reason decides about a repair", \repairTest());
+        addTestCase("the reason of a repair decides about its text", \repairedTextTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("llm-forced-tool", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("mock", handler);
+        url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+    }
+
+    globalTearDown() {
+        executor.shutdown();
+        delete server;
+    }
+
+    #! Adds the case of one provider; a closure in the loop would see the last provider only
+    private addTableCase(string mode) {
+        addTestCase("the reason decides: " + mode, sub () { tableTest(mode); });
+    }
+
+    private LlmBackend getBackend(string mode) {
+        hash<LlmBackendConfig> config = <LlmBackendConfig>{
+            "mode": mode == "responses" ? "http" : mode,
+            "url": url,
+            "model": "m",
+            "api_key": "test-key",
+            "max_retries": 0,
+        };
+        switch (mode) {
+            case "responses":
+                config.provider_options = {"openai_api": "responses"};
+                break;
+            case "anthropic":
+                config.model = "claude-sonnet-4-5";
+                break;
+            case "gemini":
+                config.model = "gemini-2.5-flash";
+                break;
+            case "bedrock":
+                config.model = "anthropic.claude-3-5-sonnet-20241022-v2:0";
+                config.provider_options = {"aws_region": "us-east-1", "aws_keyid": "test-ak",
+                    "aws_secret": "test-sk"};
+                break;
+            case "callback-stream":
+                config.api_stream_callback = sub (string method, string path, hash<auto> body,
+                        code<nothing(hash<auto>)> cb) {
+                    map cb($1), ReplyHandler::openAiChunks(handler.next());
+                };
+            # fall through
+            case "callback":
+                config.mode = "callback";
+                remove config.url;
+                config.api_callback = hash<auto> sub (string method, string path, hash<auto> body) {
+                    return ReplyHandler::openAiMessage(handler.next());
+                };
+                break;
+        }
+        return new LlmBackend(config);
+    }
+
+    #! Returns the response of a facade
+    private hash<auto> request(LlmBackend llm, string facade) {
+        code<nothing(hash<auto>)> ignore = sub (hash<auto> chunk) {};
+        hash<LlmAsyncCallOptions> async = <LlmAsyncCallOptions>{"executor": executor};
+        switch (facade) {
+            case "chatCompletions": return llm.chatCompletions(Request);
+            case "chatCompletionsStream": return llm.chatCompletionsStream(Request, ignore);
+            case "chatCompletionsAsync": return llm.chatCompletionsAsync(Request, async).get();
+            case "chatCompletionsStreamAsync": return llm.chatCompletionsStreamAsync(Request, ignore, async).get();
+        }
+        throw "TEST-ERROR", facade;
+    }
+
+    private checkResponse(hash<auto> response, int calls, *string finish, string label) {
+        hash<auto> choice = response.choices[0];
+        assertEq(calls ? "tool_calls" : finish, choice.finish_reason, label + " finish_reason");
+        assertEq(calls, choice.message.tool_calls.size(), label + " calls");
+        if (calls && choice.message.tool_calls) {
+            hash<auto> f = choice.message.tool_calls[0].function;
+            assertEq(("emit", {"x": 1}), (f.name, parse_json(f.arguments)), label + " call");
+        }
+    }
+
+    #! Returns the text of the error that a stream of the provider ends with for the kind of reason, if any
+    private *string getStreamError(string mode, string kind) {
+        if (mode == "cohere") {
+            return "streaming is not supported";
+        }
+        if (kind == "missing") {
+            if (mode == "gemini") {
+                return "without a terminal model event";
+            }
+            if (inlist(mode, OpenAiModes)) {
+                return "without a terminal frame";
+            }
+        }
+    }
+
+    tableTest(string mode) {
+        LlmBackend llm = getBackend(mode);
+        foreach hash<auto> i in ((Reasons{mode} ?? OpenAiReasons).pairIterator()) {
+            foreach string content in (("text", "call")) {
+                foreach string facade in (Facades) {
+                    string label = sprintf("%s %s %s %s", mode, i.key, content, facade);
+                    handler.setReplies((<Reply>{"reason": i.value, "text": content == "text" ? JsonText : NOTHING,
+                        "call": content == "call"},));
+                    # some providers do not stream, or do not accept a stream without a reason
+                    *string error = facade =~ /Stream/ ? getStreamError(mode, i.key) : NOTHING;
+                    if (error) {
+                        assertThrows("LLM-ERROR", error, \request(), (llm, facade), label);
+                        continue;
+                    }
+                    checkResponse(request(llm, facade), Kinds{i.key}{content}, Kinds{i.key}.finish, label);
+                    # also a dropped call is not asked for again
+                    assertEq(1, handler.getRequests(), label + " requests");
+                }
+            }
+        }
+    }
+
+    repairTest() {
+        # a response with neither text nor a call, although it has output tokens
+        foreach string mode in (("anthropic", "bedrock", "cohere", "http")) {
+            LlmBackend llm = getBackend(mode);
+            foreach hash<auto> i in ((Reasons{mode} ?? OpenAiReasons).pairIterator()) {
+                foreach string facade in (Facades) {
+                    if (facade =~ /Stream/ && getStreamError(mode, i.key)) {
+                        continue;
+                    }
+                    string label = sprintf("%s %s no output %s", mode, i.key, facade);
+                    handler.setReplies((<Reply>{"reason": i.value},
+                        <Reply>{"reason": (Reasons{mode} ?? OpenAiReasons).tool, "call": True}));
+                    bool repaired = inlist(i.key, ("normal", "missing"));
+                    checkResponse(request(llm, facade), repaired ? 1 : 0, Kinds{i.key}.finish, label);
+                    assertEq(repaired, handler.getRequests() > 1, label + " repaired");
+                }
+            }
+        }
+    }
+
+    repairedTextTest() {
+        LlmBackend llm = getBackend("http");
+        hash<Reply> none = <Reply>{"reason": "stop"};
+        hash<Reply> cut = <Reply>{"reason": "stop_sequence", "text": JsonText};
+        hash<Reply> complete = <Reply>{"reason": "stop", "text": JsonText};
+        foreach string facade in (Facades) {
+            # the first repair asks for JSON text, the second one for the call
+            handler.setReplies((none, complete));
+            checkResponse(request(llm, facade), 1, NOTHING, facade + " first repair");
+            assertEq(2, handler.getRequests(), facade + " first repair requests");
+
+            handler.setReplies((none, cut, complete));
+            checkResponse(request(llm, facade), 1, NOTHING, facade + " second repair");
+            assertEq(3, handler.getRequests(), facade + " second repair requests");
+
+            handler.setReplies((none, cut, cut));
+            hash<auto> h = request(llm, facade);
+            checkResponse(h, 0, "stop", facade + " both repairs cut");
+            assertEq(JsonText, h.choices[0].message.content, facade + " the text is kept");
+            assertFalse(h.provider_diagnostics.forced_tool_retry.recovered_tool_call, facade + " not recovered");
+            assertEq(3, handler.getRequests(), facade + " both repairs cut requests");
+        }
+    }
+}

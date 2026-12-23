@@ -120,9 +120,10 @@ public class BedrockConverseResponseDataType inherits HashDataType {
                 "display_name": "Stop reason",
                 "short_desc": "Why generation stopped",
                 "type": StringType,
-                "desc": "Why generation stopped — one of `end_turn`, `tool_use`, "
+                "desc": "Why generation stopped — e.g. `end_turn`, `tool_use`, "
                     "`max_tokens`, `stop_sequence`, `content_filtered`, "
-                    "`guardrail_intervened`",
+                    "`guardrail_intervened`, `model_context_window_exceeded`, "
+                    "`malformed_tool_use`, `malformed_model_output`, or another provider value",
             },
             "usage": {
                 "display_name": "Usage",

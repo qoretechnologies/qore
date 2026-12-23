@@ -910,6 +910,7 @@ try {
             notifyTelemetry(observer, "end", "complete", opts, {
                 "request": request,
                 "response": LlmTelemetry::completionResponseSummary(response),
+                "stop_reason": response.stop_reason,
                 "usage": LlmTelemetry::normalizeUsage(response.usage),
                 "raw_usage": response.usage,
                 "status": "ok",
@@ -1168,9 +1169,10 @@ llm.chatStream(
         - \c content: the complete text
         - \c tool_calls: the complete tool calls; arguments that are not a JSON
           object are returned in the \c _raw key of the arguments hash
-        - \c stop_reason: \c "end_turn", \c "tool_use", \c "max_tokens",
-          \c "stop_sequence", or \c "content_filter" when the prompt or the
-          response was filtered
+        - \c stop_reason: normalized values \c "end_turn", \c "tool_use",
+          \c "max_tokens", or \c "content_filter", or any unrecognized
+          provider reason passed through verbatim (defaults to \c "end_turn"
+          if the provider omitted a finish reason)
         - \c usage, \c id, \c model, \c provider_diagnostics, and
           \c reasoning_blocks when the provider reports them
         - \c raw: the last provider-native event
@@ -1269,9 +1271,10 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
             cast<hash<LlmRequestOptions>>(parsed.options));
         *string forced_tool_name = getForcedOpenAiToolName(body, tools);
         hash<ChatResponse> response = chat(messages, tools, options);
+        bool normal_end = endedNormally(response);
         hash<auto> rv = synthesizeOpenAiForcedToolCall(chatResponseToOpenAi(
             response, options.model ?? provider.getModel(), tools),
-            forced_tool_name, tools);
+            normal_end, forced_tool_name, tools);
         if (tool_repair_enabled && shouldRetryForcedToolAsJson(rv, forced_tool_name)) {
             *hash<auto> retry = retryForcedToolAsJson(messages, tools, options,
                 forced_tool_name, MalformedFunctionCallDescription);
@@ -1286,7 +1289,7 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
                     False, "malformed_function_call");
             }
         }
-        if (tool_repair_enabled && shouldRetryRequiredToolNoOutput(rv, body, tools)) {
+        if (tool_repair_enabled && shouldRetryRequiredToolNoOutput(rv, normal_end, body, tools)) {
             *hash<auto> retry = retryRequiredToolNoOutput(messages, tools,
                 options, forced_tool_name, rv);
             if (retry) {
@@ -1373,10 +1376,11 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
                 delta_cb(chunk);
             }
         }, tools, options);
-        hash<auto> rv = synthesizeOpenAiForcedToolCall(
-            streamStateToOpenAiResponse(state),
-            getForcedOpenAiToolName(body, tools), tools);
         *string forced_tool_name = getForcedOpenAiToolName(body, tools);
+        bool normal_end = streamEndedNormally(state);
+        hash<auto> rv = synthesizeOpenAiForcedToolCall(
+            streamStateToOpenAiResponse(state), normal_end,
+            forced_tool_name, tools);
         if (tool_repair_enabled && shouldRetryForcedToolAsJson(rv, forced_tool_name)) {
             *hash<auto> retry = retryForcedToolAsJson(messages, tools, options,
                 forced_tool_name, MalformedFunctionCallDescription);
@@ -1391,7 +1395,7 @@ hash<auto> rv = backend.chatCompletions(body, <LlmFacadeCallOptions>{"cancellati
                     False, "malformed_function_call");
             }
         }
-        if (tool_repair_enabled && shouldRetryRequiredToolNoOutput(rv, body, tools)) {
+        if (tool_repair_enabled && shouldRetryRequiredToolNoOutput(rv, normal_end, body, tools)) {
             *hash<auto> retry = retryRequiredToolNoOutput(messages, tools,
                 options, forced_tool_name, rv);
             if (retry) {
@@ -1542,10 +1546,11 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         };
         op.post(sub () {
             startChatStep(op, messages, tools, options, sub (hash<ChatResponse> response) {
+                bool normal_end = endedNormally(response);
                 hash<auto> rv = synthesizeOpenAiForcedToolCall(chatResponseToOpenAi(
                     response, options.model ?? provider.getModel(), tools),
-                    ctx.forced_tool_name, tools);
-                repairFacadeResponseAsync(op, ctx, rv);
+                    normal_end, ctx.forced_tool_name, tools);
+                repairFacadeResponseAsync(op, ctx, rv, normal_end);
             });
         });
         return op;
@@ -1609,10 +1614,11 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
                     delta_cb(chunk);
                 }
             }, tools, options, sub () {
+                bool normal_end = streamEndedNormally(state);
                 hash<auto> rv = synthesizeOpenAiForcedToolCall(
-                    streamStateToOpenAiResponse(state),
-                    getForcedOpenAiToolName(body, tools), tools);
-                repairFacadeResponseAsync(op, ctx, rv);
+                    streamStateToOpenAiResponse(state), normal_end,
+                    ctx.forced_tool_name, tools);
+                repairFacadeResponseAsync(op, ctx, rv, normal_end);
             });
         });
         return op;
@@ -1670,7 +1676,9 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
 
     #! Applies the tool repairs of @ref chatCompletions() to a facade response as continuations, and ends the
     #! operation with the final response
-    private repairFacadeResponseAsync(LlmAsyncOperation op, hash<auto> ctx, hash<auto> rv) {
+    /** \a normal_end is the decision of endedNormally() or streamEndedNormally() for \a rv
+    */
+    private repairFacadeResponseAsync(LlmAsyncOperation op, hash<auto> ctx, hash<auto> rv, bool normal_end) {
         if (ctx.tool_repair_enabled && shouldRetryForcedToolAsJson(rv, ctx.forced_tool_name)) {
             retryForcedToolAsJsonAsync(op, ctx.messages, ctx.tools, ctx.options, ctx.forced_tool_name,
                     MalformedFunctionCallDescription, sub (*hash<auto> retry) {
@@ -1686,16 +1694,16 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
                     response = attachForcedToolRetryDiagnostics(rv, rv, retry, False,
                         False, "malformed_function_call");
                 }
-                repairRequiredToolAsync(op, ctx, response);
+                repairRequiredToolAsync(op, ctx, response, normal_end);
             });
             return;
         }
-        repairRequiredToolAsync(op, ctx, rv);
+        repairRequiredToolAsync(op, ctx, rv, normal_end);
     }
 
     #! Applies the required-tool repair of @ref chatCompletions() as a continuation, and ends the operation
-    private repairRequiredToolAsync(LlmAsyncOperation op, hash<auto> ctx, hash<auto> rv) {
-        if (ctx.tool_repair_enabled && shouldRetryRequiredToolNoOutput(rv, ctx.body, ctx.tools)) {
+    private repairRequiredToolAsync(LlmAsyncOperation op, hash<auto> ctx, hash<auto> rv, bool normal_end) {
+        if (ctx.tool_repair_enabled && shouldRetryRequiredToolNoOutput(rv, normal_end, ctx.body, ctx.tools)) {
             retryRequiredToolNoOutputAsync(op, ctx.messages, ctx.tools, ctx.options, ctx.forced_tool_name, rv,
                     sub (*hash<auto> retry) {
                 hash<auto> response = rv;
@@ -2137,12 +2145,12 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         hash<auto!> message;
         message.role = "assistant";
         message.content = response.content;
+        *list<hash<auto>> tool_calls;
         if (response.tool_calls) {
-            list<hash<auto>> tool_calls = ();
+            tool_calls = ();
             foreach hash<ChatToolCall> tc in (response.tool_calls) {
                 push tool_calls, chatToolCallToOpenAi(tc, tools);
             }
-            message.tool_calls = tool_calls;
         }
         # emit provider reasoning blocks on the assistant message so a
         # caller that replays this turn through the OpenAI-shaped facade
@@ -2152,13 +2160,21 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
                 && response.reasoning_blocks) {
             message.reasoning_blocks = response.reasoning_blocks;
         }
+        *string open_ai_finish = responseHasProviderStopReason(response)
+            ? genericStopReasonToOpenAi(response.stop_reason)
+            : NOTHING;
+        hash<auto> resolved = AbstractLlmProvider::resolveTerminalToolCalls(
+            open_ai_finish, tool_calls, True);
+        open_ai_finish = resolved.stop_reason;
+        if (resolved.tool_calls) {
+            message.tool_calls = resolved.tool_calls;
+        }
         hash<auto!> rv = {
             "object": "chat.completion",
             "choices": ({
                 "index": 0,
                 "message": message,
-                "finish_reason": genericStopReasonToOpenAi(
-                    response.stop_reason),
+                "finish_reason": open_ai_finish,
             },),
             "usage": response.usage,
         };
@@ -2300,10 +2316,33 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         return NOTHING;
     }
 
+    #! Returns True if the provider reported that it ended the response normally
+    /** This is the one decision, made from the reason that the provider reported, whether text may be turned into a
+        call of the forced tool and whether a response without output is repaired.  It is made before the response is
+        converted to the OpenAI vocabulary, which has the same \c "stop" for a normal end and for a stop sequence,
+        and it goes with the response from there; it must not be made again from a converted \c finish_reason
+        (qore#9675).
+    */
+    private static bool endedNormally(hash<ChatResponse> response) {
+        return responseHasProviderStopReason(response)
+            && AbstractLlmProvider::isNormalEndStopReason(response.stop_reason);
+    }
+
+    #! The same decision as endedNormally() for an accumulated stream
+    /** The state still has the reason of a stop sequence; only the chunks and the response made from it do not.
+    */
+    private static bool streamEndedNormally(hash<auto> state) {
+        return AbstractLlmProvider::isNormalEndStopReason(state.finish_reason);
+    }
+
+    #! Makes a call of the forced tool from a response that has the arguments as JSON text
+    /** Only for a response with \a normal_end (see endedNormally()): parseable text does not make an omitted,
+        interrupted, filtered, paused, or unrecognized response complete, nor one cut at a stop sequence.
+    */
     private static hash<auto> synthesizeOpenAiForcedToolCall(
-            hash<auto> response, *string forced_tool_name,
+            hash<auto> response, bool normal_end, *string forced_tool_name,
             *list<hash<ToolDefinition>> tools) {
-        if (!forced_tool_name.val()
+        if (!normal_end || !forced_tool_name.val()
                 || response.choices.typeCode() != NT_LIST
                 || !response.choices) {
             return response;
@@ -2313,11 +2352,6 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             return response;
         }
         hash<auto> choice = cast<hash>(choices[0]);
-        # Parseable text does not make an interrupted or filtered response
-        # complete.  Preserve its terminal status for the caller's gate.
-        if (choice.finish_reason == "length" || choice.finish_reason == "content_filter") {
-            return response;
-        }
         if (choice.message.typeCode() != NT_HASH) {
             return response;
         }
@@ -2414,7 +2448,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             hash<LlmRequestOptions> retry_options, *list<hash<ToolDefinition>> tools, string forced_tool_name) {
         return synthesizeOpenAiForcedToolCall(chatResponseToOpenAi(
             retry_response, retry_options.model ?? provider.getModel(), tools),
-            forced_tool_name, tools);
+            endedNormally(retry_response), forced_tool_name, tools);
     }
 
     private *hash<auto> retryRequiredToolNoOutput(
@@ -2468,7 +2502,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             *list<hash<ToolDefinition>> tools, *string forced_tool_name, hash<auto> original_response) {
         hash<auto> retry = synthesizeOpenAiForcedToolCall(chatResponseToOpenAi(
             retry_response, options.model ?? provider.getModel(), tools),
-            forced_tool_name, tools);
+            endedNormally(retry_response), forced_tool_name, tools);
         return attachForcedToolRetryDiagnostics(retry, original_response,
             retry, True, openAiResponseHasToolCall(retry),
             "required_tool_no_output");
@@ -2566,8 +2600,11 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         return finish_reason.upr() == "MALFORMED_FUNCTION_CALL";
     }
 
+    #! Returns True if a response without the required tool call and without text is to be repaired
+    /** \a normal_end is the decision of endedNormally() or streamEndedNormally() for \a response
+    */
     private static bool shouldRetryRequiredToolNoOutput(hash<auto> response,
-            hash<auto> request, *list<hash<ToolDefinition>> tools) {
+            bool normal_end, hash<auto> request, *list<hash<ToolDefinition>> tools) {
         if (!isOpenAiToolChoiceRequired(request.tool_choice)
                 || !tools
                 || openAiResponseHasToolCall(response)
@@ -2590,9 +2627,11 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         }
         hash<auto> usage = response.usage.typeCode() == NT_HASH
             ? cast<hash>(response.usage) : {};
+        # Cohere reports its counts in "tokens"; a count that is not read looks like a response without output, and
+        # a response whose call was dropped for its stop reason was asked for again
         int output_tokens = (usage.completion_tokens
-            ?? usage.output_tokens ?? 0).toInt();
-        return output_tokens == 0 || finish_reason == "stop"
+            ?? usage.output_tokens ?? usage.tokens.output_tokens ?? 0).toInt();
+        return output_tokens == 0 || normal_end
             || finish_reason.upr() == "MALFORMED_FUNCTION_CALL"
             || !finish_reason.val();
     }
@@ -2691,7 +2730,50 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         return result.valid ? cast<hash>(result.value) : NOTHING;
     }
 
-    private static string genericStopReasonToOpenAi(*string reason) {
+    #! Returns True if the provider's raw response supplied a stop/finish reason (or refusal/block)
+    private static bool responseHasProviderStopReason(hash<ChatResponse> response) {
+        if (response.tool_calls) {
+            return True;
+        }
+        if (response.raw.typeCode() != NT_HASH) {
+            return response.stop_reason.val();
+        }
+        hash<auto> raw = response.raw;
+        if (raw.choices.typeCode() == NT_LIST && raw.choices && raw.choices[0].typeCode() == NT_HASH) {
+            hash<auto> c0 = raw.choices[0];
+            if (c0.finish_reason.val()) {
+                return True;
+            }
+            if (c0.message.typeCode() == NT_HASH && c0.message.refusal.val()) {
+                return True;
+            }
+            return False;
+        }
+        if (raw.type == "message") {
+            return raw.stop_reason.val();
+        }
+        if (raw.output.typeCode() == NT_HASH) {
+            return raw.stopReason.val();
+        }
+        if (raw.candidates.typeCode() == NT_LIST || raw.promptFeedback.typeCode() == NT_HASH) {
+            return (raw.candidates.typeCode() == NT_LIST && raw.candidates
+                    && raw.candidates[0].typeCode() == NT_HASH && raw.candidates[0].finishReason.val())
+                || (raw.promptFeedback.typeCode() == NT_HASH && raw.promptFeedback.blockReason.val());
+        }
+        # Cohere v2 native chat response shape
+        if (raw.message.typeCode() == NT_HASH) {
+            return raw.finish_reason.val();
+        }
+        if (raw.hasKey("stop_reason")) {
+            return raw.stop_reason.val();
+        }
+        return response.stop_reason.val();
+    }
+
+    private static *string genericStopReasonToOpenAi(*string reason) {
+        if (!reason.val()) {
+            return NOTHING;
+        }
         switch (reason) {
             case "tool_use":
                 return "tool_calls";
@@ -2703,7 +2785,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             case "end_turn":
                 return "stop";
             default:
-                return reason ?? "stop";
+                return reason;
         }
     }
 
@@ -2738,11 +2820,14 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         }
         list<hash<auto>> streamed = provider.getOpenAiToolCallDeltas(\state,
             event.raw);
-        # the finish reason of a response that requests tool calls is "tool_calls", whether the provider
-        # reported the calls with the finish reason or in earlier events, and whatever it called the reason
-        if (event.done && state.tool_calls
-                && (!state.finish_reason.val() || state.finish_reason == "stop")) {
-            state.finish_reason = "tool_calls";
+        if (event.done) {
+            hash<auto> resolved = AbstractLlmProvider::resolveTerminalToolCalls(
+                state.finish_reason, state.tool_calls, True);
+            state.finish_reason = resolved.stop_reason;
+            state.tool_calls = resolved.tool_calls ?? ();
+            if (!resolved.tool_calls) {
+                streamed = ();
+            }
         }
         return streamed;
     }
@@ -2764,11 +2849,10 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             delta.tool_calls = streamed;
         }
         if (event.done) {
-            if (!state.finish_reason.val()) {
-                state.finish_reason = "stop";
-            }
-            return makeOpenAiStreamChunk(state, delta,
-                state.finish_reason);
+            # Do not invent "stop" when the provider omitted a finish_reason (qore#9675);
+            # normalize "stop_sequence" -> "stop" only after resolveTerminalToolCalls() has run
+            *string chunk_finish = state.finish_reason == "stop_sequence" ? "stop" : state.finish_reason;
+            return makeOpenAiStreamChunk(state, delta, chunk_finish);
         }
         if (!delta) {
             return NOTHING;
@@ -2835,7 +2919,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
             }
             push tool_calls, call;
         }
-        string stop_reason;
+        *string stop_reason;
         switch (state.finish_reason) {
             case "stop":
                 stop_reason = "end_turn";
@@ -2844,24 +2928,23 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
                 stop_reason = "tool_use";
                 break;
             case "length":
+            case "model_length":
                 stop_reason = "max_tokens";
                 break;
             case "content_filter":
                 stop_reason = "content_filter";
                 break;
             default:
-                stop_reason = state.finish_reason ?? "end_turn";
+                stop_reason = state.finish_reason;
         }
-        # some OpenAI-compatible servers report "stop" for a turn that requests tool calls
-        if (tool_calls && stop_reason == "end_turn") {
-            stop_reason = "tool_use";
-        }
+        hash<auto> resolved = AbstractLlmProvider::resolveTerminalToolCalls(
+            stop_reason, tool_calls);
         hash<ChatResponse> rv = <ChatResponse>{
             "id": state.id,
             "model": state.model,
-            "stop_reason": stop_reason,
+            "stop_reason": resolved.stop_reason ?? "end_turn",
             "content": state.content.val() ? state.content : NOTHING,
-            "tool_calls": tool_calls ? tool_calls : NOTHING,
+            "tool_calls": resolved.tool_calls,
             "usage": state.usage.typeCode() == NT_HASH ? cast<hash>(state.usage) : {},
             "raw": last_raw,
         };
@@ -2897,22 +2980,25 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
     }
 
     private static hash<auto> streamStateToOpenAiResponse(hash<auto> state) {
+        hash<auto> resolved = AbstractLlmProvider::resolveTerminalToolCalls(
+            state.finish_reason, state.tool_calls, True);
         hash<auto!> message = {
             "role": "assistant",
             "content": state.content.val() ? state.content : NOTHING,
         };
-        if (state.tool_calls) {
-            message.tool_calls = state.tool_calls;
+        if (resolved.tool_calls) {
+            message.tool_calls = resolved.tool_calls;
         }
         if (state.reasoning_blocks) {
             message.reasoning_blocks = state.reasoning_blocks;
         }
+        *string open_ai_finish = resolved.stop_reason == "stop_sequence" ? "stop" : resolved.stop_reason;
         hash<auto!> rv = {
             "object": "chat.completion",
             "choices": ({
                 "index": 0,
                 "message": message,
-                "finish_reason": state.finish_reason ?? "stop",
+                "finish_reason": open_ai_finish,
             },),
             "usage": state.usage ?? {},
         };
