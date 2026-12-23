@@ -69,7 +69,7 @@ for (int i = 0; i < 2; ++i) {
     gs += {"get": int sub () { return shared; }, "set": sub (int v) { shared = v; }};
 }
 gs[0].set(42);
-printf("nested=%y gs=%y\n", (map $1(), nested), (map $1.get(), gs));
+printf("nested=%y gs=%y\n", (map $1(), nested), (map $1{"get"}(), gs));
 
 # a captured loop local that shadows a local of the top-level block
 int shadowed = -1;

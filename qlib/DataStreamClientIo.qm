@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.3";
+    version = "1.4";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -101,7 +101,44 @@ ds.recvDataStream(
     "GET", "/stream");
     @endcode
 
+    @section datastreamclientio_failed_source Requests With a Failed Source
+
+    If the callback that gives the data of a streamed request raises an exception, or its data cannot be serialized, the
+    data sent until then are not a complete upload.  The request is aborted before its end, and the caller gets the
+    exception at once: an HTTP/1.1 connection is closed, and an HTTP/2 or HTTP/3 stream is reset.  With the Connect
+    protocol, an error record is sent before that; a server that reads the body as it arrives can get it.
+
+    The request is aborted in the same way if its data cannot be sent although the server has not ended the stream, for
+    example if the server does not take the data in time.  The caller gets the answer of the server if it has arrived by
+    then, and the error of the send otherwise.
+
+    A server can also answer before the source has finished.  With the DataStream protocol, no more data are sent then:
+    - an answer with an error status is raised to the caller, and the request is aborted
+    - with a good status, the source is asked once more.  If it has no more data, the server has all of them, and the
+      caller gets the answer; otherwise the request is aborted and \c SEND-ABORTED is raised, with the response headers
+      in the \c hdr key of the exception argument.  An HTTP/1.1 connection whose answer ends before the request is
+      closed, so that the server gets all data but not the end of the request
+
+    The Connect protocol is full duplex: an answer does not end the request, and its data are sent until the source has
+    finished or the server ends the stream; in the second case, the request is aborted, and \c SEND-ABORTED is raised if
+    the answer has no error.
+
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_4 DataStreamClientIo v1.4
+    - when the source of a streamed request fails, the caller gets the source's exception, and the server never gets
+      the data sent until then as a complete upload: the request is aborted; the same applies if the data cannot be
+      sent, for example because the server does not take it in time
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
+    - the caller gets the error of the server also if its response has a status but no header field
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
+    - a streamed request that the server answers before its source has finished is no longer ended as if it were
+      complete: the caller gets the error of the server, or \c SEND-ABORTED for a good answer; see
+      @ref datastreamclientio_failed_source
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
+    - an error status is raised to the caller also if the response has no body, or if a Connect response has no
+      end-of-stream record
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
 
     @subsection datastreamclientiov1_3 DataStreamClientIo v1.3
     - a connection refuses an \c ssl_ca_file that holds a private key or no PEM certificate when it is created, as
@@ -559,6 +596,12 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param info optional output reference for request info
         @param hdr optional extra headers
 
+        @throw SEND-ABORTED the server answered with a good status and ended the request before \a scb had finished;
+        see @ref datastreamclientio_failed_source
+
+        @note an exception of \a scb, or one raised when its data are serialized, is raised to the caller, and the
+        request fails on the server as well: see @ref datastreamclientio_failed_source
+
         @return response headers + deserialized body: a streamed response that the server marks as a list (see
         @ref datastreamprotocolresponsetype) is a list of its items, with no body for none; another response is a list
         only of more than one item
@@ -580,10 +623,19 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         *hash<auto> save_hdr = hdr;
         string save_path = path;
 
+        # an exception of the source is never a rejection of the Connect protocol by the server
+        bool source_failed;
+        code<auto()> source = auto sub () {
+            on_error {
+                source_failed = True;
+            }
+            return scb();
+        };
+
         try {
-            return doSendDataStream(use_connect, scb, method, path, timeout_ms, \info, hdr);
+            return doSendDataStream(use_connect, source, method, path, timeout_ms, \info, hdr);
         } catch (hash<ExceptionInfo> ex) {
-            if (use_connect && protocol_mode == DataStreamProtocol::Auto
+            if (!source_failed && use_connect && protocol_mode == DataStreamProtocol::Auto
                     && isConnectRejectionEx(ex)) {
                 if (shouldCacheDataStreamFallback(ex)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
@@ -621,6 +673,12 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param timeout_ms socket I/O timeout (0 = default)
         @param info optional output reference for request info
         @param hdr optional extra headers
+
+        @throw SEND-ABORTED the server answered with a good status and ended the request before \a scb had finished;
+        see @ref datastreamclientio_failed_source
+
+        @note an exception of \a scb, or one raised when its data are serialized, is raised to the caller, and the
+        request fails on the server as well: see @ref datastreamclientio_failed_source
     */
     sendRecvDataStream(code<auto()> scb, code<nothing(auto)> recv_callback,
             code<nothing(*string)> eod_callback, string method, string path,
@@ -640,11 +698,20 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         *hash<auto> save_hdr = hdr;
         string save_path = path;
 
+        # an exception of the source is never a rejection of the Connect protocol by the server
+        bool source_failed;
+        code<auto()> source = auto sub () {
+            on_error {
+                source_failed = True;
+            }
+            return scb();
+        };
+
         try {
-            doSendRecvDataStream(use_connect, scb, recv_callback, eod_callback, method, path,
+            doSendRecvDataStream(use_connect, source, recv_callback, eod_callback, method, path,
                 timeout_ms, \info, hdr);
         } catch (hash<ExceptionInfo> ex) {
-            if (use_connect && protocol_mode == DataStreamProtocol::Auto
+            if (!source_failed && use_connect && protocol_mode == DataStreamProtocol::Auto
                     && isConnectRejectionEx(ex)) {
                 if (shouldCacheDataStreamFallback(ex)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
@@ -683,6 +750,9 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         @param info optional output reference for request info
         @param hdr optional extra headers
 
+        @note an exception of \a scb, or one raised when its data are serialized, is raised to the caller, and the
+        request fails on the server as well: see @ref datastreamclientio_failed_source
+
         @return response headers + deserialized YAML body
     */
     hash<auto> sendRawStream(code<auto()> scb, string method, *string path, timeout timeout_ms = 0,
@@ -716,23 +786,29 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # Callback contract matches sync HTTPClient sendWithSendCallback
         # (QoreHttpClientObject.cpp ~line 5966): NOTHING/NULL/empty-string/
         # empty-binary all signal end-of-stream; hash is treated as a trailer.
-        while (True) {
-            auto data = scb();
-            if (!exists data) {
-                stream.writesDone();
-                break;
+        {
+            # the server must not get the data sent until now as a complete request (qore#9738)
+            on_error {
+                stream.cancel();
             }
-            int tc = data.typeCode();
-            if (tc == NT_HASH) {
-                # Trailer hash; send as final data
-                stream.writesDone();
-                break;
+            while (True) {
+                auto data = scb();
+                if (!exists data) {
+                    stream.writesDone();
+                    break;
+                }
+                int tc = data.typeCode();
+                if (tc == NT_HASH) {
+                    # Trailer hash; send as final data
+                    stream.writesDone();
+                    break;
+                }
+                if ((tc == NT_STRING || tc == NT_BINARY) && !data.size()) {
+                    stream.writesDone();
+                    break;
+                }
+                stream.sendData(data, False);
             }
-            if ((tc == NT_STRING || tc == NT_BINARY) && !data.size()) {
-                stream.writesDone();
-                break;
-            }
-            stream.sendData(data, False);
         }
 
         # Read response
@@ -1194,21 +1270,27 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             setConnectStreamingHeaders(\merged_hdr);
             stream.startStreaming(method, effective_path, merged_hdr, True);
 
-            # Frame and send the request body
-            if (serialized_body) {
-                binary payload = serialized_body.typeCode() == NT_BINARY
-                    ? serialized_body : binary(serialized_body);
-                *code enc_func = ds_get_content_encode(getSendEncoding());
-                int flags = 0;
-                if (enc_func) {
-                    payload = enc_func(payload);
-                    flags = CONNECT_FLAG_COMPRESSED;
+            {
+                # the server must not wait for the rest of a request that cannot be sent (qore#9738)
+                on_error {
+                    stream.cancel();
                 }
-                stream.sendData(connect_frame_message(payload, flags), False);
+                # Frame and send the request body
+                if (serialized_body) {
+                    binary payload = serialized_body.typeCode() == NT_BINARY
+                        ? serialized_body : binary(serialized_body);
+                    *code enc_func = ds_get_content_encode(getSendEncoding());
+                    int flags = 0;
+                    if (enc_func) {
+                        payload = enc_func(payload);
+                        flags = CONNECT_FLAG_COMPRESSED;
+                    }
+                    stream.sendData(connect_frame_message(payload, flags), False);
+                }
+                # Send EndStreamResponse and close send side
+                stream.sendData(connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM), False);
+                stream.writesDone();
             }
-            # Send EndStreamResponse and close send side
-            stream.sendData(connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM), False);
-            stream.writesDone();
 
             readConnectStream(stream, recv_callback, eod_callback, effective_timeout);
         } else {
@@ -1242,10 +1324,24 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         # Send phase
         *code enc_func = ds_get_content_encode(getSendEncoding());
-        if (use_connect) {
-            sendConnectStream(stream, scb, enc_func);
-        } else {
-            sendDSv1Stream(stream, scb, enc_func);
+        *hash<ExceptionInfo> send_ex;
+        # what the send loop read of an answer that arrived before the end of the request
+        hash<auto!> early;
+        {
+            # the server must not get the data sent until now as a complete request (qore#9738)
+            on_error {
+                stream.cancel();
+            }
+            send_ex = use_connect
+                ? sendConnectStream(stream, scb, enc_func, \early)
+                : sendDSv1Stream(stream, scb, enc_func, \early);
+        }
+        # the request is not complete after a failed send, or if the source had more data when the server answered: it
+        # is aborted once the answer is read
+        on_exit {
+            if (send_ex || early.aborted) {
+                stream.cancel();
+            }
         }
 
         # Read response
@@ -1276,12 +1372,16 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         };
         if (use_connect) {
             # Read Connect-framed response
-            readConnectStream(stream, recv_data_callback, eod_callback, effective_timeout);
+            readConnectStream(stream, recv_data_callback, eod_callback, effective_timeout, NOTHING, send_ex, early);
         } else {
             # Read DS v1 response
-            readDSv1Stream(stream, recv_data_callback, eod_callback, effective_timeout);
+            readDSv1Stream(stream, recv_data_callback, eod_callback, effective_timeout, send_ex, early);
         }
 
+        if (send_ex || early.aborted) {
+            # nothing more is read of the answer
+            stream.cancel();
+        }
         rhdr = extractFinalHeaders(stream);
 
         # a response that the server marks as a list is a list of its messages whatever their number, with no value
@@ -1295,6 +1395,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             rmd = items;
         } else {
             rmd = items[0];
+        }
+
+        if (send_ex || early.aborted) {
+            throwSendAborted(rhdr, rmd);
         }
 
         # cache protocol on success in Auto mode
@@ -1344,25 +1448,69 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         # Send phase
         *code enc_func = ds_get_content_encode(getSendEncoding());
-        if (use_connect) {
-            sendConnectStream(stream, scb, enc_func);
-        } else {
-            sendDSv1Stream(stream, scb, enc_func);
+        *hash<ExceptionInfo> send_ex;
+        # what the send loop read of an answer that arrived before the end of the request
+        hash<auto!> early;
+        {
+            # the server must not get the data sent until now as a complete request (qore#9738)
+            on_error {
+                stream.cancel();
+            }
+            send_ex = use_connect
+                ? sendConnectStream(stream, scb, enc_func, \early)
+                : sendDSv1Stream(stream, scb, enc_func, \early);
+        }
+        # the request is not complete after a failed send, or if the source had more data when the server answered: it
+        # is aborted once the answer is read
+        on_exit {
+            if (send_ex || early.aborted) {
+                stream.cancel();
+            }
         }
 
         # Receive phase
         timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
-        if (use_connect) {
-            readConnectStream(stream, recv_callback, eod_callback, effective_timeout);
-        } else {
-            readDSv1Stream(stream, recv_callback, eod_callback, effective_timeout);
+        bool error_given = use_connect
+            ? readConnectStream(stream, recv_callback, eod_callback, effective_timeout, NOTHING, send_ex, early)
+            : readDSv1Stream(stream, recv_callback, eod_callback, effective_timeout, send_ex, early);
+        # an error record in the answer has been given to the callback
+        if ((send_ex || early.aborted) && !error_given) {
+            # nothing more is read of the answer
+            stream.cancel();
+            throwSendAborted(extractFinalHeaders(stream));
         }
     }
 
+    #! Raises the error of a request that the server answered with a good status before its source had finished
+    /** The exception is that of @ref DataStreamClient::DataStreamClient "DataStreamClient"
+
+        @param rhdr the response headers, with the status
+        @param data the data of the response, if they are not given to a callback
+    */
+    private static throwSendAborted(hash<auto> rhdr, auto data) {
+        throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was aborted",
+            rhdr.status_code), {"hdr": rhdr, "data": data};
+    }
+
     #! Internal: read Connect-framed streaming data from a stream handle
-    private readConnectStream(HttpClientIo::HttpClientStreamHandle stream,
+    /** @param stream the stream of the request
+        @param recv_callback gets each message
+        @param eod_callback gets the end of the response, with its error, if any
+        @param timeout_ms the time to wait for more data
+        @param initial_data the start of the response body, if it was read already
+        @param send_ex the error of a send, if the request is not complete: only what has arrived of the response is
+        read, and this error is raised if the response is not complete either
+        @param early its \c aborted key is @ref True if the request is not complete as the stream had ended
+
+        @return see @ref readDSv1Stream()
+    */
+    private bool readConnectStream(HttpClientIo::HttpClientStreamHandle stream,
             code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
-            timeout timeout_ms, *binary initial_data) {
+            timeout timeout_ms, *binary initial_data, *hash<ExceptionInfo> send_ex, *hash<auto> early) {
+        bool incomplete = send_ex || early.aborted;
+        if (send_ex) {
+            timeout_ms = 0;
+        }
         binary buf = initial_data ?? binary();
         *code dce = ds_get_content_decode(getSendEncoding());
         int max_msg_size = getMaxMessageSizeIntern();
@@ -1380,10 +1528,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 hdr = maybe_hdr;
             } else {
                 *hash<auto> resp = stream.getResponse();
-                if (!resp.headers) {
+                # a response is recognized by its status: it can have no header field (qore#9738)
+                if (!resp.status_code && !resp.headers) {
                     return;
                 }
-                hdr = resp.headers;
+                hdr = resp.headers ?? {};
                 if (resp.status_code) {
                     hdr.status_code = resp.status_code;
                 }
@@ -1457,8 +1606,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     } catch () {
                         # Ignore JSON parse errors
                     }
+                    if (incomplete && !err_msg.val()) {
+                        return False;
+                    }
                     eod_callback(err_msg);
-                    return;
+                    return err_msg.val();
                 }
 
                 # Regular data frame
@@ -1473,14 +1625,25 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             # Read more data
             auto rd = stream.readData(timeout_ms);
             if (!exists rd) {
+                if (send_ex) {
+                    # an HTTP error status tells more than the error of the send, also without the whole body
+                    if (exists error_body) {
+                        throwConnectHttpErrorResponse(response_status, response_status_message, error_body);
+                    }
+                    throw send_ex.err, send_ex.desc, send_ex.arg;
+                }
                 # Timeout — keep trying
                 continue;
             }
             if (rd.typeCode() == NT_HASH) {
                 if (rd.end_stream) {
-                    if (exists error_body) {
+                    # the header of a response without a body can arrive with the end of the stream (qore#9738)
+                    deliver_headers();
+                    # a response with an error status that does not end with its own end record is no answer to the
+                    # call, whatever its content type
+                    if (exists error_body || response_status >= 300) {
                         throwConnectHttpErrorResponse(response_status,
-                            response_status_message, error_body);
+                            response_status_message, error_body ?? buf);
                     }
                     # Server closed stream; try final buffer parse
                     if (buf.size() >= 5) {
@@ -1489,8 +1652,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                             hash<auto> frame = connect_unframe_message(buf,
                                 max_msg_size);
                             if (frame.flags & CONNECT_FLAG_END_STREAM) {
-                                eod_callback();
-                                return;
+                                if (!incomplete) {
+                                    eod_callback();
+                                }
+                                return False;
                             }
                             binary payload = frame.data;
                             if ((frame.flags & CONNECT_FLAG_COMPRESSED) && dce) {
@@ -1500,11 +1665,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                             recv_callback(parsed);
                         }
                     }
-                    eod_callback();
-                    return;
+                    if (!incomplete) {
+                        eod_callback();
+                    }
+                    return False;
                 }
-                if (rd.headers) {
-                    hash<auto> hdr = rd.headers;
+                if (rd.status_code || rd.headers) {
+                    hash<auto> hdr = rd.headers ?? {};
                     if (rd.status_code) {
                         hdr.status_code = rd.status_code;
                     }
@@ -1577,10 +1744,26 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         standalone headers event. This reader checks \c stream.getResponse()
         before entering the body loop so that content-encoding is resolved
         correctly on multiplexed transports as well as on HTTP/1.1.
+
+        @param stream the stream of the request
+        @param recv_callback gets each message
+        @param eod_callback gets the end of the response, with its error, if any
+        @param timeout_ms the time to wait for more data
+        @param send_ex the error of a send, if the request is not complete: only what has arrived of the response is
+        read, and this error is raised if the response is not complete either
+        @param early what the send loop read of the response (see @ref sendDSv1Stream()); its \c aborted key is
+        @ref True if the request is not complete
+
+        @return @ref True if \a eod_callback got an error; for a request that is not complete, @ref False is returned
+        without a call of \a eod_callback if the answer has no error, and the caller raises the error then
     */
-    private readDSv1Stream(HttpClientIo::HttpClientStreamHandle stream,
+    private bool readDSv1Stream(HttpClientIo::HttpClientStreamHandle stream,
             code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
-            timeout timeout_ms) {
+            timeout timeout_ms, *hash<ExceptionInfo> send_ex, *hash<auto> early) {
+        bool aborted = early.aborted ?? False;
+        if (send_ex) {
+            timeout_ms = 0;
+        }
         code<nothing(hash<auto>)> ds_recv = ds_get_recv(recv_callback, eod_callback);
 
         bool headers_delivered;
@@ -1598,10 +1781,11 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 hdr = maybe_hdr;
             } else {
                 *hash<auto> resp = stream.getResponse();
-                if (!resp.headers) {
+                # a response is recognized by its status: it can have no header field (qore#9738)
+                if (!resp.status_code && !resp.headers) {
                     return;
                 }
-                hdr = resp.headers;
+                hdr = resp.headers ?? {};
                 if (resp.status_code) {
                     hdr.status_code = resp.status_code;
                 }
@@ -1625,13 +1809,34 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # ds_get_recv() for YAML document splitting and deserialization.
         binary data_buf;
 
+        # the first item of the response, if the send loop read it
+        auto first = early.item;
         while (True) {
-            auto rd = stream.readData(timeout_ms);
+            auto rd;
+            if (exists first) {
+                rd = first;
+                first = NOTHING;
+            } else {
+                # the server can wait for the rest of the request before it completes a good answer: no wait then
+                rd = stream.readData(aborted && headers_delivered && !exists error_body ? 0 : timeout_ms);
+            }
             if (!exists rd) {
+                if (send_ex || (aborted && headers_delivered)) {
+                    # an HTTP error status tells more than the error of the send, also without the whole body
+                    if (exists error_body) {
+                        throwErrorResponse(response_status, response_status_message, error_body);
+                    }
+                    if (aborted) {
+                        return False;
+                    }
+                    throw send_ex.err, send_ex.desc, send_ex.arg;
+                }
                 continue;
             }
             if (rd.typeCode() == NT_HASH) {
                 if (rd.end_stream) {
+                    # the header of a response without a body can arrive with the end of the stream (qore#9738)
+                    deliver_headers();
                     if (exists error_body) {
                         throwErrorResponse(response_status,
                             response_status_message, error_body);
@@ -1642,11 +1847,14 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                     }
                     *hash<string, string> trailers = stream.getTrailers();
                     *string ds_error = trailers ? trailers{DataStreamError.lwr()} : NOTHING;
+                    if ((send_ex || aborted) && !ds_error.val()) {
+                        return False;
+                    }
                     eod_callback(ds_error);
-                    return;
+                    return ds_error.val();
                 }
-                if (rd.headers) {
-                    hash<auto> hdr = rd.headers;
+                if (rd.status_code || rd.headers) {
+                    hash<auto> hdr = rd.headers ?? {};
                     if (rd.status_code) {
                         hdr.status_code = rd.status_code;
                     }
@@ -1705,127 +1913,162 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     }
 
     #! Internal: send Connect-framed data via stream handle
-    private sendConnectStream(HttpClientIo::HttpClientStreamHandle stream,
-            code<auto()> scb, *code enc_func) {
+    /** @param stream the stream of the request
+        @param scb the source of the data
+        @param enc_func compresses a record
+        @param early gets the \c aborted key: @ref True if the stream had ended before the source; a response that
+        starts before the end of the request does not end the request, as the protocol is full duplex
+
+        @return the error of a send that failed although the stream had not ended; the request has no end then
+
+        @throw any exception of the source or of the serialization of its data; the request has no end then, and its last
+        record is the error, except for an interrupted thread or program
+    */
+    private *hash<ExceptionInfo> sendConnectStream(HttpClientIo::HttpClientStreamHandle stream,
+            code<auto()> scb, *code enc_func, reference<hash<auto!>> early) {
         while (True) {
             auto data;
+            binary payload;
             try {
                 data = scb();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
-                    rethrow;
-                }
-                # Send EndStreamResponse with error.  If the stream is already
-                # in a terminal state (cancelled by the caller, reset by the
-                # peer, connection closed, etc.) sendData / writesDone will
-                # throw HTTPCLIENT-STATE-ERROR or HTTPCLIENT-STREAM-CLOSED —
-                # swallow those, because the peer already knows the stream is
-                # over and there is nothing to signal.  Letting the exception
-                # propagate here would abort the socket-thread with a
-                # secondary error, triggering belt-and-suspenders cleanup in
-                # the caller that can block on the REST helper's default
-                # request_timeout.
-                # one line, without a string that cannot be processed (qore#6553)
-                string err_msg = DataStreamClientIoPrivate::ds_error_line(ex);
-                string json = make_json({"error": {"code": "internal", "message": err_msg}});
-                try {
-                    stream.sendData(connect_frame_message(binary(json),
-                        CONNECT_FLAG_END_STREAM), False);
-                    stream.writesDone();
-                } catch (hash<ExceptionInfo> send_ex) {
-                    if (send_ex.err != "HTTPCLIENT-STATE-ERROR"
-                            && send_ex.err != "HTTPCLIENT-STREAM-CLOSED") {
-                        rethrow;
+                if (exists data) {
+                    # Serialize to YAML
+                    payload = binary(make_yaml(data));
+                    # Optionally compress
+                    if (enc_func) {
+                        payload = enc_func(payload);
                     }
-                    # stream already terminal — peer already knows
                 }
-                return;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "THREAD-CANCELLED" && ex.err != "PROGRAM-INTERRUPTED") {
+                    DataStreamClientIo::sendConnectError(stream, ex);
+                }
+                rethrow;
             }
 
             if (!exists data) {
-                # End of stream: emit EndStreamResponse frame.  Same
-                # terminal-state tolerance as the error path above.
+                # End of stream: emit EndStreamResponse frame
                 try {
                     stream.sendData(connect_frame_message(binary("{}"),
                         CONNECT_FLAG_END_STREAM), False);
                     stream.writesDone();
-                } catch (hash<ExceptionInfo> send_ex) {
-                    if (send_ex.err != "HTTPCLIENT-STATE-ERROR"
-                            && send_ex.err != "HTTPCLIENT-STREAM-CLOSED") {
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                         rethrow;
+                    }
+                    if (!HttpClientIo::HttpClientStreamHandle::isStreamEndError(ex.err)) {
+                        return ex;
                     }
                 }
                 return;
             }
 
-            # Serialize to YAML
-            binary payload = binary(make_yaml(data));
-            # Optionally compress
-            int flags = 0;
-            if (enc_func) {
-                payload = enc_func(payload);
-                flags = CONNECT_FLAG_COMPRESSED;
-            }
             try {
-                stream.sendData(connect_frame_message(payload, flags), False);
+                stream.sendData(connect_frame_message(payload, enc_func ? CONNECT_FLAG_COMPRESSED : 0), False);
             } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                    rethrow;
+                }
+                # the stream is still open: a regular end would make the request look complete (qore#9738)
+                if (!HttpClientIo::HttpClientStreamHandle::isStreamEndError(ex.err)) {
+                    return ex;
+                }
                 # Server may have closed the stream after sending an error
                 # response; let the caller's response-reading path surface
                 # the actual server error instead of the generic
                 # stream-closed error from sendData().
-                try {
-                    stream.writesDone();
-                } catch () {
-                    # writesDone may also fail on a closed stream
-                }
+                early.aborted = True;
                 return;
             }
         }
     }
 
+    #! Internal: sends the error of the source of a Connect request as its last record (qore#9738)
+    /** The caller of this method aborts the request then: a server that does not take the record as an error, which the
+        Connect protocol does not define for requests, must not get the request as complete.  No exception of the stream
+        replaces the error of the source
+    */
+    private static sendConnectError(HttpClientIo::HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
+        try {
+            # one line, without a string that cannot be processed (qore#6553)
+            string json = make_json({
+                "error": {
+                    "code": "internal",
+                    "message": DataStreamClientIoPrivate::ds_error_line(ex),
+                },
+            });
+            stream.sendData(connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM), False);
+        } catch (hash<ExceptionInfo> stream_ex) {
+            # the stream has ended already
+        }
+    }
+
+    #! Internal: ends a request whose data have all been sent
+    /** A stream that the server has ended or reset takes no end: the read of the response gives the answer, or the
+        error of the stream if there is none
+
+        @return any other error of the send; the request has no end then
+    */
+    private static *hash<ExceptionInfo> endRequest(HttpClientIo::HttpClientStreamHandle stream) {
+        try {
+            stream.writesDone();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
+            if (!HttpClientIo::HttpClientStreamHandle::isStreamEndError(ex.err)) {
+                return ex;
+            }
+        }
+    }
+
     #! Internal: send DS v1 data via stream handle
-    private sendDSv1Stream(HttpClientIo::HttpClientStreamHandle stream,
-            code<auto()> scb, *code enc_func) {
+    /** The server answers before the end of the request if it ends the request early, normally with an error.  The
+        request is not ended regularly then unless the source has finished: the server would get the data sent until
+        now as a complete request (qore#9738)
+
+        @param stream the stream of the request
+        @param scb the source of the data
+        @param enc_func compresses a record
+        @param early gets the \c item key with what was read of the answer, if any, which is not delivered again, and
+        the \c aborted key: @ref True if the source has not finished; the request has no end then
+
+        @return the error of a send that failed although the stream had not ended; the request has no end then
+
+        @throw any exception of the source or of the serialization of its data; the request has no end then
+    */
+    private *hash<ExceptionInfo> sendDSv1Stream(HttpClientIo::HttpClientStreamHandle stream,
+            code<auto()> scb, *code enc_func, reference<hash<auto!>> early) {
         while (True) {
-            # DSv1 is request-then-response: the server does not send its response
-            # until it has fully read the request body, unless it is terminating
-            # the request early with an error (e.g. COLUMN-ERROR surfaced
-            # mid-stream).  Drain any pending stream events non-blockingly so
-            # that an early response or stream reset updates the handle's state;
-            # without this, the send loop never observes server-initiated
-            # termination and producers like DbRemoteSend's infinite-loop tests
-            # spin forever pushing data into a stream the server has already
-            # closed.
+            # DSv1 is request-then-response: the server does not send its response until it has fully read the request
+            # body, unless it is terminating the request early with an error (e.g. COLUMN-ERROR surfaced mid-stream).
+            # An item of the response that has arrived is taken here without a wait, so that a source without an end
+            # does not go on for a server that has answered already
+            auto item;
             try {
-                stream.readData(0);
+                item = stream.readData(0);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "HTTPCLIENT-STREAM-CLOSED") {
-                    stream.writesDone();
+                    # the stream has ended without an answer; the read of the response reports it
+                    early.aborted = True;
                     return;
                 }
                 # other exceptions indicate a real stream error — surface it
                 rethrow;
             }
-            if (stream.isDone() || stream.hasError()
-                    || exists stream.getResponse().status_code) {
-                stream.writesDone();
-                return;
-            }
-            auto data;
-            try {
-                data = scb();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
-                    rethrow;
+            *int status = stream.getResponse().status_code;
+            if (exists status || stream.isDone() || stream.hasError()) {
+                early.item = item;
+                # with a good answer, the source can have finished: the server has all data then
+                if (status >= 200 && status < 300 && !stream.hasError() && !exists scb()) {
+                    return DataStreamClientIo::endRequest(stream);
                 }
-                # Send error in trailer-like fashion and close
-                stream.writesDone();
+                early.aborted = True;
                 return;
             }
-
+            auto data = scb();
             if (!exists data) {
-                stream.writesDone();
-                return;
+                return DataStreamClientIo::endRequest(stream);
             }
 
             # Serialize to YAML
@@ -1836,18 +2079,18 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             try {
                 stream.sendData(yaml_data, False);
             } catch (hash<ExceptionInfo> ex) {
-                # The server may have closed the connection after sending
-                # an error response (e.g. COLUMN-ERROR detected mid-stream
-                # in HTTP/1.1, where the server aborts the chunked body
-                # read and force-closes the connection).  Stop sending and
-                # let the caller's readDSv1Stream() path surface the actual
-                # server error from the in-flight response, instead of the
-                # generic stream-closed error from sendData().
-                try {
-                    stream.writesDone();
-                } catch () {
-                    # writesDone may also fail on a closed connection
+                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                    rethrow;
                 }
+                # the stream is still open: a regular end would make the request look complete (qore#9738)
+                if (!HttpClientIo::HttpClientStreamHandle::isStreamEndError(ex.err)) {
+                    return ex;
+                }
+                # The server may have closed the connection after sending an error response (e.g. COLUMN-ERROR detected
+                # mid-stream in HTTP/1.1, where the server aborts the chunked body read and force-closes the
+                # connection).  Stop sending and let the caller's readDSv1Stream() path surface the actual server error
+                # from the in-flight response, instead of the generic stream-closed error from sendData().
+                early.aborted = True;
                 return;
             }
         }
@@ -1961,10 +2204,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
         }
         *hash<auto> resp = stream.getResponse();
-        if (!resp.headers) {
+        if (!resp.status_code && !resp.headers) {
             return {};
         }
-        hash<auto> rhdr = resp.headers;
+        hash<auto> rhdr = resp.headers ?? {};
         if (resp.status_code) {
             rhdr.status_code = resp.status_code;
         }

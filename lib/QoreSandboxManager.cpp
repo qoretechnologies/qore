@@ -1989,8 +1989,8 @@ void QoreSandboxNetworkLease::deref() {
     }
 }
 
-QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreHashNode* fixture, int64 timeout_ms,
-        ExceptionSink* xsink) {
+QoreObject* qore_sandbox_grant_network_lease(const QoreObject* receiver, QoreSandboxManager* sm,
+        const QoreHashNode* fixture, int64 timeout_ms, ExceptionSink* xsink) {
     static const char* what = "SandboxManager::leaseNetworkFixture()";
     if (qore_sandbox_network_lease_check_caller(what, xsink)) {
         return nullptr;
@@ -2096,7 +2096,7 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
         return nullptr;
     }
     try {
-        return new QoreObject(QC_SANDBOXNETWORKLEASE, getProgram(), lease);
+        return qore_new_caller_object(receiver, QC_SANDBOXNETWORKLEASE, getProgram(), lease);
     } catch (std::bad_alloc&) {
         // revokes the lease and releases the manager
         lease->deref(xsink);
@@ -8389,12 +8389,13 @@ private:
     //! moves a value that a closure captured to the visited nodes, unless an attempt that stopped for a lock kept it
     //! already (see retry_kept), and returns the value kept
     QoreValue keepCaptured(QoreValue& c) {
-        if (!c.hasNode()) {
+        if (!c.needsRef()) {
             QoreValue rv = c;
             c = QoreValue();
             return rv;
         }
-        const void* p = c.getInternalNode();
+        // An inline enum owns its declaration. Its base value can have no node, or share one with another value.
+        const void* p = c.isEnum() ? static_cast<const void*>(c.getEnumMember()) : c.getInternalNode();
         if (!retry_kept.empty() && retry_kept.count(p)) {
             // the walk keeps another reference to it: this one is not the last
             QoreValue rv = c;
@@ -8416,7 +8417,7 @@ private:
     //! a value read that is released when the walk is released if the thread holds a lock (\a no_wait), as its
     //! release can run a destructor; released now otherwise
     void releaseRead(QoreValue& v) {
-        if (!v.hasNode()) {
+        if (!v.needsRef()) {
             return;
         }
         if (no_wait) {
@@ -8890,7 +8891,7 @@ private:
             struct ReadHolder {
                 QoreValue val;
                 ~ReadHolder() {
-                    if (val.hasNode()) {
+                    if (val.needsRef()) {
                         ExceptionSink xs;
                         val.discard(&xs);
                         xs.clear();

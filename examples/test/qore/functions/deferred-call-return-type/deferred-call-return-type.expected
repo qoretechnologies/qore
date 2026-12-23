@@ -16,5 +16,15 @@ type of (new B()).m(hi.a + 1): *int
 type of S::s(hi.a + 1): *int
 type of nm(i: hi.a + 1): *int
 type of va(hi.a + 1): *int
+type of T::text("x" + s): *string
+type of T::text(s + "x"): *string
+type of T::text("x" + i): *string
+type of T::text("a" + s + "b"): *string
+type of T::text(s + s): *string
+type of T::text(s[0..0]): *string
+type of T::text(c ? "x" + s : s): *string
+type of T::text(opt[0..0]): untyped
+type of T::text(hs.key[0..0]): untyped
+type of T::text(c ? "x" + s : hs.key): untyped
 type of eq(hi.a + 1): int
 type of pow(h.a ? 1 : 2.0, 2): untyped

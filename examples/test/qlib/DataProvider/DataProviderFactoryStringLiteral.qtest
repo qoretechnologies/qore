@@ -1,0 +1,396 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires json
+
+%enable-all-warnings
+
+%exec-class DataProviderFactoryStringLiteralTest
+
+#! The options of a factory string are read as literal values only (qore#9695)
+/** DataProvider::getFactoryObjectFromString() and getFactoryObjectFromStringUseEnv() read the options of a factory
+    string with Util::parse_to_qore_literal_value(): an expression (%EVAL=) and a placeholder that reads a file or a URL
+    raise PROVIDER-ERROR before the factory is looked up, and the error never gives the option string.  A factory of
+    a name that does not exist tells an option string that was read (the error of the unknown factory) from one that
+    was refused.
+*/
+#! a factory that needs no options, whose providers have a child of every name (path parameters such as "{id}")
+class PathFactory inherits AbstractDataProviderFactory {
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProviderFactoryInfo>{
+            "name": PathFactoryName,
+            "desc": "test factory: a child of every name",
+        };
+    }
+
+    private hash<DataProviderInfo> getProviderInfoImpl() {
+        return <DataProviderInfo>{"type": "PathProvider"};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName("PathProvider");
+    }
+}
+
+#! a provider with a child of every name; it records the options that it was created with
+class PathProvider inherits AbstractDataProvider {
+    public {
+        *hash<auto> opts;
+    }
+
+    private {
+        string name = "root";
+    }
+
+    constructor(*hash<auto> opts) {
+        self.opts = opts;
+    }
+
+    string getName() {
+        return name;
+    }
+
+    private *AbstractDataProvider getChildProviderImpl(string name) {
+        PathProvider child();
+        child.name = name;
+        return child;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "PathProvider"};
+    }
+}
+
+const PathFactoryName = "q9695path";
+
+public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-dp-factory-literal-");
+        string path;
+
+        const Factory = "qore-test-9695-nofactory";
+        const Secret = "s3cr3t-9695-value";
+        #! the rule that the error of a string with stray curly brackets gives
+        const BracketRule = "it must be one option string in balanced curly brackets after the name, followed by "
+            "nothing or a \"/\" path whose only curly brackets are path parameters such as \"{id}\" (ex: "
+            "\"swagger{schema=pets.json}/pets/{id}/get\")";
+        const UserType = "q9695usertype";
+    }
+
+    constructor() : Test("DataProviderFactoryStringLiteralTest", "1.0") {
+        path = tmp.path + "/value.txt";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("file-value-marker");
+        f.close();
+
+        addTestCase("forms that are not literal values are refused", \refusedTest());
+        addTestCase("literal values and inline data are read", \acceptedTest());
+        addTestCase("typing errors in the options show none of their text", \typingErrorTest());
+        addTestCase("random broken option strings show none of their text", \randomTest());
+        addTestCase("path parameters in the path after the option string", \pathParameterTest());
+        set_return_value(main());
+    }
+
+    refusedTest() {
+        hash<string, string> refused = {
+            "{a=(%EVAL=1+2)}": "%EVAL= is not accepted",
+            "{password=" + Secret + ", a=(%EVAL=1)}": "%EVAL= is not accepted",
+            "{a={b=(%EVAL=1)}}": "%EVAL= is not accepted",
+            "{a=$<" + path + ">}": "$<...> is not accepted",
+            "{password=" + Secret + ", a=$json<" + path + ">}": "$json<...> is not accepted",
+            "{a=(1, $bin<" + path + ">)}": "$bin<...> is not accepted",
+            # the type of a placeholder that is not known is text of the user, which the error does not show
+            "{a=$" + UserType + "<x>}": "a placeholder of an unknown type is not accepted",
+            # the rest of a bracket that is not closed (qore#9695 review)
+            "{datasource=(%EVAL=6*7}": "%EVAL= is not accepted",
+            "{password=" + Secret + ", a=(%EVAL=1}": "%EVAL= is not accepted",
+            # the braces are not a level: the factory string gives the text between them
+            "{a=" + strmul("(", 101) + "1" + strmul(")", 101) + "}": "nested more than 100 levels deep",
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                hash<ExceptionInfo> ex = catchError(get, Factory + i.key + "/child");
+                assertEq("PROVIDER-ERROR", ex.err, i.key);
+                # the error names only the text before the options (qore#9695 review)
+                assertEq(sprintf("the option string of data provider factory string %y cannot be parsed: ",
+                    Factory), ex.desc.substr(0, ex.desc.find(": ") + 2), i.key);
+                assertNeq(-1, ex.desc.find(i.value), i.key);
+                string shown = sprintf("%y %y", ex.desc, ex.arg);
+                assertEq(-1, shown.find(Secret), i.key);
+                assertEq(-1, shown.find(path), i.key);
+                assertEq(-1, shown.find("file-value-marker"), i.key);
+                assertEq(-1, shown.find(UserType), i.key);
+            }
+        }
+        # a parse error that is not a refused form gives no option text either
+        hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(),
+            Factory + "{password=" + Secret + ", a=\"unterminated}");
+        assertEq("PROVIDER-ERROR", ex.err);
+        assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory), ex.desc);
+        assertEq(-1, sprintf("%y", ex).find(Secret));
+
+        # the option pattern ends at a "}" in a quoted value: the rest is refused, and the error names only the text
+        # before the first "{"
+        ex = catchError(\DataProvider::getFactoryObjectFromString(),
+            Factory + "{password=\"pa}ss" + Secret + "\", a=(%EVAL=1)}");
+        assertEq("PROVIDER-ERROR", ex.err);
+        assertEq(sprintf("the option string of data provider factory string %y cannot be parsed: %s", Factory,
+            BracketRule), ex.desc);
+        assertEq(-1, sprintf("%y", ex).find(Secret));
+    }
+
+    typingErrorTest() {
+        # each kind of typing error, and the text of a refused form's error written into a value (qore#9695 review 2):
+        # the error names the factory only
+        list<string> typos = (
+            "{password='SECRET}",
+            "{password='SECRET' x}",
+            "{a=2020-13-01SECRET}",
+            "{a=$hexdata<zzSECRET>}",
+            "{a=$base64data<SECRET!!>}",
+            "{a=$base64urldata<S==ECRET>}",
+            "{a='SECRET is not accepted: the text is read as literal values only}",
+            "{a=$hexdata<SECRET is not accepted: the text is read as literal values only>}",
+        );
+        foreach string opts in (typos) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                hash<ExceptionInfo> ex = catchError(get, Factory + opts + "/child");
+                assertEq("PROVIDER-ERROR", ex.err, opts);
+                assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory),
+                    ex.desc, opts);
+                assertEq(-1, sprintf("%y", ex).find("SECRET"), opts);
+            }
+        }
+        # options that are not a hash
+        {
+            hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(),
+                Factory + "{SECRET 'x'}");
+            assertEq("PROVIDER-ERROR", ex.err);
+            assertRegex("does not parse to type \"hash\"", ex.desc);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"));
+        }
+        # a valid option string for a factory that is not known: the error names the factory only
+        foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                \DataProvider::getFactoryObjectFromStringUseEnv()) {
+            hash<ExceptionInfo> ex = catchError(get, Factory + "{password=SECRET}");
+            assertRegex("^data provider factory \"" + Factory + "\" is unknown", ex.desc);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"));
+        }
+        # a "{" or "}" left in the name: an option string that is not closed, or a second one (qore#9695 review 3);
+        # the error names the text before the first "{", or nothing if a "}" comes first
+        string named = sprintf("data provider factory string %y", Factory);
+        string named_child = sprintf("data provider factory string %y", Factory + "/child");
+        hash<string, string> stray = {
+            "{password=SECRET": named,
+            "{password=SECRET, x={a=1}": named,
+            "{a=1}{password=SECRET}": named,
+            "{a=1}password=SECRET}": named,
+            "password=SECRET}": "a data provider factory string",
+            "password=SECRET}{a=1}": "a data provider factory string",
+            "/child{password=SECRET": named_child,
+            "{a=1}/child{password=SECRET": named,
+            "/child/{password=SECRET": sprintf("data provider factory string %y", Factory + "/child/"),
+            "/child/password=SECRET}": "a data provider factory string",
+            # a second option string, closed, in the name of a child: a path parameter holds a name only (no "=")
+            "{a=1}/child{password=SECRET}": named,
+            # the option pattern ends at the "}" in the quoted value
+            "{password='a}SECRET'}": named,
+            "{password='a}SECRET'}/child": named,
+            # text other than a path after the option string, and the same option string twice
+            "{a=1}SECRET": named,
+            "{a=1}/child{a=1}": named,
+        };
+        foreach hash<auto> i in (stray.pairIterator()) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                hash<ExceptionInfo> ex = catchError(get, Factory + i.key);
+                assertEq("PROVIDER-ERROR", ex.err, i.key);
+                assertEq(sprintf("the option string of %s cannot be parsed: %s", i.value, BracketRule), ex.desc,
+                    i.key);
+                assertEq(-1, sprintf("%y", ex).find("SECRET"), i.key);
+            }
+        }
+    }
+
+    #! one secret in random broken option strings: no error holds it (qore#9695 review 3)
+    /** the secret is always after the first "{", so it is never a part of the name that an error may give; the
+        strings are made from a fixed seed, so that a failure can be repeated
+    */
+    randomTest() {
+        list<string> tokens = ("{", "}", "{", "}", "'", "\"", "=", ",", "/", "(", ")", "a", "x=1", "$hexdata<", ">",
+            "$base64data<", "%EVAL=", "2020-13-01", " ", "\\", Secret);
+        srand(9695);
+        for (int i = 0; i < 1500; ++i) {
+            string opts = "{";
+            int n = rand() % 12 + 1;
+            int at = rand() % (n + 1);
+            for (int j = 0; j <= n; ++j) {
+                if (j == at) {
+                    opts += Secret;
+                }
+                opts += tokens[rand() % tokens.size()];
+            }
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                string text = Factory + opts;
+                try {
+                    get(text);
+                    fail(sprintf("%y: no exception", text));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(-1, sprintf("%y", ex).find(Secret), text);
+                }
+            }
+        }
+    }
+
+    acceptedTest() {
+        list<string> accepted = (
+            "{a=1, b=two, c=(1, 2), d={e=f}}",
+            "{a=\"%EVAL=1+2\", b='$<" + path + ">'}",
+            "{a=$hexdata<0a0b>, b=$base64data<Cgs=>}",
+        );
+        foreach string opts in (accepted) {
+            hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(), Factory + opts);
+            # the options were read: the factory is looked up, and it does not exist
+            assertEq("PROVIDER-ERROR", ex.err, opts);
+            assertRegex("^data provider factory \"" + Factory + "\".* is unknown", ex.desc, opts);
+        }
+    }
+
+    #! a path after the option string may name children with path parameters, such as "{id}" or "{name}.json"
+    pathParameterTest() {
+        # a Swagger schema whose paths have parameters: the children of the provider are named by them
+        string schema = tmp.path + "/pets.json";
+        {
+            File f();
+            f.open2(schema, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(make_json({
+                "swagger": "2.0",
+                "info": {"title": "pets", "version": "1.0"},
+                "basePath": "/api",
+                "paths": {
+                    "/pets/{id}": {"get": {
+                        "parameters": ({"name": "id", "in": "path", "required": True, "type": "string"},),
+                        "responses": {"200": {"description": "ok"}},
+                    }},
+                    "/files/{name}.json": {"get": {
+                        "parameters": ({"name": "name", "in": "path", "required": True, "type": "string"},),
+                        "responses": {"200": {"description": "ok"}},
+                    }},
+                },
+            }));
+            f.close();
+        }
+        string prefix = sprintf("swagger{schema=%y}", schema);
+        hash<string, string> accepted = {
+            "/pets/{id}/get": "GET",
+            "/pets/*/get": "GET",
+            "/files/{name}.json/GET": "GET",
+            "/files/{name}.json": "{name}.json",
+        };
+        foreach hash<auto> i in (accepted.pairIterator()) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                AbstractDataProvider dp = get(prefix + i.key);
+                assertEq(i.value, dp.getName(), i.key);
+            }
+        }
+
+        # a path parameter holds a name only: any other bracket in the path is refused without the text of the options
+        list<string> refused = (
+            "/pets/{a=b}/get", "/pets/{x y}/get", "/pets/{\"q\"}/get", "/pets/{'q'}/get", "/pets/{a,b}/get",
+            "/pets/{{x}}/get", "/pets/{x/get", "/pets/x}/get", "/pets/{}/get", "/pets/{" + Secret + "=1}/get",
+            "/pets/{id}/{password=" + Secret + "}",
+        );
+        foreach string path in (refused) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                string text = Factory + "{password=" + Secret + "}" + path;
+                hash<ExceptionInfo> ex = catchError(get, text);
+                assertEq("PROVIDER-ERROR", ex.err, path);
+                assertEq(sprintf("the option string of data provider factory string %y cannot be parsed: %s", Factory,
+                    BracketRule), ex.desc, path);
+                assertEq(-1, sprintf("%y", ex).find(Secret), path);
+            }
+        }
+
+        # without an option string: a "{" after the first "/" starts a path parameter, also of a factory that needs no
+        # options (factory/pets/{id})
+        DataProvider::registerFactory(new PathFactory());
+        hash<string, string> no_options = {
+            "/pets/{id}/get": "get",
+            "/pets/{id}": "{id}",
+            "/files/{name}.json": "{name}.json",
+            "/a/{x-1.y_2}/{z}": "{z}",
+            "{}/pets/{id}": "{id}",
+            "{a=1}/pets/{id}/get": "get",
+        };
+        foreach hash<auto> i in (no_options.pairIterator()) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                AbstractDataProvider dp = get(PathFactoryName + i.key);
+                assertEq(i.value, dp.getName(), i.key);
+            }
+        }
+        # the option string is the one before the path, not a path parameter
+        {
+            PathProvider root = DataProvider::getFactoryObjectFromString(PathFactoryName + "{a=1}");
+            assertEq({"a": 1}, root.opts);
+            root = DataProvider::getFactoryObjectFromString(PathFactoryName);
+            assertEq(NOTHING, root.opts);
+        }
+        # any other bracket in the path of a string without an option string is refused without its text; the error
+        # gives the text before the first "{", which holds no option text
+        hash<string, string> no_options_refused = {
+            "/pets/{password=" + Secret + "}/get": PathFactoryName + "/pets/",
+            "/pets/{id}/{" + Secret + "}x}": PathFactoryName + "/pets/",
+            "/pets/{" + Secret: PathFactoryName + "/pets/",
+            "/pets/{id}/" + Secret + "}": PathFactoryName + "/pets/",
+            "/pets/{a b}": PathFactoryName + "/pets/",
+            "/pets/{}": PathFactoryName + "/pets/",
+        };
+        foreach hash<auto> i in (no_options_refused.pairIterator()) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                hash<ExceptionInfo> ex = catchError(get, PathFactoryName + i.key);
+                assertEq("PROVIDER-ERROR", ex.err, i.key);
+                assertEq(sprintf("the option string of data provider factory string %y cannot be parsed: %s", i.value,
+                    BracketRule), ex.desc, i.key);
+                assertEq(-1, sprintf("%y", ex).find(Secret), i.key);
+            }
+        }
+        # a "}" before the first "{" names nothing
+        {
+            hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(),
+                PathFactoryName + "/" + Secret + "}/{id}");
+            assertEq("PROVIDER-ERROR", ex.err);
+            assertEq(sprintf("the option string of a data provider factory string cannot be parsed: %s", BracketRule),
+                ex.desc);
+            assertEq(-1, sprintf("%y", ex).find(Secret));
+        }
+
+        # the options of a string with path parameters are read: the factory is looked up
+        hash<ExceptionInfo> ex = catchError(\DataProvider::getFactoryObjectFromString(),
+            Factory + "{password=" + Secret + "}/a/{id}/{name}.json");
+        assertEq("PROVIDER-ERROR", ex.err);
+        assertRegex("^data provider factory \"" + Factory + "\".* is unknown", ex.desc);
+        assertEq(-1, sprintf("%y", ex).find(Secret));
+    }
+
+    private hash<ExceptionInfo> catchError(code get, string name) {
+        try {
+            get(name);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(sprintf("%y: no exception", name));
+        throw "UNREACHABLE";
+    }
+}

@@ -1,0 +1,303 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationSharedStateTest
+
+#! an object that a builtin method creates for its caller and that shares changeable state with the receiver, and the
+#! checks of a process-wide registration (qore#9565, qore#6948)
+/** The Future of a Promise is the caller's: each store into the state is checked against the Promise and the Future.
+    The alias of a Socket and the reader of an InputStreamLineIterator are the receiver's if a sandbox governs the
+    receiver, whoever calls the method, and otherwise the caller's.  A poll operation of a Socket is the caller's and
+    has the Socket as a member, so the checks judge the Socket with it (qore#9732).  The tenants are trusted (governed):
+    their sandboxes allow the uncontrolled API.
+*/
+class CallerCreationSharedStateTest inherits CallerCreationTest {
+    public {
+        const RegErr = "SANDBOX-REGISTRATION-ERROR";
+
+        const Source = "
+class OwnObject {
+}
+
+Promise sub own_promise() {
+    return new Promise();
+}
+
+Future sub future(Promise p) {
+    return p.getFuture();
+}
+
+string sub set_data(Promise p) {
+    return run(sub () { p.set({\"a\": 1}); });
+}
+
+string sub set_object(Promise p) {
+    return run(sub () { p.set(new OwnObject()); });
+}
+
+string sub set_code(Promise p) {
+    return run(sub () { p.set(sub () {}); });
+}
+
+string sub set_error_code(Promise p) {
+    return run(sub () { p.setError(\"ERR\", \"desc\", sub () {}); });
+}
+
+Socket sub own_socket() {
+    return new Socket();
+}
+
+Socket sub server_alias(Socket s) {
+    s.setServerOwned();
+    return s.getServerAlias();
+}
+
+string sub set_queue(Socket s) {
+    return run(sub () { s.setEventQueue(new Queue(), new Queue()); });
+}
+
+object sub start_connect(Socket s, string target) {
+    return s.startPollConnect(target);
+}
+
+InputStreamLineIterator sub own_line_iterator() {
+    return new InputStreamLineIterator(new StringInputStream(\"a\\nb\\n\"));
+}
+
+StreamReader sub stream_reader(InputStreamLineIterator i) {
+    return i.getStreamReader();
+}
+";
+    }
+
+    private {
+        Program a;
+        Program b;
+        Program trusted;
+    }
+
+    constructor() : CallerCreationTest("CallerCreationSharedStateTest", Source, 0, True) {
+        a = tenant();
+        b = tenant();
+        trusted = program();
+        addTestCase("the host's Future of a tenant's Promise", \hostFutureTest());
+        addTestCase("a tenant's Future of the host's Promise", \tenantFutureTest());
+        addTestCase("the owner of the alias of a Socket", \aliasOwnerTest());
+        addTestCase("the registration of the alias of a Socket", \aliasRegistrationTest());
+        addTestCase("the host uses the alias of a tenant's Socket", \aliasUseTest());
+        addTestCase("the registration of a poll operation of a Socket", \pollOperationTest());
+        addTestCase("the owner and the registration of the reader of a line iterator", \readerTest());
+        set_return_value(main());
+    }
+
+    #! "ok" if a process-wide registration of the host accepts the value, or the error
+    private string register(auto v) {
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("register the value of the test", v);
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! who governs and owns the object
+    private hash<auto> owners(object o) {
+        return {
+            "governed": SandboxManager::isGovernedObject(o),
+            "a": a.callFunction("owns", o),
+            "b": b.callFunction("owns", o),
+        };
+    }
+
+    hostFutureTest() {
+        Promise p = a.callFunction("own_promise");
+        Future f = trusted.callFunction("future", p);
+        assertEq({"governed": False, "a": False, "b": False}, owners(f));
+        assertEq("ok", register(f));
+        assertTrue(SandboxManager::isRegisteredObject(f));
+        # each later store is checked, also through the Promise, which is not registered
+        assertEq(RegErr, a.callFunction("set_object", p), "own object");
+        assertEq(RegErr, a.callFunction("set_code", p), "code");
+        assertEq(RegErr, a.callFunction("set_error_code", p), "code as the argument of an error");
+        assertFalse(f.isDone());
+        assertEq("ok", a.callFunction("set_data", p), "plain data");
+        assertEq({"a": 1}, f.get());
+
+        # a state that holds code of the tenant already is not accepted
+        p = a.callFunction("own_promise");
+        f = trusted.callFunction("future", p);
+        assertEq("ok", a.callFunction("set_code", p));
+        assertEq(RegErr, register(f));
+    }
+
+    tenantFutureTest() {
+        Promise p();
+        Future f = a.callFunction("future", p);
+        assertEq({"governed": True, "a": True, "b": False}, owners(f));
+        assertEq(RegErr, register(f));
+        assertFalse(SandboxManager::isRegisteredObject(f));
+        # the state is not that of a registered object: the host stores what it likes
+        assertEq("ok", trusted.callFunction("set_object", p));
+        assertTrue(f.isDone());
+
+        # the Promise is the host's: it is accepted, and a store of a tenant is checked
+        p = new Promise();
+        f = a.callFunction("future", p);
+        assertEq("ok", register(p));
+        assertEq(RegErr, a.callFunction("set_code", p));
+        assertEq("ok", a.callFunction("set_data", p));
+        assertEq({"a": 1}, f.get());
+    }
+
+    aliasOwnerTest() {
+        hash<string, Program> programs = {"trusted": trusted, "A": a, "B": b};
+        hash<auto> none = {"governed": False, "a": False, "b": False};
+        hash<auto> owned_a = {"governed": True, "a": True, "b": False};
+        hash<auto> owned_b = {"governed": True, "a": False, "b": True};
+        hash<auto> expected = {
+            # a sandbox governs the socket: the alias is governed and owned as the socket is, whoever gets it
+            "A's by trusted": owned_a,
+            "A's by A": owned_a,
+            "A's by B": owned_a,
+            # no sandbox governs the socket: the alias is the caller's
+            "trusted's by trusted": none,
+            "trusted's by A": owned_a,
+            "trusted's by B": owned_b,
+        };
+        hash<auto> actual;
+        foreach string owner in ("A", "trusted") {
+            foreach string caller in ("trusted", "A", "B") {
+                Socket s = programs{owner}.callFunction("own_socket");
+                Socket alias = programs{caller}.callFunction("server_alias", s);
+                assertTrue(alias.isServerAlias());
+                actual{sprintf("%s's by %s", owner, caller)} = owners(alias);
+            }
+        }
+        assertEq(expected, actual);
+    }
+
+    aliasRegistrationTest() {
+        # the tenant can change the state through its own object: neither object is accepted
+        Socket s = a.callFunction("own_socket");
+        Socket alias = trusted.callFunction("server_alias", s);
+        assertEq(RegErr, register(alias), "the host's alias of a tenant's socket");
+        assertFalse(SandboxManager::isRegisteredObject(alias));
+        assertEq(RegErr, register(s), "the tenant's socket");
+        # neither is registered, so the tenant uses its socket as before
+        assertEq("ok", a.callFunction("set_queue", s));
+
+        # a tenant's alias of the host's socket
+        s = new Socket();
+        alias = a.callFunction("server_alias", s);
+        assertEq(RegErr, register(alias), "a tenant's alias of the host's socket");
+
+        # the host's alias of its own socket is accepted, and a store through it is checked
+        s = new Socket();
+        alias = trusted.callFunction("server_alias", s);
+        assertEq("ok", register(alias), "the host's alias of its socket");
+        assertTrue(SandboxManager::isRegisteredObject(alias));
+        assertEq(RegErr, a.callFunction("set_queue", alias));
+    }
+
+    aliasUseTest() {
+        Socket s = a.callFunction("own_socket");
+        Socket alias = trusted.callFunction("server_alias", s);
+        # the alias shares the state of the socket, so this closes both; the alias is deleted below
+        on_exit s.close();
+        # the host uses the alias, passes it on and closes the connection with it
+        alias.bindINET("127.0.0.1", 0);
+        alias.listen();
+        int port = alias.getSocketInfo().port;
+        Socket c();
+        on_exit c.close();
+        c.connect("127.0.0.1:" + port, 20s);
+        *Socket accepted = alias.accept(20s);
+        on_exit if (accepted) {
+            accepted.close();
+        }
+        assertEq(Type::Object, accepted.type());
+        assertEq({"governed": False, "a": False, "b": False}, owners(accepted));
+        assertTrue(alias.getServerSocket() == s);
+        assertEq("ok", trusted.callFunction("set_queue", alias));
+        alias.setEventQueue();
+        alias.close();
+        assertFalse(alias.isOpen());
+        assertFalse(s.isOpen());
+        # the socket stays usable for its owner when the alias is gone
+        delete alias;
+        assertEq("ok", a.callFunction("set_queue", s));
+    }
+
+    pollOperationTest() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0);
+        listener.listen();
+        on_exit listener.close();
+        string target = "127.0.0.1:" + listener.getSocketInfo().port;
+        hash<auto> none = {"governed": False, "a": False, "b": False};
+
+        # the operation is the host's, but its socket is the tenant's: neither is accepted
+        Socket s = a.callFunction("own_socket");
+        {
+            object op = trusted.callFunction("start_connect", s, target);
+            on_exit op.abort();
+            assertEq(none, owners(op), "the host's operation of a tenant's socket");
+            assertEq(RegErr, register(op), "the host's operation of a tenant's socket");
+            assertFalse(SandboxManager::isRegisteredObject(op));
+            assertFalse(SandboxManager::isRegisteredObject(s));
+        }
+        assertEq("ok", a.callFunction("set_queue", s));
+
+        # a tenant's operation of the host's socket
+        s = new Socket();
+        {
+            object op = a.callFunction("start_connect", s, target);
+            on_exit op.abort();
+            assertEq({"governed": True, "a": True, "b": False}, owners(op),
+                "a tenant's operation of the host's socket");
+            assertEq(RegErr, register(op), "a tenant's operation of the host's socket");
+        }
+
+        # the host's operation of its own socket is accepted with the socket, and a store in the socket is checked
+        s = new Socket();
+        {
+            object op = trusted.callFunction("start_connect", s, target);
+            on_exit op.abort();
+            assertEq(none, owners(op), "the host's operation of its socket");
+            assertEq("ok", register(op), "the host's operation of its socket");
+            assertTrue(SandboxManager::isRegisteredObject(op));
+            assertTrue(SandboxManager::isRegisteredObject(s));
+        }
+        assertEq(RegErr, a.callFunction("set_queue", s));
+    }
+
+    readerTest() {
+        # the decision that marks nothing refuses an object that sandboxed code created
+        code allowed = bool sub (object o) {
+            return SandboxManager::isProcessWideRegistrationAllowedFor(o);
+        };
+        InputStreamLineIterator i = a.callFunction("own_line_iterator");
+        StreamReader r = trusted.callFunction("stream_reader", i);
+        assertEq({"governed": True, "a": True, "b": False}, owners(r));
+        assertFalse(allowed(r), "the host's reader of a tenant's iterator");
+        # the host reads from it
+        assertEq("a", r.readLine());
+        i = trusted.callFunction("own_line_iterator");
+        r = trusted.callFunction("stream_reader", i);
+        assertEq({"governed": False, "a": False, "b": False}, owners(r));
+        assertTrue(allowed(r), "the host's reader of its own iterator");
+        r = a.callFunction("stream_reader", i);
+        assertEq({"governed": True, "a": True, "b": False}, owners(r));
+        assertFalse(allowed(r), "a tenant's reader of the host's iterator");
+    }
+}

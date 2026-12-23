@@ -55,6 +55,8 @@ protected:
     const QoreTypeInfo* ownerTypeInfo = nullptr;
     //! the key operand is a list at parse time, so the expression is a slice
     bool slice = false;
+    //! true if parsed from brace indexing (h{k}) rather than dot syntax (h.k) (qore#9710)
+    bool braces = false;
 
     DLLLOCAL QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 
@@ -62,8 +64,8 @@ protected:
 
 public:
     DLLLOCAL QoreHashObjectDereferenceOperatorNode(const QoreProgramLocation* loc, QoreValue left, QoreValue right,
-            const QoreTypeInfo* n_typeInfo = nullptr)
-            : QoreBinaryOperatorNode<>(loc, left, right), typeInfo(n_typeInfo) {
+            const QoreTypeInfo* n_typeInfo = nullptr, bool n_braces = false)
+            : QoreBinaryOperatorNode<>(loc, left, right), typeInfo(n_typeInfo), braces(n_braces) {
     }
 
     DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
@@ -77,6 +79,11 @@ public:
     //! Returns true if the key operand is a list at parse time, so the expression is a slice (a hash, not a member)
     DLLLOCAL bool isSlice() const {
         return slice;
+    }
+
+    //! Returns true if parsed from brace indexing (h{k}) rather than dot syntax (h.k) (qore#9710)
+    DLLLOCAL bool isBraces() const {
+        return braces;
     }
 
     //! Returns the value of the operator for the evaluated operands \a l and \a r, as evalImpl() gives it

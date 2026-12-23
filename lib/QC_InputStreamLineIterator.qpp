@@ -34,6 +34,7 @@
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/StreamReader.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 //! This class defines a line iterator for input streams.
 /** @since %Qore 0.8.13
@@ -223,11 +224,19 @@ StreamReader sr = i.getStreamReader();
     @endcode
 
     @return the @ref StreamReader object used internally
+
+    @note The object shares its state with the iterator: if a sandbox governs the iterator, it governs and owns the
+    object too, whoever calls this method; otherwise the object is created for the calling code (see
+    @ref sandbox_object_ownership)
  */
 StreamReader InputStreamLineIterator::getStreamReader() {
     StreamReader* sr = isli->getStreamReader();
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_STREAMREADER, getProgram(), sr), xsink);
+    // the object's reference: taken once the object exists
     sr->ref();
-    return new QoreObject(QC_STREAMREADER, getProgram(), sr);
+    // the iterator reads from the same reader: a sandbox that governs the iterator governs the object too (qore#9565)
+    qore_object_private::get(**rv)->setSharedStateProvenance(*qore_object_private::get(*self));
+    return rv.release();
 }
 
 //! Returns the @ref character_encoding "character encoding" for the @ref InputStreamLineIterator

@@ -217,9 +217,13 @@ public namespace AOTExprSerializationMod {
             return \"bad object pseudo dispatch\";
         }
 
+        # the built-in method is called, not the code stored under its name, which h{name}() calls (qore#9710)
         hash<auto> h = {\"size\": string sub () { return \"callref\"; }};
-        if (h.size() != \"callref\") {
+        if (h.size() != 1) {
             return \"bad hash pseudo dispatch\";
+        }
+        if (h{\"size\"}() != \"callref\") {
+            return \"bad call of the code of a hash element\";
         }
         return \"pseudo dispatch ok\";
     }

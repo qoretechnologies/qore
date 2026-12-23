@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.23.0";
+    version = "3.25.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -317,49 +317,35 @@ module SqlUtil {
 
     @section sqlutil_sandbox_connection_owner The Connections of a Tenant
 
-    Code of a tenant (code that a sandbox with an @ref sandbox_isolation_domains "isolation domain" governs) uses its
-    own datasources and the ones that the host provided for it, and no other (qore#8977).  The owner of a connection
-    follows its datasource, with one test (@ref SqlUtil::sqlutil_caller_owns_object_connection()
-    "sqlutil_caller_owns_object_connection()": the code owns the object or its datasource), which every owner check
-    of the library makes: the methods that give the
-    connection of an object or run SQL that the caller gives on it (the \c getDatasource(), \c tryExec*(),
-    \c getStatement*() and \c getRowIterator*() methods, also of the @ref SqlUtil::Table "Table" and
-    @ref SqlUtil::Database "Database" wrappers, of the mappers of @ref TableMapper, the bulk operations of
-    @ref BulkSqlUtil, the schemas of @ref Schema and the objects of @ref SchemaReverse; see
-    @ref SqlUtil::sqlutil_connection_owner() "sqlutil_connection_owner()"),
-    @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"
-    and the policy of the table names (see @ref sqlutil_sandbox_table_names); SQL text follows the same rule: a
-    connection that the tenant owns or was given takes its SQL text, and an object that it was only lent takes none
-    (see @ref sqlutil_sandbox_sql_text):
-    - a datasource that the tenant's sandbox created is its own: one that it opened itself, one that it created from
-      a connection or a datasource name that the host provided for it, or one that the host transferred to it
-      (@ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()" or
-      @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"); so is a
-      datasource that the host lent to its %Program with @ref SqlUtil::sqlutil_lend_datasource()
-      "sqlutil_lend_datasource()", until the host returns it (see @ref sqlutil_sandbox_connection_provisioning); so is
-      the connection of every object on such a datasource, also of an object that other code, such as the host,
-      created
-    - the host also provides a datasource for the tenant by giving it the datasource itself or a connection (a
-      @ref DbDataProvider::DatasourceConnection "DatasourceConnection" that it lends, or one that a connection provider
-      module that resolves names for the calling code gives it, see @ref connectionprovider_caller_scoped), or by
-      resolving a name for it with the datasource lookup of
-      @ref DbDataProvider::DbDataProviderBase::setDatasourceLookup() "DbDataProviderBase::setDatasourceLookup()": the
-      objects that the tenant creates on such a datasource, and the objects that the host lends it (since
-      @ref sqlutilv3_18_0 "SqlUtil v3.18.0", which removed \c AbstractSqlUtilBase::setDatasourceOwner(); see
-      @ref sandbox_lent_ownership), give it the connection, run SQL subject to the sandbox's SQL policy, and resolve
-      table names according to @ref sqlutil_sandbox_table_names
-    - an object on another datasource (the host's, a system datasource or another tenant's) that the tenant was only
-      lent gives it no connection and runs no SQL text of its own on it (\c PERMISSION-DENIED from the methods of
-      SqlUtil; SQL text through the @ref DbDataProvider "DbDataProvider" classes is refused with \c DB-SANDBOX-ERROR,
-      see @ref sqlutil_sandbox_sql_text), and a table name that
-      it gives such an object resolves only to the object's own table, as for restricted code (\c TABLE-ACCESS-DENIED;
-      see @ref sqlutil_sandbox_table_names): a host that keeps a datasource from a tenant lends it such objects, never
-      the datasource or its connection.  A database object or a @ref DbDataProvider::DbDataProvider "DbDataProvider"
-      over a database that the host lends gives every table of its connection by name (see
-      @ref dbdataprovider_sandbox_lending), as lending a database is meant to
-    - code that mixes the code of several tenants (an object of one tenant calls a closure of another) uses the
-      connections of the code that runs, as its own tenant would, and a table of another connection that it was lent
-      gives it no other table by name
+    An object of the library gives its connection to the code that holds it, whether that code created the object or
+    another %Program, such as the host, lent it: lending an object authorizes the borrower to everything that the
+    object holds (see @ref sandbox_lent_ownership).  This is the same for the code of a tenant (code that a sandbox with
+    an @ref sandbox_isolation_domains "isolation domain" governs), other restricted code and trusted code.  Such code:
+    - gets the datasource and the statements of the object (the \c getDatasource(), \c getStatement*() and
+      \c getRowIterator*() methods, also of the @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database"
+      wrappers, of the mappers of @ref TableMapper, the bulk operations of @ref BulkSqlUtil, the schemas of
+      @ref Schema and the objects of @ref SchemaReverse)
+    - gives SQL text on the connection (see @ref sqlutil_sandbox_sql_text)
+    - gets the other tables of the connection by name (see @ref sqlutil_sandbox_table_names)
+
+    Two rules still refuse the calling code:
+    - code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), with or without a sandbox,
+      gets the connection only of an object that it created.  Through any other object it gets no datasource and no
+      statement and gives no SQL text (\c PERMISSION-DENIED), and a table name gives it only the object's own table
+      (\c TABLE-ACCESS-DENIED).  It still reads and changes the rows of a lent table with the structured methods of
+      the library and reads the table's description
+    - code whose sandbox refuses SQL text (@ref Qore::SandboxManager::setRawSqlAllowed()
+      "SandboxManager::setRawSqlAllowed(False)") gives none on any connection (\c DB-SANDBOX-ERROR, see
+      @ref sqlutil_sandbox_raw_sql_policy)
+
+    A host that must keep a connection, or the other tables of its database, from a tenant therefore does not lend the
+    tenant an object on that connection: it runs the operation for the tenant instead.
+
+    The library makes the decision with @ref SqlUtil::sqlutil_caller_owns_object_connection()
+    "sqlutil_caller_owns_object_connection()" (see also @ref SqlUtil::sqlutil_connection_owner()
+    "sqlutil_connection_owner()" and @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection()
+    "AbstractSqlUtilBase::callerMayUseConnection()").  It is about the code that runs: when an object of one tenant
+    calls a closure of another tenant, the closure uses the objects that it holds.
 
     @anchor sqlutil_sandbox_connection_host_secrets
     @par Code That May Use Registered Host Datasource Hooks and Lent Connections
@@ -409,11 +395,12 @@ module SqlUtil {
 
     @anchor sqlutil_sandbox_connection_sql_text
     @par SQL Text and Description Objects of a Lent Object
-    An object that code was only lent runs no SQL text of that code: the methods that take SQL text from their caller,
-    as an argument, in a description or in an option, and the methods that give the description objects of a table,
-    from which its SQL is written, check the owner of the connection as @ref SqlUtil::AbstractTable::tryExecRaw()
-    "tryExecRaw()" does (\c PERMISSION-DENIED), also through the @ref SqlUtil::Table "Table" and
-    @ref SqlUtil::Database "Database" wrappers, whose \c ForwardedMethods do not name them:
+    The methods that take SQL text from their caller, as an argument, in a description or in an option, take it from
+    the code that holds the object, as @ref SqlUtil::AbstractTable::tryExecRaw() "tryExecRaw()" does, also through the
+    @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers.  They refuse code restricted from
+    database access on an object that it did not create (\c PERMISSION-DENIED) and SQL text from code whose sandbox
+    refuses it (\c DB-SANDBOX-ERROR; a method that also takes structured values refuses only the SQL text, see
+    @ref sqlutil_sandbox_raw_sql_policy):
     - the methods of @ref SqlUtil::AbstractTable "AbstractTable" that take SQL text: \c addCustomCopOperator() (the
       code of a column operator gives SQL), \c addTrigger(), \c addCheckConstraint(), \c addColumn(),
       \c modifyColumn() (a native column type or default value), \c addIndex() (an index expression),
@@ -423,27 +410,17 @@ module SqlUtil {
       \c getAdd*Sql() and \c getModifyColumnSql() variants, which can change the description of the table
       (@ref sql_callback_executed); a driver's methods that take SQL text, such as \c addTriggerFunction() of the
       PostgreSQL driver's \c PgsqlTable
-    - the methods of @ref SqlUtil::AbstractTable "AbstractTable" that give its description objects (its columns, keys,
-      constraints, indexes and triggers, which share the table's column objects and whose public members the SQL of
-      the table is written from): \c describe(), \c getPrimaryKey(), \c findUniqueConstraint(), \c getIndexes(),
-      \c getForeignConstraints(), \c getConstraints(), \c getTriggers(), \c matchAnyUnique(),
-      \c getUniqueConstraintIterator(), and the methods that add, rename or drop a key, a constraint, an index, a column
-      or a trigger and give its object; the record type (@ref SqlUtil::AbstractTable::getRecordType()
-      "getRecordType()") and the description hash (@ref SqlUtil::AbstractTable::getDescriptionHash()
-      "getDescriptionHash()") describe a lent table, and @ref SqlUtil::AbstractTable::hasColumn() "hasColumn()" tells
-      whether it has a column
     - the methods of @ref SqlUtil::AbstractDatabase "AbstractDatabase" that take SQL text or run the statements that
       they are given: \c makeFunction(), \c makeProcedure(), \c makeTable(), \c createTempTable(), \c doDrop(),
-      \c getAlignSql(), \c getAlignFunctionSql() and \c getAlignProcedureSql(); a lent database object gives the
-      tables of its connection by name, but no function, procedure or other stored code of the borrower
+      \c getAlignSql(), \c getAlignFunctionSql() and \c getAlignProcedureSql()
 
-    Such code still uses the data of a lent table (selects, inserts, updates, deletes, upserts, bulk operations) and
-    the methods that take no SQL text.  The modules that read the description objects of a table for their caller (the
-    mappers of \c TableMapper, the bulk searches of \c DbDataProvider, the reversed tables of \c SchemaReverse, the
-    populated columns of a \c DataSchema) work for it as well: they are library code, which acts for its caller, and
-    give it the data that they make of the description, never its objects.  Another table is not named in the SQL of a lent table for it either: a foreign
-    constraint (\c getAddForeignConstraintSql()) names only a table that it could get from the name (see
-    @ref sqlutil_sandbox_table_names).
+    A table also gives its description objects (its columns, keys, constraints, indexes and triggers) to the code that
+    holds it: \c describe(), \c getPrimaryKey(), \c findUniqueConstraint(), \c getIndexes(),
+    \c getForeignConstraints(), \c getConstraints(), \c getTriggers(), \c matchAnyUnique() and
+    \c getUniqueConstraintIterator().  The SQL of the table is written from these objects, so code whose sandbox
+    refuses SQL text gets deep copies of them.  The methods that add, rename or
+    drop a key, a constraint, an index, a column or a trigger refuse code restricted from database access on a table
+    that it did not create (\c PERMISSION-DENIED).
 
     For a tenant whose sandbox allows uncontrolled APIs (@ref Qore::SandboxManager::setUncontrolledApiPolicy()
     "SandboxManager::setUncontrolledApiPolicy()"), the mappers of \c TableMapper and the record types of
@@ -453,11 +430,13 @@ module SqlUtil {
 
     @anchor sqlutil_sandbox_object_changes
     @par Changes of a Lent Object Without the Database
-    A table object that code was only lent is shared with the code that lent it, so code that may not use its
-    connection (see @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection()
-    "AbstractSqlUtilBase::callerMayUseConnection()") does not change it without the database (\c PERMISSION-DENIED,
-    since %SqlUtil 3.11.0): such a change could give the object the name of a table that the code may not name, on
-    which its data methods would then run, or change the description that the owner's SQL is written from:
+    A table object that is lent is shared with the code that lent it: a change that a borrower makes to the object is
+    seen by every other holder of it, so a host lends each tenant a table object of its own.  Code restricted from
+    database access does not change a table object that it did not create without the database (\c PERMISSION-DENIED,
+    since %SqlUtil 3.11.0; see @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection()
+    "AbstractSqlUtilBase::callerMayUseConnection()"): such a change could give the object the name of a table that the
+    code may not name, on which its data methods would then run, or change the description that the owner's SQL is
+    written from.  This applies to:
     - the \c get*Sql() methods of @ref SqlUtil::AbstractTable "AbstractTable" with the
       @ref sql_callback_executed "sql_callback_executed option", which applies the change that the SQL makes to the
       object (\c getRenameSql(), \c getRenameColumnSql(), \c getAddPrimaryKeySql(), \c getDropPrimaryKeySql(),
@@ -524,15 +503,13 @@ module SqlUtil {
     they leave the object naming the same table.
 
     SQL text through the @ref DbDataProvider "DbDataProvider" classes (\c DbExecSqlDataProvider requests, the
-    \c "sql" search option, index expressions) follows the same owner rule: see @ref sqlutil_sandbox_sql_text.
+    \c "sql" search option, index expressions) follows the same rules: see @ref sqlutil_sandbox_sql_text.
 
     @anchor sqlutil_sandbox_connection_provisioning
-    @par Provisioning a Datasource for a Tenant: Transfer and Lend
-    A datasource that the host only passes to the tenant (as an argument, for example) is not the tenant's: the
-    objects that the tenant creates on it are its own and use the connection, also for SQL text, as the tenant could use
-    the datasource itself, but an object that the host created on it gives the tenant nothing, as for any datasource of
-    the host.  The
-    host makes a datasource the tenant's in one of three ways:
+    @par Provisioning a Datasource for a Tenant
+    A tenant uses a datasource that the host passes to it (as an argument, for example) and every object on it,
+    whether the tenant or the host created the object.  A host that gives a tenant a datasource of the tenant's own
+    transfers it in one of two ways, so that the tenant's sandbox owns the datasource object:
     - a transfer to the tenant's %Program: the host, or a helper %Program of its own that creates its datasources or
       datasource pools, hands a datasource that it created to the code of the tenant's %Program with
       @ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()", at any time,
@@ -542,26 +519,14 @@ module SqlUtil {
     - a transfer to the caller: host code that the tenant calls creates the datasource while it serves the tenant and
       hands it over with @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()";
       the tenant's sandbox owns it for good, and no other code can take it back
-    - a lend: the host lends a datasource of its own to the %Program of the tenant with
-      @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" and returns it with
-      @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()"; the lend is for the code of that
-      %Program only, not for another tenant that the host lends the same objects to, nor for host code that the
-      tenant calls; it ends when the host returns it, or when the %Program or the datasource is deleted
 
-    A return takes back only the host's objects on the datasource: after it they give the tenant nothing again.  It does
-    not take back what the tenant obtained during the lend: the objects that the tenant created on the datasource
-    are its own and keep working, and a datasource object that the tenant holds (one that the host passed to it, or one
-    that it took with \c getDatasource() from an object of the host during the lend) keeps its connection, on which
-    the tenant runs any SQL.  A host that must take the connection back lends the tenant only objects on the
-    datasource during the lend, never the datasource itself, and closes the connection after the return; a connection
-    that the tenant must never keep is not lent at all.
+    Passing or lending cannot be taken back: a tenant keeps the datasource that it was passed and the one that it took
+    with \c getDatasource() from an object that it was lent, and can pass them on.  A host that must end the access
+    closes the connection, and does not give a tenant a connection that the tenant must never keep.
 
-    A tenant that holds a lent datasource can pass it on to another tenant; for that tenant it is a datasource that it
-    was only passed, as from the host: the objects that it creates on it are its own and use the connection (as it
-    could use the datasource itself), while the objects of the host and of the first tenant on it give it nothing
-    (those of the host give it the connection only if the host lends the datasource to its %Program as well).
-    Lending a datasource to a tenant therefore trusts it with the connection, also for the code that it gives the
-    datasource to.
+    @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" and
+    @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()" are deprecated and change nothing that any
+    code gets (since %SqlUtil 3.14.0).
 
     @code{.py}
 # a transfer to the tenant's Program when the host sets it up (also a DatasourcePool that a helper Program created)
@@ -576,21 +541,19 @@ code provision = Datasource sub () {
     return ds;
 };
 Datasource tds = tenant_pgm.callFunction("provision", provision);
-# the host's objects on it give the tenant the connection
-tenant_pgm.callFunction("run", new Table(tds, "orders"));
+tenant_pgm.callFunction("run", tds);
 
-# a lend: the host lends a datasource of its own to the tenant's Program until it returns it
+# an object of the host's own datasource: lending it gives the tenant the connection as well
 Datasource ds(connstr);
-sqlutil_lend_datasource(ds, tenant_pgm);
-on_exit sqlutil_return_datasource(ds, tenant_pgm);
-tenant_pgm.callFunction("run", new Table(ds, "orders"));
+tenant_pgm.callFunction("run_table", new Table(ds, "orders"));
     @endcode
 
     @section sqlutil_sandbox_sql_text SQL Text in Code of a Tenant
 
     SQL text, an SQL statement or query that the calling code gives and that the database runs as it is, is not
-    confined to the tables that the code may use, so it follows the connection (qore#8977, qore#9135): giving a tenant a
-    datasource gives it the connection, including SQL text, and lending it an object without the datasource does not.
+    confined to the tables that the code may use, so it follows the connection (qore#8977, qore#9135): a tenant that
+    holds a connection, or an object of the library on it, gives SQL text on the connection, unless its sandbox refuses
+    SQL text (see @ref sqlutil_sandbox_raw_sql_policy).
     - a datasource, a datasource pool or a @ref DbDataProvider::DatasourceConnection "DatasourceConnection" that the
       tenant was given (passed or lent to it, provided for it, or resolved from a name for it) or that it owns (its
       sandbox created it, or the host transferred it to it with @ref Qore::SandboxManager::transferObjectToProgram()
@@ -599,21 +562,14 @@ tenant_pgm.callFunction("run", new Table(ds, "orders"));
       datasource itself and through every path of the library, also when its sandbox does not allow uncontrolled
       APIs: the objects that it creates on it (\c tryExecRaw(), \c tryExecArgs(), \c getDatasource(),
       \c getStatement*()), \c DbExecSqlDataProvider requests, the \c "sql" search option of
-      @ref DbDataProvider::DbDataProvider "DbDataProvider" and of its record iterators, and index expressions.  So
-      does a datasource that the host lent to the tenant's %Program with @ref SqlUtil::sqlutil_lend_datasource()
-      "sqlutil_lend_datasource()" (see @ref sqlutil_sandbox_connection_provisioning), and a table or database object
-      that the host lends to the tenant (since @ref sqlutilv3_18_0 "SqlUtil v3.18.0", which removed
-      \c AbstractSqlUtilBase::setDatasourceOwner(); see @ref sandbox_lent_ownership).  Giving a tenant a connection or
-      lending it an object trusts it with the connection, also for the code that it passes it on to (qore#8977)
-    - an object that the host lends the tenant without its datasource (a table, a database object, the
-      @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers, a data provider, a mapper or a bulk
-      operation of the host, or an object that the host made another tenant's) runs no SQL text of the tenant and
-      gives it no connection: the methods that would expose the connection (\c getDatasource(), \c tryExec*(),
-      \c getStatement*(), \c getRowIterator*() and the others of @ref sqlutil_sandbox_connection_sql_text) raise
-      \c PERMISSION-DENIED, and the SQL text paths of DbDataProvider raise \c DB-SANDBOX-ERROR (see
-      @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()"); the methods decide by the code that
-      calls them, so the library still works with such objects for the tenant (the inserts and selects of a mapper, a
-      table data provider or a bulk operation that the host lent), as the objects' own methods are meant to
+      @ref DbDataProvider::DbDataProvider "DbDataProvider" and of its record iterators, and index expressions
+    - an object that the host lends the tenant (a table, a database object, the @ref SqlUtil::Table "Table" and
+      @ref SqlUtil::Database "Database" wrappers, a data provider, a mapper or a bulk operation, or an object that the
+      host made another tenant's) takes the tenant's SQL text on its connection in the same ways (see
+      @ref sandbox_lent_ownership), also when the host did not pass the datasource itself.  Lending a tenant an object
+      therefore trusts it with the connection, also for the code that it passes the object on to
+    - a tenant restricted from database access gives SQL text only through an object that it created
+      (\c PERMISSION-DENIED)
     - code that mixes the code of several tenants follows the same rule: an object of one tenant that calls a closure
       of another runs the closure's code, which uses the connections of its own %Program, and the code of a %Program
       that the sandboxes of several tenants govern is the code of a tenant whose domain is not known (fail closed)
@@ -624,15 +580,14 @@ tenant_pgm.callFunction("run", new Table(ds, "orders"));
       must not run SQL text that a tenant gives it this way)
     - other restricted code gives no SQL text through DbDataProvider (\c DB-SANDBOX-ERROR, qore#6578), also host code
       that serves a tenant whose sandbox does not allow uncontrolled APIs, and code that no restricting sandbox
-      governs gives it as before, through an object that it was only lent only if it may take the connection of an
-      object that it does not own: code restricted from external information, also without a sandbox, and code that a
-      sandbox at the enforcement level of tenant isolation governs give none there (\c PERMISSION-DENIED, see
-      @ref sqlutil_sandbox_connection_host_secrets; since %SqlUtil 3.12.0, qore#9322)
+      governs gives it, unless it is restricted from database access and did not create the object
+      (\c PERMISSION-DENIED)
     - a @ref DbDataProvider::DbDataProvider "DbDataProvider" that a tenant creates from a connection string or a
       datasource name is the tenant's, as the datasource that it opens: it takes SQL text from the tenant
 
-    A host that must keep SQL text from a tenant therefore lends it objects (tables, database objects, data providers),
-    never the datasource, a datasource pool or a connection object.
+    A host that must keep SQL text from a tenant refuses it with the tenant's sandbox (see
+    @ref sqlutil_sandbox_raw_sql_policy); lending the tenant only tables or data providers instead of the datasource
+    does not refuse it.
 
     @code{.py}
 # a datasource that the tenant was given takes SQL text from the tenant's code
@@ -816,6 +771,33 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_25_0 SqlUtil v3.25.0
+    - a list as a compared value was not handled as one value and is refused with \c WHERE-ERROR for each operator that
+      takes one value, also with one element or none, and among the values of an \c "in" expression; use
+      @ref SqlUtil::op_in() "op_in()" for a list of values (see @ref where_clauses_lists, also for the array columns
+      of PostgreSQL, which take a list as before)
+    - a list as a value to set in an update is refused with \c UPDATE-ERROR, and in an expression of a select list or
+      an update with \c EXPRESSION-ERROR; the closure of
+      @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()" takes lists of rows
+      as before, and refuses a list as the value of one row before any row is updated
+    - added @ref SqlUtil::sqlutil_bind_value() "sqlutil_bind_value()", with which an operator adds a value to the
+      arguments of a query, and @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", which it uses for a
+      list
+    - an \c "in" or \c "not in" expression without values supports a value in its first argument, also in an expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
+    - @ref SqlUtil::RestartableTransaction "RestartableTransaction" no longer restarts a transaction that the database
+      may have committed although the commit raised an exception, unless it is created with
+      \a restart_unknown_commit = @ref True; @ref SqlUtil::get_restart_transaction_reason()
+      "get_restart_transaction_reason()" returns @ref nothing for it by default; added
+      @ref SqlUtil::is_commit_outcome_unknown() "is_commit_outcome_unknown()", which recognizes the case
+      (<a href="https://github.com/qoretechnologies/qore/issues/9845">issue 9845</a>)
+
+    @section sqlutilv3_24_0 SqlUtil v3.24.0
+    - @ref SqlUtil::AbstractTable::UpsertSelectFirst updates a column when the value changes between SQL NULL
+      (including NOTHING and Oracle empty text) and zero, false or a non-NULL empty string, and ignores
+      fixed-width character padding
+      (<a href="https://github.com/qoretechnologies/qore/issues/9802">issue 9802</a>)
 
     @section sqlutilv3_23_0 SqlUtil v3.23.0
     - added @ref SqlUtil::AbstractAlignCatalog "AbstractAlignCatalog", with which a driver reads the catalog for all
@@ -3007,6 +2989,32 @@ ds.vexec("delete from table where name like %v", ("%Smith%"));
 ds.vexec("select * from table where id > %v and created > %v", (100, 2013-03-01));
     @endcode \n
 
+    @subsection where_clauses_lists Lists as Compared Values
+
+    An operator that compares a column with one value takes no list: a list as a compared value raises \c WHERE-ERROR
+    with the column, the operator and the number of elements, also if the list is empty or has a single element.  This
+    applies to a value without an operator, to the operators for one value (such as @ref SqlUtil::op_gt() "op_gt()" and
+    @ref SqlUtil::op_like() "op_like()"), to each value of @ref SqlUtil::op_between() "op_between()" and
+    @ref SqlUtil::op_substr() "op_substr()", to the same operators of @ref where_clauses_advanced and of
+    @ref dpql_syntax "DPQL", and to @ref SqlUtil::AbstractTable::find() "AbstractTable::find()" with a hash.
+
+    To find the rows with any value of a list, use @ref SqlUtil::op_in() "op_in()":
+    @code{.py}
+# refused, also when "ids" has a single element
+*list<auto> rows = table.selectRows({"where": {"id": ids}});
+# finds the rows with any of the IDs
+rows = table.selectRows({"where": {"id": op_in(ids)}});
+    @endcode
+
+    In the condition of a join, give the value itself instead of a list with a single element.
+
+    A list as a value to set in an update raises \c UPDATE-ERROR in the same way, and a list for one value of an
+    expression in a select list or in an update raises \c EXPRESSION-ERROR.
+
+    An array column of PostgreSQL is an exception with the native \c pgsql driver: a list is its value in a comparison
+    for equality and in an update (see @ref pgsql_array_column_values).  A hash, such as a bind hash of a driver, is
+    one value for every operator.
+
     @section sql_upsert Upserting or Merging Data
 
     This module offers a high-level api for "upserting" or merging data from one table into another table through the
@@ -4861,6 +4869,26 @@ public namespace SqlUtil {
     */
     public const string COP_ROW_NUMBER = "row_number";
 
+    #! Describes the operator and the column that a list was given to; see @ref SqlUtil::QueryInfo "QueryInfo"
+    /** @since %SqlUtil 3.25.0
+    */
+    public hashdecl ListValueContext {
+        #! The table that generates the SQL of the operator
+        object table;
+
+        #! The operator or the name of the expression
+        string op;
+
+        #! The column as the caller gives it, or @ref nothing if the list is not given for a column
+        *string column;
+
+        #! The alias of the table when the condition is a join condition
+        *string column_prefix;
+
+        #! @ref True "True" if \c column is the exact name of a column of \c table, where a dot is part of the name
+        bool exact_name;
+    }
+
     #! Query information
     public hashdecl QueryInfo {
         #! The primary table object
@@ -4906,6 +4934,14 @@ public namespace SqlUtil {
             @since %SqlUtil 3.11.0
         */
         *string select_list;
+
+        #! The operator and the column of the condition, assignment or expression that a list was given to, if any
+        /** Set only while the SQL for a list is generated; it names the operator and the column if
+            @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()" refuses the list
+
+            @since %SqlUtil 3.25.0
+        */
+        *hash<ListValueContext> list_context;
     }
 
     #! a hash of default column operator descriptions
@@ -7165,6 +7201,88 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "or \"binary\"", enc);
     }
 
+    #! The types of lists that have no list as an element
+    const ValueListTypes = {
+        "list<int>": True,
+        "list<string>": True,
+        "list<float>": True,
+        "list<number>": True,
+        "list<date>": True,
+        "list<bool>": True,
+        "list<binary>": True,
+    };
+
+    #! Adds one value to the arguments of a query
+    /** An operator that binds a value can add it with this function, which handles a list as one value: it is refused
+        unless the column takes a list
+
+        @par Example:
+        @code{.py}
+"code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
+    sqlutil_bind_value(\info, cn, arg);
+    return sprintf("%s < %v", cn);
+},
+        @endcode
+
+        @param info the query information; the value is added to \c info.args as one argument
+        @param column the column that the value is given for, as it is named in an error message; the column in
+        \c info.list_context is used instead, if there is one
+        @param value the value to bind; a hash (such as a bind hash of a driver), @ref null and @ref nothing are one
+        argument each
+        @param err the exception code for a list
+
+        @throw WHERE-ERROR (or \a err) \a value is a list, and the column does not take a list as one argument; see
+        @ref sqlutil_list_argument()
+
+        @see
+        - @ref where_clauses_lists
+        - @ref sqlutil_list_argument(), with which an operator that is used often adds a value faster
+
+        @since %SqlUtil 3.25.0
+    */
+    public sub sqlutil_bind_value(reference<hash<QueryInfo>> info, *string column, auto value,
+            string err = "WHERE-ERROR") {
+        push info.args, value instanceof list<auto> ? sqlutil_list_argument(info, column, value, err) : value;
+    }
+
+    #! Returns the argument of a query for a list that was given as one value, or raises an exception
+    /** An operator adds each value to the arguments of the query as one argument with \c push, and gives a list to this
+        function: it is refused unless the column takes a list as its value
+
+        @par Example:
+        @code{.py}
+"code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
+    push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
+    return sprintf("%s < %v", cn);
+},
+        @endcode
+
+        @param info the query information
+        @param column the column that the list is given for, as it is named in an error message; the column in
+        \c info.list_context is used instead, if there is one
+        @param value the list
+        @param err the exception code
+
+        @return the list to add as one argument: the element of a list whose only element is a list
+
+        @throw WHERE-ERROR (or \a err) the column does not take the list as one argument (see
+        @ref SqlUtil::AbstractTable::takesListArgument() "AbstractTable::takesListArgument()"); the message gives
+        the column, the operator and the number of elements
+
+        @see @ref where_clauses_lists
+
+        @since %SqlUtil 3.25.0
+    */
+    public list<auto> sub sqlutil_list_argument(hash<QueryInfo> info, *string column, list<auto> value,
+            string err = "WHERE-ERROR") {
+        AbstractTable t = info.list_context.table ?? info.table;
+        if (!t.takesListArgument(info, value)) {
+            throw err, t.getListValueErrorDesc(info, column, value.size());
+        }
+        # the list in the list is the argument
+        return value[0];
+    }
+
     #! Expands an IN/NOT IN value list into per-value SQL placeholder expressions
     /** Each value is bound to its own placeholder (required for backends without native list-bind
         support, e.g. numeric columns on PostgreSQL or any bind on SQLite3).
@@ -7179,6 +7297,10 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         first so bind order is preserved. */
     list<string> sub sqlutil_expand_in_placeholders(reference<hash<QueryInfo>> info, int role,
             list<auto> in_vals) {
+        if (ValueListTypes{in_vals.fullType()}) {
+            info.args += in_vals;
+            return map "%v", in_vals;
+        }
         list<string> in_exprs = ();
         list<auto> binds = ();
         foreach auto v in (in_vals) {
@@ -7189,7 +7311,11 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 }
                 in_exprs += info.table.getExpressionArg(\info, role, v, AbstractDataProviderTypeMap."any");
             } else {
-                binds += v;
+                if (v instanceof list<auto>) {
+                    throw role == ER_Search ? "WHERE-ERROR" : "EXPRESSION-ERROR",
+                        info.table.getListValueErrorDesc(info, NOTHING, v.size());
+                }
+                push binds, v;
                 in_exprs += "%v";
             }
         }
@@ -7312,7 +7438,6 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         OP_IN: {
             "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_IN},
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
                 # the validated generic "in" form is (field, list) (args.size() == 2); DPQL also
                 # produces a varargs form (field, v1, v2, ...).  Expand a single trailing list argument
                 # so each value is bound to its own placeholder with the correct type, rather than
@@ -7322,11 +7447,18 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 if (in_vals.size() == 1 && in_vals[0].typeCode() == NT_LIST) {
                     in_vals = in_vals[0];
                 }
+                if (!in_vals) {
+                    # an expression without values takes no value: the first argument is only checked
+                    hash<QueryInfo> copy = info;
+                    info.table.getExpressionArg(\copy, role, args[0], AbstractDataProviderTypeMap."any");
+                    return "1 != 1";
+                }
+                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
                 # bind each value to its own placeholder with a single bulk append + O(n) join();
                 # see sqlutil_expand_in_placeholders() for why per-value binding through the
                 # reference<hash<QueryInfo>> would make large IN clauses pathologically slow
                 list<string> in_exprs = sqlutil_expand_in_placeholders(\info, role, in_vals);
-                return in_exprs ? sprintf("%s in (%s)", exp0, join(",", in_exprs)) : "1 != 1";
+                return sprintf("%s in (%s)", exp0, join(",", in_exprs));
             },
         },
         OP_NOT: {
@@ -8080,7 +8212,6 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
                 # the validated generic "not in" form is (field, list) (args.size() == 2); DPQL also
                 # produces a varargs form (field, v1, v2, ...).  Expand a single trailing list argument
                 # so each value is bound to its own placeholder with the correct type, rather than
@@ -8090,10 +8221,17 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 if (in_vals.size() == 1 && in_vals[0].typeCode() == NT_LIST) {
                     in_vals = in_vals[0];
                 }
+                if (!in_vals) {
+                    # an expression without values takes no value: the first argument is only checked
+                    hash<QueryInfo> copy = info;
+                    info.table.getExpressionArg(\copy, role, args[0], AbstractDataProviderTypeMap."any");
+                    return "1 = 1";
+                }
+                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
                 # single bulk append + O(n) join(); see sqlutil_expand_in_placeholders() and the
                 # DP_SEARCH_OP_IN "in" op above for details
                 list<string> in_exprs = sqlutil_expand_in_placeholders(\info, role, in_vals);
-                return in_exprs ? sprintf("%s not in (%s)", exp0, join(",", in_exprs)) : "1 = 1";
+                return sprintf("%s not in (%s)", exp0, join(",", in_exprs));
             },
         },
         # --- Math functions ---
@@ -9026,7 +9164,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
     public const hash<auto> DefaultOpMap = {
         OP_LIKE: {
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s like %v", cn);
             },
             "name": "like",
@@ -9036,25 +9174,25 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         },
         OP_LT: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_LT} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s < %v", cn);
             },
         ),
         OP_LE: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_LE} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s <= %v", cn);
             },
         ),
         OP_GT: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_GT} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s > %v", cn);
             },
         ),
         OP_GE: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_GE} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s >= %v", cn);
             },
         ),
@@ -9062,7 +9200,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
                 if (arg === NULL || !exists arg)
                     return sprintf("%s is not null", cn);
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("(%s != %v or %s is null)", cn, cn);
             },
         ),
@@ -9070,14 +9208,16 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
                 if (arg === NULL || !exists arg)
                     return sprintf("%s is null", cn);
-                info.args += arg;
+                push info.args, arg instanceof list<auto> ? sqlutil_list_argument(info, cn, arg) : arg;
                 return sprintf("%s = %v", cn);
             },
         ),
         OP_BETWEEN: AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_BETWEEN} + (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg[0];
-                info.args += arg[1];
+                info.args += (
+                    arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0],
+                    arg[1] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[1]) : arg[1],
+                );
                 return sprintf("%s between %v and %v", cn);
             },
         ),
@@ -9189,13 +9329,18 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         ),
         OP_SUBSTR: (
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                info.args += arg[0]; # start
                 if (!exists arg[1]) {
-                    info.args += arg[2]; # text
+                    info.args += (
+                        arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                        arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                    );
                     return sprintf("substring(%s from %v) = %v", cn);
                 }
-                info.args += arg[1]; # count
-                info.args += arg[2]; # text
+                info.args += (
+                    arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                    arg[1] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[1]) : arg[1], # count
+                    arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                );
                 return sprintf("substring(%s from %v for %v) = %v", cn);
             },
         ),
@@ -10433,9 +10578,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     #   provider that the host created and lent lends only the file system, network and external information domains,
     #   so it answers for the borrower, as isLentToRestricted(DOM_DATABASE) would
     # - or it is the code of a tenant (a sandbox with an isolation domain; code that mixes the code of several tenants
-    #   as well, which belongs to none, so it fails closed): a tenant uses its own datasources and the ones that the
-    #   host provided for it, and a table that the host lent it gives it only that table, not the other tables of the
-    #   host's connection (qore#8977; see sqlutil_sandbox_connection_owner)
+    #   as well, which belongs to none, so it fails closed); a table that such code holds gives it the other tables
+    #   of its connection by name unless the code may not access a database (see sqlutil_sandbox_connection_owner)
     # Other parse options, such as those of thread or process control, say nothing about which tables a name may reach
     bool sub sqlutil_caller_lacks_host_data_access() {
         return SandboxManager::isRestricted() || SandboxManager::isCallerRestricted(DOM_DATABASE)

@@ -124,7 +124,14 @@ public class AgUiHttpAgent {
     */
     constructor(string url, *hash<auto> opts, *hash<auto> headers) {
         self.url = url;
-        self.headers = headers ?? {};
+        self.headers = (opts.headers.typeCode() == NT_HASH ? opts.headers : {}) + (headers ?? {});
+        if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, self.headers, self.url)) {
+            self.headers."Authorization" = auth;
+        }
+        if (exists opts.timeout) {
+            # honor the connection/client timeout option on SSE event reads (qore#9749)
+            event_timeout = opts.timeout;
+        }
         mgr = new HttpClientIo::HttpClientConnectionManager(makeManagerOptions(opts));
     }
 
@@ -156,6 +163,13 @@ public class AgUiHttpAgent {
         # the TLS client options by the names of HTTPClient, which a connection gives: verification, CA
         # certificates, trust store, pinned certificate and client certificate and key (qore#9124)
         rv += ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts);
+        # forward HTTPClient's "timeout" option to HttpClientConnectionManager's "request_timeout" (qore#9749)
+        if (exists opts.timeout && !exists opts.request_timeout) {
+            rv.request_timeout = opts.timeout;
+        }
+        # forward HTTP-level options (max_response_body_size, sensitive_headers, max_redirects, redirect_passthru,
+        # assume_encoding, http_version) with validation (qore#9749)
+        rv += HttpClientIo::http_client_http_manager_options(opts);
         # forward HTTPClient's "proxy" option to HttpClientConnectionManager's "proxy_url" (qore#9722)
         if (exists opts.proxy && (opts.proxy.typeCode() != NT_STRING || opts.proxy.val())) {
             rv.proxy_url = opts.proxy;
@@ -267,7 +281,12 @@ public class AgUiConnection inherits ConnectionProvider::HttpBasedConnection {
                 "protocol: a POST of a run input returns a Server-Sent Events stream of "
                 "agent events",
             "cls": Class::forName("AgUi::AgUiConnection"),
-            "options": ConnectionProvider::HttpConnection::ConnectionScheme.options,
+            # AgUiHttpAgent uses streaming SSE (acquireAndStartStreaming + SseStreamReader), not whole-body
+            # request() or redirect following, so omit max_redirects, redirect_passthru, max_response_body_size,
+            # and assume_encoding (qore#9749)
+            "options": ConnectionProvider::HttpConnection::ConnectionScheme.options
+                - ConnectionProvider::HttpConnection::HttpClientIoUnsupportedOptionNames
+                - ("assume_encoding", "max_redirects", "max_response_body_size", "redirect_passthru"),
             "schemes": {
                 "agui": True,
                 "aguis": True,

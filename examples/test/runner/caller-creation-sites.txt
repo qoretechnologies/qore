@@ -1,0 +1,737 @@
+# The creations of objects in the builtin code of the library and of the binary modules, each decided: created for
+# the code that calls the builtin method (scoped), or for the receiver or with no receiver (qore#9565).
+# Checked by test_caller_creation_sites.py, whose documentation describes the kinds and the format:
+#     <kind> <path> <definition> <count>[:<unscoped>] [# <reason>]
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+internal include/qore/intern/QC_DebugProgram.h QoreDebugProgramWithQoreObject::callMethod 1 # the ProgramControl passed to a callback of the DebugProgram, not to the caller of a builtin method; it has the provenance of the current object of the debugged code (an open question, not decided by qore#9565)
+internal include/qore/intern/QC_DebugProgram.h QoreDebugProgramWithQoreObject::onDataBreakpoint 1 # the ProgramControl passed to a callback of the DebugProgram, not to the caller of a builtin method; it has the provenance of the current object of the debugged code (an open question, not decided by qore#9565)
+internal include/qore/intern/QC_DebugProgram.h QoreDebugProgramWithQoreObject::onDataBreakpointExpired 1 # the ProgramControl passed to a callback of the DebugProgram, not to the caller of a builtin method; it has the provenance of the current object of the debugged code (an open question, not decided by qore#9565)
+internal include/qore/intern/QC_DebugProgram.h QoreDebugProgramWithQoreObject::onDataBreakpointForeignChange 1 # the ProgramControl passed to a callback of the DebugProgram, not to the caller of a builtin method; it has the provenance of the current object of the debugged code (an open question, not decided by qore#9565)
+internal include/qore/intern/QC_DebugProgram.h QoreDebugProgramWithQoreObject::onWarning 1 # the ProgramControl passed to a callback of the DebugProgram, not to the caller of a builtin method; it has the provenance of the current object of the debugged code (an open question, not decided by qore#9565)
+pending include/qore/intern/QC_SocketPollOperation.h SocketAcceptPollOperation::getSocketPollInfoHash 1 # the accepted Socket of a TLS accept, created on the thread that drives the handshake and kept by the operation until its output is read: qore#9647
+no-receiver include/qore/intern/QoreClassIntern.h qore_class_private::execConstructor 1
+no-receiver include/qore/intern/QoreClassIntern.h qore_class_private::execConstructorWithPolicy 2
+caller-scoped include/qore/intern/qore_program_private.h qore_debug_program_private::getAllProgramObjects 1 # the ProgramControl objects of the Programs of a debugger, in the scope of DebugProgram::getAllPrograms()
+caller-scoped include/qore/intern/qore_program_private.h qore_program_private::getAllQoreObjects 1 # the ProgramControl objects of the static ProgramControl::getAllPrograms(), which has no receiver (through QoreProgram::getAllQoreObjects())
+caller-scoped include/qore/intern/qore_program_private.h qore_program_private::getProgramControl 1 # in the scope of Program::getProgram(); also the static ProgramControl::getProgram() and the DebugProgram callbacks (qore#9647)
+internal lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::submit 1 # the result Queue of a submission (async_io_new_socket_poll_result_queue_object()), of the static AsyncIoController::submit() or of internal C++ code
+internal lib/AsyncIoControllerPriv.cpp async_io_new_socket_poll_result_queue_object 1 # the result Queue of a submission of the static AsyncIoController::submit() or of internal C++ code
+process lib/AsyncIoControllerPriv.cpp qore_get_async_io_controller_obj 1 # the process-wide AsyncIoController, created by the code that needs it first
+scoped lib/Datasource.cpp Datasource::getSQLStatementObjectForResultSet 1
+no-receiver lib/FunctionCallNode.cpp NewObjectCallNode::evalImpl 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/FunctionCallNode.cpp SelfFunctionCallNode::evalCommon 2
+internal lib/Http2Session.cpp http2_exec_poll 3 # the temporary pollable and operation of a blocking HTTP/2 session call
+no-receiver lib/JITRuntime.cpp dispatch_method_on_object 1
+no-receiver lib/JITRuntime.cpp dot_eval_fallback_with_args 1
+no-receiver lib/JITRuntime.cpp dot_eval_fallback_with_args_consume 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_call_implicit_self_copy_aot 1
+no-receiver lib/JITRuntime.cpp qore_rt_call_method_direct_aot 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_call_method_direct_aot_consume_args 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_call_method_fast_aot 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_call_method_fast_aot_consume_args 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_call_self_method_dispatch_impl 1
+no-receiver lib/JITRuntime.cpp qore_rt_call_slot_dynamic_fallback 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_call_with_args_aot 2 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_call_with_args_aot_consume_args 2 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_method_by_name 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_method_by_name_site 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_method_by_name_with_inst 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_method_direct_aot 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_method_direct_impl 2 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_object_method_direct_aot 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_object_pseudo_site_impl 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_pseudo_method_direct_impl 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_dot_eval_with_base_aot 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/JITRuntime.cpp qore_rt_ir_dot_eval_by_name 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+internal lib/NegotiatingConnectionPollOp.cpp NegotiatingHttpClientConnection::buildAndSubmit 2 # the Socket and negotiation operation of an HTTP client connection, which the connection keeps
+no-receiver lib/Pseudo_QC_All.qpp iterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Buffer.qpp iterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Date.qpp info 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Date.qpp zone 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Hash.qpp contextIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Hash.qpp iterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Hash.qpp keyIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Hash.qpp pairIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_List.qpp iterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_List.qpp rangeIterator 2 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Nothing.qpp contextIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Nothing.qpp keyIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Nothing.qpp pairIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Nothing.qpp rangeIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Object.qpp iterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Object.qpp keyIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_Object.qpp pairIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_String.qpp codePointIterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_String.qpp iterator 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_String.qpp splitChars 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_String.qpp splitLines 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_String.qpp splitLinesRegex 1 # pseudo-methods: the value is not the current object
+no-receiver lib/Pseudo_QC_String.qpp splitString 1 # pseudo-methods: the value is not the current object
+pending lib/QC_AbstractDatasource.qpp AbstractDatasource::newDatasource 1 # the constructor of the new Datasource runs while it is created, so no creation scope can cover it: qore#9647
+pending lib/QC_AbstractDatasource.qpp AbstractDatasource::newPool 1 # the constructor of the new DatasourcePool runs while it is created, so no creation scope can cover it: qore#9647
+scoped lib/QC_AbstractDatasource.qpp qore_abstract_datasource_vselect_columnar 1
+scoped lib/QC_AbstractSQLStatement.qpp qore_abstract_sqlstatement_fetch_columnar 1
+scoped lib/QC_Breakpoint.qpp Breakpoint::getProgram 1
+no-receiver lib/QC_Breakpoint.qpp Breakpoint::resolveBreakpointId 1
+scoped lib/QC_Channel.qpp Channel::iterator 2 # creates in the scope of the method with qore_new_channel_iterator_object()
+helper lib/QC_ChannelIterator.qpp qore_new_channel_iterator_object 1 # creates the ChannelIterator of Channel::iterator() and of the channel pseudo-methods
+scoped lib/QC_ColumnarResult.qpp ColumnarResult::filter 1
+no-receiver lib/QC_ColumnarResult.qpp ColumnarResult::fromColumnHash 1
+no-receiver lib/QC_ColumnarResult.qpp ColumnarResult::fromRows 1
+scoped lib/QC_ColumnarResult.qpp ColumnarResult::slice 1
+scoped lib/QC_ColumnarResult.qpp ColumnarResult::take 1
+scoped lib/QC_Datasource.qpp Datasource::getSQLStatement 1
+scoped lib/QC_Datasource.qpp Datasource::newDatasource 1
+scoped lib/QC_Datasource.qpp Datasource::newPool 1
+scoped lib/QC_Datasource.qpp Datasource::selectColumnar 1
+scoped lib/QC_Datasource.qpp Datasource::vselectColumnar 1
+scoped lib/QC_Datasource.qpp DatasourceCreatorProof::newDatasource 2
+scoped lib/QC_Datasource.qpp DatasourceCreatorProof::newPool 1
+scoped lib/QC_Datasource.qpp DatasourceCreatorProof::newSnapshot 2
+scoped lib/QC_Datasource.qpp DatasourceCreatorSnapshot::newDatasource 1
+scoped lib/QC_DatasourcePool.qpp DatasourcePool::getSQLStatement 1
+scoped lib/QC_DatasourcePool.qpp DatasourcePool::newDatasource 1
+scoped lib/QC_DatasourcePool.qpp DatasourcePool::newPool 1
+scoped lib/QC_DatasourcePool.qpp DatasourcePool::selectColumnar 1
+scoped lib/QC_DatasourcePool.qpp DatasourcePool::vselectColumnar 1
+scoped lib/QC_DebugProgram.qpp DebugProgram::getAllPrograms 0 # the ProgramControl objects of QoreDebugProgram::getAllProgramObjects() (qore_debug_program_private::getAllProgramObjects()), a call through the public C++ class that the scan does not match
+scoped lib/QC_DelegatingPollOperation.qpp DelegatingPollOperation::getOutput 2:1 # the accepted Socket of a native accept operation inside a chain of native delegating operations of any depth (qore_poll_output_creator_for_caller()); the unscoped call (the output of any other inner operation) returns the output of any other inner operation
+caller-scoped lib/QC_DelegatingPollOperation.qpp DelegatingPollOperationPriv::getOutput 1 # the output of a native inner operation; an accept operation's Socket, also at the end of a chain of native delegating operations, is created in the scope of DelegatingPollOperation::getOutput() or SocketPollOperationBase::getOutput(), which call the accept operation that qore_poll_output_creator_for_caller() finds
+scoped lib/QC_Dir.qpp Dir::openDir 1
+scoped lib/QC_Dir.qpp Dir::openFile 1
+no-receiver lib/QC_File.qpp File::getPipe 2
+scoped lib/QC_File.qpp File::getTerminalAttributes 1
+internal lib/QC_FtpControlPollOperation.qpp FtpControlPollOperation::constructor 1 # the control Socket member of the new operation (in a constructor, the new object is the receiver)
+internal lib/QC_FtpControlPollOperation.qpp FtpControlPollOperationPriv::handleRecvLine 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal-shared lib/QC_FtpControlPollOperation.qpp FtpPortAcceptPollOperationPriv::handleAcceptComplete 1 # the accepted Socket of an active-mode FTP transfer, created in a step of the operation (often on another thread) and kept by it: FtpPortAcceptPollOperation::getOutput() returns it (documented)
+internal lib/QC_FtpDataPollOperation.qpp FtpDataPollOperation::constructor 2 # the data Socket member of the new operation
+internal lib/QC_FtpDataPollOperation.qpp FtpDataPollOperationPriv::handleReceiving 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+helper lib/QC_FutureImpl.qpp qore_new_future_impl_object 1 # creates a Future object for the code that calls it
+helper lib/QC_HashIterator.qpp qore_new_hash_iterator_object 1 # creates a HashIterator for the pseudo-methods and the iterate operator
+helper lib/QC_HashIterator.qpp qore_new_hash_pair_iterator_object 1 # creates a HashPairIterator for the pseudo-methods and the iterate operator
+scoped lib/QC_HostAttestation.qpp HostAttestation::capture 1
+helper lib/QC_HostAttestation.qpp qore_create_host_attestation_object 1 # creates the HostAttestation of the static SandboxManager::createHostAttestation()
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::getOutput 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleProxyConnectRecv 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleRecvBodyClose 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleRecvBodyLength 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleRecvChunkCrlf 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleRecvChunkData 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleRecvChunkDataEnd 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleRecvChunkSize 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleRecvHeader 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationPriv::handleSslUpgrade 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationPriv::getOutput 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationPriv::handleProxyConnectRecv 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationPriv::handleReading 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http2PollOperationBase.qpp Http2PollOperationPriv::continueReadPoll 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperationPriv::handleDraining 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_Http3ServerPollOperation.qpp Http3ServerPollOperationPriv::handleReading 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal-shared lib/QC_HttpAcceptPollOperationBase.qpp HttpAcceptPollOperationPriv::handleAcceptComplete 1 # the accepted Socket of the inner accept operation, created in a step of the operation (often on another thread) and kept by it: HttpAcceptPollOperationBase::getOutput() returns it as "sock" (documented)
+internal lib/QC_HttpAcceptPollOperationBase.qpp HttpAcceptPollOperationPriv::startSslHandshake 1 # the TLS upgrade operation that the accept operation keeps as its current operation
+internal lib/QC_HttpClientPingPollOperationBase.qpp HttpClientPingPollOperationPriv::continuePoll 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QC_HttpWebSocketPollOperationBase.qpp HttpWebSocketPollOperationBase::constructor 2 # the Queue members of the new operation
+internal lib/QC_HttpWebSocketPollOperationBase.qpp HttpWebSocketPollOperationPriv::continuePoll 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+scoped lib/QC_InputStreamLineIterator.qpp InputStreamLineIterator::getStreamReader 1
+helper lib/QC_ListIterator.qpp qore_new_list_iterator_object 1 # creates a ListIterator for the pseudo-methods and the iterate operator
+internal-shared lib/QC_PollPipeline.qpp qore_poll_pipeline_ops::extractOutputImpl 1 # the output of the current step (the accepted Socket of a delegate accept operation), created in a step of the pipeline and kept by it: PollPipeline::getOutput() returns it (documented)
+scoped lib/QC_Program.qpp Program::getExpression 1
+scoped lib/QC_Program.qpp Program::getFullParseOptions 2:1 # the static variant creates for the calling code, with no receiver (unscoped)
+scoped lib/QC_Program.qpp Program::getProgram 1 # the ProgramControl of qore_program_private::getProgramControl()
+scoped lib/QC_Program.qpp Program::getSandboxManager 1
+scoped lib/QC_Program.qpp Program::getTimeZone 1
+scoped lib/QC_ProgramControl.qpp ProgramControl::createEvalProgram 1
+no-receiver lib/QC_ProgramControl.qpp ProgramControl::getAllPrograms 1
+scoped lib/QC_ProgramControl.qpp ProgramControl::getBreakpoints 1 # the Breakpoint objects of QoreBreakpoint::getQoreObject()
+no-receiver lib/QC_ProgramControl.qpp ProgramControl::getProgram 1
+scoped lib/QC_ProgramControl.qpp ProgramControl::getStatementIdInfo 1 # the Breakpoint objects of QoreBreakpoint::getQoreObject()
+scoped lib/QC_ProgramControl.qpp ProgramControl::getTimeZone 1
+no-receiver lib/QC_ProgramControl.qpp ProgramControl::resolveProgramId 1
+scoped lib/QC_Promise.qpp Promise::getFuture 2 # creates in the scope of the method with qore_new_future_impl_object()
+scoped lib/QC_QoreParseOptions.qpp ParseOptions::invert 1
+scoped lib/QC_QoreParseOptions.qpp ParseOptions::mask 2
+scoped lib/QC_QoreParseOptions.qpp ParseOptions::merge 3
+no-receiver lib/QC_QoreParseOptions.qpp ParseOptions::positiveOptions 1
+no-receiver lib/QC_RangeIterator.qpp xrange 3
+scoped lib/QC_Regex.qpp Regex::matchIterator 1
+scoped lib/QC_SQLStatement.qpp SQLStatement::fetchColumnar 1
+no-receiver lib/QC_SSLCertificate.qpp SSLCertificate::createSelfSigned 1
+no-receiver lib/QC_SSLPrivateKey.qpp SSLPrivateKey::generate 1
+no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::fromDirectory 1
+no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::fromFile 1
+no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::getDefault 1
+helper lib/QC_SSLTrustStore.qpp trust_store_object 1 # creates the SSLTrustStore of the static SSLTrustStore factories
+no-receiver lib/QC_SandboxManager.qpp SandboxManager::createHostAttestation 1
+no-receiver lib/QC_SandboxManager.qpp SandboxManager::createLockdown 1
+no-receiver lib/QC_SandboxManager.qpp SandboxManager::createWebSafe 1
+helper lib/QC_SingleValueIterator.qpp qore_new_single_value_iterator_object 1 # creates a SingleValueIterator for the pseudo-methods and the iterate operator
+no-receiver lib/QC_Socket.qpp Socket::forHttpClientHandshake 1
+scoped lib/QC_Socket.qpp Socket::getHttp2StreamWebSocketCloseRecord 1
+scoped lib/QC_Socket.qpp Socket::getQuicStreamWebSocketCloseRecord 1
+scoped lib/QC_Socket.qpp Socket::getServerAlias 1 # the socket compares objects with its alias but holds no reference to it
+scoped lib/QC_Socket.qpp Socket::getSslPinnedCertificate 1
+no-receiver lib/QC_Socket.qpp Socket::poll 1
+scoped lib/QC_Socket.qpp Socket::startPollAccept 1
+scoped lib/QC_Socket.qpp Socket::startPollConnect 1
+scoped lib/QC_Socket.qpp Socket::startPollConnectSsl 1
+scoped lib/QC_Socket.qpp Socket::startPollHttp2ClientMultiplex 1
+scoped lib/QC_Socket.qpp Socket::startPollHttp2Flush 1
+scoped lib/QC_Socket.qpp Socket::startPollIdleAndReadHttpHeader 1
+scoped lib/QC_Socket.qpp Socket::startPollLingeringClose 1
+scoped lib/QC_Socket.qpp Socket::startPollQuicAccept 1
+scoped lib/QC_Socket.qpp Socket::startPollQuicConnect 1
+scoped lib/QC_Socket.qpp Socket::startPollQuicSendResponse 1
+scoped lib/QC_Socket.qpp Socket::startPollQuicSendStreamingResponse 1
+scoped lib/QC_Socket.qpp Socket::startPollReadHttp2Request 1
+scoped lib/QC_Socket.qpp Socket::startPollReadHttpBody 1
+scoped lib/QC_Socket.qpp Socket::startPollReadHttpHeader 1
+scoped lib/QC_Socket.qpp Socket::startPollRecvBinary 1
+scoped lib/QC_Socket.qpp Socket::startPollRecvData 1
+scoped lib/QC_Socket.qpp Socket::startPollRecvFrom 1
+scoped lib/QC_Socket.qpp Socket::startPollRecvString 1
+scoped lib/QC_Socket.qpp Socket::startPollRecvUntilBytesBinary 1
+scoped lib/QC_Socket.qpp Socket::startPollRecvUntilBytesString 1
+scoped lib/QC_Socket.qpp Socket::startPollSend 2
+scoped lib/QC_Socket.qpp Socket::startPollSendHttp2ConnectResponse 1
+scoped lib/QC_Socket.qpp Socket::startPollSendHttp2Response 1
+scoped lib/QC_Socket.qpp Socket::startPollSendHttp2StreamingResponse 1
+scoped lib/QC_Socket.qpp Socket::startPollSendHttpChunkedResponseAndReadHeader 1
+scoped lib/QC_Socket.qpp Socket::startPollSendHttpChunkedResponseWithStream 1
+scoped lib/QC_Socket.qpp Socket::startPollSendHttpResponse 1
+scoped lib/QC_Socket.qpp Socket::startPollSendHttpResponseAndReadHeader 1
+scoped lib/QC_Socket.qpp Socket::startPollSendHttpResponseWithStream 1
+scoped lib/QC_Socket.qpp Socket::startPollSendHttpResponseWithStreamAndReadHeader 1
+scoped lib/QC_Socket.qpp Socket::startPollSendTo 1
+scoped lib/QC_Socket.qpp Socket::startPollUpgradeClientToSSL 1
+scoped lib/QC_Socket.qpp Socket::startPollUpgradeServerToSSL 1
+scoped lib/QC_Socket.qpp socket_exec_accept 2:1 # the accepted Socket of SocketAcceptPollOperation::getOutput(); the temporary accept operation (unscoped) stays the socket's
+internal lib/QC_Socket.qpp socket_exec_connect_operation 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+internal lib/QC_Socket.qpp socket_exec_is_data_available 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+internal lib/QC_Socket.qpp socket_exec_read_http_header 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+internal lib/QC_Socket.qpp socket_exec_recv_output_stream_poll 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+internal lib/QC_Socket.qpp socket_exec_recv_poll 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+internal lib/QC_Socket.qpp socket_exec_send_poll 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+internal lib/QC_Socket.qpp socket_exec_upgrade_ssl 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+internal lib/QC_Socket.qpp socket_exec_wait_readiness 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+internal lib/QC_Socket.qpp socket_exec_write_output_stream_poll 1 # the temporary operation of a blocking Socket method, which the method keeps until it returns
+scoped lib/QC_SocketPollOperationBase.qpp SocketPollOperationBase::getOutput 2:1 # the accepted Socket of SocketAcceptPollOperation::getOutput(), also at the end of a chain of native delegating operations (qore_poll_output_creator_for_caller()); the unscoped call returns the output of any other operation
+internal lib/QC_StreamPipe.qpp StreamPipe::constructor 2 # the stream members of the new pipe, which getInputStream() and getOutputStream() return; created by the constructing code
+no-receiver lib/QC_ThreadCapabilityScope.qpp ThreadCapabilityScope::independent 1
+no-receiver lib/QC_TimeZone.qpp TimeZone::get 1
+internal lib/QC_WebSocketClientPollOperationBase.qpp WebSocketClientPollOperationBase::constructor 2 # the Queue members of the new operation
+internal lib/QC_WebSocketClientPollOperationBase.qpp WebSocketClientPollOperationPriv::continuePoll 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+no-receiver lib/QoreClass.cpp QoreClass::execConstructor 3
+no-receiver lib/QoreClass.cpp QoreClass::execConstructorVariant 1
+no-receiver lib/QoreClass.cpp QoreClass::execCopy 1
+no-receiver lib/QoreClass.cpp QoreClass::execSystemConstructor 2
+no-receiver lib/QoreClass.cpp qore_class_exec_own_constructor 1
+no-receiver lib/QoreClass.cpp qore_class_private::execConstructorImpl 1
+no-receiver lib/QoreClass.cpp qore_class_private::execCopyImpl 1
+no-receiver lib/QoreClass.cpp qore_lexical_reflection_construct 1
+no-receiver lib/QoreClass.cpp qore_lexical_reflection_copy 1
+helper lib/QoreColumnarResult.cpp qore_columnar_result_to_object 1 # creates the ColumnarResult object of a columnar result for the method that calls it
+scoped lib/QoreFile.cpp File::startPollRead 1
+internal lib/QoreFtpClient.cpp qore_ftp_private::connectAsyncBlocking 2 # the control connection's Socket and operation, which the client keeps
+internal lib/QoreFtpClient.cpp qore_ftp_private::createAndSubmitDataOp 2 # the data Socket and operation of a transfer, which the client keeps until it ends
+internal lib/QoreFtpClient.cpp qore_ftp_private::portTransferAsyncBlocking 3 # the listener, accept operation and accepted Socket of an active-mode transfer, kept by the client
+internal lib/QoreHttp1ClientConnection.cpp Http1ClientConnection::buildAndSubmit 2 # the Socket and operation of the connection, which it keeps
+internal lib/QoreHttp1ClientConnection.cpp Http1ClientConnection::buildAndSubmitAdopted 1 # the operation over the adopted Socket, which the connection keeps
+internal lib/QoreHttp1ClientConnection.cpp Http1ClientConnection::submitRequest 1 # the Future of a request of the C++ connection API, which no builtin method returns
+internal lib/QoreHttp1ClientConnection.cpp Http1ClientConnection::submitRequestStreamingSend 1 # the Future of a request of the C++ connection API, which no builtin method returns
+internal lib/QoreHttp2ClientConnection.cpp Http2ClientConnection::buildAndSubmit 2 # the Socket and operation of the connection, which it keeps
+internal lib/QoreHttp2ClientConnection.cpp Http2ClientConnection::buildAndSubmitAdopted 1 # the operation over the adopted Socket, which the connection keeps
+internal lib/QoreHttp2ClientConnection.cpp Http2ClientConnection::submitRequest 1 # the Future of a request of the C++ connection API, which no builtin method returns
+internal lib/QoreHttp2ClientConnection.cpp Http2ClientConnection::submitRequestStreamingSend 1 # the Future of a request of the C++ connection API, which no builtin method returns
+internal lib/QoreHttp3ClientConnection.cpp Http3ClientConnection::buildAndSubmit 2 # the Socket and operation of the connection, which it keeps
+internal lib/QoreHttp3ClientConnection.cpp Http3ClientConnection::submitRequest 1 # the Future of a request of the C++ connection API, which no builtin method returns
+internal lib/QoreHttp3ClientConnection.cpp Http3ClientConnection::submitRequestStreamingSend 1 # the Future of a request of the C++ connection API, which no builtin method returns
+scoped lib/QoreHttpClientObject.cpp qore_httpclient_priv::deferredAcquireErrorPollOp 2 # the operation and its EventNotifier (its sock member)
+scoped lib/QoreHttpClientObject.cpp qore_httpclient_priv::getConfig 2:1 # the trust store of the configuration of HTTPClient::getHttpConfig(); the unscoped one is a temporary of the serialization of a client, which is not returned as an object
+scoped lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollConnectConnMgr 8 # the operations and their EventNotifiers (their sock members; the connection holds a reference to one until it is ready)
+scoped lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollSendRecvConnMgr 3 # the operations and their EventNotifier (their sock member; the connection holds a reference to it until the response)
+no-receiver lib/QoreIRInterpreter.cpp QoreIRInterpreter::execute 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/QoreIRInterpreter.cpp evalInvoke 2 # the engine: a call or construction of Qore code, whose current object is the calling code's
+no-receiver lib/QoreIterateOperatorNode.cpp QoreIterateOperatorNode::evalIteratorValue 7
+no-receiver lib/QoreIterateOperatorNode.cpp make_binary_byte_iterator 1
+no-receiver lib/QoreIterateOperatorNode.cpp make_range_iterator 1
+no-receiver lib/QoreIterateOperatorNode.cpp make_string_char_iterator 1
+caller-scoped lib/QoreProgram.cpp QoreBreakpoint::getQoreObject 1 # in the scope of ProgramControl::getBreakpoints() and getStatementIdInfo()
+caller-scoped lib/QoreProgram.cpp QoreProgram::getAllQoreObjects 1 # the ProgramControl objects of the C++ API QoreProgram::getAllQoreObjects(), for its caller: the static ProgramControl::getAllPrograms(), which has no receiver
+caller-scoped lib/QoreProgram.cpp QoreProgram::getQoreObject 1 # the ProgramControl of the C++ API QoreProgram::getQoreObject(), for its caller (DebugProgram::getAllPrograms() creates in its scope)
+no-receiver lib/QoreProgram.cpp QoreProgram::runClass 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+scoped lib/QoreSandboxManager.cpp qore_sandbox_grant_network_lease 1 # the lease object of SandboxManager::leaseNetworkFixture()
+pending lib/QoreSerializable.cpp QoreSerializable::deserializeIntern 1 # the objects of a deserialization: with no receiver for the static methods of Serializable, but Program::deserialize() has one, and the deserialization runs Qore code (deserializeMembers()), so no creation scope can cover it: qore#9647
+pending lib/QoreSocket.cpp QoreSocketControllerAcceptPollOperation::continuePoll 1 # the accepted Socket of the C++ accept API, created on the I/O controller thread: qore#9647
+pending lib/QoreSocket.cpp QoreSocketControllerAcceptPollOperation::getAcceptedSocketPollInfoHash 1 # the accepted Socket of the C++ accept API, created on the I/O controller thread: qore#9647
+pending lib/QoreSocket.cpp SocketAcceptPollOperation::continuePoll 2 # the accepted Socket of a TLS accept, created on the thread that drives the handshake and kept by the operation until its output is read: qore#9647
+caller-scoped lib/QoreSocket.cpp SocketAcceptPollOperation::getOutput 1 # the accepted Socket, created in the scope of socket_exec_accept(), SocketPollOperationBase::getOutput() or DelegatingPollOperation::getOutput(); without one by HttpAcceptPollOperationPriv::handleAcceptComplete() and qore_poll_pipeline_ops::extractOutputImpl(), and by FtpPortAcceptPollOperationPriv::handleAcceptComplete(), which keep it (internal-shared)
+internal lib/QoreSocket.cpp SocketReadHttpBodyPollOperation::handleRecvChunkCrlf 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QoreSocket.cpp SocketReadHttpBodyPollOperation::handleRecvChunkData 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QoreSocket.cpp SocketReadHttpBodyPollOperation::handleRecvChunkSize 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QoreSocket.cpp SocketReadHttpBodyPollOperation::handleRecvClose 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QoreSocket.cpp SocketReadHttpBodyPollOperation::handleRecvLength 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+no-receiver lib/QoreSocket.cpp qore_socket_dbg_new_controller_pollable 1
+internal lib/QoreSocket.cpp qore_socket_exec_accept_socket 2 # the temporary pollable and operation of an accept of the C++ QoreSocket API
+internal lib/QoreSocket.cpp qore_socket_exec_accept_ssl_socket 2 # the temporary pollable and operation of a TLS accept of the C++ QoreSocket API
+internal lib/QoreSocket.cpp qore_socket_exec_poll 3 # the temporary pollable and operation of a blocking call of the C++ QoreSocket API
+internal lib/QoreSocket.cpp qore_socket_exec_setup 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
+internal lib/QoreSocket.cpp qore_socket_new_poll_result_queue_object 1 # the result Queue of the static Socket::poll()
+internal-shared lib/QoreSocket.cpp qore_socket_private::captureRemoteCert 1 # the remote certificate of a TLS handshake (on the thread of the handshake), which the socket keeps and Socket::getRemoteCertificate() returns
+internal lib/QoreSocket.cpp qore_socket_private::poll 5 # the temporary pollables and operation of the static Socket::poll(), and its result Queue (qore_socket_new_poll_result_queue_object())
+internal lib/QoreSocket.cpp qore_socket_resolve_addrinfo_asyncio 3 # the temporary notifier and operation of a name resolution (builtin functions)
+internal lib/QoreSocket.cpp qore_socket_resolve_addrinfo_asyncio_future 2 # the notifier and operation that the resolution keeps; its caller gets a Future
+internal lib/QoreSocket.cpp qore_socket_resolve_hostbyaddr_asyncio 2 # the temporary notifier and operation of an address resolution (builtin functions)
+internal lib/QoreSocket.cpp qore_socket_resolve_nameinfo_asyncio_future 2 # the notifier and operation that the resolution keeps; its caller gets a Future
+pending lib/QoreSocketObject.cpp QoreSocketObjectQuicQueryPollOperation::setPeerCertificate 1 # the QUIC peer certificate of Socket::getQuicPeerCertificate(), created on the I/O controller thread: qore#9647
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_accept 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_address_info 2 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_check_idle_data 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_http2_enqueue 2 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_http2_stream_data 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_http2_stream_state 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_is_data_available 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_poll_no_output 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_poll_output 2 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_quic_connect_stream_data 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_quic_datagram 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_quic_enqueue 2 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_quic_query 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_quic_stream_data 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_read_http_header 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_recv_output_stream_poll 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_recv_poll 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_send_poll 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_setup 2 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_shutdown 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_stream_drain 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_wait_readiness 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_exec_write_output_stream_poll 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+internal lib/QoreSocketObject.cpp qore_socket_object_make_poll_op 1 # the temporary operation of a blocking QoreSocketObject call
+internal lib/QoreSocketObject.cpp qore_socket_object_make_pollable_wrapper 1 # the temporary pollable of a blocking QoreSocketObject call
+internal lib/QoreSocketObject.cpp qore_socket_object_wake_async_controller 1 # the temporary pollable wrapper (and the output of the temporary operation) of a blocking call of the C++ QoreSocketObject API, which returns no object
+no-receiver lib/VarRefNode.cpp VarRefNewObjectNode::constructValue 1 # the engine: a call or construction of Qore code, whose current object is the calling code's
+process lib/qc_qore.qpp - 6 # the process-wide stdin, stdout and stderr File and stream constants
+no-receiver lib/ql_compression.qpp get_compressor 1 # builtin functions
+no-receiver lib/ql_compression.qpp get_decompressor 1 # builtin functions
+no-receiver lib/ql_crypto.qpp get_decryptor 1 # builtin functions
+no-receiver lib/ql_crypto.qpp get_encryptor 1 # builtin functions
+no-receiver lib/ql_debug.cpp AsyncIoAbandonedCommandLockTest::run 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoAbandonedSubmitTest::run 4 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoCloseTest::run 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoClosedPollableTest::runDeletedObject 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoClosedPollableTest::runOperation 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoClosedPollableTest::runRegistration 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDeadlineReadyTest::runAccept 4 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDeadlineReadyTest::runAcceptNotReported 5 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDeadlineReadyTest::runHangUp 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDeadlineReadyTest::runLevelReady 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDeadlineReadyTest::runRecv 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::run 3 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runCanceledExtraFd 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runCloseUnderControllerLock 3 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runCloseWithoutDescriptor 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runConcurrentConnectRefused 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runConnectCloseInPreClose 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runConnectCloseInProgress 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runConnectCloseRegistered 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runConnectCloseTwoAttempts 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runConnectFailure 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runDirectReplaceExtraFd 3 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runNotifier 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runOrphanRegistrations 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runOwnedExtraFd 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runPollableExtraFdClose 4 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runRefusedExtraFd 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runSharedDescriptor 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runSharedRegistration 8 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::runWorkerStepExtraFd 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::submitExtraFdOp 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::submitReadyOp 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoDescriptorHoldTest::submitWait 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoRegistrationCloseTest::runCase 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoStaleReadinessTest::run 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoStoppingThreadTest::prepareAccept 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp AsyncIoZeroPollHintTest::run 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp DbgCountingPollOperation::getOutput 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp Http3ServerPollStateTest::run 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp dbg_detached_program_create 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_completion_reject_op 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_counting_poll_operation 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_detached_program_create 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_detached_program_create_code 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_exec_constructor_of 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_fork_while_class_lock_held 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_new_module_program 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_new_object_in_current 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_own_parse_options 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_dbg_wait_again_poll_operation 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp f_run_unit_tests 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_contended_queue_scan_run 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_debug_skips_foreign_thread_callbacks 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_deferred_scan_real_ref_taken 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_deferred_scan_real_ref_taken_stale_set 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_deferred_scan_stale_set_confirmed_in_place 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_deferred_scan_stale_set_unchanged_beside_changed 3 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_external_delete_during_deletion_case 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_fast_real_deref_releases_last 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_fast_release_during_member_scan 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_future_get_blocking_error 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_future_get_blocking_resolved 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_future_get_blocking_timeout 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_http1_adopt_socket_simple_request 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_http2_adopt_socket_construct 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_lent_poll_info_reuse 3 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_module_trust_relief_uses_decided_domains 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_new_notifier_object 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_promise_action_execute_error 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_promise_action_execute_then_get 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_promise_notifier_action_lifetime 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_qorevalue_resolve_indirect_ref 3 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_socket_async_nonblock_lifecycle 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_socket_async_owner_blocks_sync 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_socket_async_owner_lifecycle 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_socket_async_owner_no_xsink_sync_wrappers 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_socket_async_owner_unowned_allows_both 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_socket_async_sequence_lifecycle 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_socket_closed_during_cpp_call 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_socket_object_accept_returns_valid_socket 2 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_superseded_snapshot_lock_free_release 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_debug.cpp ut_unregistered_thread_release 1 # a debug-build test hook of a builtin function
+no-receiver lib/ql_lib.qpp getaddrinfo_async 2 # builtin functions
+no-receiver lib/ql_lib.qpp getnameinfo_async 2 # builtin functions
+no-receiver lib/ql_misc.qpp get_base64_decoder 1 # builtin functions
+no-receiver lib/ql_misc.qpp get_base64_encoder 1 # builtin functions
+no-receiver lib/ql_misc.qpp get_base64_url_decoder 1 # builtin functions
+no-receiver lib/ql_misc.qpp get_base64_url_encoder 1 # builtin functions
+no-receiver lib/ql_thread.qpp call_async 1 # builtin functions
+no-receiver lib/ql_thread.qpp get_call_context 1 # builtin functions
+no-receiver lib/ql_thread.qpp get_thread_tz 1 # builtin functions
+no-receiver lib/ql_time.qpp date_info 1 # builtin functions
+pending modules/astparser/src/QC_AstParser.qpp AstParser::parseFile 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/astparser/src/QC_AstParser.qpp AstParser::parseString 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/avro/src/AvroCppApi.cpp avro_api_schema_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/avro/src/QC_AvroFileReader.qpp AvroFileReader::getSchema 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/avro/src/QC_AvroSchema.qpp AvroSchema::getBranches 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/avro/src/QC_AvroSchema.qpp AvroSchema::getFields 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/avro/src/QC_AvroSchema.qpp AvroSchema::getItemType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/avro/src/QC_AvroSchema.qpp AvroSchema::getNamedType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/avro/src/QC_AvroSchema.qpp avro_make_schema_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::column 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/dataframe/src/QC_DataFrame.qpp DataFrame::concat 1
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::dropna 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::fillna 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::filter 2 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/dataframe/src/QC_DataFrame.qpp DataFrame::fromArrowIpc 1
+no-receiver modules/dataframe/src/QC_DataFrame.qpp DataFrame::fromColumnarResult 1
+no-receiver modules/dataframe/src/QC_DataFrame.qpp DataFrame::fromMatrix 1
+no-receiver modules/dataframe/src/QC_DataFrame.qpp DataFrame::fromQuery 1
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::groupBy 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::head 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::join 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::melt 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::pivot 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/dataframe/src/QC_DataFrame.qpp DataFrame::readCSV 1
+no-receiver modules/dataframe/src/QC_DataFrame.qpp DataFrame::readParquet 1
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::select 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::slice 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::sortBy 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::tail 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::takeRows 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::toColumnarResult 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::valueCounts 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrame.qpp DataFrame::withColumn 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+internal modules/dataframe/src/QC_DataFrame.qpp qdfTryGenericBulkInsert 1 # the temporary table object of a bulk insert, which the method releases before it returns
+pending modules/dataframe/src/QC_DataFrameExpr.qpp ColumnRef::compare 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrameExpr.qpp RowMask::intersect 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrameExpr.qpp RowMask::invert 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrameExpr.qpp RowMask::symmetricDifference 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrameExpr.qpp RowMask::unionWith 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_DataFrameExpr.qpp makeRowMaskObject 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_GroupedDataFrame.qpp GroupedDataFrame::agg 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_GroupedDataFrame.qpp GroupedDataFrame::count 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_GroupedDataFrame.qpp GroupedDataFrame::mean 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/dataframe/src/QC_GroupedDataFrame.qpp GroupedDataFrame::sum 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/dataframe/src/df_plugin.cpp dataframeObjectResult 2
+no-receiver modules/json/src/QC_JsonSchema.qpp JsonSchema::load 1
+pending modules/krb5/src/QC_GssAcceptorContext.qpp GssAcceptorContext::getDelegatedCredential 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/krb5/src/QC_GssCredential.qpp GssCredential::fromCredentialCache 1
+no-receiver modules/krb5/src/QC_GssCredential.qpp GssCredential::fromKeytab 2
+no-receiver modules/krb5/src/QC_GssCredential.qpp GssCredential::impersonateName 1
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::acquireCredentialsWithKeytab 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::acquireCredentialsWithPassword 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::acquireS4U2ProxyCredentials 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::acquireServiceCredentials 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::createMemoryCredentialCache 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::openCredentialCache 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::openDefaultCredentialCache 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::openDefaultKeytab 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::openKeytab 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Context.qpp Krb5Context::renewCredentials 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5CredentialCache.qpp Krb5CredentialCache::getPrimaryPrincipal 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Credentials.qpp Krb5Credentials::getClientPrincipal 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/krb5/src/QC_Krb5Credentials.qpp Krb5Credentials::getServerPrincipal 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/krb5/src/QC_Krb5Principal.qpp Krb5Principal::parseEnterprise 1
+internal modules/logger_bin/src/QC_LoggerAppenderQueue.qpp LoggerAppenderQueue::constructor 2 # the Queue members of the new appender queue
+pending modules/logger_bin/src/QC_LoggerEvent.qpp LoggerEvent::copyWithMessage 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/logger_bin/src/QoreLogger.cpp QoreLogger::logIntern 2 # the LoggerEvent that the Logger creates and passes to its appenders' Qore code, with the Logger's provenance (a module site: qore#9646)
+pending modules/logger_bin/src/QoreLogger.cpp QoreLogger::newEventObject 1 # the LoggerEvent that the Logger creates and passes to its appenders' Qore code, with the Logger's provenance (a module site: qore#9646)
+internal modules/logger_bin/src/QoreLoggerAppenderFile.cpp QoreLoggerAppenderFile::init 1 # the File that the appender keeps
+pending modules/logger_bin/src/QoreLoggerEvent.cpp QoreLoggerEvent::copyWithMessage 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+internal-shared modules/logger_bin/src/QoreLoggerEvent.cpp QoreLoggerEvent::getLevel 1 # the LoggerLevel that the event creates once, keeps and returns on each call
+no-receiver modules/logger_bin/src/QoreLoggerLevel.cpp QoreLoggerLevel::init 9
+internal modules/ml/src/MLPipeline.cpp QoreMLPipeline::deserializeState 1 # the step objects of a pipeline being deserialized, which the pipeline keeps
+pending modules/ml/src/OnnxModel.cpp QoreOnnxModel::convertOutputTensorToTensor 4 # the output Tensors of an ONNX run, returned to the caller of the model's method: qore#9646
+pending modules/ml/src/OnnxModel.cpp QoreOnnxModel::createBinding 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/OnnxModel.cpp QoreOnnxSessionPool::acquireSession 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/OnnxModel.cpp QoreOnnxSessionPool::submitDynamicRunAsync 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/OnnxModel.cpp QoreOnnxSessionPool::submitSingleAsync 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/OnnxModel.cpp makeOnnxFutureObject 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/OnnxModel.cpp qore_ml_onnx_io_binding_to_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/OnnxModel.cpp qore_ml_onnx_run_options_to_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_OnnxModel.qpp OnnxSessionPool::acquireSession 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::argmax 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/ml/src/QC_Tensor.qpp Tensor::concatRows 1
+pending modules/ml/src/QC_Tensor.qpp Tensor::flatten 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/ml/src/QC_Tensor.qpp Tensor::fromBuffer 1
+no-receiver modules/ml/src/QC_Tensor.qpp Tensor::fromColumns 1
+pending modules/ml/src/QC_Tensor.qpp Tensor::l2NormalizeRows 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::materialize 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::mockDevice 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::pinnedHost 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::poolTokenEmbeddings 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::reshape 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::sigmoid 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::sliceRows 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::softmax 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::squeeze 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::toDevice 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::topK 2 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/QC_Tensor.qpp Tensor::unsqueeze 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/ml/src/Tensor.cpp qore_ml_tensor_to_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/ml/src/ml-module.cpp makeMLModelObject 2
+internal modules/ml/src/ml-module.cpp ml_module_init 1 # the deserializer of a pipeline, registered for model persistence: its objects are the pipeline's
+no-receiver modules/ml/src/ql_ml.qpp ml_deserialize 1
+no-receiver modules/ml/src/ql_ml.qpp ml_load_model 1
+pending modules/mongodb/src/MongoCollection.cpp QoreMongoCollection::insertOne 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/mongodb/src/QC_MongoClient.qpp MongoClient::getDatabase 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/mongodb/src/QC_MongoCollection.qpp MongoCollection::aggregate 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/mongodb/src/QC_MongoCollection.qpp MongoCollection::find 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/mongodb/src/QC_MongoCursor.qpp qore_new_mongo_cursor_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/mongodb/src/QC_MongoDatabase.qpp MongoDatabase::createCollection 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/mongodb/src/QC_MongoDatabase.qpp MongoDatabase::getCollection 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/mongodb/src/QC_MongoDatabase.qpp qore_mongo_new_collection_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/mongodb/src/bson_conversion.cpp bson_to_qore_hash 1 # the values of a BSON document converted for the caller of a MongoDB method: qore#9646
+pending modules/mongodb/src/bson_conversion.cpp bson_value_to_qore 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/protobuf/src/QC_ProtobufSchema.qpp ProtobufSchema::fromContent 1
+pending modules/reflection/src/QC_AbstractClass.qpp AbstractClass::getParentClasses 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractClass.qpp get_class_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractClass.qpp get_method_object 6 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractClassMember.qpp AbstractClassMember::getClass 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractConstant.qpp AbstractConstant::getType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractMember.qpp AbstractMember::getType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractMethod.qpp AbstractMethod::getClass 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractMethodVariant.qpp AbstractMethodVariant::getClass 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractReflectionFunction.qpp QoreReflectionFunction::getFunctionObject 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractReflectionFunction.qpp get_variant_object 7 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractVariant.qpp AbstractVariant::getParamTypes 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_AbstractVariant.qpp AbstractVariant::getReturnType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/reflection/src/QC_Class.qpp Class::findAllRegex 2
+no-receiver modules/reflection/src/QC_Class.qpp Class::forName 2
+no-receiver modules/reflection/src/QC_Class.qpp Class::getClass 1
+pending modules/reflection/src/QC_Class.qpp Class::getClassHierarchy 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getConstant 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getConstants 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getConstructorMethod 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getCopyMethod 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getDestructorMethod 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getMember 2 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getMembers 2 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getNamespace 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getNormalMember 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getNormalMethod 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getOrNothingType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getStaticMember 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getStaticMethod 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::getType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class::tryGetConstant 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Class.qpp Class_callConstructor_C15_softlist_auto_C15_softlist_Type__impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+pending modules/reflection/src/QC_Class.qpp Class_newObjectArgs_nl_impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+pending modules/reflection/src/QC_Class.qpp Class_newObject_VV_impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+no-receiver modules/reflection/src/QC_Class.qpp find_all_classes 1
+pending modules/reflection/src/QC_ClassConstant.qpp ClassConstant::getClass 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/reflection/src/QC_Constant.qpp Constant::findAllRegex 2
+no-receiver modules/reflection/src/QC_Constant.qpp Constant::forName 2
+pending modules/reflection/src/QC_Constant.qpp Constant::getNamespace 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/reflection/src/QC_Constant.qpp find_all_constants 1
+pending modules/reflection/src/QC_ConstructorMethod.qpp ConstructorMethod_callArgs_C15_softlist_auto__impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+pending modules/reflection/src/QC_ConstructorMethod.qpp ConstructorMethod_call_VV_impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+pending modules/reflection/src/QC_ConstructorMethodVariant.qpp ConstructorMethodVariant_callArgs_nl_impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+pending modules/reflection/src/QC_ConstructorMethodVariant.qpp ConstructorMethodVariant_call_VV_impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+pending modules/reflection/src/QC_CopyMethod.qpp CopyMethod_call_impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+pending modules/reflection/src/QC_CopyMethodVariant.qpp CopyMethodVariant_call_impl 2 # the construction or copy of an object by reflection runs the constructor or copy method of its class while it is created, so no creation scope can cover it, and the binary modules have no public creation scope: qore#9646, qore#9647
+no-receiver modules/reflection/src/QC_Enum.qpp Enum::forName 2
+pending modules/reflection/src/QC_Enum.qpp Enum::getBaseType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Enum.qpp Enum::getMember 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Enum.qpp Enum::getMembers 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Enum.qpp Enum::getNamespace 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Enum.qpp Enum::getOrNothingType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Enum.qpp Enum::getType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_EnumMember.qpp EnumMember::getEnum 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_EnumMember.qpp EnumMember::getType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/reflection/src/QC_Function.qpp Function::findAllRegex 2
+no-receiver modules/reflection/src/QC_Function.qpp Function::forName 2
+no-receiver modules/reflection/src/QC_Function.qpp find_all_funcs 1
+no-receiver modules/reflection/src/QC_Function.qpp get_function_object 1
+no-receiver modules/reflection/src/QC_GlobalVar.qpp GlobalVar::findAllRegex 2
+pending modules/reflection/src/QC_GlobalVar.qpp GlobalVar::getNamespace 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_GlobalVar.qpp GlobalVar::getType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/reflection/src/QC_GlobalVar.qpp QoreReflectionGlobalVar::getVarObject 1
+no-receiver modules/reflection/src/QC_GlobalVar.qpp find_all_gvars 1
+no-receiver modules/reflection/src/QC_Namespace.qpp Namespace::findAllRegex 2
+no-receiver modules/reflection/src/QC_Namespace.qpp Namespace::forName 2
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getClass 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getClasses 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getConstant 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getConstants 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getEnum 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getEnums 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getFunction 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getFunctions 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getGlobalVar 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getGlobalVars 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getNamespace 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getNamespaces 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getParentNamespace 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getTypedHash 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Namespace.qpp Namespace::getTypedHashes 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/reflection/src/QC_Namespace.qpp find_all_namespaces 1
+no-receiver modules/reflection/src/QC_PluginRegistry.qpp PluginRegistry::get 2
+no-receiver modules/reflection/src/QC_PluginRegistry.qpp PluginRegistry::getProcessRegistry 1
+no-receiver modules/reflection/src/QC_PseudoClass.qpp PseudoClass::forType 1
+no-receiver modules/reflection/src/QC_PseudoClass.qpp PseudoClass::forValue 1
+no-receiver modules/reflection/src/QC_PseudoClass.qpp get_pseudo_class_object 1
+pending modules/reflection/src/QC_Type.qpp Type::getBaseType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getCodeParamTypes 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getCodeReturnType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getElementType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getMandatoryType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getOrNothingType 2 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getTypeArguments 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getTypedHash 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp Type::getUnionMemberTypes 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_Type.qpp get_type_object 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/reflection/src/QC_TypedHash.qpp TypedHash::create 1
+no-receiver modules/reflection/src/QC_TypedHash.qpp TypedHash::findAllRegex 2
+no-receiver modules/reflection/src/QC_TypedHash.qpp TypedHash::forName 2
+pending modules/reflection/src/QC_TypedHash.qpp TypedHash::getMember 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_TypedHash.qpp TypedHash::getMembers 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_TypedHash.qpp TypedHash::getNamespace 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_TypedHash.qpp TypedHash::getOrNothingType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_TypedHash.qpp TypedHash::getParentTypedHash 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+pending modules/reflection/src/QC_TypedHash.qpp TypedHash::getType 1 # returns its objects to the caller with the receiver's provenance until the binary modules have a public creation scope: qore#9646
+no-receiver modules/reflection/src/QC_TypedHash.qpp find_all_typedhashes 1
+internal modules/yaml/src/YamlStreamReadHandler.cpp YamlStreamReadHandler::readText 1 # the StreamReader that the read handler keeps
+
+# What the object that each scoped definition returns shares with an existing object, usually the receiver: a new line
+# for a new scoped definition is a decision (qore#9565).  An object that shares changeable state is not a new object
+# of the calling code alone: the owner of the other object can still change that state.
+#     state <path> <definition> <state> [# <reason>]
+#     own               nothing, or only what never changes
+#     shared-source     the state of the source object: the new object gets the provenance and the owner of a source
+#                       that a sandbox governs (qore_object_private::setSharedStateProvenance())
+#     shared-checked    every change of the shared state is checked against each object that shares it
+#     shared-held       the new object holds the object whose state it shares in a member, so the registration checks
+#                       read that object with it, judge its provenance and its values, and register both or neither
+#     shared-refused    no registration accepts the object: its class declares no value rule, or the rule refuses the
+#                       C++ operation that it holds (qore_poll_operation_check_values())
+#     shared-plain      the shared state holds no Qore values, so no change of it stores code or an object
+state lib/Datasource.cpp Datasource::getSQLStatementObjectForResultSet shared-refused # the statement or its result uses the datasource; its class declares no value rule, so no registration accepts it
+state lib/QC_AbstractDatasource.qpp qore_abstract_datasource_vselect_columnar own
+state lib/QC_AbstractSQLStatement.qpp qore_abstract_sqlstatement_fetch_columnar own
+state lib/QC_Breakpoint.qpp Breakpoint::getProgram shared-refused # the ProgramControl uses the Program; its class declares no value rule, and its changes of a Program are checked for the code that makes them
+state lib/QC_Channel.qpp Channel::iterator shared-refused # the iterator reads from the channel; its class declares no value rule, so no registration accepts it
+state lib/QC_ColumnarResult.qpp ColumnarResult::filter own
+state lib/QC_ColumnarResult.qpp ColumnarResult::slice own
+state lib/QC_ColumnarResult.qpp ColumnarResult::take own
+state lib/QC_Datasource.qpp Datasource::getSQLStatement shared-refused # the statement or its result uses the datasource; its class declares no value rule, so no registration accepts it
+state lib/QC_Datasource.qpp Datasource::newDatasource shared-checked # the mutation context is shared with the receiver; it records the objects that share it, and a change through one is checked against each that is registered (qore#6948)
+state lib/QC_Datasource.qpp Datasource::newPool shared-checked # the mutation context is shared with the receiver; it records the objects that share it, and a change through one is checked against each that is registered (qore#6948)
+state lib/QC_Datasource.qpp Datasource::selectColumnar own
+state lib/QC_Datasource.qpp Datasource::vselectColumnar own
+state lib/QC_Datasource.qpp DatasourceCreatorProof::newDatasource own
+state lib/QC_Datasource.qpp DatasourceCreatorProof::newPool own
+state lib/QC_Datasource.qpp DatasourceCreatorProof::newSnapshot own
+state lib/QC_Datasource.qpp DatasourceCreatorSnapshot::newDatasource own
+state lib/QC_DatasourcePool.qpp DatasourcePool::getSQLStatement shared-refused # the statement or its result uses the datasource; its class declares no value rule, so no registration accepts it
+state lib/QC_DatasourcePool.qpp DatasourcePool::newDatasource shared-checked # the mutation context is shared with the receiver; it records the objects that share it, and a change through one is checked against each that is registered (qore#6948)
+state lib/QC_DatasourcePool.qpp DatasourcePool::newPool shared-checked # the mutation context is shared with the receiver; it records the objects that share it, and a change through one is checked against each that is registered (qore#6948)
+state lib/QC_DatasourcePool.qpp DatasourcePool::selectColumnar own
+state lib/QC_DatasourcePool.qpp DatasourcePool::vselectColumnar own
+state lib/QC_DebugProgram.qpp DebugProgram::getAllPrograms shared-refused # the ProgramControl uses the Program; its class declares no value rule, and its changes of a Program are checked for the code that makes them
+state lib/QC_DelegatingPollOperation.qpp DelegatingPollOperation::getOutput own
+state lib/QC_Dir.qpp Dir::openDir own
+state lib/QC_Dir.qpp Dir::openFile own
+state lib/QC_File.qpp File::getTerminalAttributes own
+state lib/QC_HostAttestation.qpp HostAttestation::capture own
+state lib/QC_InputStreamLineIterator.qpp InputStreamLineIterator::getStreamReader shared-source # the object has the reader of the iterator
+state lib/QC_Program.qpp Program::getExpression shared-checked # the expression runs in the Program, which is the Program of the object: the registration checks read it
+state lib/QC_Program.qpp Program::getFullParseOptions own
+state lib/QC_Program.qpp Program::getProgram shared-refused # the ProgramControl uses the Program; its class declares no value rule, and its changes of a Program are checked for the code that makes them
+state lib/QC_Program.qpp Program::getSandboxManager shared-plain # the manager holds no Qore values, and its changes are checked for the code that makes them, whichever object they are made through
+state lib/QC_Program.qpp Program::getTimeZone own
+state lib/QC_ProgramControl.qpp ProgramControl::createEvalProgram own
+state lib/QC_ProgramControl.qpp ProgramControl::getBreakpoints shared-refused # the Breakpoint is shared with the Program; its class declares no value rule, and its changes are checked for the code that makes them
+state lib/QC_ProgramControl.qpp ProgramControl::getStatementIdInfo shared-refused # the Breakpoint is shared with the Program; its class declares no value rule, and its changes are checked for the code that makes them
+state lib/QC_ProgramControl.qpp ProgramControl::getTimeZone own
+state lib/QC_Promise.qpp Promise::getFuture shared-checked # each store into the state is checked against the Promise and the Future (qore_future_private, qore#6948)
+state lib/QC_QoreParseOptions.qpp ParseOptions::invert own
+state lib/QC_QoreParseOptions.qpp ParseOptions::mask own
+state lib/QC_QoreParseOptions.qpp ParseOptions::merge own
+state lib/QC_Regex.qpp Regex::matchIterator own
+state lib/QC_SQLStatement.qpp SQLStatement::fetchColumnar own
+state lib/QC_Socket.qpp Socket::getHttp2StreamWebSocketCloseRecord shared-plain # the record of the stream holds only numbers and strings
+state lib/QC_Socket.qpp Socket::getQuicStreamWebSocketCloseRecord shared-plain # the record of the stream holds only numbers and strings
+state lib/QC_Socket.qpp Socket::getServerAlias shared-source # the alias has the private data of the connection socket
+state lib/QC_Socket.qpp Socket::getSslPinnedCertificate own
+state lib/QC_Socket.qpp Socket::startPollAccept shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollConnect shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollConnectSsl shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollHttp2ClientMultiplex shared-refused # the operation uses the socket; the rule of the poll operations refuses its C++ type (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollHttp2Flush shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollIdleAndReadHttpHeader shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollLingeringClose shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollQuicAccept shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollQuicConnect shared-refused # the operation uses the socket; the rule of the poll operations refuses its C++ type (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollQuicSendResponse shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollQuicSendStreamingResponse shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollReadHttp2Request shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollReadHttpBody shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollReadHttpHeader shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollRecvBinary shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollRecvData shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollRecvFrom shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollRecvString shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollRecvUntilBytesBinary shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollRecvUntilBytesString shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSend shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttp2ConnectResponse shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttp2Response shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttp2StreamingResponse shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttpChunkedResponseAndReadHeader shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttpChunkedResponseWithStream shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttpResponse shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttpResponseAndReadHeader shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttpResponseWithStream shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendHttpResponseWithStreamAndReadHeader shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollSendTo shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollUpgradeClientToSSL shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollUpgradeServerToSSL shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp socket_exec_accept own
+state lib/QC_SocketPollOperationBase.qpp SocketPollOperationBase::getOutput own
+state lib/QoreFile.cpp File::startPollRead shared-refused # the operation uses the file; its class declares no value rule, so no registration accepts it
+state lib/QoreHttpClientObject.cpp qore_httpclient_priv::deferredAcquireErrorPollOp shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732)
+state lib/QoreHttpClientObject.cpp qore_httpclient_priv::getConfig own
+state lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollConnectConnMgr shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732)
+state lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollSendRecvConnMgr shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732)
+state lib/QoreSandboxManager.cpp qore_sandbox_grant_network_lease own

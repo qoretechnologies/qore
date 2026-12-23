@@ -1054,8 +1054,9 @@ public hashdecl DataProviderFileApiInfo {
 
 #! Describes an application or action initialization failure retained by the data provider catalog
 /** Deferred initialization normally allows healthy applications and actions to remain available after another
-    registration fails. This record preserves the failed technical identity and original exception separately from
-    any human-readable logging so that complete-catalog consumers can reject a partial result reliably.
+    registration fails. This record preserves the failed technical identity and the original exception (its error,
+    description and argument as plain data) separately from any human-readable logging so that complete-catalog
+    consumers can reject a partial result reliably.
 
     @since %DataProvider 3.7
 */
@@ -1069,13 +1070,14 @@ public hashdecl DataProviderInitializationFailureInfo {
     #! Exact technical action identifier; present when \c kind is \c action
     *string action;
 
-    #! Original exception error code
+    #! Original exception error code (its text if it is not a string)
     string error;
 
-    #! Original exception description
+    #! Original exception description (its text if it is not a string)
     string description;
 
-    #! Original exception argument
+    #! Original exception argument, as plain data, for every reader, the host included: code is replaced by
+    #! \c "<code>" and an object by \c "<object of class NAME>" (see @ref getInitializationFailures())
     auto argument;
 
     #! Module path associated with the failed registration, when known
@@ -1113,13 +1115,14 @@ public hashdecl DataProviderDiscoveryFailureInfo {
     #! Exact technical action identifier, when applicable
     *string action;
 
-    #! Original error code
+    #! Original error code (its text if it is not a string)
     string error;
 
-    #! Original error description
+    #! Original error description (its text if it is not a string)
     string description;
 
-    #! Original exception argument
+    #! Original exception argument, as plain data, for every reader, the host included: code is replaced by
+    #! \c "<code>" and an object by \c "<object of class NAME>"
     auto argument;
 
     #! Owner module path, when known
@@ -1281,8 +1284,9 @@ class DataProviderBatchState {
     - getAppAction() and getAppActionEx() resolve the one action by default, and getActions(), getActionsEx(),
       getActionHash(), getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions
       of the application they return.  If a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception
-      once every action they return has been attempted, and each call attempts a failed callback again (a call by
-      code that may publish what it builds; see below)
+      (its argument is the list of the failure records, whose arguments are plain data for every caller, the host
+      included) once every action they return has been attempted, and each call attempts a failed callback again (a
+      call by code that may publish what it builds; see below)
     - getAllActions(), searchActionRegex() and searchActionSubstr() resolve the output types that have not been
       attempted yet and never throw for an output type that cannot be built: a callback that failed is not attempted
       again by them, and its action is returned with \c get_output_type and no \c output_type
@@ -1298,9 +1302,10 @@ class DataProviderBatchState {
     failure.
 
     A failed callback is retained like a failed deferred initialization: @ref getInitializationFailures() returns it
-    with kind \c "action" and the callback's exception, and a discovery generation reports it, until the output type
-    is resolved or the action is registered again.  Retrying a callback that fails the same way does not change the
-    catalog revision.
+    with kind \c "action" and the callback's error, description and argument (as plain data for every reader, the
+    host included: code and objects are replaced by text that names them), and a discovery generation reports it,
+    until the output type is resolved or the action is registered again.  Retrying a callback that fails the same way
+    does not change the catalog revision.
 
     Callbacks run without the catalog lock held, so a callback can load provider modules.  Two threads asking for
     the same action can both call its callback; the first result is published, and both threads return it.
@@ -1333,7 +1338,11 @@ class DataProviderBatchState {
     for a deferred registration (see @ref dataprovider_lazy_actions), and getAllActions(), searchActionRegex() and
     searchActionSubstr() return such actions with \c get_output_type and no \c output_type.  Like for a deferred
     registration, a reader waiting for the worker can get \c DATA-PROVIDER-LAZY-INIT-ERROR (no worker),
-    \c DATA-PROVIDER-LAZY-WORKER-STOPPED or \c SHARED-INIT-CYCLE.  The worker publishes what it builds as below,
+    \c DATA-PROVIDER-LAZY-WORKER-STOPPED or \c SHARED-INIT-CYCLE.  A reader whose only output types to attempt are
+    retries of callbacks that failed needs no wait for them: when it is loading a module, or when no catalog worker
+    can attempt them again (there is none, the workers were stopped, also while its retry was queued, or one could not
+    start), it gets the retained failures, as before the retry was due.
+    The worker publishes what it builds as below,
     one application at a time.  A reader whose code is restricted, also only with parse options, has the worker build
     the output types as well; the host's code that such a reader calls builds them on its own thread.
 
@@ -1583,7 +1592,9 @@ public hashdecl DataProviderCatalogChangeListenerFailureInfo {
     int revision;
     #! When the listener failed
     date failed;
-    #! The exception the listener raised
+    #! The exception the listener raised, with its error, description and argument as plain data for every caller, the
+    #! host included: code and objects are replaced by text that names them (see
+    #! @ref DataProviderActionCatalog::getCatalogChangeListenerFailures())
     hash<ExceptionInfo> error;
 }
 
@@ -1664,9 +1675,153 @@ public class DataProviderActionCatalog {
         }
     }
 
+    #! Runs code of a caller of the catalog (a callback, a registration, a provider) and returns its failure as plain
+    #! data, or @ref nothing if it succeeded; never throws (qore#9682)
+    /** The failure is copied with DataProviderSandboxState::toPlainFailure(), which is bounded, calls no code and
+        raises nothing; it is not run with the cancellation of the thread deferred, so that a stop of the thread and
+        the limits of its sandbox apply to it.  A stop that interrupts the copy leaves text in place of what was not
+        copied, and stays pending: the next cancellation point raises it, after the caller has recorded the failure,
+        which the callers do with the cancellation deferred (only the record is deferred, which takes one lock and
+        calls no code of the caller).
+
+        The original exception is released in the frame of runForFailureIntern(), which catches it, when it returns:
+        a destructor that the release runs (of an object in its argument, whose last reference the exception holds,
+        such as a lock that the thread still holds, whose destruction raises \c LOCK-ERROR) can raise an exception,
+        which neither replaces the failure nor reaches the caller: it is reported to the module's diagnostics and
+        released in a frame of its own, as is each exception that the release of the one before raises (see
+        releaseQuietly()).  A try block of the same function around the try/catch is not used for this: in the
+        \c ir, \c jit and \c tiered execution modes, an exception that the release of a caught exception (in a named
+        catch variable) raises escapes the enclosing try block when the inner try/catch is the last statement of the
+        outer try block (a bug of the core, found in the review of qore#9682); a helper that writes the failure
+        through a reference argument and is called in a try block of its caller is contained in every mode.  A stop of
+        the thread that such a destructor raises is not raised here either, whether it is a real one or only an error
+        with its name: a real stop stays pending, and the next cancellation point raises it.
+
+        The code is a closure of the caller, which sets what it builds in the caller's variables.  Should the copy
+        not be made at all (\c STACK-LIMIT-EXCEEDED when it is called), the failure is
+        \c DATA-PROVIDER-FAILURE-COPY-ERROR.
+
+        Sites that give the caller its own exception (the host's call of a \c get_dynamic_options callback, see
+        checkAppActionOptions()) do not use it: the caller's own error wins, and an error that a destructor raises when
+        the caller releases it at the end of its own catch block is the caller's.
+    */
+    private:internal static *hash<ExceptionInfo> runForFailure(code c) {
+        *hash<ExceptionInfo> failure;
+        # an exception that the release of the original raised, released below in a frame of its own
+        auto dropped;
+        try {
+            DataProviderActionCatalog::runForFailureIntern(c, \failure);
+        } catch (hash<ExceptionInfo> ex) {
+            dropped = ex;
+            DataProviderActionCatalog::reportDropped(ex);
+        }
+        DataProviderActionCatalog::releaseQuietly(\dropped);
+        return failure;
+    }
+
+    #! Runs the code of runForFailure() and copies its failure
+    /** A function of its own, called in a try block of runForFailure(): the original exception is released when its
+        frame ends, after the copy was set in \a failure, and an exception that its release raises is caught there in
+        every execution mode (see runForFailure()); the placeholder is set first, so that a copy that cannot be made
+        still gives a failure
+    */
+    private:internal static runForFailureIntern(code c, reference<*hash<ExceptionInfo>> failure) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            failure = FailureCopyError;
+            failure = DataProviderSandboxState::toPlainFailure(ex);
+        }
+    }
+
+    #! Calls a catalog change listener, and copies its failure (see deliverCatalogChanges())
+    /** A function of its own, as runForFailureIntern(), so that the original exception is released when its frame
+        ends; the failure keeps the listener's call stack, which has this function's frame
+    */
+    private:internal static callListener(DataProviderCatalogChangeListener listener, int revision,
+            reference<*hash<ExceptionInfo>> failure) {
+        try {
+            listener.catalogChanged(revision);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err !== "OBJECT-ALREADY-DELETED") {
+                failure = FailureCopyError;
+                failure = DataProviderActionCatalog::copyListenerFailure(ex);
+            }
+        }
+    }
+
+    #! Releases a value that the catalog no longer needs; never throws
+    /** An exception that a destructor raises when the value is released is reported (see reportDropped()) and
+        released in a frame of its own, and so is one that its release raises, to a depth of
+        @ref MaxReleaseDepth; one that is still raised there is kept for the life of the process, unreleased, so that
+        nothing reaches the caller (see releaseIntern())
+    */
+    private:internal static releaseQuietly(reference<auto> v) {
+        DataProviderActionCatalog::releaseIntern(\v, 0);
+    }
+
+    #! Releases a value, and in a frame of its own each exception that the release raises; see releaseQuietly()
+    /** Recursive rather than a loop, as a loop is a cancellation point: a stop raised there would leave the exception
+        held to the end of the frame, whose release would raise it to the caller
+    */
+    private:internal static releaseIntern(reference<auto> v, int depth) {
+        # the exception that the release raised: held here, so that the end of the catch block does not release it
+        auto next;
+        try {
+            remove v;
+        } catch (hash<ExceptionInfo> ex) {
+            next = ex;
+            DataProviderActionCatalog::reportDropped(ex);
+        }
+        if (!exists next) {
+            return;
+        }
+        if (depth < MaxReleaseDepth) {
+            DataProviderActionCatalog::releaseIntern(\next, depth + 1);
+            return;
+        }
+        # the last resort: kept, so that its release raises nothing here; it takes one lock and calls no code
+        defer_thread_cancel(\DataProviderActionCatalog::keepUnreleased(), next);
+    }
+
+    #! Keeps an exception that releaseIntern() could not release without raising another, for the life of the process
+    private:internal static keepUnreleased(auto v) {
+        AutoLock al(unreleased_lck);
+        push unreleased, v;
+    }
+
+    #! Reports an exception that the catalog does not raise (a release of a value that it no longer holds raised it,
+    #! or the copy of a failure); never throws
+    /** It is reported to the module's diagnostics, with its error and description as plain data; one that the report
+        itself raises is dropped
+    */
+    private:internal static reportDropped(hash<ExceptionInfo> ex) {
+        try {
+            DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelError, "the data provider catalog "
+                "dropped an exception that the release of a value that it no longer holds, or the copy of a failure, "
+                "raised: %s: %s", DataProviderSandboxState::toPlainString(ex.err),
+                DataProviderSandboxState::toPlainString(ex.desc));
+        } catch (hash<ExceptionInfo> ex1) {
+        }
+    }
+
     private:internal {
         #! Kept by the library; a subclass cannot obtain the host diagnostic sink.
         static *code module_diagnostic_sink = ProviderIndexUtil::getModuleDiagnosticSink();
+
+        #! The deepest chain of exceptions that releaseQuietly() releases, each raised by the release of the one before
+        const MaxReleaseDepth = 16;
+
+        #! The failure that is recorded when the copy of a failure cannot be made (see runForFailure())
+        const FailureCopyError = <ExceptionInfo>{
+            "err": "DATA-PROVIDER-FAILURE-COPY-ERROR",
+            "desc": "the failure could not be copied as plain data",
+        };
+
+        #! The exceptions that releaseQuietly() could not release without raising another (see keepUnreleased())
+        static list<auto> unreleased = ();
+        #! The lock of @ref unreleased
+        static Mutex unreleased_lck();
 
         #! Static builder callback that constructs the framework-injected <tt>make-api-call</tt> action info hash
         /** Signature: <tt>hash<DataProviderActionInfo> sub (hash<DataProviderAppInfo> app)</tt>. The builder is
@@ -1984,6 +2139,16 @@ public class DataProviderActionCatalog {
         #! Test hook run by a thread that publishes a batch of output types, before it takes the lock of the owner of
         #! a group, with the app and the owner (DEBUG builds only; qore#6947); see dbgSetPublicationOwnerHook()
         static *code dbg_publication_owner_hook;
+
+        #! Test hook run by a catalog worker whose thread a stop ended, after it released the reader of its job (DEBUG
+        #! builds only; qore#9682); see dbgSetWorkerStopHook()
+        static *code dbg_worker_stop_hook;
+        #! the test hook of a catalog worker that starts, before it takes the reservation of its start (DEBUG builds
+        #! only; qore#9682); see dbgSetWorkerStartHook()
+        static *code dbg_worker_start_hook;
+        #! the test hook of a delivery of catalog changes, after it marked its revision as delivered (DEBUG builds
+        #! only; qore#9682); see dbgSetDeliveryMarkHook()
+        static *code dbg_delivery_mark_hook;
 %endif
 
         #! Lazy values: ID -> \c value (the @ref Qore::Thread::LazySharedValue "LazySharedValue") and \c owner; see
@@ -2106,6 +2271,10 @@ public class DataProviderActionCatalog {
         #! The most catalog workers that run at once: a slow registration does not delay the others
         const MaxLazyWorkers = 4;
 
+        #! The most catalog workers that a queued job can lose before it ran: the last worker ended with the job
+        #! queued, and another one was started for it (see endLazyWorker())
+        const MaxJobWorkerEnds = 2;
+
         #! The most catalog workers that run at once: @ref MaxLazyWorkers, or fewer for a test (debug builds only)
         static int max_lazy_workers = MaxLazyWorkers;
 
@@ -2171,6 +2340,14 @@ public class DataProviderActionCatalog {
         code cannot register an initialization that cannot be checked, which would run as trusted code: it is refused
         at once (see Qore::SandboxManager::checkUnrestrictedOrigin()).  Code of a sandboxed Program that a trusted
         initialization calls is checked as itself when it runs.
+
+        The failure of \a init is retained as an initialization failure of the app (see
+        @ref getInitializationFailures()), and \a init is not run again; a stop of the thread that runs it (a
+        cancellation, an interrupt, a limit of its sandbox) is not its failure: \a init runs again for the next
+        reader, unless it ran at once (for code that a sandbox governs, or without a catalog worker, see above), when
+        the stop is raised to the registrant, and \a init is not run again.  A failure that cannot be recorded, as the
+        stack of the thread that runs \a init has no room for the record (\c STACK-LIMIT-EXCEEDED, see
+        @ref reportInitializationFailure()), is raised to that reader only, and \a init is not run again (qore#9682)
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
@@ -2247,7 +2424,9 @@ public class DataProviderActionCatalog {
 
         When the module has no catalog worker, \a init runs at once, on the calling thread (see registerPendingApp());
         code that only parse options restrict (no sandbox) defers it as any code that no sandbox governs (see
-        registerPendingApp()); sandboxed code cannot register a pending action (see registerAction())
+        registerPendingApp()); sandboxed code cannot register a pending action (see registerAction()).  Its failure,
+        a stop of the thread that runs it and a failure that cannot be recorded are handled as for
+        registerPendingApp()
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
@@ -2542,6 +2721,9 @@ class MyProvider {
 
         @return the value
 
+        The exception of a build is raised to a reader that may not publish what it builds (a reader that a sandbox
+        governs, or whose code is restricted) as plain data (code and objects replaced by strings that name them)
+
         @note A reader waits for a value that another thread builds, also when it is loading a module: a builder must
         not load a module that one of its readers can be loading
 
@@ -2579,7 +2761,19 @@ class MyProvider {
         if (v.isBuilt()) {
             return v.get();
         }
-        return DataProviderActionCatalog::readLazyValue(key, v);
+        if (DataProviderActionCatalog::mayPublishBuiltValue()) {
+            return DataProviderActionCatalog::readLazyValue(key, v);
+        }
+        # the builder runs as trusted code on the thread of the reader that needs the value first, and its exception
+        # is raised to that reader (see Qore::Thread::LazySharedValue): a reader that may not publish what it builds,
+        # as sandboxed code, gets it as plain data, as it gets the other failures of the catalog's callers (qore#9682)
+        auto rv;
+        if (*hash<ExceptionInfo> failure = DataProviderActionCatalog::runForFailure(sub () {
+                rv = DataProviderActionCatalog::readLazyValue(key, v);
+            })) {
+            throw failure.err, failure.desc, failure.arg;
+        }
+        return rv;
     }
 
     #! Returns @ref True if the application has lazy action registrations that have not run yet
@@ -2609,7 +2803,13 @@ class MyProvider {
         @param ex original exception information
         @param module_context optional module path associated with the registration
 
+        The error, the description and the argument of the exception are retained as plain data (code and objects are
+        replaced by strings that name them), as the catalog gives its failures to every caller of the process, the
+        host included.  Should the copy not be made (\c STACK-LIMIT-EXCEEDED when it is called), the failure is
+        retained as \c DATA-PROVIDER-FAILURE-COPY-ERROR.
+
         @throw INVALID-ARGUMENT-ERROR for an invalid identity
+        @throw STACK-LIMIT-EXCEEDED the stack has no room for the calls that record the failure; it is not recorded
 
         @since %DataProvider 3.7
     */
@@ -2621,29 +2821,82 @@ class MyProvider {
                 "kind=%y app=%y action=%y", kind, app, action);
         }
 
-        bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
-        }
-        on_exit if (needs_lock) {
-            DataProviderActionCatalog::unlockCatalog();
-        }
+        DataProviderActionCatalog::recordFailure(kind, app, action, ex, module_context);
+    }
 
-        DataProviderActionCatalog::keepUntilUnlocked(initialization_failure_map{app}{action ?? ""});
-        initialization_failure_map{app}{action ?? ""} = <DataProviderInitializationFailureInfo>{
+    #! Records an initialization failure (see reportInitializationFailure()); the identity is valid
+    /** @param plain @ref True if \a ex is a copy as plain data already (see runForFailure()), which is not copied
+        again: a stop of the thread that interrupted a second copy would replace the argument by
+        \c "<value that cannot be copied>"
+        @param stored called just before the failure is stored, with the catalog lock held and the cancellation of the
+        thread deferred, before a stop of the thread can be raised: when the release of the catalog lock raises it, the
+        caller knows that the failure is recorded
+
+        @throw STACK-LIMIT-EXCEEDED the stack has no room for the calls that record the failure (\a stored is not
+        called); a stop of the thread, when the catalog lock is released after the failure was stored
+    */
+    private:internal static recordFailure(string kind, string app, *string action, hash<ExceptionInfo> ex,
+            *string module_context, bool plain = False, *code stored) {
+        # the plain-data copies are made before the catalog lock is taken (qore#9682); they can be stopped (see
+        # DataProviderSandboxState::toPlainData()); the placeholder is set first, so that a copy that cannot be made
+        # at all (STACK-LIMIT-EXCEEDED when it is called) still gives a failure
+        hash<ExceptionInfo> copy = FailureCopyError;
+        if (plain) {
+            copy = ex;
+        } else {
+            try {
+                copy = DataProviderSandboxState::toPlainFailure(ex);
+            } catch (hash<ExceptionInfo> err) {
+                # the exception holds no value of the failure, so its release raises nothing
+                DataProviderActionCatalog::reportDropped(err);
+            }
+        }
+        hash<DataProviderInitializationFailureInfo> failure = <DataProviderInitializationFailureInfo>{
             "kind": kind,
             "app": app,
             "action": action,
-            "error": ex.err,
-            "description": ex.desc,
-            "argument": ex.arg,
+            "error": copy.err,
+            "description": copy.desc,
+            "argument": copy.arg,
             "module_context": module_context ?? DataProviderActionCatalog::registrationModulePath(),
         };
+
+        # the lock is taken and the failure stored with the cancellation of the thread deferred (one lock, no code of
+        # a caller): a pending registration that failed was taken out of its table before it ran (see runGated()),
+        # and a stop of the thread that the lock raised would leave it neither pending nor failed; the stop is raised
+        # when the lock is released, which delivers the change to the listeners, outside the deferral
+        bool needs_lock = !lck.lockOwner();
+        # (only if the lock was taken)
+        on_exit if (needs_lock && lck.lockOwner()) {
+            DataProviderActionCatalog::unlockCatalog();
+        }
+        defer_thread_cancel(\DataProviderActionCatalog::storeInitializationFailure(), needs_lock, failure, stored);
+    }
+
+    #! Stores an initialization failure (see recordFailure()); takes the catalog lock if \a lock, and calls \a stored
+    #! after the store
+    private:internal static storeInitializationFailure(bool lock, hash<DataProviderInitializationFailureInfo> failure,
+            *code stored) {
+        if (lock) {
+            lck.lock();
+        }
+        # just before the store, which raises nothing then: a call of the callback after it could raise
+        # STACK-LIMIT-EXCEEDED with the failure stored, and the registration would be restored as well
+        if (stored) {
+            stored();
+        }
+        DataProviderActionCatalog::keepUntilUnlocked(initialization_failure_map{failure.app}{failure.action ?? ""});
+        initialization_failure_map{failure.app}{failure.action ?? ""} = failure;
         ++catalog_revision;
     }
 
     #! Returns retained application and action initialization failures
-    /** @param apps optional application filter; when omitted, failures for all applications are returned
+    /** A failure keeps the error code, the description and the argument of the exception as plain data, for every
+        caller, the host included: code and objects in the argument are replaced by text that names them (see
+        @ref reportInitializationFailure()); the location, the call stack and a chained exception are not kept
+        (qore#9682)
+
+        @param apps optional application filter; when omitted, failures for all applications are returned
 
         @return a snapshot of structured failures; reading the failures does not clear them
 
@@ -2760,7 +3013,11 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     }
 
     #! Returns the retained failures of catalog change listeners, oldest first
-    /** @param listener_id the handle of one listener; all listeners' failures when omitted
+    /** A failure retains the error, the description and the argument of the exception that the listener raised as
+        plain data, for every caller, the host included (code and objects are replaced by strings that name them),
+        with its location and call stack, and without a chained exception
+
+        @param listener_id the handle of one listener; all listeners' failures when omitted
 
         @return at most @ref MaxListenerFailures failures; reading them does not clear them
 
@@ -2873,8 +3130,15 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         Priv::_catalog_released = kept;
     }
 
-    #! Calls the catalog change listeners if the revision advanced since the last delivery; never throws
+    #! Calls the catalog change listeners if the revision advanced since the last delivery
     /** Does nothing while this thread holds the catalog lock: the section that releases it delivers.
+
+        Raises only a stop of the thread (a cancellation, an interrupt or a limit of its sandbox), at a cancellation
+        point after the listener call that it interrupted is recorded as ended (see endListenerCall()); the listeners
+        that this delivery did not call then are called for its revision by the next delivery, at the end of the next
+        section of the catalog in any thread (see reopenDelivery()), not only at the next change; a listener is called
+        once for a revision.  An exception that a destructor raises when a value of a call is released is reported,
+        not raised (see releaseQuietly()).
 
         The listeners belong to code that no sandbox governs (see addCatalogChangeListener()), and never run on a
         thread that a sandbox governs, where they would run under its policy, and could be interrupted with it: the
@@ -2905,6 +3169,14 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         }
         int revision;
         list<hash<auto>> targets = ();
+        # a stop of the thread that ends the delivery once it marked the revision as delivered (at a cancellation
+        # point of a loop, or at the lock of a call) leaves the listeners that it did not call to the next delivery, at
+        # the end of the next section of the catalog in any thread, which calls each listener that was not called for
+        # this revision (see endListenerCall())
+        bool taken;
+        on_error if (taken) {
+            defer_thread_cancel(\DataProviderActionCatalog::reopenDelivery(), revision);
+        }
         {
             AutoLock al(listener_lck);
             # the revision only advances, so a delivery never reports an older one than an earlier delivery
@@ -2916,9 +3188,14 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
                 notified_revision = revision;
                 return;
             }
+            taken = True;
             notified_revision = revision;
+%ifdef QoreDebug
+            DataProviderActionCatalog::runDeliveryMarkHook();
+%endif
             foreach hash<auto> i in (listeners.pairIterator()) {
-                if (i.value.removed || revision <= i.value.since) {
+                # a listener that a delivery of this revision, or of a later one, called already is not called again
+                if (i.value.removed || revision <= i.value.since || revision <= (i.value.notified ?? 0)) {
                     continue;
                 }
                 if (!(i.value.listener instanceof DataProviderCatalogChangeListener)) {
@@ -2934,18 +3211,44 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
             }
         }
         int tid = gettid();
-        foreach hash<auto> target in (targets) {
+        for (int i = 0, int e = targets.size(); i < e; ++i) {
+            # the list's reference to the listener is dropped, so that it is released with the target's below
+            hash<auto> target = targets[i];
+            targets[i] = {};
             if (!DataProviderActionCatalog::beginListenerCall(target.id, tid)) {
                 # removed while this notification ran
+                DataProviderActionCatalog::releaseQuietly(\target);
                 continue;
             }
+            # the failure is copied as plain data (a stop of the thread that interrupts the copy stays pending), and the
+            # end of the call is recorded with the cancellation of the thread deferred, so that the stop is raised after
+            # it (see endListenerCall()); the original is released when callListener() returns: an exception that a
+            # destructor raises then neither replaces the failure nor skips the other listeners (see runForFailure(),
+            # which is not used here, as the failure keeps the listener's call stack) (qore#9682)
             *hash<ExceptionInfo> failure;
+            # an exception that the release of the original raised, released below in a frame of its own
+            auto dropped;
             try {
-                target.listener.catalogChanged(revision);
+                DataProviderActionCatalog::callListener(target.listener, revision, \failure);
             } catch (hash<ExceptionInfo> ex) {
-                failure = ex;
+                dropped = ex;
+                DataProviderActionCatalog::reportDropped(ex);
             }
-            DataProviderActionCatalog::endListenerCall(target.id, tid, revision, failure);
+            DataProviderActionCatalog::releaseQuietly(\dropped);
+            string id = target.id;
+            DataProviderActionCatalog::endListenerCall(id, tid, revision, failure);
+            # released after the end of the call is recorded: a destructor of the listener can wait for a thread that
+            # removes it, which waits for the call to end
+            DataProviderActionCatalog::releaseQuietly(\target);
+        }
+    }
+
+    #! Marks a revision whose delivery a stop ended as not delivered (see deliverCatalogChanges()); the cancellation of
+    #! the thread is deferred
+    private:internal static reopenDelivery(int revision) {
+        AutoLock al(listener_lck);
+        if (notified_revision == revision) {
+            notified_revision = revision - 1;
         }
     }
 
@@ -3021,7 +3324,9 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     #! @endcond
 %endif
 
-    #! Records the start of a listener call unless the listener was removed; never throws
+    #! Records the start of a listener call unless the listener was removed
+    /** Raises only a stop of the thread, which its lock raises before anything is recorded
+    */
     private:internal static bool beginListenerCall(string id, int tid) {
         AutoLock al(listener_lck);
         if (!listeners{id} || listeners{id}.removed) {
@@ -3032,29 +3337,69 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         return True;
     }
 
-    #! Records the end of a listener call, and its failure; never throws
-    private:internal static endListenerCall(string id, int tid, int revision, *hash<ExceptionInfo> failure) {
-        # declared before the lock, so that a failure dropped from the retained ones is released after it
+    #! Returns the failure of a listener as it is retained (qore#9682)
+    /** Every caller of the process reads the retained failures, also restricted code: the error, the description and
+        the argument of the exception, which the listener chooses, are retained as plain data, as the catalog's other
+        failure records are; the location and the call stack, which the runtime records as plain data, are kept, and a
+        chained exception is not
+    */
+    private:internal static hash<ExceptionInfo> copyListenerFailure(hash<ExceptionInfo> failure) {
+        # one bound for the error, the description and the argument, and the copy made again if a stop ended it (see
+        # DataProviderSandboxState::toPlainFailure())
+        hash<ExceptionInfo> plain = DataProviderSandboxState::toPlainFailure(failure);
+        return <ExceptionInfo>{
+            "type": failure.type,
+            "file": failure.file,
+            "line": failure.line,
+            "endline": failure.endline,
+            "source": failure.source,
+            "offset": failure.offset,
+            "lang": failure.lang,
+            "callstack": failure.callstack,
+            "err": plain.err,
+            "desc": plain.desc,
+            "arg": plain.arg,
+        };
+    }
+
+    #! Records the end of a listener call, and its failure (see copyListenerFailure()); never throws
+    /** The end is recorded with the cancellation of the thread deferred (defer_thread_cancel()): a cancellation that
+        is pending, as one that interrupted the listener stays, would otherwise be raised again by the lock, the call
+        would stay active, and removeCatalogChangeListener() would wait for it forever; the next cancellation point
+        raises it
+    */
+    private:internal static endListenerCall(string id, int tid, int revision,
+            *hash<ExceptionInfo> plain_failure) {
+        # released after the lock: the failure dropped from the retained ones (plain data)
         *hash<DataProviderCatalogChangeListenerFailureInfo> dropped;
-        AutoLock al(listener_lck);
-        if (failure && failure.err != "OBJECT-ALREADY-DELETED") {
-            listener_failures += <DataProviderCatalogChangeListenerFailureInfo>{
-                "listener_id": id.toInt(),
-                "revision": revision,
-                "failed": now_us(),
-                "error": failure,
-            };
-            if (listener_failures.size() > MaxListenerFailures) {
-                dropped = shift listener_failures;
+        # takes no other lock and calls no code of the listener, so the deferral is bounded
+        dropped = defer_thread_cancel(*hash<DataProviderCatalogChangeListenerFailureInfo> sub () {
+            *hash<DataProviderCatalogChangeListenerFailureInfo> rv;
+            AutoLock al(listener_lck);
+            if (plain_failure) {
+                listener_failures += <DataProviderCatalogChangeListenerFailureInfo>{
+                    "listener_id": id.toInt(),
+                    "revision": revision,
+                    "failed": now_us(),
+                    "error": plain_failure,
+                };
+                if (listener_failures.size() > MaxListenerFailures) {
+                    rv = shift listener_failures;
+                }
             }
-        }
-        if (!--listeners{id}.tids{tid}) {
-            remove listeners{id}.tids{tid};
-        }
-        if (!--listeners{id}.active && listeners{id}.removed) {
-            remove listeners{id};
-        }
-        listener_cond.broadcast();
+            if (!--listeners{id}.tids{tid}) {
+                remove listeners{id}.tids{tid};
+            }
+            # called for this revision: a later delivery of it does not call the listener again
+            if (listeners{id} && revision > (listeners{id}.notified ?? 0)) {
+                listeners{id}.notified = revision;
+            }
+            if (!--listeners{id}.active && listeners{id}.removed) {
+                remove listeners{id};
+            }
+            listener_cond.broadcast();
+            return rv;
+        });
     }
 
     #! Runs a registry mutation in the same critical section as discovery sealing and publication
@@ -3318,7 +3663,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         @return one failure for each provider that raised an exception, in the order of the provider names; each has
         \c generation 0, \c kind \c "source", \c phase \c "inventory", the provider name in \c identity, and in
         \c module_context the path of the module that registered the provider while it was loaded, or @ref nothing
-        if it was registered outside a module load; the exception's error, description and argument are kept
+        if it was registered outside a module load; the exception's error, description and argument are kept as
+        plain data, for every caller, the host included (code and objects are replaced by strings that name them)
 
         @par Example
         @code{.py}
@@ -3361,17 +3707,18 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
             = new list<hash<DataProviderDiscoveryExpectedIdentityInfo>>();
         failures = new list<hash<DataProviderDiscoveryFailureInfo>>();
         foreach string name in (sort(keys providers)) {
-            try {
-                code<list<hash<DataProviderDiscoveryExpectedIdentityInfo>>()>
-                    provider = providers{name};
-                list<hash<DataProviderDiscoveryExpectedIdentityInfo>> inventory
-                    = DataProviderActionCatalog::normalizeDiscoveryExpectedInventory(
-                        provider());
-                if (app_scope) {
-                    inventory = map $1, inventory, app_scope{$1.app};
-                }
-                collected += inventory;
-            } catch (hash<ExceptionInfo> ex) {
+            # the failure is kept as plain data, and the original released, as for a callback (see runForFailure())
+            if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
+                    code<list<hash<DataProviderDiscoveryExpectedIdentityInfo>>()>
+                        provider = providers{name};
+                    list<hash<DataProviderDiscoveryExpectedIdentityInfo>> inventory
+                        = DataProviderActionCatalog::normalizeDiscoveryExpectedInventory(
+                            provider());
+                    if (app_scope) {
+                        inventory = map $1, inventory, app_scope{$1.app};
+                    }
+                    collected += inventory;
+                })) {
                 hash<DataProviderDiscoveryFailureInfo> failure = <DataProviderDiscoveryFailureInfo>{
                     "generation": generation,
                     "kind": "source",
@@ -3562,6 +3909,10 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
         @param action exact technical action identifier, when applicable
         @param module_context owner module path, when known
 
+        The argument is retained as plain data (code and objects are replaced by strings that name them; no code of
+        the argument is called), as the catalog gives its failures to every caller of the process, the host
+        included.
+
         @throw INVALID-ARGUMENT-ERROR if a required failure field is empty
         @throw DATA-PROVIDER-DISCOVERY-SESSION-ERROR if the session is not open
 
@@ -3578,6 +3929,8 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
                 "invalid data provider discovery failure: kind=%y phase=%y identity=%y error=%y",
                 kind, phase, identity, error);
         }
+        # the plain-data copy is made before the catalog lock is taken, and calls no code of the argument (qore#9682)
+        auto plain_argument = DataProviderSandboxState::toPlainData(argument);
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         string generation_key = session.getGeneration().toString();
         *hash<DataProviderDiscoveryStateInfo> state
@@ -3596,7 +3949,7 @@ foreach hash<DataProviderDiscoveryFailureInfo> failure in (DataProviderActionCat
             "action": action,
             "error": error,
             "description": description,
-            "argument": argument,
+            "argument": plain_argument,
             "module_context": module_context,
         };
         discovery_map{generation_key} = state;
@@ -4125,27 +4478,29 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (!scheme.val() || !cb_lookup_scheme) {
             return False;
         }
-        try {
+        bool rv = False;
+        # the scheme lookup callback threw (scheme not registered, etc.) — be conservative and skip injection rather
+        # than ship a broken action that would fail at click-time; its exception is released as by runForFailure(),
+        # so that one that its release raises does not fail the registration (qore#9682)
+        DataProviderActionCatalog::runForFailure(sub () {
             *hash<auto> scheme_info = call_function_args(cb_lookup_scheme, (scheme,));
             if (!scheme_info) {
-                return False;
+                return;
             }
             *Class cls = scheme_info.cls;
             if (!cls) {
-                return False;
+                return;
             }
             foreach Class c in (cls.getClassHierarchy()) {
                 # AbstractRestConnection: the base class of RestConnection and of REST connections whose client is not
                 # a RestClient (issue #5838)
                 if (c.getPathName() == "RestClient::AbstractRestConnection") {
-                    return True;
+                    rv = True;
+                    return;
                 }
             }
-        } catch (hash<ExceptionInfo> ex) {
-            # scheme lookup callback threw (scheme not registered, etc.) — be conservative and
-            # skip injection rather than ship a broken action that would fail at click-time
-        }
-        return False;
+        });
+        return rv;
     }
 
     #! Registers the framework-injected <tt>make-api-call</tt> action for the given REST-capable app
@@ -4180,11 +4535,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (!DataProviderActionCatalog::isRestScheme(app.scheme)) {
             return;
         }
-        try {
-            hash<DataProviderActionInfo> action = call_function_args(cb_build_generic_api_call_action, (app,));
-            DataProviderActionCatalog::registerAction(action);
-            DataProviderActionCatalog::setGenericApiCallActionOwners(app.name);
-        } catch (hash<ExceptionInfo> ex) {
+        # the failure is retained as plain data, and the original released, as for a callback (see runForFailure())
+        if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
+                hash<DataProviderActionInfo> action = call_function_args(cb_build_generic_api_call_action, (app,));
+                DataProviderActionCatalog::registerAction(action);
+                DataProviderActionCatalog::setGenericApiCallActionOwners(app.name);
+            })) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionRegistrationFailed,
                 DataProviderActionCatalog::registrationModuleName(), app.name,
                 AbstractDataProvider::GenericApiCallActionName);
@@ -4216,10 +4572,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @since DataProvider 3.5
     */
     private:internal static loadGenericApiCallBuilder(hash<DataProviderAppInfo> app) {
-        try {
-            # any partial registrations from a failed load are rolled back
-            DataProviderModuleLoader::loadModule(GenericApiCallBuilderModule);
-        } catch (hash<ExceptionInfo> ex) {
+        # any partial registrations from a failed load are rolled back; the failure is retained as plain data, and the
+        # original released, as for a callback (see runForFailure())
+        if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
+                DataProviderModuleLoader::loadModule(GenericApiCallBuilderModule);
+            })) {
             # warn loudly: a REST app will silently lack its make-api-call action otherwise
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionRegistrationFailed,
                 DataProviderActionCatalog::registrationModuleName(), app.name,
@@ -5121,15 +5478,17 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             hash<DataProviderActionInfo> given = action;
             if (has_get_output_type) {
                 if (*code get_output_type = action.get_output_type) {
-                    try {
+                    # retained under the catalog lock: copied as plain data here, without it, and the original
+                    # released (see runForFailure()); code that a sandbox governs gets it as plain data too, as every
+                    # caller of the catalog does (qore#9682)
+                    output_type_failure = DataProviderActionCatalog::runForFailure(sub () {
                         action.output_type = get_output_type();
+                    });
+                    if (!output_type_failure) {
                         remove action.get_output_type;
                         has_get_output_type = False;
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (governed) {
-                            rethrow;
-                        }
-                        output_type_failure = ex;
+                    } else if (governed) {
+                        throw output_type_failure.err, output_type_failure.desc, output_type_failure.arg;
                     }
                 } else {
                     remove action.get_output_type;
@@ -5139,14 +5498,18 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             if (*code get_dynamic_options = action.get_dynamic_options) {
                 hash<DataProviderActionInfo> built = action;
                 remove built.get_dynamic_options;
-                try {
+                # as for the output type above
+                options_failure = DataProviderActionCatalog::runForFailure(sub () {
                     get_dynamic_options(\built);
+                });
+                if (!options_failure) {
                     action = built;
-                } catch (hash<ExceptionInfo> ex) {
+                } else {
+                    # what the callback built before it failed is not used
+                    DataProviderActionCatalog::releaseQuietly(\built);
                     if (governed) {
-                        rethrow;
+                        throw options_failure.err, options_failure.desc, options_failure.arg;
                     }
-                    options_failure = ex;
                 }
             }
             if (action != given) {
@@ -5390,13 +5753,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     */
     private:internal static retainRegistrationFailures(hash<DataProviderActionInfo> action,
             *hash<ExceptionInfo> output_type_failure, *hash<ExceptionInfo> options_failure) {
+        # the failures were copied as plain data when the callbacks failed, before the catalog lock was taken
         if (output_type_failure && action.get_output_type) {
             DataProviderActionCatalog::recordOutputTypeFailure(action.app, action.action, action.get_output_type,
-                output_type_failure);
+                output_type_failure, True);
         }
         if (options_failure && action.get_dynamic_options) {
             DataProviderActionCatalog::retainOptionsFailure(action.app, action.action,
-                DataProviderActionCatalog::getOptionsGeneration(action.app, action.action), options_failure);
+                DataProviderActionCatalog::getOptionsGeneration(action.app, action.action), options_failure, True);
         }
     }
 
@@ -5707,8 +6071,10 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
             try {
                 DataProviderActionCatalog::initApp(app);
             } catch (hash<ExceptionInfo> ex) {
-                # a stopped thread stops here too
-                if (DataProviderActionCatalog::isTransientFailure(ex)) {
+                # a stopped thread stops here too, and so does a reader whose catalog worker ended before it ran the
+                # job: its failure is not recorded with the app
+                if (DataProviderActionCatalog::isTransientFailure(ex)
+                        || ex.err === "DATA-PROVIDER-LAZY-WORKER-STOPPED") {
                     rethrow;
                 }
                 # otherwise the failure is recorded with the app's initialization state, and the app stays pending
@@ -6296,7 +6662,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @return a list of actions associated with the given scheme
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
     */
     static *list<hash<DataProviderActionInfo>> getActionsForScheme(string scheme) {
         # the lazy actions of the applications with this scheme are part of their registered actions
@@ -6321,7 +6689,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @see getActionHashEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6355,7 +6725,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @see getActionHash()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6445,7 +6817,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @see getActionsEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6498,7 +6872,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @see getActions()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6529,7 +6905,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns all actions in the cache
     /** @return all actions in the cache
         @note an output type whose callback failed is not attempted again, and its action is returned with
-        \c get_output_type and no \c output_type; see @ref dataprovider_deferred_output_types
+        \c get_output_type and no \c output_type; see @ref dataprovider_deferred_output_types; the failure is
+        retained (@ref getInitializationFailures()) with its argument as plain data for every caller, the host
+        included: code and objects are replaced by text that names them
     */
     static *list<hash<DataProviderActionInfo>> getAllActions() {
         # initialize all pending apps, all pending actions and all lazy actions
@@ -6551,7 +6929,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @see getAppActionEx()
         @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6589,7 +6969,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @see getAppAction()
         @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6864,7 +7246,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @note If the application does not exist, no results are returned
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6898,7 +7282,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @note If the application does not exist, no results are returned
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6938,7 +7324,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @note If the application does not exist, an exception is thrown
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -6979,7 +7367,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @note If the application does not exist, an exception is thrown
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
-        @ref dataprovider_deferred_output_types
+        @ref dataprovider_deferred_output_types; the argument is the list of the retained failure records
+        (@ref DataProviderInitializationFailureInfo), whose arguments are plain data for every caller, the host
+        included: code and objects are replaced by text that names them
         @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
         loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
@@ -7324,7 +7714,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw ACTION-ERROR the application has no such action
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not publish what it builds needs the options built and
         is loading a module or holds the catalog lock, or there is no catalog worker
-        @throw other the exception of the callback, also when it is retained (see above)
+        @throw other the exception of the callback, also when it is retained (see above): the host's own call of the
+        callback raises it as it was raised; a retained failure, which every later caller gets, the host included, has
+        its error, description and argument as plain data (code and objects replaced by text that names them)
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it built the options
         @throw SHARED-INIT-CYCLE the catalog worker waits, directly or through others, for this thread
     */
@@ -7376,10 +7768,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         hash<DataProviderActionInfo> info = registered;
         code get_dynamic_options = remove info.get_dynamic_options;
+        # the caller gets its own exception (the catalog worker copies it for its reader, see lazyWorkerMain()): its
+        # own error wins, and an error that a destructor raises when it releases the exception is its own
         try {
             get_dynamic_options(\info);
         } catch (hash<ExceptionInfo> ex) {
-            DataProviderActionCatalog::retainOptionsFailure(app, action, generation, ex);
+            # retainOptionsFailure() raises nothing; the call itself can raise STACK-LIMIT-EXCEEDED, which does not
+            # replace the caller's error (the exception holds no value of the caller, so its release raises nothing)
+            try {
+                DataProviderActionCatalog::retainOptionsFailure(app, action, generation, ex);
+            } catch (hash<ExceptionInfo> ex1) {
+            }
             rethrow;
         }
         DataProviderActionCatalog::clearOptionsFailure(app, action, generation);
@@ -7474,23 +7873,56 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Retains the failure of the \c get_dynamic_options callback of an action for the registration whose callback
     #! was called
     /** Nothing is retained when the action was registered again, replaced, removed or completed after
-        \a generation was read
+        \a generation was read, nor for a stop of the thread, which belongs to the call that it ended: the next reader
+        calls the callback again, as a lazy registration that a stop ended runs again.  The name of an error proves no
+        stop (a callback can raise any error code), so the rule depends on the caller: a failure with the name of a
+        stop (see isTransientFailure()) that a caller other than the catalog worker got is not retained, as such a
+        caller may call the callback again anyway, and its own stop (a limit of its sandbox, its stack limit) is not
+        given to the other readers; on the catalog worker, which calls the callback for the readers that may not, it
+        is retained unless a stop of the thread is pending (see stopPending()), so that no error code of the callback
+        can have it called again for them; never throws
+
+        The failure is copied first (see runForFailure()), and the record is made with the cancellation of the thread
+        deferred (it takes one lock and calls no code), so that a stop of the thread that interrupts the copy is raised
+        at the next cancellation point, after the failure is retained, and the caller gets its own error.  A failure
+        that the copy or the record raises (\c STACK-LIMIT-EXCEEDED) is reported, not raised over the caller's error
     */
-    private:internal static retainOptionsFailure(string app, string action, *int generation, hash<ExceptionInfo> ex) {
-        # released after the lock (see setOptionsGeneration())
-        *hash<ExceptionInfo> dropped;
-        {
-            AutoLock al(options_failure_lck);
-            if (!exists generation || options_generations{app}{action} != generation) {
+    private:internal static retainOptionsFailure(string app, string action, *int generation, hash<ExceptionInfo> ex,
+            bool plain = False) {
+        try {
+            if (DataProviderActionCatalog::isTransientFailure(ex)
+                    && (!DataProviderActionCatalog::isLazyWorker() || DataProviderActionCatalog::stopPending())) {
                 return;
             }
-            dropped = options_failures{app}{action};
-            options_failures{app}{action} = ex;
+            # the failure is raised again to every later reader of the action, also to restricted code: only its
+            # error, description and argument are retained, as plain data, as the catalog's other failure records
+            # are; a failure that a registration retains under the catalog lock was copied before it was taken
+            # (plain) (qore#9682)
+            hash<ExceptionInfo> retained = FailureCopyError;
+            retained = plain ? ex : DataProviderSandboxState::toPlainFailure(ex);
+            # released after the lock (see setOptionsGeneration())
+            *hash<ExceptionInfo> dropped = defer_thread_cancel(\DataProviderActionCatalog::storeOptionsFailure(),
+                app, action, generation, retained);
+            # released after lck too, when it is held (see keepUntilUnlocked())
+            if (exists dropped && lck.lockOwner()) {
+                DataProviderActionCatalog::keepUntilUnlocked(dropped);
+            }
+        } catch (hash<ExceptionInfo> err) {
+            # the exception holds no value of the caller's failure, so its release raises nothing
+            DataProviderActionCatalog::reportDropped(err);
         }
-        # released after lck too, when it is held (see keepUntilUnlocked())
-        if (exists dropped && lck.lockOwner()) {
-            DataProviderActionCatalog::keepUntilUnlocked(dropped);
+    }
+
+    #! Stores a retained options failure (see retainOptionsFailure()); returns the one that it replaces
+    private:internal static *hash<ExceptionInfo> storeOptionsFailure(string app, string action, *int generation,
+            hash<ExceptionInfo> retained) {
+        AutoLock al(options_failure_lck);
+        if (!exists generation || options_generations{app}{action} != generation) {
+            return;
         }
+        *hash<ExceptionInfo> rv = options_failures{app}{action};
+        options_failures{app}{action} = retained;
+        return rv;
     }
 
     #! Drops the retained failure of the \c get_dynamic_options callback of an action, if it was retained for the
@@ -7641,10 +8073,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         yet, and, if @p scoped, a callback that failed only when its retry is due (see isOutputTypeRetryDue(): the
         first retry is due @ref OutputTypeRetryBaseUs microseconds after the failure, and each failure doubles the
         time, up to @ref OutputTypeRetryMaxUs): such a reader gets the retained failure of a callback that failed
-        before then, and a callback that a job attempts already is waited for, not attempted again, so that no
-        sandboxed reader can keep the shared worker busy with a callback.  A reader that is loading a module cannot
-        wait for the worker: if @p scoped, it is refused, otherwise the actions are returned without their output
-        types; one that holds the catalog lock is refused.  The worker publishes the output types of each
+        before then, or when no catalog worker can attempt it again (there is none, the workers were stopped, also
+        while its retry was queued, or one could not start; qore#9692), and a callback that a job attempts already is
+        waited for, not attempted again, so that no sandboxed reader can keep the shared worker busy with a callback.
+        A reader that is loading a module cannot wait for the worker: if @p scoped, it gets the retained failures when
+        all the callbacks that it would have the worker attempt are retries of callbacks that failed, which need no
+        wait (qore#9692), and is refused when one has never been attempted; otherwise the actions are returned without
+        their output types; one that holds the catalog lock is refused.  The worker publishes the output types of each
         application in one publication walk (see @ref dataprovider_deferred_output_type_publication).
 
         @param retry_failed @ref True if a callback that failed before is attempted again; by default when
@@ -7653,9 +8088,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw ACTION-OUTPUT-TYPE-ERROR (only if @p scoped is @ref True) the output type of an action in scope cannot
         be built; the exception argument is the list of the failures (hash<DataProviderInitializationFailureInfo>)
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR a reader that may not publish what it builds needs an output type
-        resolved and is loading a module (only if @p scoped is @ref True), holds the catalog lock or the lock of a
-        schema object (see runOnWorker()), or there is no catalog worker
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a reader that may not publish what it builds needs an output type that
+        has never been attempted resolved and is loading a module (only if @p scoped is @ref True), holds the
+        catalog lock or the lock of a schema object (see runOnWorker()), or there is no catalog worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it resolved the output types
         @throw SHARED-INIT-CYCLE a job that the reader would wait for waits, directly or through others, for this thread
     */
@@ -7674,8 +8109,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # each round has the worker attempt the callbacks not attempted yet, or waits for the jobs attempting them;
             # each action is attempted once for this call, as by a reader that no sandbox governs
             hash<string, bool> attempted_keys = {};
+            hash<string, bool> retries;
+            # the error of a reader that no catalog worker serves now, which gets the retained failures instead
+            *hash<ExceptionInfo> no_worker;
             while (*list<string> unattempted = (map $1, DataProviderActionCatalog::getUnattemptedOutputTypes(
-                    scope_apps, scope_action, scoped), !attempted_keys{$1})) {
+                    scope_apps, scope_action, scoped, \retries), !attempted_keys{$1})) {
                 DataProviderActionCatalog::checkFork();
                 # the worker could need the module that this thread is loading (see initPending())
                 if (get_module_context_path()) {
@@ -7683,14 +8121,44 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     if (!scoped) {
                         return;
                     }
-                    throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred output types of %s have not been "
-                        "built, and a thread that may not build them (a thread that a sandbox governs, or whose "
-                        "creations record restrictions) cannot wait for them while it is loading a module",
-                        DataProviderActionCatalog::describeOutputTypeScope(scope_apps, scope_action));
+                    # only retries of callbacks whose failures are retained need no wait: the reader gets the retained
+                    # failures below, as before the retry was due (qore#9692)
+                    no_worker = <ExceptionInfo>{
+                        "err": "DATA-PROVIDER-LAZY-INIT-ERROR",
+                        "desc": sprintf("the deferred output types of %s have not been built, and a thread that may "
+                            "not build them (a thread that a sandbox governs, or whose creations record restrictions) "
+                            "cannot wait for them while it is loading a module",
+                            DataProviderActionCatalog::describeOutputTypeScope(scope_apps, scope_action)),
+                    };
+                    if (!(map $1, unattempted, !retries{$1})) {
+                        break;
+                    }
+                    throw no_worker.err, no_worker.desc;
                 }
                 # only the keys that this reader's job attempted count: a job that it waited for can end without
                 # attempting its keys (its worker ended), and they are attempted again in the next round
-                map attempted_keys{$1} = True, DataProviderActionCatalog::resolveOutputTypesOnWorker(unattempted);
+                try {
+                    map attempted_keys{$1} = True, DataProviderActionCatalog::resolveOutputTypesOnWorker(unattempted);
+                } catch (hash<ExceptionInfo> ex) {
+                    # only retries of callbacks whose failures are retained, which no catalog worker can attempt
+                    # (there is none, the workers were stopped, also while the retry was queued, or one could not
+                    # start): the reader gets the retained failures below, as before the retry was due (qore#9692)
+                    if ((ex.err !== "DATA-PROVIDER-LAZY-INIT-ERROR" && ex.err !== "DATA-PROVIDER-LAZY-WORKER-STOPPED")
+                            || (map $1, unattempted, !retries{$1})) {
+                        rethrow;
+                    }
+                    no_worker = <ExceptionInfo>{"err": ex.err, "desc": ex.desc};
+                    break;
+                }
+            }
+            # an action can be registered again after its key was read as a retry (qore#9692): a key that is pending
+            # again, with no retained failure, is not passed over, as a key that was never attempted is not
+            if (no_worker && scoped) {
+                hash<string, bool> now_retries;
+                if (map $1, DataProviderActionCatalog::getUnattemptedOutputTypes(scope_apps, scope_action, scoped,
+                        \now_retries), !now_retries{$1}) {
+                    throw no_worker.err, no_worker.desc;
+                }
             }
             # a callback that failed is not attempted again for it before its retry is due: it gets the retained
             # failure, also of a callback that failed for another reader while it waited
@@ -7777,15 +8245,29 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # deferred values
             bool use_pub_batch = !SandboxManager::isSandboxed() && !DataProvider::holdsSchemaLock();
             list<hash<auto>> results = ();
+            # a stop of the thread (raised at a cancellation point of the round, as at its loops and at the catalog lock
+            # below) or another exception ends the round: the failures of the callbacks that ended are recorded all the
+            # same, as they would be without it; the output types that were built and not stored are not published,
+            # and their callbacks stay pending (qore#9682)
+            on_error DataProviderActionCatalog::storeRoundFailures(results);
             {
                 *list<hash<auto>> prev_pub_batch = _dp_pub_batch;
                 *int prev_pub_batch_id = _dp_pub_batch_id;
                 *list<code> prev_pub_cleanups = _dp_pub_batch_cleanups;
                 on_exit {
-                    DataProviderActionCatalog::runPublicationBatchCleanups();
+                    try {
+                        DataProviderActionCatalog::runPublicationBatchCleanups();
+                    } catch (hash<ExceptionInfo> ex) {
+                        # STACK-LIMIT-EXCEEDED, should the stack have no room for the cleanups (see
+                        # runPublicationBatchCleanups()): the state of an outer batch is restored all the same
+                    }
+                    # the values that the last callback deferred, if it failed, are released after the restore, as a
+                    # value of a callback is (see releaseQuietly())
+                    *list<hash<auto>> dropped_batch = remove _dp_pub_batch;
                     _dp_pub_batch = prev_pub_batch;
                     _dp_pub_batch_id = prev_pub_batch_id;
                     _dp_pub_batch_cleanups = prev_pub_cleanups;
+                    DataProviderActionCatalog::releaseQuietly(\dropped_batch);
                 }
                 remove _dp_pub_batch;
                 remove _dp_pub_batch_cleanups;
@@ -7798,19 +8280,28 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                             _dp_pub_batch_id = (_dp_pub_batch_seq = (_dp_pub_batch_seq ?? 0) + 1);
                         }
                         batch_app = item.app;
+                        # the values that the callback before deferred, if it failed (see releaseQuietly())
+                        *list<hash<auto>> dropped_batch = remove _dp_pub_batch;
                         _dp_pub_batch = ();
+                        DataProviderActionCatalog::releaseQuietly(\dropped_batch);
                     }
-                    try {
-                        item.output_type = item.get_output_type();
-                        if (use_pub_batch && _dp_pub_batch) {
-                            item.deferred_pub = _dp_pub_batch;
-                        }
-                    } catch (hash<ExceptionInfo> ex) {
+                    # recorded under the catalog lock: copied as plain data here, without it, and the original
+                    # released (see runForFailure()) (qore#9682)
+                    if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
+                            item.output_type = item.get_output_type();
+                            if (use_pub_batch && _dp_pub_batch) {
+                                item.deferred_pub = _dp_pub_batch;
+                            }
+                        })) {
                         item.ex = ex;
+                        item.ex_plain = True;
+                        # in the results before the cleanups, which run code
+                        results += item;
                         if (use_pub_batch) {
                             DataProviderActionCatalog::runPublicationBatchCleanups();
                             _dp_pub_batch_id = (_dp_pub_batch_seq = (_dp_pub_batch_seq ?? 0) + 1);
                         }
+                        continue;
                     }
                     results += item;
                 }
@@ -7850,6 +8341,43 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (scoped && failures) {
             DataProviderActionCatalog::throwOutputTypeFailures(failures);
+        }
+    }
+
+    #! Records the failures of a round of output-type callbacks that an exception ended (see resolveOutputTypes());
+    #! never throws
+    /** The catalog lock is taken and the failures stored with the cancellation of the thread deferred (one lock, a
+        record for each failure, no code of a caller), as the exception is often a stop of the thread, which the lock
+        would raise again; the changes are delivered when the lock is released, outside the deferral, where the stop is
+        raised and dropped here (the exception that ended the round is raised to the caller)
+    */
+    private:internal static storeRoundFailures(list<hash<auto>> results) {
+        try {
+            bool needs_lock = !lck.lockOwner();
+            # (only if the lock was taken)
+            on_exit if (needs_lock && lck.lockOwner()) {
+                DataProviderActionCatalog::unlockCatalog();
+            }
+            defer_thread_cancel(\DataProviderActionCatalog::storeRoundFailuresIntern(), needs_lock, results);
+        } catch (hash<ExceptionInfo> ex) {
+            # a stop of the thread, raised again by the delivery, or a stack limit: the exception holds no value of a
+            # caller, so its release raises nothing
+        }
+    }
+
+    #! Stores the failures of a round; see storeRoundFailures()
+    private:internal static storeRoundFailuresIntern(bool lock, list<hash<auto>> results) {
+        if (lock) {
+            lck.lock();
+        }
+        foreach hash<auto> item in (results) {
+            # a callback of the round that the stop itself ended (its failure is the stop) stays pending, as a lazy
+            # registration that a stop ended (see isTransientFailure()); this holds for the failures of the round, not
+            # for a stop that the publication of an output type raises after its callback built it (storeOutputType()
+            # records that as the failure of the callback)
+            if (item.ex && !item.stored && !DataProviderActionCatalog::isTransientFailure(item.ex)) {
+                DataProviderActionCatalog::storeOutputType(\item, False);
+            }
         }
     }
 
@@ -7986,10 +8514,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns the \c "app/action" keys of the actions in scope whose output-type callbacks the catalog worker attempts
     /** The callbacks that have not been attempted, and, if @p scoped, those that failed whose retry is due (see
         isOutputTypeRetryDue())
+
+        @param retries set to the keys returned that are retries of callbacks that failed
     */
     private:internal static *list<string> getUnattemptedOutputTypes(*softlist<string> scope_apps,
-            *string scope_action, bool scoped = False) {
+            *string scope_action, bool scoped = False, *reference<hash<string, bool>> retries) {
         list<string> rv = ();
+        retries = {};
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         foreach hash<auto> i in (resolve_output_types.pairIterator()) {
             if (scope_apps && !inlist(i.key, scope_apps)) {
@@ -8003,6 +8534,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 if ((j.value || (scoped && DataProviderActionCatalog::isOutputTypeRetryDue(i.key, j.key)))
                         && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{key}) {
                     rv += key;
+                    if (!j.value) {
+                        retries{key} = True;
+                    }
                 }
             }
         }
@@ -8199,18 +8733,48 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Runs and clears all thread-local publication batch cleanup callbacks registered for the current batch
     /** Raises no exception: the error of a cleanup is logged (see
-        @ref DataProvider::DataProvider::registerPublicationBatchCleanup() "registerPublicationBatchCleanup()")
+        @ref DataProvider::DataProvider::registerPublicationBatchCleanup() "registerPublicationBatchCleanup()"), and
+        the exception released as by runForFailure(), so that one that its release raises is not raised either.  The
+        cleanups are run by calls, not in a loop: a loop is a cancellation point, and a stop of the thread that is
+        pending would end it before the cleanups after it ran, also before the first one; a stop that a cleanup raises
+        ends that cleanup only, stays pending, and the next cancellation point after this function raises it.  The
+        range of the cleanups is split in halves, so that the calls nest only to the depth of the logarithm of their
+        number.  Only \c STACK-LIMIT-EXCEEDED ends the cleanups that are left, should the stack have no room for the
+        next one
     */
     private:internal static runPublicationBatchCleanups() {
         *list<code> cleanups = remove _dp_pub_batch_cleanups;
-        foreach code c in (cleanups) {
+        # the cleanups, with what their closures hold, are released as a value of a callback is (see releaseQuietly())
+        on_exit DataProviderActionCatalog::releaseQuietly(\cleanups);
+        if (cleanups) {
             try {
-                c();
+                DataProviderActionCatalog::runPublicationBatchCleanupRange(cleanups, 0, cleanups.size());
             } catch (hash<ExceptionInfo> ex) {
-                # not raised: the other cleanups must run, and the caller must restore the state of an outer batch and
-                # keep the results of the output-type callbacks, also the exception that one of them raised.  What the
-                # cleanup did not release cannot be used by a later batch, as staged values are used only with the ID
-                # of their own batch, which is never used again
+                # STACK-LIMIT-EXCEEDED: holds no value of a cleanup, so its release raises nothing
+                DataProviderActionCatalog::reportDropped(ex);
+            }
+        }
+    }
+
+    #! Runs the cleanups of a publication batch from index \a start to before \a end; see runPublicationBatchCleanups()
+    private:internal static runPublicationBatchCleanupRange(list<code> cleanups, int start, int end) {
+        if (end - start == 1) {
+            DataProviderActionCatalog::runPublicationBatchCleanup(cleanups[start]);
+            return;
+        }
+        int mid = start + (end - start) / 2;
+        DataProviderActionCatalog::runPublicationBatchCleanupRange(cleanups, start, mid);
+        DataProviderActionCatalog::runPublicationBatchCleanupRange(cleanups, mid, end);
+    }
+
+    #! Runs a cleanup of a publication batch; see runPublicationBatchCleanups()
+    private:internal static runPublicationBatchCleanup(code c) {
+        {
+            # not raised: the other cleanups must run, and the caller must restore the state of an outer batch and
+            # keep the results of the output-type callbacks, also the exception that one of them raised.  What the
+            # cleanup did not release cannot be used by a later batch, as staged values are used only with the ID
+            # of their own batch, which is never used again
+            if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(c)) {
                 try {
                     DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelError,
                         "Cannot clean up after an output type publication batch: %s: %s", ex.err, ex.desc);
@@ -8353,7 +8917,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (item.ex) {
             if (*hash<DataProviderInitializationFailureInfo> failure
                     = DataProviderActionCatalog::recordOutputTypeFailure(item.app, item.action,
-                        item.get_output_type, item.ex)) {
+                        item.get_output_type, item.ex, item.ex_plain ?? False)) {
                 return (failure,);
             }
         }
@@ -8454,23 +9018,29 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Retains the failure of an output-type callback; the catalog lock must be held
-    /** @return the failure retained, or @ref nothing if the action was resolved, removed or replaced while its
+    /** @param plain @ref True if \a ex was copied as plain data already (see
+        DataProviderSandboxState::toPlainFailure()), before the catalog lock was taken: the failure of a callback is; a
+        failure that the catalog raises under its lock (a refused publication) is copied here
+
+        @return the failure retained, or @ref nothing if the action was resolved, removed or replaced while its
         callback ran, in which case the failure no longer describes the action
     */
     private:internal static *hash<DataProviderInitializationFailureInfo> recordOutputTypeFailure(string app, string action,
-            code get_output_type, hash<ExceptionInfo> ex) {
+            code get_output_type, hash<ExceptionInfo> ex, bool plain = False) {
         *hash<DataProviderActionInfo> app_action = app_actionmap{app}{action};
         if (!app_action || app_action.get_output_type != get_output_type) {
             return;
         }
         *list<string> owners = actionmodmap{app}{action} ? sort(keys actionmodmap{app}{action}) : NOTHING;
+        # one bound for the error, the description and the argument (see DataProviderSandboxState::toPlainFailure())
+        hash<ExceptionInfo> copy = plain ? ex : DataProviderSandboxState::toPlainFailure(ex);
         hash<DataProviderInitializationFailureInfo> failure = <DataProviderInitializationFailureInfo>{
             "kind": "action",
             "app": app,
             "action": action,
-            "error": ex.err,
-            "description": ex.desc,
-            "argument": ex.arg,
+            "error": copy.err,
+            "description": copy.desc,
+            "argument": copy.arg,
             "module_context": owners ? owners[0] : NOTHING,
         };
         resolve_output_types{app}{action} = False;
@@ -9026,14 +9596,19 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Removes the last frame of this thread that is the given one; raises no exception
+    /** The frame is searched for with the cancellation of the thread deferred: the search is a loop, which a stop of
+        the thread that is pending would end, and the frame left behind would make every later read of the same value
+        on this thread raise \c SHARED-INIT-CYCLE (qore#9682); the stop stays pending
+    */
     private:internal static popFrame(string frame) {
         try {
-            *int i = DataProviderActionCatalog::lastIndex(Priv::_lazy_frames, frame);
+            *int i = defer_thread_cancel(\DataProviderActionCatalog::lastIndex(), Priv::_lazy_frames, frame);
             if (exists i) {
                 splice Priv::_lazy_frames, i, 1;
             }
         } catch (hash<ExceptionInfo> ex) {
-            # a frame left behind can only make a later read of the same value raise SHARED-INIT-CYCLE on this thread
+            # STACK-LIMIT-EXCEEDED: a frame left behind can only make a later read of the same value raise
+            # SHARED-INIT-CYCLE on this thread
         }
     }
 
@@ -9255,6 +9830,27 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return True;
     }
 
+    #! Sets the bound of the bytes that a copy of a failure as plain data keeps (debug builds only)
+    /** For tests of the bound (see DataProviderSandboxState::PlainDataMaxBytes): a test reaches a small bound with
+        small values
+
+        @param max_bytes the bound, or @ref nothing for the default
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+    */
+    static setPlainDataMaxBytes(*int max_bytes) [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot change the bound of the catalog's failure copies from a context with "
+                "restricted process control";
+        }
+        # test hooks are for trusted test code only
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
+        PlainDataCopy::test_max_bytes = max_bytes;
+    }
+
     #! Replaces the clock that the retries of failed output-type callbacks are measured by (debug builds only)
     /** For tests of the retry of the catalog worker (see @ref dataprovider_deferred_output_types): a test advances the
         time without waiting
@@ -9454,10 +10050,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             job.done.dec();
         }
         Priv::_lazy_frames = job.frames;
-        try {
-            DataProviderActionCatalog::doInitIntern(job.h);
-        } catch (hash<ExceptionInfo> ex) {
-            job.result.push(ex);
+        # the failure goes to the waiting thread as plain data, and the original is released here, as by
+        # runForFailure(): the waiting thread copies it as plain data in any case (see doInit()), and an exception
+        # shared by both threads would be released by whichever ends last, where one that its release raises would
+        # be unhandled (qore#9682)
+        if (*hash<ExceptionInfo> failure = DataProviderActionCatalog::runForFailure(sub () {
+                DataProviderActionCatalog::doInitIntern(job.h);
+            })) {
+            job.result.push(failure);
         }
     }
 
@@ -9490,6 +10090,114 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         dbg_publication_wait_hook = wait_hook;
         dbg_publication_end_hook = end_hook;
+    }
+
+    #! Test hook of a catalog worker that a stop ended; pass @ref nothing to remove it (DEBUG builds only; qore#9682)
+    /** @param hook called by a catalog worker whose job a stop of its thread ended (see isWorkerStop()), after it
+        released the reader of the job and before its thread ends; it runs in that thread with the cancellation of
+        the thread deferred, and an exception that it raises is ignored
+
+        For tests that order a reader that waited for the job against the end of the worker without waiting for a time
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+    */
+    static dbgSetWorkerStopHook(*code hook) [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the catalog's test hooks from a context with restricted process "
+                "control";
+        }
+        DataProviderActionCatalog::checkTestHookCaller();
+        AutoLock al(lazy_worker_lck);
+        dbg_worker_stop_hook = hook;
+    }
+
+    #! Test hook of a catalog worker that starts; pass @ref nothing to remove it (DEBUG builds only; qore#9682)
+    /** @param hook called in the thread of a catalog worker that starts, before it takes the reservation of its start
+        (see startLazyWorker()); it runs with the cancellation of the thread deferred, and an exception that it raises
+        is ignored
+
+        For tests that stop a worker before it is registered, as a host that cancels a new thread can
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+    */
+    static dbgSetWorkerStartHook(*code hook) [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the catalog's test hooks from a context with restricted process "
+                "control";
+        }
+        DataProviderActionCatalog::checkTestHookCaller();
+        AutoLock al(lazy_worker_lck);
+        dbg_worker_start_hook = hook;
+    }
+
+    #! Runs the test hook of a catalog worker that starts (see dbgSetWorkerStartHook()); never throws
+    private:internal static runWorkerStartHook() {
+        defer_thread_cancel(sub () {
+            try {
+                *code hook;
+                {
+                    AutoLock al(lazy_worker_lck);
+                    hook = dbg_worker_start_hook;
+                }
+                if (hook) {
+                    call_function(hook);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
+    }
+
+    #! Test hook of a delivery of catalog changes; pass @ref nothing to remove it (DEBUG builds only; qore#9682)
+    /** @param hook called by a thread that delivers catalog changes to listeners (see deliverCatalogChanges()), after
+        it marked the revision as delivered and before it reads the listeners to call, with the lock of the listeners
+        held; it runs in that thread with the cancellation of the thread deferred, and an exception that it raises is
+        ignored
+
+        For tests that stop a delivery before it calls a listener, as a host that cancels the thread can
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+    */
+    static dbgSetDeliveryMarkHook(*code hook) [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the catalog's test hooks from a context with restricted process "
+                "control";
+        }
+        DataProviderActionCatalog::checkTestHookCaller();
+        AutoLock al(listener_lck);
+        dbg_delivery_mark_hook = hook;
+    }
+
+    #! Runs the test hook of a delivery of catalog changes (see dbgSetDeliveryMarkHook()), with the lock of the
+    #! listeners held; never throws
+    private:internal static runDeliveryMarkHook() {
+        defer_thread_cancel(sub () {
+            try {
+                if (dbg_delivery_mark_hook) {
+                    call_function(dbg_delivery_mark_hook);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
+    }
+
+    #! Runs the test hook of a catalog worker that a stop ended (see dbgSetWorkerStopHook()); never throws
+    private:internal static runWorkerStopHook() {
+        defer_thread_cancel(sub () {
+            try {
+                *code hook;
+                {
+                    AutoLock al(lazy_worker_lck);
+                    hook = dbg_worker_stop_hook;
+                }
+                if (hook) {
+                    call_function(hook);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
     }
 
     #! Test hook of the batch publication of output types; pass @ref nothing to remove it (DEBUG builds only;
@@ -9552,11 +10260,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Runs a pending app or action registration now, on this thread (see registersNow())
-    /** As runInitNow(), with its error retained as an initialization failure (see doInit())
+    /** As runInitNow(), with its error retained as an initialization failure (see doInit()); the registration was
+        never pending, so a stop that ends it is raised to the registrant, and it is not restored
     */
     private:internal static runRegistrationNow(hash<auto> h) {
         DataProviderActionCatalog::runInitNow(sub () {
-            DataProviderActionCatalog::doInit(h);
+            DataProviderActionCatalog::doInit(h, True);
         });
     }
 
@@ -9698,114 +10407,190 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return True;
     }
 
+    #! Registers the thread that a catalog worker runs in, which takes the reservation of its start; returns @ref True
+    #! if it runs as a worker
+    /** Runs with the cancellation of the thread deferred (see lazyWorkerMain()); takes one lock and calls no code
+    */
+    private:internal static bool registerLazyWorker(int tid) {
+        AutoLock al(lazy_worker_lck);
+        # only a thread that startLazyWorker() started runs as a worker, and no more than the pool's maximum: one that
+        # the capability starts otherwise, or that calls this method otherwise, ends at once
+        if (!lazy_workers_starting || lazy_worker_fork_gen != get_fork_generation() || SandboxManager::isSandboxed()) {
+            return False;
+        }
+        # A delivery thread can use an anonymous delivery reservation, never a reader's confirmed TID.
+        string key = tid.toString();
+        if (!lazy_confirmed_starts{key} && lazy_workers_starting <= lazy_confirmed_starts.size()) {
+            return False;
+        }
+        remove lazy_confirmed_starts{key};
+        --lazy_workers_starting;
+        if (lazy_workers.size() >= max_lazy_workers) {
+            return False;
+        }
+        lazy_workers{key} = True;
+        return True;
+    }
+
     #! The catalog worker: runs the jobs queued until it is stopped
     /** Started by the capability that the module created when it was loaded, so it runs only this fixed code; its
         work arrives only through the module's own queue: an app, whose lazy registrations made by trusted modules it
-        runs, or a delivery of catalog changes.  When it ends, also when a
-        registration ends its thread, every job still queued ends with \c DATA-PROVIDER-LAZY-WORKER-STOPPED, so that
-        no reader waits for it; a registration that ends its thread ends the worker before the reader of its job is
-        released, so that a job that the reader queues then starts another worker.
+        runs, or a delivery of catalog changes.  When the last worker ends, also when a registration ends its thread,
+        the jobs still queued run on another worker that it starts, unless the catalog is stopped or no worker can
+        start; then each ends with \c DATA-PROVIDER-LAZY-WORKER-STOPPED, so that no reader waits for it.  A job that
+        ends its thread (a registration that ends it, or a stop of the thread, see isWorkerStop()) ends the worker
+        before the reader of its job, and those that wait for the job, are released, so that a job that they queue
+        then starts another worker, and is not queued for this one, which would never run it: none of them gets
+        another thread's stop (qore#9682)
     */
     private:internal static lazyWorkerMain() {
         int tid = gettid();
-        {
-            AutoLock al(lazy_worker_lck);
-            # only a thread that startLazyWorker() started runs as a worker, and no more than the pool's maximum:
-            # one that the capability starts otherwise, or that calls this method otherwise, ends at once
-            if (!lazy_workers_starting || lazy_worker_fork_gen != get_fork_generation()
-                    || SandboxManager::isSandboxed()) {
-                return;
-            }
-            # A delivery thread can use an anonymous delivery reservation, never a reader's confirmed TID.
-            string key = tid.toString();
-            if (!lazy_confirmed_starts{key} && lazy_workers_starting <= lazy_confirmed_starts.size()) {
-                return;
-            }
-            remove lazy_confirmed_starts{key};
-            --lazy_workers_starting;
-            if (lazy_workers.size() >= max_lazy_workers) {
-                return;
-            }
-            lazy_workers{key} = True;
+%ifdef QoreDebug
+        DataProviderActionCatalog::runWorkerStartHook();
+%endif
+        # the start's reservation is taken with the cancellation of the thread deferred: a stop that is pending when
+        # the worker starts (the host cancelled the new thread) would otherwise end it in the lock, with the
+        # reservation kept, so that no worker would be started for the jobs queued, and their readers would wait
+        # forever; the stop is raised in the loop below, which ends the worker as a stop does (qore#9682)
+        if (!defer_thread_cancel(\DataProviderActionCatalog::registerLazyWorker(), tid)) {
+            return;
         }
         # set when a job ended this thread, and the worker was ended then
         bool ended;
+        # set when a stop of this thread ended a job (see isWorkerStop())
+        bool stopped;
         on_exit {
             if (!ended) {
                 DataProviderActionCatalog::endLazyWorker(tid);
             }
         }
-        while (*hash<auto> job = lazy_jobs.get()) {
-            # a delivery has no reader; the requests made from now on queue another one
-            if (job.deliver) {
-                lazy_delivery_requests = 0;
-                if (!lazy_worker_shutdown) {
-                    DataProviderActionCatalog::deliverCatalogChanges();
+        # a stop of the thread (a cancellation by the host, raised at the next cancellation point also when a job
+        # caught it) ends the worker as its end does (above), without an unhandled exception; the worker's jobs are
+        # released as they are when it ends
+        try {
+            while (!stopped) {
+                *hash<auto> job = lazy_jobs.get();
+                if (!job) {
+                    break;
                 }
-                continue;
-            }
-            {
-                AutoLock al(init_lck);
-                lazy_job_running{job.id} = tid;
-            }
-            # the reader is released however the job ends, also when a registration ends this thread
-            hash<auto> result = {"error": DataProviderActionCatalog::stoppedError(job)};
-            # set when the job ran to its end, with or without an error
-            bool done;
-            on_exit {
-                remove lazy_job_running{job.id};
-                DataProviderActionCatalog::finishJob(job.id, result);
-            }
-            # (runs before the block above, which releases the reader also if this one fails) a job that ended this
-            # thread ends the worker before its reader is released: a job that the reader queues then starts another
-            # worker, and is not queued for this one, which would never run it
-            on_exit {
-                if (!done) {
-                    ended = True;
-                    DataProviderActionCatalog::endLazyWorker(tid);
+                # a delivery has no reader; the requests made from now on queue another one
+                if (job.deliver) {
+                    lazy_delivery_requests = 0;
+                    if (!lazy_worker_shutdown) {
+                        DataProviderActionCatalog::deliverCatalogChanges();
+                    }
+                    continue;
+                }
+                # with the cancellation of the thread deferred, as the block below, which releases the reader, is not
+                # set yet
+                defer_thread_cancel(sub () {
+                    AutoLock al(init_lck);
+                    lazy_job_running{job.id} = tid;
+                });
+                # the reader is released however the job ends, also when a registration ends this thread
+                hash<auto> result = {"error": DataProviderActionCatalog::stoppedError(job)};
+                # set when the job ran to its end, with or without an error
+                bool done;
+                on_exit {
+                    remove lazy_job_running{job.id};
+                    DataProviderActionCatalog::finishJob(job.id, result);
+%ifdef QoreDebug
+                    if (stopped) {
+                        DataProviderActionCatalog::runWorkerStopHook();
+                    }
+%endif
+                }
+                # (runs before the block above, which releases the reader also if this one fails) a job that ended this
+                # thread ends the worker before its reader is released: a job that the reader queues then starts another
+                # worker, and is not queued for this one, which would never run it
+                on_exit {
+                    if (!done) {
+                        ended = True;
+                        DataProviderActionCatalog::endLazyWorker(tid);
+                    }
+                }
+                if (lazy_worker_shutdown) {
+                    done = True;
+                    continue;
+                }
+                # the reader is code that may not publish what it builds, as sandboxed code is: it gets the failure,
+                # which the code of the job (host code) raised, with its error, description and argument as plain data,
+                # as every later reader of a retained failure does; its location, call stack and chained exception are
+                # not kept, and the original is released without ending the worker (see runForFailure()) (qore#9682)
+                if (*hash<ExceptionInfo> failure = DataProviderActionCatalog::runForFailure(sub () {
+                        if (job.output_types) {
+                            # a callback that failed is attempted again if its retry is due (see resolveOutputTypes())
+                            DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, True,
+                                job.output_keys);
+                            result = {};
+                        } else if (job.static_init) {
+                            # on the worker, the initializers run on this thread (see runStaticInitOnWorker())
+                            DataProvider::checkStaticInit();
+                            result = {};
+                        } else if (job.dynamic_options) {
+                            # the worker builds and publishes the options, and its reader gets them
+                            result = {"value": DataProviderActionCatalog::checkAppActionOptions(job.app, job.action)};
+                        } else {
+                            DataProviderActionCatalog::runPending(job.app, job.what, job.action, RunTrusted);
+                            result = {};
+                        }
+                    })) {
+                    # a stop of this thread (the host cancelled the worker or interrupted it) is not the reader's: it
+                    # gets the error of a job that the worker did not run to its end, not the worker's stop, which code
+                    # that handles a stop of its own would take for one
+                    if (DataProviderActionCatalog::isWorkerStop(failure)) {
+                        # the job did not run to its end (done is not set): the worker ends first (see above), and
+                        # takes no other job
+                        stopped = True;
+                    } else {
+                        result = {"error": failure};
+                    }
+                }
+                if (!stopped) {
+                    done = True;
                 }
             }
-            if (lazy_worker_shutdown) {
-                done = True;
-                continue;
+        } catch (hash<ExceptionInfo> ex) {
+            # a stop of the thread, a cancellation or an interrupt, ends the worker: one that is pending (see
+            # stopPending()), not an error by its name; the jobs run in runForFailure(), and a delivery calls its
+            # listeners in callListener(), which raise nothing here
+            if (!DataProviderActionCatalog::stopPending()) {
+                rethrow;
             }
-            try {
-                if (job.output_types) {
-                    # a callback that failed is attempted again if its retry is due (see resolveOutputTypes())
-                    DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, True, job.output_keys);
-                    result = {};
-                } else if (job.static_init) {
-                    # on the worker, the initializers run on this thread (see runStaticInitOnWorker())
-                    DataProvider::checkStaticInit();
-                    result = {};
-                } else if (job.dynamic_options) {
-                    # the worker builds and publishes the options, and its reader gets them
-                    result = {"value": DataProviderActionCatalog::checkAppActionOptions(job.app, job.action)};
-                } else {
-                    DataProviderActionCatalog::runPending(job.app, job.what, job.action, RunTrusted);
-                    result = {};
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                result = {"error": ex};
-            }
-            done = True;
         }
     }
 
-    #! Delivers the result of a job to its reader, if it still waits
+    #! Delivers the result of a job to its reader, if it still waits; never throws
+    /** Runs with the cancellation of the thread deferred: a worker whose thread is cancelled (by the host) would
+        otherwise raise the request again in the lock, and the reader of its job would wait for it forever; the next
+        cancellation point of the worker raises it.  It takes no other lock and calls no code
+    */
     private:internal static finishJob(string id, hash<auto> result) {
-        AutoLock al(lazy_worker_lck);
-        --lazy_pending;
-        DataProviderActionCatalog::releaseOutputTypes(id);
-        if (lazy_job_waiting{id}) {
-            lazy_job_results{id} = result;
-            # the reader removes its wait, and then the result, without the lock (see runOnWorker()): a wait removed
-            # after it was checked above, and before the result was stored, leaves the result to be removed here
-            if (!lazy_job_waiting{id}) {
-                remove lazy_job_results{id};
+        defer_thread_cancel(sub () {
+            AutoLock al(lazy_worker_lck);
+            --lazy_pending;
+            DataProviderActionCatalog::releaseOutputTypes(id);
+            if (lazy_job_waiting{id}) {
+                lazy_job_results{id} = result;
+                # the reader removes its wait, and then the result, without the lock (see runOnWorker()): a wait
+                # removed after it was checked above, and before the result was stored, leaves the result to be
+                # removed here
+                if (!lazy_job_waiting{id}) {
+                    remove lazy_job_results{id};
+                }
+                lazy_job_cond.broadcast();
             }
-            lazy_job_cond.broadcast();
-        }
+        });
+    }
+
+    #! Returns @ref True if a failure of a job is a stop of the catalog worker's thread: a cancellation or an interrupt
+    /** Only one that is pending is (see stopPending()): a callback can raise an error with the name of a stop itself,
+        which its reader gets as the callback's error, as every later reader does (see retainOptionsFailure()).  Its
+        error code is compared with \c ===, which calls no code of the value
+    */
+    private:internal static bool isWorkerStop(hash<ExceptionInfo> failure) {
+        return (failure.err === "THREAD-CANCELLED" || failure.err === "PROGRAM-INTERRUPTED")
+            && DataProviderActionCatalog::stopPending();
     }
 
     #! Returns the error of a job that the catalog worker did not run to its end
@@ -9817,8 +10602,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         };
     }
 
-    #! Ends the catalog worker: no job is queued for it any more, and the jobs still queued fail
+    #! Ends the catalog worker: no job is queued for it any more, and the jobs still queued fail; never throws
+    /** Runs with the cancellation of the thread deferred: a worker whose thread is cancelled (by the host) ends with
+        the request, which the lock would raise again, and the worker would stay recorded, with its jobs queued and
+        their readers waiting; it calls no code of a caller of the catalog (it can start another worker)
+    */
     private:internal static endLazyWorker(int tid) {
+        defer_thread_cancel(\DataProviderActionCatalog::endLazyWorkerIntern(), tid);
+    }
+
+    #! Ends the catalog worker; see endLazyWorker()
+    private:internal static endLazyWorkerIntern(int tid) {
         AutoLock al(lazy_worker_lck);
         remove lazy_workers{tid.toString()};
         # the other workers, and those starting, run the jobs queued
@@ -9826,6 +10620,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             return;
         }
         bool deliver;
+        # the jobs queued run on another worker, which is started for them: the end of this one is not their result
+        # (qore#9682); a job that lost MaxJobWorkerEnds workers this way, and every job when the catalog is stopped or
+        # no worker can start (startLazyWorker() keeps to the bound of the workers), ends as below, so that a host
+        # that ends every worker does not have workers started for a job without end
+        list<hash<auto>> kept = ();
+        list<hash<auto>> ended = ();
         while (lazy_jobs.size()) {
             *hash<auto> job = lazy_jobs.get();
             if (!job) {
@@ -9835,6 +10635,26 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 deliver = True;
                 continue;
             }
+            if (!lazy_worker_shutdown && (job.worker_ends ?? 0) < MaxJobWorkerEnds) {
+                job.worker_ends = (job.worker_ends ?? 0) + 1;
+                push kept, job;
+            } else {
+                push ended, job;
+            }
+        }
+        if (kept) {
+            map lazy_jobs.push($1), kept;
+            bool started;
+            try {
+                started = DataProviderActionCatalog::startLazyWorker();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (!started) {
+                # not run: the queue is left as it was found, with the jobs that end
+                ended += map lazy_jobs.get(), kept;
+            }
+        }
+        foreach hash<auto> job in (ended) {
             --lazy_pending;
             DataProviderActionCatalog::releaseOutputTypes(job.id);
             if (lazy_job_waiting{job.id}) {
@@ -10064,19 +10884,50 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return init;
     }
 
+    #! Returns @ref True if a stop of the current thread is pending: a cancellation, an interrupt or a limit of its
+    #! sandbox
+    /** A stop is a request that stays pending until it is cleared, and every cancellation point raises it again: the
+        lock of a mutex of its own, which no other thread holds, is one, and raises nothing else but the stack limit.
+        Not in a deferral of the cancellation of the thread (defer_thread_cancel()), where no stop is raised; never
+        throws
+    */
+    private:internal static bool stopPending() {
+        try {
+            Mutex m();
+            m.lock();
+            m.unlock();
+        } catch (hash<ExceptionInfo> ex) {
+            # the exception holds no value of a caller, so its release raises nothing
+            return True;
+        }
+        return False;
+    }
+
     #! Returns @ref True if an exception ended a lazy registration because its thread was stopped
     /** Such a failure belongs to the reader, not to the registration, which is therefore run again by the next
         reader instead of being retained
     */
     private:internal static bool isTransientFailure(hash<ExceptionInfo> ex) {
-        return TransientFailures{ex.err} ?? False;
+        # an exception can be raised with any value as its error code (qore#9682); read with type(), which calls no
+        # code of the value: a method call (ex.err.typeCode()) would call a method of an object of the same name, or
+        # code that a hash holds under that key
+        return type(ex.err) == Qore::Type::String && (TransientFailures{ex.err} ?? False);
     }
 
     #! Restores lazy registrations that did not run to their end, so that the next reader runs them
     /** Takes no lock and raises no exception; a registration of an app that was deregistered, or deregistered and
-        registered again, meanwhile is dropped
+        registered again, meanwhile is dropped.  It runs with the cancellation of the thread deferred (a short loop
+        over the registrations given, no lock and no code of a caller), as it runs when a stop of the thread ended a
+        registration, and its loop, a cancellation point, would raise the stop again before they are restored: the
+        registrations would be neither pending nor failed, and lost; the stop stays pending, and the next
+        cancellation point raises it
     */
     private:internal static restoreLazy(list<hash<auto>> registrations) {
+        defer_thread_cancel(\DataProviderActionCatalog::restoreLazyIntern(), registrations);
+    }
+
+    #! Restores lazy registrations; see restoreLazy()
+    private:internal static restoreLazyIntern(list<hash<auto>> registrations) {
         list<hash<auto>> keep = ();
         foreach hash<auto> h in (registrations) {
             if (exists h.serial && app_serials{h.app} == h.serial) {
@@ -10094,7 +10945,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     /** A failure is retained as an initialization failure of the app, unless the registration was stopped (see
         isTransientFailure()), in which case it is restored and the exception is raised to the reader, or unless the
         app was deregistered meanwhile.  A registration that ends without either, as when its thread exits, is
-        restored as well.
+        restored as well, and so is one whose failure could not be recorded (\c STACK-LIMIT-EXCEEDED).  One whose
+        failure is stored has ended, also when a stop of the thread is raised after the store, when the catalog lock is
+        released: it is not run again.  The restore and the end run with the cancellation of the thread deferred (see
+        restoreLazy())
     */
     private:internal static doLazyInit(hash<auto> h) {
         bool settled;
@@ -10106,24 +10960,39 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 DataProviderActionCatalog::endLazyActionRegs(h.app, h.reg_id);
             }
         }
-        try {
+        # the failure as plain data, with the original released (see runForFailure())
+        *hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
             DataProviderActionCatalog::doInitIntern(h);
+        });
+        if (!ex) {
             settled = True;
-        } catch (hash<ExceptionInfo> ex) {
-            if (DataProviderActionCatalog::isTransientFailure(ex)) {
-                rethrow;
-            }
-            # nothing is retained for an app that is no longer the one registered
-            if (app_serials{h.app} == h.serial) {
-                DataProviderActionCatalog::reportInitializationFailure(h.kind, h.app, h.action, ex,
-                    h.module_context);
-            }
-            settled = True;
+            return;
         }
+        if (DataProviderActionCatalog::isTransientFailure(ex)) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+        # nothing is retained for an app that is no longer the one registered
+        if (app_serials{h.app} != h.serial) {
+            settled = True;
+            return;
+        }
+        # the registration has ended once its failure is stored: a stop of the thread that the release of the catalog
+        # lock raises after the store then does not restore it, which would run it again with its failure retained
+        DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex, h.module_context, True, sub () {
+            settled = True;
+        });
     }
 
     #! Forgets the actions that an ended lazy registration registered; takes no lock and raises no exception
+    /** Runs with the cancellation of the thread deferred, as restoreLazy() does: a stop of the thread raised when the
+        failure of the registration was recorded would end its loop before the actions are forgotten
+    */
     private:internal static endLazyActionRegs(string app, int reg_id) {
+        defer_thread_cancel(\DataProviderActionCatalog::endLazyActionRegsIntern(), app, reg_id);
+    }
+
+    #! Forgets the actions that an ended lazy registration registered; see endLazyActionRegs()
+    private:internal static endLazyActionRegsIntern(string app, int reg_id) {
         foreach hash<auto> i in (lazy_action_regs{app}.pairIterator()) {
             if (i.value == reg_id) {
                 remove lazy_action_regs{app}{i.key};
@@ -10134,13 +11003,53 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
-    #! Runs initialization and catches exceptions
-    private:internal static doInit(hash<auto> h) {
-        try {
-            DataProviderActionCatalog::doInitIntern(h);
-        } catch (hash<ExceptionInfo> ex) {
-            DataProviderActionCatalog::reportInitializationFailure(h.kind, h.app, h.action, ex,
-                h.module_context);
+    #! Runs a pending registration, and retains its failure as an initialization failure
+    /** A stop of the thread that ended the registration (one that is pending, see stopPending()) is not its failure:
+        nothing is recorded, and the exception is raised to the reader.  A registration that was pending is restored,
+        and the next reader runs it again, as a lazy registration that a stop ended (see doLazyInit()), unless what it
+        registers was registered or made pending again meanwhile, by itself before the stop or by another registration.
+        A registration that runs at once (\a now, see runRegistrationNow()) is not restored: it was never pending, and
+        it runs only where it was registered, under the sandbox that governs its registrant, if any (qore#9682)
+
+        @param h the registration
+        @param now @ref True if the registration runs at once, on the registrant's thread
+    */
+    private:internal static doInit(hash<auto> h, bool now = False) {
+        # the failure as plain data, with the original released (see runForFailure())
+        if (*hash<ExceptionInfo> ex = DataProviderActionCatalog::runForFailure(sub () {
+                DataProviderActionCatalog::doInitIntern(h);
+            })) {
+            if (DataProviderActionCatalog::isTransientFailure(ex) && DataProviderActionCatalog::stopPending()) {
+                if (!now) {
+                    defer_thread_cancel(\DataProviderActionCatalog::restorePending(), h);
+                }
+                throw ex.err, ex.desc, ex.arg;
+            }
+            # a copy as plain data already
+            DataProviderActionCatalog::recordFailure(h.kind, h.app, h.action, ex, h.module_context, True);
+        }
+    }
+
+    #! Restores a pending registration that a stop ended (see doInit()), unless what it registers is registered or
+    #! pending
+    /** Runs with the cancellation of the thread deferred (one lock, no loop and no code of a caller), as a stop is
+        pending; it is raised at the next cancellation point.  The catalog lock is released without a delivery of
+        changes, as none is made here
+    */
+    private:internal static restorePending(hash<auto> h) {
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            lck.unlock();
+        }
+        if (h.kind == "app") {
+            if (!appcache{h.app} && !initmap{h.app}) {
+                initmap{h.app} = h;
+            }
+        } else if (!app_actionmap{h.app}{h.action} && !initactionmap{h.app}{h.action}) {
+            initactionmap{h.app}{h.action} = h;
         }
     }
 

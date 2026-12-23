@@ -1,0 +1,387 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - changes of the kqueue-based EventLoop by other threads while a thread waits in it
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class EventLoopThreadsTest
+
+#! set when a value of this class is destroyed; its destructor uses the loop that released it
+class LoopUser {
+    public {
+        EventLoop loop;
+        Queue destroyed;
+    }
+
+    constructor(EventLoop loop, Queue destroyed) {
+        self.loop = loop;
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        # waits forever if the loop released this with its lock held
+        destroyed.push(loop.timerCount());
+    }
+}
+
+#! a file whose destructor uses the loop
+class LoopFile inherits ReadOnlyFile {
+    public {
+        *LoopUser user;
+    }
+
+    constructor(string path, LoopUser user) : ReadOnlyFile(path) {
+        self.user = user;
+    }
+}
+
+#! An EventLoop can be changed or deleted by another thread while a thread waits in poll() (qore#9678)
+/** poll() read the objects of the registrations through raw pointers after its wait, while another thread could remove
+    and destroy them; run this test with valgrind, and with helgrind or ThreadSanitizer
+*/
+class EventLoopThreadsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("EventLoopThreads", "1.0", \ARGV) {
+        addTestCase("del() does not wait for a poll", \delDuringPollTest());
+        addTestCase("add() wakes a poll with a ready socket", \addDuringPollTest());
+        addTestCase("add() wakes a poll that waits for a timer only", \addDuringTimerPollTest());
+        addTestCase("add() wakes a poll with a regular file", \addFileDuringPollTest());
+        addTestCase("addTimer() shortens the wait of a poll", \addTimerDuringPollTest());
+        addTestCase("the deletion of the loop ends a poll", \deleteDuringPollTest());
+        addTestCase("sockets removed and destroyed while another thread polls", \removeRaceTest());
+        addTestCase("the loop deleted while another thread polls", \deleteLoopTest());
+        addTestCase("timers added and canceled while another thread polls", \timerRaceTest());
+        addTestCase("the loop releases objects without its lock", \releaseTest());
+        addTestCase("a descriptor or an object registered again", \registerAgainTest());
+        set_return_value(main());
+    }
+
+    #! returns a connected pair (client, server)
+    private list<Socket> getPair(Socket client = new Socket()) {
+        Socket l();
+        l.bindINET("127.0.0.1", "0", True);
+        l.listen();
+        on_exit l.close();
+        client.connectINET("127.0.0.1", l.getSocketInfo(False).port, 60s);
+        return (client, l.accept(60s));
+    }
+
+    #! polls in a thread of its own until the poll returns events or raises an exception, and pushes the result
+    private startPoll(EventLoop loop, Counter started, Queue result) {
+        started.inc();
+        background sub () {
+            started.dec();
+            try {
+                result.push({"events": loop.poll(60s)});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err});
+            }
+        }();
+        started.waitForZero(60s);
+    }
+
+    delDuringPollTest() {
+        # repeated, as the poll can start after the change
+        for (int i = 0; i < 20; ++i) {
+            EventLoop loop();
+            list<Socket> idle = getPair();
+            list<Socket> other = getPair();
+            loop.add(idle[0], SOCK_POLLIN);
+            loop.add(other[0], SOCK_POLLIN);
+            Queue result();
+            startPoll(loop, new Counter(), result);
+            # returns while the other thread waits
+            loop.del(other[0]);
+            assertEq(1, loop.size(), "the socket is removed while the other thread polls");
+            assertEq(0, result.size(), "the poll still waits");
+            other[1].send("x");
+            idle[1].send("x");
+            hash<auto> res = result.get(60s);
+            assertEq(1, res.events.size(), "one socket is reported");
+            assertTrue(res.events[0].socket == idle[0], "the one that is still registered");
+        }
+    }
+
+    addDuringPollTest() {
+        for (int i = 0; i < 20; ++i) {
+            EventLoop loop();
+            list<Socket> idle = getPair();
+            loop.add(idle[0], SOCK_POLLIN);
+            Queue result();
+            startPoll(loop, new Counter(), result);
+            list<Socket> ready = getPair();
+            ready[1].send("x");
+            loop.add(ready[0], SOCK_POLLIN);
+            hash<auto> res = result.get(60s);
+            assertEq(1, res.events.size(), "one socket is reported");
+            assertTrue(res.events[0].socket == ready[0], "the one that was added while the other thread polled");
+        }
+    }
+
+    addDuringTimerPollTest() {
+        for (int i = 0; i < 20; ++i) {
+            EventLoop loop();
+            loop.addTimer(now_us() + 1h, "timer");
+            Queue result();
+            startPoll(loop, new Counter(), result);
+            list<Socket> ready = getPair();
+            ready[1].send("x");
+            loop.add(ready[0], SOCK_POLLIN);
+            hash<auto> res = result.get(60s);
+            assertEq(1, res.events.size(), "one event is reported");
+            assertTrue(res.events[0].socket == ready[0], "that of the socket");
+        }
+    }
+
+    addFileDuringPollTest() {
+        TmpFile tmp("qore-EventLoopThreads-");
+        list<Socket> idle = getPair();
+        # the poll waits or has not started when the file is added
+        for (int i = 0; i < 20; ++i) {
+            EventLoop loop();
+            loop.add(idle[0], SOCK_POLLIN);
+            Counter started();
+            Queue result();
+            startPoll(loop, started, result);
+            started.waitForZero(60s);
+            loop.add(tmp.file, SOCK_POLLIN);
+            hash<auto> res = result.get(50s);
+            assertEq(1, res.events.size(), "one event is reported");
+            assertTrue(res.events[0].socket == tmp.file, "that of the file");
+        }
+    }
+
+    addTimerDuringPollTest() {
+        list<Socket> idle = getPair();
+        for (int i = 0; i < 20; ++i) {
+            EventLoop loop();
+            loop.add(idle[0], SOCK_POLLIN);
+            Counter started();
+            Queue result();
+            startPoll(loop, started, result);
+            started.waitForZero(60s);
+            int id = loop.addTimer(now_us(), i);
+            hash<auto> res = result.get(50s);
+            assertEq(1, res.events.size(), "one event is reported");
+            assertEq((id, i), (res.events[0].timer_id, res.events[0].timer_udata), "that of the timer");
+        }
+    }
+
+    deleteDuringPollTest() {
+        for (int i = 0; i < 20; ++i) {
+            EventLoop loop();
+            # open until the poll has ended, so that the deletion is all that can end it
+            Socket peer;
+            {
+                # the loop has the only reference: the system drops the socket when it is destroyed
+                list<Socket> idle = getPair();
+                peer = idle[1];
+                loop.add(idle[0], SOCK_POLLIN);
+            }
+            Counter started();
+            Queue result();
+            startPoll(loop, started, result);
+            started.waitForZero(60s);
+            delete loop;
+            hash<auto> res = result.get(50s);
+            assertTrue(!res.err || res.err == "OBJECT-ALREADY-DELETED", sprintf("result of the poll: %y", res));
+            peer.close();
+        }
+    }
+
+    removeRaceTest() {
+        EventLoop loop();
+        # keeps the loop from being empty, so that every poll reaches the system
+        list<Socket> idle = getPair();
+        loop.add(idle[0], SOCK_POLLIN);
+        Queue errors();
+        Counter pollers();
+        bool stop = False;
+        # also after an error: the pollers run until then
+        on_exit stop = True;
+        for (int i = 0; i < 2; ++i) {
+            pollers.inc();
+            background sub () {
+                on_exit pollers.dec();
+                try {
+                    while (!stop) {
+                        foreach hash<EventPollInfo> ev in (loop.poll(1ms)) {
+                            if (!(ev.events & SOCK_POLLIN)) {
+                                errors.push(sprintf("unexpected event: %y", ev.events));
+                            }
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+        }
+        for (int i = 0; i < 300; ++i) {
+            # ready at once, so that the polls report it while it is removed
+            list<Socket> pair = getPair();
+            pair[1].send("x");
+            Socket s = pair[0];
+            remove pair;
+            loop.add(s, SOCK_POLLIN);
+            loop.del(s);
+            if (i % 2) {
+                # the last reference, unless a poll has one
+                remove s;
+            } else {
+                delete s;
+            }
+        }
+        stop = True;
+        pollers.waitForZero(60s);
+        assertEq(NOTHING, errors.size() ? errors.get() : NOTHING, "the polls raised no errors");
+        assertEq(1, loop.size(), "every socket was removed");
+    }
+
+    deleteLoopTest() {
+        for (int i = 0; i < 50; ++i) {
+            EventLoop loop();
+            Queue result();
+            Socket peer;
+            {
+                list<Socket> pair = getPair();
+                peer = pair[1];
+                loop.add(pair[0], SOCK_POLLIN);
+                loop.addTimer(now_us() + 1h, {"a": i});
+            }
+            startPoll(loop, new Counter(), result);
+            if (i % 2) {
+                peer.send("x");
+                delete loop;
+            } else {
+                # a short timer ends the wait of the poll if it has not started
+                loop.addTimer(now_us() + 1ms, "end");
+                peer.send("x");
+                delete loop;
+            }
+            hash<auto> res = result.get(60s);
+            # the poll reported the socket before the deletion, returned nothing, or did not start
+            assertTrue(!res.err || res.err == "OBJECT-ALREADY-DELETED", sprintf("result of the poll: %y", res.err));
+        }
+    }
+
+    timerRaceTest() {
+        EventLoop loop();
+        list<Socket> idle = getPair();
+        loop.add(idle[0], SOCK_POLLIN);
+        Queue fired();
+        Counter poller(1);
+        bool stop = False;
+        # also after an error: the poller runs until then and its timers have fired
+        on_exit stop = True;
+        background sub () {
+            on_exit poller.dec();
+            while (!stop || loop.timerCount()) {
+                foreach hash<EventPollInfo> ev in (loop.poll(1ms)) {
+                    fired.push(ev.timer_udata.id);
+                }
+            }
+        }();
+        hash<string, bool> expected();
+        for (int i = 0; i < 500; ++i) {
+            int id = loop.addTimer(now_us(), {"id": i});
+            if (i % 2 && loop.cancelTimer(id)) {
+                continue;
+            }
+            expected{i} = True;
+        }
+        stop = True;
+        poller.waitForZero(60s);
+        assertEq(expected.size(), fired.size(), "each timer that was not canceled fired once");
+        while (!fired.empty()) {
+            remove expected{fired.get()};
+        }
+        assertEq(0, expected.size(), "with its own data");
+    }
+
+    releaseTest() {
+        EventLoop loop();
+        Queue destroyed();
+        int id = loop.addTimer(now_us() + 1h, new LoopUser(loop, destroyed));
+        assertTrue(loop.cancelTimer(id), "the timer is canceled");
+        assertEq(0, destroyed.get(60s), "its data is destroyed without the lock of the loop");
+
+        TmpFile tmp("qore-EventLoopThreads-");
+        LoopFile file(tmp.path, new LoopUser(loop, destroyed));
+        loop.add(file, SOCK_POLLIN);
+        int fd = file.getPollableDescriptor();
+        file.close();
+        # the loop has the last reference to the closed file
+        remove file;
+        assertEq(0, destroyed.size(), "the loop keeps the closed file");
+        # the lowest free number is given to the next file opened
+        ReadOnlyFile next(tmp.path);
+        on_exit next.close();
+        if (next.getPollableDescriptor() != fd) {
+            testSkip("the number of the closed file was not given to the next file");
+        }
+        loop.add(next, SOCK_POLLIN);
+        assertEq(0, destroyed.get(60s), "the replaced file is destroyed without the lock of the loop");
+        assertEq(1, loop.size(), "the new file is registered");
+        loop.del(next);
+        assertEq(0, loop.size(), "the loop is empty");
+    }
+
+    registerAgainTest() {
+        EventLoop loop();
+        list<Socket> pair = getPair();
+        pair[1].send("x");
+        loop.add(pair[0], SOCK_POLLIN);
+        loop.add(pair[0], SOCK_POLLIN | SOCK_POLLOUT);
+        assertEq(1, loop.size(), "an object registered again has one registration");
+        *list<hash<EventPollInfo>> ev = loop.poll(60s);
+        assertEq(SOCK_POLLIN | SOCK_POLLOUT, ev[0].events, "with its new events");
+
+        loop.del(pair[0]);
+        assertEq(0, loop.size(), "and is removed once");
+
+        # a file is closed without being removed, and its number given to another one
+        TmpFile tmp("qore-EventLoopThreads-");
+        ReadOnlyFile closed(tmp.path);
+        int fd = closed.getPollableDescriptor();
+        loop.add(closed, SOCK_POLLIN);
+        # reported once; the new file, which the system cannot tell from this one, is reported all the same
+        assertTrue(loop.poll(60s)[0].socket == closed, "the first file is reported");
+        closed.close();
+        ReadOnlyFile reused(tmp.path);
+        on_exit reused.close();
+        if (reused.getPollableDescriptor() != fd) {
+            testSkip("the number of the closed file was not given to the next file");
+        }
+        loop.add(reused, SOCK_POLLIN);
+        assertEq(1, loop.size(), "the new file replaces the closed one");
+        loop.del(closed);
+        assertEq(1, loop.size(), "the removal of the closed file does not remove the new one");
+        # a file is ready at once
+        ev = loop.poll(1s);
+        assertEq(1, ev.size(), "one file is reported");
+        assertTrue(ev[0].socket == reused, "the new one");
+        loop.del(reused);
+        assertEq(0, loop.size(), "the loop is empty");
+
+        # an object that is opened again with another descriptor
+        list<Socket> first = getPair();
+        loop.add(first[0], SOCK_POLLOUT);
+        first[0].close();
+        # takes the number of the closed descriptor
+        list<Socket> taken = getPair();
+        list<Socket> second = getPair(first[0]);
+        loop.add(first[0], SOCK_POLLOUT);
+        assertEq(1, loop.size(), "the object has one registration");
+        ev = loop.poll(60s);
+        assertEq(1, ev.size(), "and is reported once");
+        assertTrue(ev[0].socket == first[0], "with its new descriptor");
+        loop.del(first[0]);
+        assertEq(0, loop.size(), "the loop is empty again");
+        delete taken;
+        delete second;
+    }
+}

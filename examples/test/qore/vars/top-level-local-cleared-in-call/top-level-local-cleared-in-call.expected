@@ -1,0 +1,117 @@
+=== 1. top-level store + callee remove ===
+dtor 0
+dropped
+after drop
+=== 2. top-level read + callee remove ===
+dtor 1
+dropped
+after read drop (1)
+=== 3. function read + callee remove ===
+dtor 2
+dropped
+run_load_and_drop (2)
+after run_load_and_drop
+=== 4. callee replace + clear ===
+dtor 3
+replaced 4
+after replace
+dtor 4
+cleared
+after clear
+=== 5. typed top-level locals ===
+dtor 5
+dropped typed
+after drop_typed (5)
+dtor 500
+replaced typed 6
+after replace_typed (500 -> 6)
+dtor 7
+dropped any
+after drop_any (7)
+dtor 8
+dropped code
+after drop_code
+=== 6. top-level container in-place mutation ===
+tl=[1, 2, 3] wl=[1, 2, 3] prev_len=2
+th={a: 1, b: 2} wh={a: 1, b: 2} prev_a=1
+=== 7. destructor-triggered clear ===
+dtor 9
+killer cleared o
+after killer
+=== 8. closure and on_exit ===
+dtor 10
+closure dropped
+after closure
+before on_exit (11)
+dtor 11
+dropped
+on_exit after drop
+after on_exit
+=== 9. argument and receiver safety ===
+dropped
+f_arg got 12
+dtor 12
+after f_arg(o, drop)
+dropped
+f_arg got 13
+dtor 13
+after f_arg(o = new, drop)
+in dropSelf 14 before
+in dropSelf 14 after
+dtor 14
+after dropSelf
+=== 10. references, fused int ops, scalar cache ===
+rx=42 r=42
+rx=99 ra=99
+fi=6
+dtor 15
+dropped fo
+after fo fsum=0
+si=145
+=== 11. hot tiered function ===
+hot_ok=150
+=== 12. auto ref +=, union, foreach, weak receiver, self/chained assign ===
+ref_str="42" (string)
+ref_list_uninit=[42] (list)
+ref_list_weak=[1, 2, 3] weak=[1, 2, 3]
+ref_hash_weak={a: 1, b: 2} weak={a: 1, b: 2}
+ref_try_str="77" (string)
+dtor 16
+dropped uo
+after drop_uo
+dropped fe_o
+after drop_fe_o (17)
+dtor 17
+in dropSelf 18 before
+in dropSelf 18 after
+dtor 18
+after weak dropSelf
+dtor 19
+dropped
+after self-assign drop
+dropped
+chain_a=20
+dtor 20
+after chain_a
+=== 13. top-level string/binary/data cached scalars ===
+before: "init" "opt" 0102 0a0b "soft" "d0"
+after mutate: "mut" null 0304 null "123" ff
+after append: "mut-app" (was 3) 030405 (was 2)
+f_str_arg got "mut-app" (ts now "after-arg")
+f_bin_arg got 030405 (tb now 99)
+ts_after_auto_ref="via-auto-ref"
+ts_after_callee_ref="via-callee-ref"
+s_loop_len=500
+hot_scalar_ok=150
+=== 14. read through a top-level reference ===
+mark ref read
+dtor 901
+after ref read 901
+mark loop ref read
+dtor 902
+after loop ref read [903, 904]
+dtor 904
+mark plain read
+after plain read 904
+=== done ===
+dtor 6

@@ -1001,6 +1001,11 @@ DLLLOCAL QoreCallMatch qore_match_default_call(const AbstractQoreFunctionVariant
 DLLLOCAL QoreCallMatch qore_match_lexical_user_call(const AbstractQoreFunctionVariant* variant,
     const UserSignature* signature, const QoreCallMatchInput& input);
 
+//! call flag that CodeEvaluationHelper::initImplTd() sets, never a caller (qore#9565): the call of a builtin is made
+//! through a call reference that recorded its creator (QoreCallRefCreatorOptions::creator_pgm); outside QRFV_MASK, and
+//! not QCEF_DEFER_DOMAIN_PO (see there)
+#define QCEF_REFERENCE_CREATOR (1u << 9)
+
 //! Evaluates a call
 /** The provenance of the receiver (QoreSandboxProvenanceHelper) is applied before the Program of the call is entered
     (ProgramThreadCountContextHelper), so it is a base listed before that one: bases are destroyed in the reverse order,
@@ -1336,6 +1341,14 @@ public:
         return stmt;
     }
 
+    //! returns the creator of the call reference that a call of a builtin method is made through, or nullptr if it is
+    //! not made through one (qore#9565)
+    /** The creator belongs to the reference, which its caller keeps for the call; see QoreReceiverCallerCreationScope
+    */
+    DLLLOCAL const QoreCallRefCreatorOptions* getReferenceCreator() const {
+        return call_flags & QCEF_REFERENCE_CREATOR ? reference_creator : nullptr;
+    }
+
     //! Returns the Program that compiled/executes the called code (the entered Program for cross-Program calls,
     //! or the caller's Program for same-Program / builtin calls; qore#9219).
     DLLLOCAL const QoreProgram* getCodeProgram() const override {
@@ -1395,7 +1408,13 @@ protected:
     /** set only by the constructors for named calls and read only by initImpl<..., true>() / findVariantNamed(); the
         constructors for other calls leave it unset, as initializing it would cost every call (see M4 phase 1 perf)
     */
-    const name_vec_t* arg_names;
+    // The names are read only by the variant search, before the frame is pushed; the creator is set when the frame of
+    // a builtin is pushed (qore#9565).  Share the storage rather than enlarge every frame.
+    union {
+        const name_vec_t* arg_names;
+        //! see getReferenceCreator(); set, and read, only with QCEF_REFERENCE_CREATOR
+        const QoreCallRefCreatorOptions* reference_creator;
+    };
     QoreListNodeEvalOptionalRefHolder tmp;
     const QoreTypeInfo* returnTypeInfo; // saved return type info
     //! The explicit receiver type, or the object's type after init(); no separate copy is needed.
@@ -3662,6 +3681,9 @@ public:
     */
     DLLLOCAL bool hasInheritedVariants() const;
 
+    //! Returns true if the caller's class can affect which method variants are visible
+    DLLLOCAL bool hasNonPublicMethodVariants() const;
+
     //! Returns the single own variant if an inherited overload cannot be selected for this positional call.
     DLLLOCAL const AbstractQoreFunctionVariant* getSinglePositionalMethodVariant(unsigned nargs) const;
 
@@ -4037,6 +4059,8 @@ public:
     /** @param drop_pass true for the search made again when no variant matches a call that gives more arguments than
         some variants have parameters: only a variant that leaves an argument that always has a value unused is a
         candidate then; such a variant ranks below every variant that takes all the arguments (qore#8433)
+        @param deferred_candidate receives the positional candidate deferred by parseOtherVariantMayMatch(), if any,
+        for a stronger check of argument values after the ordinary parse checks (qore#9765)
     */
     DLLLOCAL const AbstractQoreFunctionVariant* parseFindVariant(const QoreProgramLocation* loc,
             const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
@@ -4044,7 +4068,8 @@ public:
             QoreTypeParamInstantiation* type_param_inst = nullptr,
             const type_vec_t* explicit_type_args = nullptr,
             const arg_value_vec_t* args_with_value = nullptr,
-            const QoreTypeInfo** deferred_rt = nullptr, bool drop_pass = false) const;
+            const QoreTypeInfo** deferred_rt = nullptr, bool drop_pass = false,
+            const AbstractQoreFunctionVariant** deferred_candidate = nullptr) const;
 
     //! Finds a variant using parse-time type-vector semantics without emitting parse diagnostics.
     /** @param runtime_possible if not nullptr, set to true if no variant is returned because the variant is selected

@@ -113,6 +113,9 @@ public:
         return trset.empty() && crmap.empty();
     }
 
+    //! Returns true if the list holds a resource of \a pgm, apart from those that a running purge has taken
+    DLLLOCAL bool hasResources(const QoreProgram* pgm) const;
+
     //! Returns true while a purge of the list runs: the list cannot be deleted then
     DLLLOCAL bool isPurging() const {
         return snapshot;

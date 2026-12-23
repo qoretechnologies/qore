@@ -46,6 +46,9 @@ class GoogleRestClientNarrowedCallerHashTest inherits QUnit::Test {
 
     connectionTest() {
         assertThrows("CONNECTION-OPTION-ERROR", "missing required options", sub () {
+            new GoogleRestConnection({"name": "google", "url": "grests://www.googleapis.com"});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", "missing required options", sub () {
             new GoogleDriveRestConnection({
                 "name": "gd",
                 "url": "https://www.googleapis.com",

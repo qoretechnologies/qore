@@ -581,6 +581,8 @@ public class A2aClient {
             manager that the client creates, also the managers that close() creates again (qore#9124)
         */
         hash<auto> tls_mgr_opts = {};
+        #! HTTP-level connection manager options forwarded from opts (qore#9749)
+        hash<auto> http_mgr_opts = {};
         #! Proxy URL forwarded to every connection manager of the client (qore#9722)
         *string proxy_url;
     }
@@ -691,9 +693,15 @@ public class A2aClient {
         timeout = opts.timeout ?? DefaultTimeout;
         logger = opts.logger;
         default_headers = opts.headers ?? {};
+        http_mgr_opts = HttpClientIo::http_client_http_manager_options(opts);
+        if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, default_headers, self.url)) {
+            default_headers."Authorization" = auth;
+        }
 
         if (opts.http_version == "1.0" || opts.http_version == "1.1") {
             protocol = "h1";
+        } else if (http_mgr_opts.protocol) {
+            protocol = http_mgr_opts.protocol;
         }
         mgr = createConnectionManager();
     }
@@ -1341,6 +1349,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             };
         # the caller's TLS client options, for every manager of the client (qore#9124)
         mgr_opts += tls_mgr_opts;
+        # HTTP-level connection manager options (qore#9749)
+        mgr_opts += http_mgr_opts;
         if (proxy_url.val()) {
             mgr_opts.proxy_url = proxy_url;
         }

@@ -47,8 +47,14 @@ QoreObject* qore_new_channel_iterator_object(QoreProgram* pgm, QoreChannel* ch) 
 
 QoreObject* qore_new_channel_iterator_object(QoreProgram* pgm, QoreChannel* ch, const type_vec_t& type_args) {
     const QoreTypeInfo* element_type = type_args.empty() ? autoTypeInfo : type_args[0];
-    QoreObject* rv = new QoreObject(QC_CHANNELITERATOR, pgm, new QoreChannelIterator(ch, false, element_type));
-    rv->setInstantiatedTypeInfo(QC_CHANNELITERATOR->getTypeInfo(type_args));
+    const QoreTypeInfo* type_info = QC_CHANNELITERATOR->getTypeInfo(type_args);
+    // released if the object cannot be created
+    ExceptionSink xsink;
+    ReferenceHolder<QoreChannelIterator> iterator(new QoreChannelIterator(ch, false, element_type), &xsink);
+    QoreObject* rv = new QoreObject(QC_CHANNELITERATOR, pgm, *iterator);
+    // the object's now
+    iterator.release();
+    rv->setInstantiatedTypeInfo(type_info);
     return rv;
 }
 

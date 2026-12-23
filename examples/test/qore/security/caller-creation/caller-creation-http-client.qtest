@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationHttpClientTest
+
+#! the operations of HTTPClient::startPollConnect() and HTTPClient::startPollSendRecv() (also one that reports an error
+#! of the connection's acquisition), the EventNotifier that such an operation waits on, and the trust store in the
+#! configuration of HTTPClient::getHttpConfig() are the caller's (qore#9565)
+class CallerCreationHttpClientTest inherits CallerCreationTest {
+    public {
+        const Source = "
+HTTPClient sub own_client(hash<auto> ctx) {
+    return new HTTPClient({\"url\": \"http://127.0.0.1:\" + ctx.port});
+}
+
+HTTPClient sub own_tls_client(hash<auto> ctx) {
+    return new HTTPClient({\"url\": \"https://127.0.0.1:\" + ctx.port, \"ssl_trust_store\": ctx.store});
+}
+
+#! a client whose connections cannot be acquired: HTTP/3, which it requires, needs TLS
+HTTPClient sub own_h3_client(hash<auto> ctx) {
+    return new HTTPClient({\"url\": \"http://127.0.0.1:\" + ctx.port, \"http3_mode\": \"required\"});
+}
+
+#! the operations, which their notifiers need
+list<auto> keep;
+
+object sub start_poll_send_recv(HTTPClient c, hash<auto> ctx) {
+    return c.startPollSendRecv(\"GET\", \"/\", \"\");
+}
+
+#! the EventNotifier that the operation of a request waits on: the server of the test never responds, so the
+#! operation always waits (a connect operation can be done before it is polled)
+object sub notifier(HTTPClient c, hash<auto> ctx) {
+    object op = c.startPollSendRecv(\"GET\", \"/\", \"\");
+    keep += op;
+    return op.continuePoll().socket;
+}
+
+#! the EventNotifier that a connect operation waits on: the operation of a client that needs TLS always waits for the
+#! handshake, as the server of the test never answers it
+object sub connect_notifier(HTTPClient c, hash<auto> ctx) {
+    object op = c.startPollConnect();
+    keep += op;
+    return op.continuePoll().socket;
+}
+
+object sub start_poll_connect(HTTPClient c, hash<auto> ctx) {
+    return c.startPollConnect();
+}
+
+object sub config_trust_store(HTTPClient c, hash<auto> ctx) {
+    return c.getHttpConfig().ssl_trust_store;
+}
+";
+    }
+
+    constructor() : CallerCreationTest("CallerCreationHttpClientTest", Source) {
+        addTestCase("HTTPClient", \httpClient());
+        set_return_value(main());
+    }
+
+    httpClient() {
+        # the listener that the clients connect to; their connections wait in its backlog
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0);
+        listener.listen(100);
+        SSLPrivateKey key = SSLPrivateKey::generate();
+        SSLCertificate cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+            "subject": {"CN": "Test CA"}, "ca": True, "key_usage": ("keyCertSign", "cRLSign"),
+        });
+        check({
+            "HTTPClient::startPollConnect()": ("own_client", "start_poll_connect"),
+            "HTTPClient::getHttpConfig()": ("own_tls_client", "config_trust_store"),
+            "HTTPClient::startPollSendRecv()": ("own_client", "start_poll_send_recv"),
+            "HTTPClient::startPollConnect(): an error of the acquisition": ("own_h3_client", "start_poll_connect"),
+            # the client's connection also refers to the notifier, to signal it, but needs no right over the object
+            "the EventNotifier of HTTPClient::startPollSendRecv()": ("own_client", "notifier"),
+            "the EventNotifier of HTTPClient::startPollConnect()": ("own_tls_client", "connect_notifier"),
+        }, {"port": listener.getSocketInfo().port, "store": new SSLTrustStore(cert)});
+    }
+}

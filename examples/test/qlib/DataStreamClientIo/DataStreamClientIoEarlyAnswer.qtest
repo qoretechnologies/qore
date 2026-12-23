@@ -1,0 +1,652 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** An answer that arrives before the source of a streamed request has finished: the caller gets the server's error, or
+    SEND-ABORTED for a good answer, and the server never gets the data sent until then as a complete upload (qore#9738)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires json
+%requires yaml
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataStreamUtil
+%requires HttpClientIo
+%requires DataStreamClientIo
+%requires ../../TestCertificates.qm
+%requires ../../TestConnectionCount.qm
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class DataStreamClientIoEarlyAnswerTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! The timeout of the clients: longer than the guard, so that no timeout ends a wait of the test
+const ClientTimeout = 10m;
+
+#! How a server answers one request
+class Plan {
+    public {
+        int status;
+        hash<string, string> headers;
+        #! the parts of the body, each sent on its own
+        list<binary> body;
+        #! the answer is sent after the first part of the request, and not after its end
+        bool early;
+        #! if set, the look of the client for an answer with this number waits until the whole answer is queued for it
+        int look = 0;
+        #! the answer has no end: the server waits for the rest of the request first
+        bool held = False;
+        #! if set, the HTTP/2 server resets the stream with this code after its answer
+        *int reset;
+        #! zero when the client has queued the whole answer for its reader, for a plan with @ref look
+        Counter queued(1);
+        #! an entry when the answer has been sent
+        Queue answered();
+        #! how the request ended, with the number of its records
+        Queue end();
+    }
+
+    constructor(int status, hash<string, string> headers, list<binary> body, bool early = True) {
+        self.status = status;
+        self.headers = headers;
+        self.body = body;
+        self.early = early;
+    }
+
+    #! reports the end of a request
+    ended(binary data, string how) {
+        int records = 0;
+        string str = data.toString("ISO-8859-1");
+        for (int pos = 0; (pos = str.find("record", pos)) >= 0; ++pos) {
+            ++records;
+        }
+        end.push(sprintf("%s, %d record%s", how, records, records == 1 ? "" : "s"));
+    }
+}
+
+#! Answers a streamed HTTP/3 request as planned
+class QuicPlanHandler inherits AbstractHttpRequestHandler {
+    private {
+        Plan plan;
+    }
+
+    constructor(Plan plan) {
+        self.plan = plan;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        Socket sock = cx."header-info".sock;
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        bool sent = False;
+        binary data;
+        code answer = sub () {
+            if (!sent) {
+                sent = True;
+                binary all;
+                map all += $1, plan.body;
+                sock.submitQuicResponse(session_id, stream_id, plan.status, plan.headers, all ? all : NOTHING);
+                plan.answered.push(True);
+            }
+        };
+        string how = "complete";
+        try {
+            while (*binary part = sock.readQuicStreamDataBlock(session_id, stream_id, Guard)) {
+                data += part;
+                if (plan.early) {
+                    answer();
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            how = "aborted";
+        }
+        if (how == "complete") {
+            answer();
+        }
+        plan.ended(data, how);
+        return <HttpResponseInfo>{"reply_sent": True};
+    }
+}
+
+public class DataStreamClientIoEarlyAnswerTest inherits QUnit::Test {
+    private {
+        const Protocols = ("datastream", "connect");
+        const Versions = ("1.1", "2.0", "3.0");
+        const Methods = ("sendDataStream", "sendRecvDataStream");
+        const Yaml = "text/yaml";
+        const ConnectType = "application/connect+yaml";
+        const MaxFrame = 16384;
+    }
+
+    constructor() : Test("DataStreamClientIoEarlyAnswerTest", "1.0", \ARGV) {
+        foreach string http in (Versions) {
+            string label = sprintf("datastream over HTTP/%s: ", http);
+            addTestCase(label + "an error before the source has finished", \earlyErrorTest(), http);
+            addTestCase(label + "a good answer before the source has finished", \earlyGoodTest(), http);
+            # the client looks for an answer before each part: the second look is the one before the end of the source
+            addTestCase(label + "a good answer when the source has finished", \finishedTest(), (http, 2));
+            addTestCase(label + "a good answer while the source finishes", \finishedTest(), (http, 0));
+            addTestCase(label + "a good answer while the source has more data", \moreTest(), http);
+            addTestCase(label + "a good answer when the source raises an exception", \sourceErrorTest(), (http, 2));
+            addTestCase(label + "a good answer while the source raises an exception", \sourceErrorTest(), (http, 0));
+        }
+        map addTestCase(sprintf("datastream over HTTP/%s: a good answer that waits for the rest of the request", $1),
+            \heldTest(), $1), ("1.1", "2.0");
+        addTestCase("datastream over HTTP/2: an answer and a reset while the source finishes", \resetTest());
+        addTestCase("datastream over HTTP/2: a good answer and a reset while the source finishes", \goodResetTest());
+        foreach string protocol in (Protocols) {
+            map addTestCase(sprintf("%s over HTTP/%s: an error status without a body", protocol, $1), \emptyErrorTest(),
+                (protocol, $1)), Versions;
+        }
+        addTestCase("connect over HTTP/1.1: a good answer before the source has finished", \connectEndedTest());
+        addTestCase("connect over HTTP/2: a good answer does not end the request", \connectDuplexTest());
+        set_return_value(main());
+    }
+
+    #! the HTTP/1.1 server
+    private static serve1(Socket listener, Plan plan) {
+        try {
+            Socket s = TestConnectionCount::acceptOwn(listener, Guard);
+            on_exit s.close();
+            hash<auto> h = s.readHTTPHeader(Guard);
+            code answer = sub () {
+                binary all;
+                map all += $1, plan.body;
+                hash<auto!> hdr = plan.headers + {"Connection": "close"};
+                if (plan.status != 204) {
+                    hdr."Content-Length" = all.size() + (plan.held ? 1 : 0);
+                }
+                s.sendHTTPResponse(plan.status, "Answer", "1.1", hdr, all);
+                plan.answered.push(True);
+            };
+            binary raw;
+            bool sent = False;
+            string how = "complete";
+            if (h."transfer-encoding" =~ /chunked/) {
+                while (raw.size() < 5 || raw.substr(-5) != binary("0\r\n\r\n")) {
+                    binary part = s.recvBinary(0, Guard);
+                    if (!part) {
+                        how = "aborted";
+                        break;
+                    }
+                    raw += part;
+                    if (plan.early && !sent) {
+                        sent = True;
+                        answer();
+                    }
+                }
+            } else if (int size = h."content-length".toInt()) {
+                raw = s.recvBinary(size, Guard);
+            }
+            if (!sent && how == "complete") {
+                answer();
+            }
+            plan.ended(raw, how);
+        } catch (hash<ExceptionInfo> ex) {
+            plan.ended(binary(), "aborted");
+        }
+    }
+
+    #! the HTTP/2 server
+    private static serve2(RawHttp2TestServer::RawHttp2Listener listener, Plan plan) {
+        binary data;
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            bool sent = False;
+            int pings = 0;
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                switch (f.type) {
+                    case RawHttp2TestServer::FramePing:
+                        # the client has read the answer when it acknowledges the first PING frame, and has handed it to
+                        # the stream when it acknowledges the second one
+                        if (f.payload == binary("answered")) {
+                            if (++pings == 1) {
+                                conn.sendFrame(RawHttp2TestServer::FramePing, 0, 0, binary("answered"));
+                            } else if (pings == 2) {
+                                plan.answered.push(True);
+                            }
+                        }
+                        continue;
+                    case RawHttp2TestServer::FrameRstStream:
+                        plan.ended(data, "aborted");
+                        continue;
+                    case RawHttp2TestServer::FrameData:
+                        data += f.payload;
+                        break;
+                    case RawHttp2TestServer::FrameHeaders:
+                        break;
+                    default:
+                        continue;
+                }
+                bool ended = (f.flags & RawHttp2TestServer::FlagEndStream).toBool();
+                if (!sent && (ended || (plan.early && f.payload && f.type == RawHttp2TestServer::FrameData))) {
+                    sent = True;
+                    DataStreamClientIoEarlyAnswerTest::answer2(conn, f.stream_id, plan);
+                    conn.sendFrame(RawHttp2TestServer::FramePing, 0, 0, binary("answered"));
+                }
+                if (ended) {
+                    plan.ended(data, "complete");
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection was closed
+            plan.ended(data, "aborted");
+        }
+    }
+
+    private static answer2(RawHttp2TestServer::RawHttp2Connection conn, int stream_id, Plan plan) {
+        # ":status" is entry 8 of the HPACK static table; the other fields are literals with a new name
+        binary h = <0803> + binary(string(plan.status));
+        foreach hash<auto> i in (plan.headers.pairIterator()) {
+            h += parse_hex_string(sprintf("00%02x", i.key.size())) + binary(i.key)
+                + parse_hex_string(sprintf("%02x", i.value.size())) + binary(i.value);
+        }
+        int last = plan.held ? 0 : RawHttp2TestServer::FlagEndStream;
+        conn.sendFrame(RawHttp2TestServer::FrameHeaders,
+            RawHttp2TestServer::FlagEndHeaders | (plan.body ? 0 : last), stream_id, h);
+        foreach binary part in (plan.body) {
+            bool last_part = $# == plan.body.size() - 1;
+            # a frame has at most the default SETTINGS_MAX_FRAME_SIZE
+            for (int pos = 0; pos < part.size(); pos += MaxFrame) {
+                conn.sendFrame(RawHttp2TestServer::FrameData, last_part && pos + MaxFrame >= part.size() ? last : 0,
+                    stream_id, part.substr(pos, MaxFrame));
+            }
+        }
+        if (exists plan.reset) {
+            conn.rstStream(stream_id, plan.reset);
+        }
+    }
+
+    #! makes one request to a new server
+    /** @param source called with the plan and the number of the call
+        @return \c err, \c desc and \c arg of the exception, \c items and \c eod of the callbacks, the \c body
+        of the result, \c calls of the source, and how the request \c ended
+    */
+    private static hash<auto!> request(string protocol, string http, string method, Plan plan, code source,
+            *hash<auto> opts) {
+        *Socket h1;
+        *RawHttp2TestServer::RawHttp2Listener h2;
+        *HttpServer h3;
+        on_exit {
+            if (h1) {
+                h1.close();
+            }
+            if (h2) {
+                h2.close();
+            }
+            if (h3) {
+                h3.stop();
+            }
+        }
+        string url;
+        switch (http) {
+            case "1.1":
+                h1 = new Socket();
+                h1.bindINET("127.0.0.1", "0", True);
+                h1.listen();
+                url = "http://127.0.0.1:" + h1.getSocketInfo().port;
+                background serve1(h1, plan);
+                break;
+            case "2.0":
+                h2 = new RawHttp2TestServer::RawHttp2Listener();
+                url = h2.getUrl();
+                background serve2(h2, plan);
+                break;
+            default:
+                h3 = new HttpServer(<HttpServerOptionInfo>{
+                    "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+                });
+                h3.setDefaultHandler("plan", new QuicPlanHandler(plan));
+                url = "https://127.0.0.1:" + h3.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+                h3.waitForAsyncIo();
+        }
+%ifdef QoreDebug
+        on_exit if (plan.look) {
+            HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook();
+            call_function("dbg_http_hold_clear");
+        }
+        if (plan.look) {
+            # the point only reports: its release counter is zero
+            call_function("dbg_http_hold_at", "stream-end-close", plan.queued, new Counter());
+            int looks = plan.look;
+            HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook(sub () {
+                if (!--looks) {
+                    plan.queued.waitForZero(Guard);
+                }
+            });
+        }
+%endif
+        hash<auto!> rv;
+        list<auto!> items = ();
+        list<string> ends = ();
+        int calls = 0;
+        {
+            DataStreamClientIo client({
+                "url": url,
+                "timeout": ClientTimeout,
+                "connect_timeout": ClientTimeout,
+                "accept_all_certs": True,
+                "protocol": protocol,
+                "http_version": http,
+            } + opts);
+            on_exit delete client;
+            code scb = auto sub () { return source(plan, ++calls); };
+            code recv = sub (auto data) { push items, data; };
+            code eod = sub (*string err) { push ends, err ?? "no error"; };
+            try {
+                switch (method) {
+                    case "sendDataStream":
+                        rv.body = client.sendDataStream(scb, "POST", "/x", ClientTimeout).body;
+                        break;
+                    case "sendRecvDataStream":
+                        client.sendRecvDataStream(scb, recv, eod, "POST", "/x", ClientTimeout);
+                        break;
+                    default:
+                        client.recvDataStream(recv, eod, "POST", "/x", {"a": "record"}, ClientTimeout);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+                rv.desc = ex.desc;
+                rv.arg = ex.arg;
+            }
+        }
+        rv.items = items;
+        rv.eod = ends;
+        rv.calls = calls;
+        rv.ended = plan.end.get(Guard);
+        return rv;
+    }
+
+    #! gives one record, and more when the server has answered
+    private static auto endless(Plan plan, int call) {
+        if (call == 2) {
+            plan.answered.get(Guard);
+        }
+        # an end, so that a client that does not see the answer does not send forever
+        return call > 1000 ? NOTHING : "record " + call;
+    }
+
+    #! the server's error ends an upload without an end, and the upload is not complete
+    earlyErrorTest(string http) {
+        foreach string method in (Methods) {
+            Plan plan(500, {"content-type": Yaml}, (binary(make_yaml({"err": "SERVER-ERROR", "desc": "refused"})),));
+            hash<auto> rv = request("datastream", http, method, plan, \endless());
+            assertEq("SERVER-ERROR", rv.err, method);
+            assertRegex("refused", rv.desc, method);
+            assertRegex("^aborted", rv.ended, method);
+            assertLt(1000, rv.calls, method);
+            assertEq((), rv.eod, method);
+        }
+    }
+
+    #! a good answer does not make an upload complete that is not
+    earlyGoodTest(string http) {
+        foreach string method in (Methods) {
+            foreach list<binary> body in ((), (binary(make_yaml("answer")),)) {
+                string label = sprintf("%s, %d", method, body.size());
+                Plan plan(200, {"content-type": Yaml}, body);
+                hash<auto> rv = request("datastream", http, method, plan, \endless());
+                assertEq("SEND-ABORTED", rv.err, label);
+                assertRegex("status code 200", rv.desc, label);
+                assertEq(200, rv.arg.hdr.status_code, label);
+                assertRegex("^aborted", rv.ended, label);
+                assertEq((), rv.eod, label);
+            }
+        }
+    }
+
+    #! the source has no more data when the answer has arrived: the server has all data, and the caller the whole answer
+    /** @param look the look for an answer that finds the whole answer, before the source is asked for its end; 0: the
+        answer arrives while the source is asked
+    */
+    finishedTest(string http, int look) {
+        skipWithoutHooks();
+        # larger than what one read of the response gives, and in several parts
+        list<string> records = map strmul(string($1), 20000), xrange(1, 9);
+        binary yaml;
+        map yaml += binary(make_yaml($1)), records;
+        hash<string, list<binary>> bodies = {
+            "one part": (yaml,),
+            "several parts": (yaml.substr(0, 7), yaml.substr(7, 30000), yaml.substr(30007)),
+            "compressed": (gzip(yaml),),
+            "no body": (),
+        };
+        foreach string method in (Methods) {
+            foreach hash<auto> i in (bodies.pairIterator()) {
+                string label = method + ", " + i.key;
+                hash<string, string> hdr = {"content-type": Yaml, "datastream-content-type": Yaml};
+                if (i.key == "compressed") {
+                    hdr."datastream-content-encoding" = "gzip";
+                }
+                Plan plan(200, hdr, i.value);
+                hash<auto> rv = queuedRequest(http, method, plan, look, auto sub () { return NOTHING; });
+                assertNothing(rv.err, label);
+                assertEq(2, rv.calls, label);
+                # the HTTP/1.1 client closes the connection when the answer ends before the request
+                # (Http1ClientPollOperationPriv::dispatchStreamingEnd()): the server has all data then, but no end
+                assertEq(http == "1.1" ? "aborted, 1 record" : "complete, 1 record", rv.ended, label);
+                list<auto> expected = i.value ? records : ();
+                if (method == "sendDataStream") {
+                    assertEq(expected ? expected : NOTHING, rv.body, label);
+                } else {
+                    assertEq(expected, rv.items, label);
+                    assertEq(("no error",), rv.eod, label);
+                }
+            }
+        }
+    }
+
+    #! the source gives another record when the answer has arrived
+    /** Over HTTP/1.1, the record cannot be sent, as the answer has ended the connection
+    */
+    moreTest(string http) {
+        skipWithoutHooks();
+        foreach string method in (Methods) {
+            Plan plan(200, {"content-type": Yaml}, (binary(make_yaml("answer")),));
+            hash<auto> rv = queuedRequest(http, method, plan, 0, string sub () { return "record 2"; });
+            assertEq("SEND-ABORTED", rv.err, method);
+            assertEq(200, rv.arg.hdr.status_code, method);
+            assertRegex("^aborted", rv.ended, method);
+            assertEq((), rv.eod, method);
+        }
+    }
+
+    #! the client does not wait for the end of a good answer to a request that it does not complete
+    /** A client that waits gets the error of the connection instead: the server closes it after @ref Guard
+    */
+    heldTest(string http) {
+        foreach string method in (Methods) {
+            Plan plan(200, {"content-type": Yaml}, (binary(make_yaml("answer")),));
+            plan.held = True;
+            hash<auto> rv = request("datastream", http, method, plan, \endless());
+            assertEq("SEND-ABORTED", rv.err, method);
+            assertRegex("^aborted", rv.ended, method);
+            assertEq((), rv.eod, method);
+        }
+    }
+
+    #! the source raises its own error when the answer has arrived
+    sourceErrorTest(string http, int look) {
+        skipWithoutHooks();
+        foreach string method in (Methods) {
+            Plan plan(200, {"content-type": Yaml}, (binary(make_yaml("answer")),));
+            hash<auto> rv = queuedRequest(http, method, plan, look, auto sub () {
+                throw "SOURCE-ERROR", "the source failed";
+            });
+            assertEq("SOURCE-ERROR", rv.err, method);
+            assertEq(2, rv.calls, method);
+            assertRegex("^aborted", rv.ended, method);
+            assertEq((), rv.eod, method);
+        }
+    }
+
+    #! the server resets the stream after its answer: the caller gets the answer, and not the error of the end
+    resetTest() {
+        code source = auto sub (Plan plan, int call) {
+            if (call == 1) {
+                return "record 1";
+            }
+            plan.answered.get(Guard);
+            return NOTHING;
+        };
+        foreach string method in (Methods) {
+            Plan plan(500, {"content-type": Yaml}, (binary(make_yaml({"err": "SERVER-ERROR", "desc": "refused"})),));
+            plan.reset = RawHttp2TestServer::Cancel;
+            hash<auto> rv = request("datastream", "2.0", method, plan, source);
+            assertEq("SERVER-ERROR", rv.err, method);
+            assertRegex("refused", rv.desc, method);
+        }
+    }
+
+    #! the server has all it needs, and gives the rest of the request up: the caller gets the whole good answer
+    goodResetTest() {
+        skipWithoutHooks();
+        foreach string method in (Methods) {
+            foreach int code in ((RawHttp2TestServer::NoError, RawHttp2TestServer::Cancel)) {
+                string label = sprintf("%s, %d", method, code);
+                Plan plan(200, {"content-type": Yaml}, (binary(make_yaml("answer")),));
+                plan.reset = code;
+                hash<auto> rv = queuedRequest("2.0", method, plan, 0, auto sub () {
+                    # the client has processed the reset, too
+                    plan.answered.get(Guard);
+                    return NOTHING;
+                });
+                assertNothing(rv.err, label);
+                assertEq(2, rv.calls, label);
+                # control: the end of the request did not reach the server
+                assertRegex("^aborted", rv.ended, label);
+                if (method == "sendDataStream") {
+                    assertEq("answer", rv.body, label);
+                } else {
+                    assertEq(("answer",), rv.items, label);
+                    assertEq(("no error",), rv.eod, label);
+                }
+            }
+        }
+    }
+
+    #! skips the test case unless the test hooks are available
+    private skipWithoutHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+    }
+
+    #! makes a request with one record whose whole answer is queued before the source ends, or while it does
+    /** @param look see @ref finishedTest()
+        @param next gives what the source gives then
+    */
+    private static hash<auto!> queuedRequest(string http, string method, Plan plan, int look, code<auto()> next) {
+        # without a look that waits, the source waits
+        plan.look = look ? look : -1;
+        return request("datastream", http, method, plan, auto sub (Plan p, int call) {
+            if (call == 1) {
+                return "record 1";
+            }
+            if (!look) {
+                p.queued.waitForZero(Guard);
+            }
+            return next();
+        });
+    }
+
+    #! the answer has ended with its connection, and the source has not finished
+    connectEndedTest() {
+        binary good = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        binary bad = connect_frame_message(binary(make_json({"error": {"code": "internal", "message": "refused"}})),
+            CONNECT_FLAG_END_STREAM);
+        foreach string method in (Methods) {
+            hash<auto> rv = request("connect", "1.1", method, new Plan(200, {"content-type": ConnectType}, (good,)),
+                \endless());
+            assertEq("SEND-ABORTED", rv.err, method);
+            assertRegex("^aborted", rv.ended, method);
+            assertEq((), rv.eod, method);
+
+            # a message without an end record
+            rv = request("connect", "1.1", method, new Plan(200, {"content-type": ConnectType},
+                (connect_frame_message(binary(make_yaml("answer"))),)), \endless());
+            assertEq("SEND-ABORTED", rv.err, method);
+            assertEq((), rv.eod, method);
+
+            # an error record in the answer
+            rv = request("connect", "1.1", method, new Plan(200, {"content-type": ConnectType}, (bad,)), \endless());
+            if (method == "sendDataStream") {
+                assertEq("DATASTREAM-SEND-ERROR", rv.err, method);
+                assertRegex("refused", rv.desc, method);
+            } else {
+                assertNothing(rv.err, method);
+                assertEq(("internal: refused",), rv.eod, method);
+            }
+            assertRegex("^aborted", rv.ended, method);
+        }
+    }
+
+    #! a refused request without a body in the answer is an error with the status, whatever the call
+    emptyErrorTest(string protocol, string http) {
+        code source = auto sub (Plan plan, int call) {
+            return call > 2 ? NOTHING : "record " + call;
+        };
+        string own = protocol == "connect" ? ConnectType : Yaml;
+        foreach string method in (Methods + ("recvDataStream",)) {
+            foreach int status in ((404, 500)) {
+                foreach *string type in ((own, "text/plain", NOTHING)) {
+                    string label = sprintf("%s, %d, %y", method, status, type);
+                    hash<string, string> hdr = type ? {"content-type": type} : {"x-test": "1"};
+                    hash<auto> rv = request(protocol, http, method, new Plan(status, hdr, (), False), source);
+                    assertEq(protocol == "connect" ? "CONNECT-HTTP-ERROR" : "DATASTREAM-CLIENT-RECEIVE-ERROR", rv.err,
+                        label);
+                    assertRegex("status code " + status, rv.desc, label);
+                    assertEq(status, rv.arg.status_code, label);
+                    assertEq((), rv.eod, label);
+                    assertRegex("^complete", rv.ended, label);
+                }
+            }
+            # controls: a good status without a body
+            foreach int status in ((200, 204)) {
+                string label = sprintf("%s, %d", method, status);
+                hash<auto> rv = request(protocol, http, method, new Plan(status, {"content-type": own}, (), False),
+                    source);
+                assertNothing(rv.err, label);
+                if (method != "sendDataStream") {
+                    assertEq(("no error",), rv.eod, label);
+                }
+                assertRegex("^complete", rv.ended, label);
+            }
+        }
+    }
+
+    #! the protocol is full duplex: the whole request is sent, also after the answer has ended
+    connectDuplexTest() {
+        binary good = connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+        code source = auto sub (Plan plan, int call) {
+            if (call == 2) {
+                plan.answered.get(Guard);
+            }
+            return call > 3 ? NOTHING : "record " + call;
+        };
+        foreach string method in (Methods) {
+            hash<auto> rv = request("connect", "2.0", method, new Plan(200, {"content-type": ConnectType}, (good,)),
+                source);
+            assertNothing(rv.err, method);
+            assertEq("complete, 3 records", rv.ended, method);
+            assertEq(4, rv.calls, method);
+        }
+    }
+}

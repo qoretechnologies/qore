@@ -201,8 +201,34 @@ class FilePollerCloseTest inherits QUnit::Test {
         addTestCase("a poller data provider keeps the contract of the host in which it is created",
             \dataProviderTest());
         addTestCase("a restricted Program's poller is registered and closed by the host", \restrictedProgramTest());
+        addTestCase("a dropped thread ends its run and reports the error", \droppedThreadTest());
         set_return_value(main());
     }
+
+    droppedThreadTest() {
+        TestHost host();
+        code<int(code<nothing()>)> drop = int sub (code c) {
+            return -1;
+        };
+        TmpDir dir("DroppedPoller-");
+        ThreadCapabilityScope scope(host.caps() + {"start_thread": drop});
+        ClosePoller fp(dir.path, host);
+        fp.start();
+        assertThrows("THREAD-ERROR", "the polling thread did not run", \fp.stop());
+        fp.stop();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        fp.start();
+        assertThrows("THREAD-ERROR", "the polling thread did not run", \fp.waitStop());
+        assertEq("registered 2", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
+        fp.start();
+        delete fp;
+        assertEq("registered 3", host.log.get(HangGuard));
+        assertEq("completed 3", host.log.get(HangGuard));
+        assertEq(0, host.log.size());
+    }
+
 
     #! the registration is made in start() (and observersReady()): it is in the log when they return
     private assertRegistered(TestHost host, int id) {

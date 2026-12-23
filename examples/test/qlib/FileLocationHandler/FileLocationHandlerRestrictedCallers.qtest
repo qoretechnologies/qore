@@ -51,6 +51,10 @@ class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
             "getBinaryStreamFromLocation":
                 "FileLocationHandler::getBinaryStreamFromLocation(\"file://\" + d + \"/f\")",
             "writeFileToLocation": "FileLocationHandler::writeFileToLocation(\"file://\" + d + \"/w\", \"x\")",
+            "prepareOutputStreamForLocation":
+                "FileLocationHandler::prepareOutputStreamForLocation(d + \"/w\")",
+            "prepareFileOutput": "object h = FileLocationHandler::getHandler(\"file\"); "
+                "h.prepareFileOutput(d + \"/w\", NOTHING)",
             "getOutputStreamForLocation":
                 "FileLocationHandler::getOutputStreamForLocation(\"file://\" + d + \"/w\")",
             "getHandler": "FileLocationHandler::AbstractFileLocationHandler h = FileLocationHandler::getHandler(\"file\"); "

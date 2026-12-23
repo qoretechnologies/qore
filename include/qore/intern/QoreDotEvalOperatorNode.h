@@ -106,6 +106,10 @@ protected:
 
     const QoreTypeInfo *returnTypeInfo;
 
+    //! the call is written as x{"name"}(...) with the name of a built-in hash method (qore#9710); see
+    //! parseInitBraceCall()
+    bool brace_call = false;
+
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
     DLLLOCAL QoreValue evalLexical(bool& needs_deref, ExceptionSink* xsink) const;
     template <bool Lexical>
@@ -118,12 +122,28 @@ protected:
     template <bool Lexical>
     DLLLOCAL QORE_INTERN_NOINLINE QoreValue evalPseudoWithBase(LexicalSemanticPolicy policy, QoreValue base,
             qore_type_t bt, ExceptionSink* xsink) const;
-
+    //! the part of evalWithBaseCommon() for a hash when the call is not bound to a pseudo-method of hashes: calls the
+    //! built-in method of the name, or, if there is none, the code that the hash holds under the name (qore#9710)
+    template <bool Lexical>
+    DLLLOCAL QORE_INTERN_NOINLINE QoreValue evalHashByName(LexicalSemanticPolicy policy, QoreValue base,
+            ExceptionSink* xsink) const;
 
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
 
     //! initializes the call; see parseInitImpl(), which folds a pure call in the initializer of a constant
     DLLLOCAL int parseInitIntern(QoreValue& val, QoreParseContext& parse_context);
+
+    //! replaces a call x{"name"}(...) of a receiver that can be a hash, where \a name is a built-in hash method
+    /** A hash calls the code that it holds under the name, not the method (qore#9710); any other value is called as
+        with x.name(...).  The node is replaced with a call of a call reference: of the element of the hash, if the
+        receiver has a declared hash type, otherwise of what qore_make_brace_call_target() gives for the value
+
+        @param val the value of the node, which is replaced
+        @param receiver_type the type of the receiver, which is initialized already
+        @param err the result of the initialization of the receiver
+    */
+    DLLLOCAL int parseInitBraceCall(QoreValue& val, QoreParseContext& parse_context,
+            const QoreTypeInfo* receiver_type, int err);
 
     //! Folds the call to its value in the initializer of a redeclaration of another module's constant
     /** Only while the redeclaration is initialized for its comparison (qore_parse_redeclaration_fold_active()), whose
@@ -156,21 +176,6 @@ protected:
     //! The actual object selects the method and binds any named arguments.
     DLLLOCAL int parseReceiverDispatch(QoreParseContext& parse_context, const QoreClass& receiver,
             const QoreMethod& lexical, const QoreTypeInfo* receiver_type, bool readonly_receiver, int err);
-
-    //! returns true if a call of the pseudo-method function \a func through a hash receiver of type \a receiver calls
-    //! the code that the hash can hold under the name instead (#2703)
-    /** It does when the pseudo-method does not accept the positional arguments of the call (\a call_args, whose
-        arguments are initialized) and the receiver can hold code under the name: a hash whose values can be code, or
-        a hashdecl with a member of the name that can hold code; for a variable of an auto type, the type that an
-        assignment narrowed it to decides, which its value has.  The call is then not bound to the pseudo-method:
-        at run time it calls the code under the name, as every method call of a hash does first, or the pseudo-method
-        of the name if there is none.  A call of a pseudo-method that accepts its arguments is bound to it.
-
-        @param member_rt the type of the result of the call: the return type of the code type of the member of a
-        hashdecl, or nullptr if it is not known
-    */
-    DLLLOCAL bool parseCallsHashMember(const QoreTypeInfo* receiver, const QoreFunction* func,
-            const QoreParseCallArgs& call_args, const QoreTypeInfo*& member_rt) const;
 
     //! binds a named call of the method \a meth of the class \a nqc through a receiver that can have no value (*X);
     //! \a call_args as for parseBindMethod()
@@ -220,6 +225,11 @@ public:
 
     DLLLOCAL QoreValue getExpression() const {
         return left;
+    }
+
+    //! marks the call as written as x{"name"}(...) with the name of a built-in hash method (qore#9710)
+    DLLLOCAL void setBraceCall() {
+        brace_call = true;
     }
 
     //! Returns the method call node

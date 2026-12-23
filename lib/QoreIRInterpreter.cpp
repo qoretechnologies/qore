@@ -13318,7 +13318,7 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
             : direct_inst->fallback_method_name;
         qore_type_t base_type = base.getType();
         bool name_dispatch_first = base_type == NT_OBJECT || base_type == NT_WEAKREF
-            || base_type == NT_HASH || base_type == NT_WEAKREF_HASH;
+            || base_type == NT_WEAKREF_HASH;
 
         // Resolve pseudo-method at runtime if not resolved at
         // deserialization time (e.g. pseudo-class not found)
@@ -13472,7 +13472,7 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
             : de_invoke_inst->fallback_method_name;
         qore_type_t base_type = base.getType();
         bool name_dispatch_first = base_type == NT_OBJECT || base_type == NT_WEAKREF
-            || base_type == NT_HASH || base_type == NT_WEAKREF_HASH;
+            || base_type == NT_WEAKREF_HASH;
 
         // Resolve pseudo-method at runtime if not resolved at
         // deserialization time
@@ -14132,7 +14132,9 @@ static QORE_INTERN_NOINLINE int qore_ir_run_lvalue_path_ternary(const QoreIRLVal
     do {
         if (!qore_ir_run_lvalue_path_ternary_round(path_inst, path_copy, offset_val, length_val, replacement_val, res,
                 retry, xsink)) {
-            return 0;
+            // ~LValueHelper() (memberNotification()) and ~ReferenceHolder() (removed element destructors) in
+            // qore_ir_run_lvalue_path_ternary_round() run AFTER its return value is evaluated (qore#9825).
+            return (xsink && *xsink) ? -1 : 0;
         }
     } while (retry.again());
     return -1;
@@ -14550,7 +14552,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         // LLVM-compiled functions instantiate locals on TLS via qore_rt_instantiate_local
         for (uint32_t i = 0; i < func.parent_slot_count; ++i) {
             const LocalVar* lvar = parent_slot_to_lvar[i];
-            if (lvar) {
+            if (lvar && !qore_ir_top_level_local_reads_from_runtime(lvar)) {
                 // Read from TLS using the same mechanism as LoadLocal
                 bool needs_deref = true;
                 QoreValue parent_val = lvar->eval(needs_deref, xsink);
@@ -14629,6 +14631,11 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                     if (!parent_slot_dirty[i]) {
                         continue;
                     }
+                    if (i < slot_to_lvar.size() && qore_ir_top_level_local_reads_from_runtime(slot_to_lvar[i])) {
+                        (*parent_slot_cache)[i].discard(xsink);
+                        (*parent_slot_cache)[i] = QoreValue();
+                        continue;
+                    }
                     // a slot that took over its value gives it back, with its reference, to the slot that it took it
                     // from, which is NOTHING (#5951)
                     QoreValue value = locals_slot_cache.isTakenSlot(i) ? locals_slot_cache.giveBack(i)
@@ -14647,7 +14654,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                         continue;
                     }
                     LocalVar* lvar = slot_to_lvar[i];
-                    if (lvar) {
+                    if (lvar && !qore_ir_top_level_local_reads_from_runtime(lvar)) {
                         QoreValue value = getWritebackValue(i);
                         assignLocalVarValue(lvar, value, xsink);
                         value.discard(xsink);
@@ -15463,8 +15470,10 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             }
         }
         if (sid < locals_slot_cache.size()) {
+            const LocalVar* slot_lv = sid < func.interpreter_slot_locals.size()
+                ? func.interpreter_slot_locals[sid] : nullptr;
             locals_slot_cache.release(sid, xsink);
-            if (repopulate) {
+            if (repopulate && !qore_ir_top_level_local_reads_from_runtime(slot_lv)) {
                 locals_slot_cache.set(sid, res.needsRef() ? res.refSelf() : res);
             } else {
                 locals_slot_cache.set(sid, QoreValue());
@@ -18071,13 +18080,19 @@ dbg_dismissed_exit:
                             result_slot_owned = false;
                             goto load_local_done;
                         }
-                        // Store in slot cache for fast access on next load (unless weak-ref)
+                        const bool uncached_top_level =
+                            qore_ir_top_level_local_reads_from_runtime(local_inst->local);
+                        // Store in slot cache for fast access on next load (unless weak-ref or uncached top-level)
                         if (sid != UINT32_MAX && sid < locals_slot_cache.size()) {
                             locals_slot_cache.release(sid, xsink);
                             if (reference_value) {
-                                // the slot holds the reference itself, which the fast path above reads through on
-                                // every load; for an IR-only local an empty slot would read as no value
-                                locals_slot_cache.set(sid, reference_value->refRefSelf());
+                                if (!uncached_top_level) {
+                                    // the slot holds the reference itself, which the fast path above reads through on
+                                    // every load; for an IR-only local an empty slot would read as no value
+                                    locals_slot_cache.set(sid, reference_value->refRefSelf());
+                                } else {
+                                    locals_slot_cache.set(sid, QoreValue());
+                                }
                                 if (local_inst->auto_local_string_append) [[unlikely]] {
                                     // the += paired with this load is made on the referenced lvalue, which it gets as
                                     // the reference itself (qore_rt_add_assign_local_any(), qore#7421)
@@ -18089,9 +18104,9 @@ dbg_dismissed_exit:
                                     result_slot_owned = true;
                                     goto load_local_done;
                                 }
-                            } else if (is_weak_ref_local || weak_container_local) {
-                                // Clear cache entirely for weak-ref locals so next
-                                // access re-evaluates via TLS (weak-ref target check)
+                            } else if (is_weak_ref_local || weak_container_local || uncached_top_level) {
+                                // Clear cache entirely for weak-ref and uncached top-level locals so next
+                                // access re-evaluates via TLS and no extra strong ref is held across calls
                                 locals_slot_cache.set(sid, QoreValue());
                             } else if (local_inst->interpreter_borrow == QoreIRLocalInstruction::Borrow::Iterator) {
                                 // On a cache miss, give eval's owned reference to the cache, or
@@ -19284,7 +19299,8 @@ load_local_done:
                         LocalVarValue* lvv = thread_try_find_lvar(fused_inst->source);
                         weak_source = lvv && isWeakReferenceType(lvv->val.getType());
                     }
-                    if (!weak_source && fused_inst->source_slot_id < locals_slot_cache.size()) {
+                    if (!weak_source && !qore_ir_top_level_local_reads_from_runtime(fused_inst->source)
+                            && fused_inst->source_slot_id < locals_slot_cache.size()) {
                         // a reference that a local of no type holds is cached as the reference itself, as LoadLocal
                         // caches it, so that every read reads the referenced lvalue
                         ReferenceNode* reference_value = nullptr;
@@ -20545,6 +20561,7 @@ load_local_done:
                     // raw slot: the stored node is compared with the result of the mutation
                     if (sid != UINT32_MAX && sid < locals_slot_cache.size()
                             && val.getInternalNode()
+                            && !qore_ir_top_level_local_reads_from_runtime(local_inst->local)
                             && locals_slot_cache.storage(sid).getInternalNode()
                                 != val.getInternalNode()) {
                         locals_slot_cache.release(sid, xsink);
@@ -20924,9 +20941,11 @@ load_local_done:
                             assignLocalVarValue(local_inst->local, val, xsink, store_desc);
                         } else {
                             // Type is compatible: pre-populate the cache to avoid a
-                            // cache miss on the next LoadLocal
+                            // cache miss on the next LoadLocal (unless uncached top-level)
                             locals_slot_cache.release(local_inst->slot_id, xsink);
-                            locals_slot_cache.set(local_inst->slot_id, val);
+                            locals_slot_cache.set(local_inst->slot_id,
+                                qore_ir_top_level_local_reads_from_runtime(local_inst->local)
+                                    ? QoreValue() : val);
                             // Use cached LocalVarValue* for direct write-through (avoids TLS lookup)
                             if (local_inst->slot_id < locals_lvar_cache.size()) {
                                 LocalVarValue*& lvv = locals_lvar_cache[local_inst->slot_id];
@@ -21430,6 +21449,9 @@ load_local_done:
                 if (store_mode == AssignmentMode::Normal) {
                     normalizeWeakReferenceForAssignment(val, weak_eval_holder, xsink);
                     if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -21546,6 +21568,9 @@ load_local_done:
                 if (store_mode == AssignmentMode::Normal) {
                     normalizeWeakReferenceForAssignment(val, weak_eval_holder, xsink);
                     if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -21629,6 +21654,9 @@ load_local_done:
                 if (store_mode == AssignmentMode::Normal) {
                     normalizeWeakReferenceForAssignment(val, weak_eval_holder, xsink);
                     if (xsink && *xsink) {
+                        if (branchToExceptionTarget(inst)) {
+                            break;
+                        }
                         unwindForException();
                         cleanupLocalCaches();
                         return exitAfterUnwind();
@@ -23811,6 +23839,10 @@ load_local_done:
                 auto* lval_inst = static_cast<QoreIRLValueInstruction*>(inst);
                 QoreValue res = QoreIRInterpreter::evalLValueLoad(lval_inst->lvalue, xsink);
                 if (xsink && *xsink) {
+                    res.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -23899,6 +23931,10 @@ load_local_done:
                 QoreValue res = QoreIRInterpreter::evalLValueStore(lval_inst->lvalue, val, xsink,
                     lval_inst->mode);
                 if (xsink && *xsink) {
+                    res.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -24029,6 +24065,14 @@ load_local_done:
                         cleanup.push_back(path_inst->result.id);
                     }
                 }
+                if (xsink && *xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
                 ++ip;
                 break;
             }
@@ -24120,6 +24164,14 @@ load_local_done:
                     }
                 } else {
                     res.discard(xsink);
+                }
+                if (xsink && *xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 ++ip;
                 break;
@@ -24779,7 +24831,7 @@ load_local_done:
                     }
                     return 0;
                 };
-                if (run_unary()) {
+                if (run_unary() || (xsink && *xsink)) {
                     res.discard(xsink);
                     res = QoreValue();
                     if (xsink && *xsink && branchToExceptionTarget(inst)) {
@@ -24952,6 +25004,14 @@ load_local_done:
                 } else {
                     res.discard(xsink);
                 }
+                if (xsink && *xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
                 ++ip;
                 break;
             }
@@ -24995,7 +25055,7 @@ load_local_done:
                 // in the frame of execute() (tools/stack-usage-budgets.txt); returns -1 for an error, 0 for OK
                 int ternary_rc = qore_ir_run_lvalue_path_ternary(path_inst, path_copy, offset_val, length_val,
                     replacement_val, res, xsink);
-                if (ternary_rc < 0) {
+                if (ternary_rc < 0 || (xsink && *xsink)) {
                     res.discard(xsink);
                     res = QoreValue();
                     if (xsink && *xsink && branchToExceptionTarget(inst)) {
@@ -25037,6 +25097,14 @@ load_local_done:
                         cleanup.push_back(path_inst->result.id);
                     }
                 }
+                if (xsink && *xsink) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
                 ++ip;
                 break;
             }
@@ -25063,6 +25131,10 @@ load_local_done:
                 // The slot cache was pre-invalidated above; next LoadLocal re-reads from TLS.
                 QoreValue res = QoreIRInterpreter::evalLValueUnary(inst->opcode, lval_inst->lvalue, xsink);
                 if (xsink && *xsink) {
+                    res.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -25080,6 +25152,10 @@ load_local_done:
                 const VarRefNode* lval_vrn = prepareLValueSlotCache(lval_inst);
                 QoreValue res = QoreIRInterpreter::evalLValueUnary(inst->opcode, lval_inst->lvalue, xsink);
                 if (xsink && *xsink) {
+                    res.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -25130,6 +25206,10 @@ load_local_done:
                     res = evalPlusEquals(lval_inst->lvalue, right, xsink);
                 }
                 if (xsink && *xsink) {
+                    res.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -25220,6 +25300,10 @@ load_local_done:
                     res = evalLValueBinary(inst->opcode, lval_inst->lvalue, right, xsink);
                 }
                 if (xsink && *xsink) {
+                    res.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -25249,6 +25333,10 @@ load_local_done:
                     lval_inst->lvalue.getInternalNode()) != nullptr;
                 QoreValue res = QoreIRInterpreter::evalLValueBinary(inst->opcode, lval_inst->lvalue, right, xsink);
                 if (xsink && *xsink) {
+                    res.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();
@@ -25278,6 +25366,10 @@ load_local_done:
                 QoreValue res = QoreIRInterpreter::evalLValueTernary(inst->opcode, lval_inst->lvalue, first, second,
                     third, xsink);
                 if (xsink && *xsink) {
+                    res.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
                     unwindForException();
                     cleanupLocalCaches();
                     return exitAfterUnwind();

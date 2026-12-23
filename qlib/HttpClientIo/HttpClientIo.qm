@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.11";
+    version = "1.13";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -317,6 +317,18 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_13 Version 1.13
+    - added
+      @ref HttpClientIo::HttpClientConnectionManager::hasOtherProxy() "HttpClientConnectionManager::hasOtherProxy()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
+
+    @subsection httpclientio_v1_12 Version 1.12
+    - added @ref HttpClientIo::http_client_http_manager_options() "http_client_http_manager_options()" and
+      @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" so HTTP-based async clients
+      forward \c max_response_body_size, \c sensitive_headers, \c max_redirects, \c redirect_passthru,
+      \c assume_encoding, \c http_version, and \c username/\c password consistently
+      (<a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
+
     @subsection httpclientio_v1_11 Version 1.11
     - @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" and
       @ref HttpClientIo::get_proxy_url_from_environment() "get_proxy_url_from_environment()" reject non-empty proxy
@@ -328,6 +340,12 @@ if (state == HttpClientConnectionState::Draining) {
     - @ref HttpClientIo::HttpClientConnectionManager::setFirstConnectionCallback() "setFirstConnectionCallback()" raises
       \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the manager, also if the sandbox
       allows uncontrolled APIs (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - @ref HttpClientIo::HttpClientStreamHandle::cancel() "HttpClientStreamHandle::cancel()" resets the stream also when
+      the calling thread has been cancelled; before, the peer could wait for the rest of the request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
+    - added @ref HttpClientIo::HttpClientStreamHandle::isStreamEndError() "HttpClientStreamHandle::isStreamEndError()",
+      which tells if a send failed as the stream has ended
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
 
     @subsection httpclientio_v1_9 Version 1.9
     - refused TCP connects (\c ECONNREFUSED) are no longer retried immediately, identical consecutive attempt errors
@@ -1258,6 +1276,144 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         throw err, sprintf("option %y was passed with a value of type %y, which is not a boolean value; expecting a "
             "bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt,
             val.type());
+    }
+
+    #! Maps HTTPConnection \c http_version option values to @ref HttpClientConnectionManagerOptions \c protocol codes
+    public const hash<string, string> HttpClientVersionProtocolMap = {
+        "auto": "auto",
+        "1.0": "h1",
+        "1.1": "h1",
+        "2.0": "h2",
+        "3.0": "h3",
+    };
+
+    #! Returns the HTTP-level connection manager options extracted from a client's option hash
+    /** Extracts and validates the options of @ref ConnectionProvider::HttpConnection "HttpConnection" that
+        @ref HttpClientConnectionManagerOptions supports:
+        - \c max_response_body_size: non-negative integer
+        - \c sensitive_headers: validated with @ref HttpClientConnectionManager::checkSensitiveHeaderNames()
+        - \c max_redirects: non-negative integer
+        - \c redirect_passthru: boolean value checked with @ref http_client_bool_option()
+        - \c assume_encoding: non-empty string
+        - \c http_version: mapped through @ref HttpClientVersionProtocolMap to \c protocol (unless \c protocol is
+          already set explicitly in \a opts)
+
+        @param opts the client's option hash
+        @param err the exception code raised for invalid option values (default: \c "HTTPCLIENT-OPTION-ERROR")
+
+        @return a hash containing only the @ref HttpClientConnectionManagerOptions keys set by \a opts
+
+        @throw HTTPCLIENT-OPTION-ERROR (or \a err) an option has an invalid type or value
+        @throw SENSITIVE-HEADER-ERROR an entry in \c sensitive_headers is invalid
+
+        @since HttpClientIo 1.12
+    */
+    public hash<auto> sub http_client_http_manager_options(*hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
+        hash<auto> rv = {};
+        if (!opts) {
+            return rv;
+        }
+        if (opts.hasKey("max_response_body_size") && exists opts.max_response_body_size) {
+            if (opts.max_response_body_size.typeCode() != NT_INT || opts.max_response_body_size < 0) {
+                throw err, sprintf("option \"max_response_body_size\" must be a non-negative integer; got %s",
+                    opts.max_response_body_size.typeCode() == NT_INT
+                        ? sprintf("%d", opts.max_response_body_size)
+                        : sprintf("type %y", opts.max_response_body_size.type()));
+            }
+            rv.max_response_body_size = opts.max_response_body_size;
+        }
+        if (opts.hasKey("sensitive_headers") && exists opts.sensitive_headers) {
+            list<string> sh = HttpClientConnectionManager::checkSensitiveHeaderNames(opts.sensitive_headers);
+            if (sh) {
+                rv.sensitive_headers = sh;
+            }
+        }
+        if (opts.hasKey("max_redirects") && exists opts.max_redirects) {
+            if (opts.max_redirects.typeCode() != NT_INT || opts.max_redirects < 0) {
+                throw err, sprintf("option \"max_redirects\" must be a non-negative integer; got %s",
+                    opts.max_redirects.typeCode() == NT_INT
+                        ? sprintf("%d", opts.max_redirects)
+                        : sprintf("type %y", opts.max_redirects.type()));
+            }
+            rv.max_redirects = opts.max_redirects;
+        }
+        if (opts.hasKey("redirect_passthru") && exists opts.redirect_passthru) {
+            rv.redirect_passthru = http_client_bool_option("redirect_passthru", opts.redirect_passthru, err);
+        }
+        if (opts.hasKey("assume_encoding") && exists opts.assume_encoding) {
+            if (opts.assume_encoding.typeCode() != NT_STRING || !opts.assume_encoding.val()) {
+                throw err, sprintf("option \"assume_encoding\" must be a non-empty string; got type %y",
+                    opts.assume_encoding.type());
+            }
+            rv.assume_encoding = opts.assume_encoding;
+        }
+        if (opts.hasKey("http_version") && exists opts.http_version
+                && (!opts.hasKey("protocol") || !exists opts.protocol)) {
+            if (opts.http_version.typeCode() != NT_STRING
+                    || !HttpClientVersionProtocolMap.hasKey(opts.http_version)) {
+                throw err, sprintf("option \"http_version\" must be one of %y; got type %y",
+                    keys HttpClientVersionProtocolMap, opts.http_version.type());
+            }
+            rv.protocol = HttpClientVersionProtocolMap{opts.http_version};
+        }
+        return rv;
+    }
+
+    #! Computes an HTTP Basic \c Authorization header value from \c username / \c password options
+    /** Returns @ref nothing if \a headers already contains an \c Authorization header (matched case-insensitively),
+        or if neither \c username nor \c password is set in \a opts (or if \a url already carries userinfo credentials).
+        When \c username and/or \c password are set in \a opts, both must be strings if present; the returned header
+        value is <tt>"Basic " + make_base64_string(user + ":" + pass)</tt>.
+
+        @param opts the client's option hash
+        @param headers existing default headers (checked case-insensitively for \c Authorization)
+        @param url optional target URL; if it already contains userinfo (\c username or \c password), options do not
+        override it
+        @param err the exception code raised if \c username or \c password is not a string
+
+        @return the \c Authorization header value, or @ref nothing
+
+        @throw HTTPCLIENT-OPTION-ERROR (or \a err) \c username or \c password is not a string (the value is never
+        included in the error message)
+
+        @since HttpClientIo 1.12
+    */
+    public *string sub http_client_basic_auth_header(*hash<auto> opts, *hash<auto> headers, *string url,
+            string err = "HTTPCLIENT-OPTION-ERROR") {
+        if (!opts) {
+            return NOTHING;
+        }
+        bool has_user = opts.hasKey("username") && exists opts.username;
+        bool has_pass = opts.hasKey("password") && exists opts.password;
+        if (!has_user && !has_pass) {
+            return NOTHING;
+        }
+        if (has_user && opts.username.typeCode() != NT_STRING) {
+            throw err, sprintf("option \"username\" must be a string; got type %y", opts.username.type());
+        }
+        if (has_pass && opts.password.typeCode() != NT_STRING) {
+            throw err, sprintf("option \"password\" must be a string; got type %y", opts.password.type());
+        }
+        foreach string k in (keys headers) {
+            if (k.lwr() == "authorization") {
+                return NOTHING;
+            }
+        }
+        if (url.val()) {
+            try {
+                hash<UrlInfo> ui = parse_url(url);
+                if (ui.username.val() || ui.password.val()) {
+                    return NOTHING;
+                }
+            } catch () {
+            }
+        }
+        *string user = has_user ? opts.username : NOTHING;
+        *string pass = has_pass ? opts.password : NOTHING;
+        if (!user.val() && !pass.val()) {
+            return NOTHING;
+        }
+        return "Basic " + make_base64_string((user ?? "") + ":" + (pass ?? ""));
     }
 
     #! Returns the TLS options of a connection manager from the TLS options of a client

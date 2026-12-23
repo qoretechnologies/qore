@@ -1,0 +1,1011 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires ../../TestCertificates.qm
+%requires ../../TlsClientOptionsFixture.qm
+
+%exec-class TokenSignerRecordTest
+
+#! A signed token request is made from the settings that the signer was set with, also while other code uses the client
+#! or its connection (qore#9741)
+
+const Header = "X-Sig";
+const Signature = "SIGNATURE-123456";
+
+const Creds = {
+    "oauth2_client_id": "id", "oauth2_client_secret": "secret-1", "oauth2_token_url": "/unused",
+    "token": "t0", "oauth2_grant_type": "client_credentials", "oauth2_alt_token_url": "/token",
+};
+
+#! Sandboxed code that a client or a connection is lent to
+const BorrowerCode = "%modern
+%requires RestClient
+%requires RestClientIo
+
+class Holder {
+    public {
+        hash<auto> info = {};
+        list<string> seen = ();
+    }
+
+    memberNotification(string name) {
+        if (name == 'info') {
+            push seen, sprintf('%y', info);
+        }
+    }
+}
+
+# the information of the request in a member with notifications
+list<string> sub watch(RestClient client) {
+    Holder h();
+    client.doRequest('GET', '/data', NOTHING, \\h.info);
+    return h.seen + sprintf('%y', h.info);
+}
+
+# the information of the request in a variable that another thread reads
+list<string> sub poll_info(RestClient client) {
+    hash<auto> info = {};
+    hash<string, bool> seen = {};
+    bool stop = False;
+    Counter started(1);
+    Counter cnt(1);
+    background sub () {
+        on_exit cnt.dec();
+        bool first = True;
+        do {
+            seen{sprintf('%y', info)} = True;
+            if (first) {
+                started.dec();
+                first = False;
+            }
+        } while (!stop);
+    }();
+    started.waitForZero();
+    {
+        on_exit {
+            stop = True;
+            cnt.waitForZero();
+        }
+        client.doRequest('GET', '/data', NOTHING, \\info);
+    }
+    return keys seen + sprintf('%y', info);
+}
+
+# the result or the exception of a polling token request
+auto sub poll_token(object client) {
+    try {
+        AbstractPollOperation op = client instanceof RestClientIo
+            ? client.startOAuth2PollRefreshToken().poll
+            : client.startOAuth2PollSendRecv();
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 20s);
+        }
+        return op.getOutput();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+# the exception of a blocking token request
+auto sub get_token(object client) {
+    try {
+        return client.getNewToken();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+
+# changes an option of a connection and changes it back while it creates clients
+hash<string, int> sub race(object conn, string opt, auto value, bool io, int rounds) {
+    bool stop = False;
+    Counter cnt(1);
+    background sub () {
+        on_exit cnt.dec();
+        while (!stop) {
+            conn.real_opts{opt} = value;
+            thread_yield();
+            remove conn.real_opts{opt};
+            thread_yield();
+        }
+    }();
+    hash<string, int> rv = {};
+    for (int i = 0; i < rounds; ++i) {
+        string result = 'ok';
+        try {
+            if (io) {
+                object client = conn.getAsync(False);
+                client.setOAuth2Options({'oauth2_token_expiry': 2020-01-01});
+                client.restDoRequest('GET', '/data');
+            } else {
+                conn.get(False).getNewToken();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+        rv{result} = (rv{result} ?? 0) + 1;
+    }
+    stop = True;
+    cnt.waitForZero();
+    return rv;
+}
+";
+
+#! Answers every request with the given response, in which "{sig}" and "{b64}" are the signature of the request
+class EchoHandler inherits AbstractHttpRequestHandler {
+    public {
+        int code = 200;
+        string body = "{}";
+        hash<auto> hdr = {};
+        #! the response to a request that is not a token request
+        int data_code = 200;
+        #! the values of the signature's header in the token requests
+        list<auto> signatures = ();
+        #! the values of another header in them
+        list<auto> proofs = ();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> request_hdr, *data request_body) {
+        if (cx.raw_path =~ /\/data$/) {
+            return <HttpHandlerResponseInfo>{
+                "code": data_code,
+                "body": "{}",
+                "hdr": {"Content-Type": "application/json"},
+            };
+        }
+        auto sig = request_hdr."x-sig";
+        push signatures, sig;
+        push proofs, request_hdr."x-proof";
+        string shown = sprintf("%s", sig ?? "none");
+        code fill = string sub (string value) {
+            return replace(replace(value, "{sig}", shown), "{b64}", shown.toBase64());
+        };
+        return <HttpHandlerResponseInfo>{
+            "code": code,
+            "body": fill(body),
+            "hdr": map {$1.key: fill($1.value)}, hdr.pairIterator(),
+        };
+    }
+}
+
+#! Answers every request with a token and notes the token requests
+class TokenHandler inherits AbstractHttpRequestHandler {
+    private {
+        list<hash<auto>> requests = ();
+        Mutex m();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path !~ /\/data$/) {
+            AutoLock al(m);
+            push requests, {
+                "sig": hdr."x-sig",
+                # a request through a proxy has a complete URL
+                "proxied": cx.raw_path =~ /^http/ ? True : False,
+            };
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "body": '{"access_token":"t1","token_type":"bearer","expires_in":3600}',
+            "hdr": {"Content-Type": "application/json", "Set-Cookie": "sid=abc", "X-Token-Id": "tok-1"},
+        };
+    }
+
+    list<hash<auto>> take() {
+        AutoLock al(m);
+        on_exit requests = ();
+        return requests;
+    }
+}
+
+#! A client that gets a URL from its server, as with a login response
+class LoginClient inherits RestClient {
+    constructor(hash<auto> opts, *softbool do_not_connect) : RestClient(opts, True) {
+    }
+
+    loginGave(string url) {
+        setServerGivenURL(url);
+    }
+}
+
+#! A connection whose clients get other options than it has: those that it had for a moment while it made the client
+class MomentConnection inherits RestConnection {
+    public {
+        hash<auto> moment = {};
+    }
+
+    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(config, attr) {
+    }
+
+    *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
+        return RestConnection::getConnectionOptions(rtopts) + moment;
+    }
+}
+
+#! A connection that returns the same client again
+class CachingConnection inherits RestConnection {
+    private {
+        *RestClient client;
+    }
+
+    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(config, attr) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        client = client ?? cast<RestClient>(RestConnection::getImpl(connect, rtopts));
+        return client;
+    }
+}
+
+#! An object that a signer holds, whose destructor uses a client
+class SignerObject {
+    private {
+        object client;
+        Queue result;
+    }
+
+    constructor(object client, Queue result) {
+        self.client = client;
+        self.result = result;
+    }
+
+    destructor() {
+        try {
+            client.setAltTokenSigner(*string sub (hash<auto> req) { return "new"; }, Header);
+            result.push("ok");
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(ex.err);
+        }
+    }
+
+    string sign() {
+        return Signature;
+    }
+}
+
+#! Keeps the log messages of the owner
+class LogAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("test", new Logger::LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        push messages, params.toString();
+    }
+}
+
+public class TokenSignerRecordTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TokenHandler handler();
+        HttpServer echo_server;
+        EchoHandler echo();
+        string echo_url;
+        #! the server of the client, and another one that is also a proxy
+        string own;
+        string other;
+        #! two servers with a certificate that is not trusted
+        string tls_a;
+        string tls_b;
+        Program borrower;
+    }
+
+    constructor() : QUnit::Test("TokenSignerRecordTest", "1.0", \ARGV) {
+        addTestCase("information of the request, watched by sandboxed code", \infoTest());
+        foreach bool io in ((False, True)) {
+            string label = io ? "RestClientIo: " : "RestClient: ";
+            foreach bool poll in ((False, True)) {
+                addTestCase(sprintf("%soptions of a connection for a moment, %s", label, poll ? "polling" : "blocking"),
+                    \momentTest(), (io, poll));
+            }
+            addTestCase(label + "options changed by a thread of sandboxed code", \raceTest(), io);
+            addTestCase(label + "destructor of an object of the signer", \destructorTest(), io);
+        }
+        foreach bool poll in ((False, True)) {
+            addTestCase("a URL that a server gave the client, " + (poll ? "polling" : "blocking"),
+                \serverGivenTest(), poll);
+            addTestCase("locations of the TLS files, " + (poll ? "polling" : "blocking"), \locationTest(), poll);
+            addTestCase("a shared manager with another proxy, " + (poll ? "polling" : "blocking"),
+                \sharedManagerTest(), poll);
+        }
+        addTestCase("a client that a connection returns again, used by a thread", \cachedTest());
+        addTestCase("a polling request without a signer", \unsignedTest());
+        addTestCase("redacted keys", \keyTest());
+        addTestCase("information of a request whose token response returns the signature", \echoTest());
+        addTestCase("information of a refused request after a signed token request", \echoTokenTest());
+        addTestCase("destructor of the signer of a connection", \connectionDestructorTest());
+        addTestCase("a polling ping whose token response has no token", \pingResponseTest());
+        addTestCase("polling requests of RestClient whose token response is not valid", \pollResponseTest());
+        foreach bool io in ((False, True)) {
+            string label = io ? "RestClientIo: " : "RestClient: ";
+            addTestCase(label + "headers option with the name of the signature's header", \headersTest(), io);
+            addTestCase(label + "token requests whose response returns the signature", \pollEchoTest(), io);
+            addTestCase(label + "a derived class of the borrower", \subclassTest(), io);
+            addTestCase(label + "a connection class of the borrower", \lentClientConnectionTest(), io);
+            addTestCase(label + "token responses without a signer", \unsignedResponseTest(), io);
+            addTestCase(label + "token responses with a signer", \signedResponseTest(), io);
+            addTestCase(label + "log of the owner for token responses with the signature", \ownerLogTest(), io);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("token", handler);
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        own = "http://127.0.0.1:" + server.addListener(lopts).port;
+        other = "http://127.0.0.1:" + server.addListener(lopts).port;
+        lopts += <HttpListenerOptionInfo>{
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        tls_a = "https://127.0.0.1:" + server.addListener(lopts).port;
+        tls_b = "https://127.0.0.1:" + server.addListener(lopts).port;
+
+        echo_server = new HttpServer(<HttpServerOptionInfo>{});
+        echo_server.setDefaultHandler("echo", echo);
+        echo_url = "http://127.0.0.1:" + echo_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0,
+        }).port;
+
+        borrower = new Program(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        borrower.setSandboxManager(sm);
+        borrower.parse(BorrowerCode, "borrower");
+    }
+
+    globalTearDown() {
+        delete borrower;
+        delete server;
+        delete echo_server;
+    }
+
+    private static *string sign(hash<auto> req) {
+        return Signature;
+    }
+
+    private object getClient(bool io, *hash<auto> opts) {
+        hash<auto> all = Creds + {"url": own} + opts;
+        object client = io ? new RestClientIo(all) : new RestClient(all, True);
+        client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+        return client;
+    }
+
+    private static hash<auto> getSignerAttributes() {
+        return {"alt_token_signer": \TokenSignerRecordTest::sign(), "alt_token_signer_header": Header};
+    }
+
+    #! Makes a token request and returns the error code, if any
+    private *string request(object client, bool poll) {
+        try {
+            if (poll) {
+                AbstractPollOperation op = client instanceof RestClientIo
+                    ? client.startOAuth2PollRefreshToken().poll
+                    : client.startOAuth2PollSendRecv();
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 20s);
+                }
+            } else {
+                client.getNewToken();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    infoTest() {
+        foreach string func in (("watch", "poll_info")) {
+            handler.take();
+            # without a token the first request logs in
+            RestClient client(Creds - "token" + {"url": own}, True);
+            client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+            list<string> seen = borrower.callFunction(func, client);
+            assertEq((Signature,), (map $1.sig, handler.take()), func + ": the request was signed");
+            assertGt(0, seen.size(), func);
+            assertEq((), (select seen, $1.find(Signature) >= 0), func);
+        }
+        # the caller gets the information of a request, also of a refused one
+        RestClient client(Creds - "token" + {"url": tls_a}, True);
+        client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+        hash<auto> info = {};
+        assertThrows("SOCKET-SSL-ERROR", sub () { client.doRequest("GET", "/data", NOTHING, \info); });
+        assertEq("<redacted>", info.headers{Header});
+        assertEq(-1, sprintf("%y", info).find(Signature));
+    }
+
+    momentTest(bool io, bool poll) {
+        code get = object sub (string url, hash<auto> opts, hash<auto> moment) {
+            MomentConnection conn({"name": "test", "url": url, "opts": Creds + opts}, getSignerAttributes());
+            conn.moment = moment;
+            return io ? conn.getAsync(False) : conn.get(False);
+        };
+        handler.take();
+        assertNothing(request(get(own, {}, {}), poll), "unchanged");
+        assertEq(({"sig": Signature, "proxied": False},), handler.take(), "unchanged");
+
+        # name, options of the connection, options for a moment, URL
+        list<list<auto>> cases = (
+            ("proxy", {}, {"proxy": other}, own),
+            ("no proxy", {"proxy": other}, {"proxy": NOTHING}, own),
+            ("no verification", {}, {"ssl_verify_cert": False}, tls_a),
+            ("less verification", {"ssl_verify_cert": True}, {"ssl_verify_cert": False}, tls_a),
+        );
+        foreach list<auto> c in (cases) {
+            assertEq("OAUTH2-SIGNER-SETTINGS-ERROR", request(get(c[3], c[1], c[2]), poll), c[0]);
+            assertEq((), handler.take(), c[0]);
+        }
+
+        # the trust options are those of the connection: a store with the certificate of the server does not count
+        SSLTrustStore store(new SSLCertificate(TestCertificates::CertPem));
+        assertEq("SOCKET-SSL-ERROR", request(get(tls_a, {"ssl_verify_cert": True}, {"ssl_trust_store": store}), poll));
+        assertEq((), handler.take(), "trust store");
+        # and one that the connection has does
+        assertNothing(request(get(tls_a, {"ssl_verify_cert": True, "ssl_trust_store": store}, {}), poll));
+        assertEq(({"sig": Signature, "proxied": False},), handler.take(), "own trust store");
+        assertNothing(request(get(tls_a, {"ssl_verify_cert": True, "ssl_ca_cert_data": TestCertificates::CertPem}, {}),
+            poll));
+        assertEq(({"sig": Signature, "proxied": False},), handler.take(), "own CA certificate data");
+    }
+
+    raceTest(bool io) {
+        foreach list<auto> c in ((("proxy", other, own), ("ssl_verify_cert", False, tls_a))) {
+            RestConnection conn({"name": "test", "url": c[2], "opts": Creds}, getSignerAttributes());
+            handler.take();
+            hash<string, int> result = borrower.callFunction("race", conn, c[0], c[1], io, 60);
+            assertEq(60, (foldl $1 + $2, result.iterator()), c[0]);
+            # a request can be signed with the settings of the signer, but not with the changed ones
+            list<hash<auto>> signed = select handler.take(), $1.sig;
+            assertEq((), (select signed, $1.proxied || c[0] == "ssl_verify_cert"), sprintf("%s: %y", c[0], result));
+        }
+    }
+
+    destructorTest(bool io) {
+        object client = getClient(io);
+        foreach string how in (("replaced", "cleared")) {
+            Queue result();
+            {
+                SignerObject obj(client, result);
+                client.setAltTokenSigner(*string sub (hash<auto> req) { return obj.sign(); }, Header);
+            }
+            if (how == "replaced") {
+                client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+            } else {
+                client.clearAltTokenSigner();
+            }
+            assertEq("ok", result.get(20s), how);
+        }
+    }
+
+    serverGivenTest(bool poll) {
+        # the opt-out is for the server that the client was configured with
+        foreach string token_url in (("/token", tls_b + "/token")) {
+            LoginClient client(Creds + {"url": tls_a, "ssl_verify_cert": False, "oauth2_alt_token_url": token_url});
+            client.loginGave(tls_b);
+            client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+            handler.take();
+            assertEq("SOCKET-SSL-ERROR", request(client, poll), token_url);
+            foreach string url in ((tls_a, tls_b, own)) {
+                # a path is on the server of the copy, which is not that of the signer
+                string err = token_url == "/token" && url != tls_b
+                    ? "OAUTH2-SIGNER-SETTINGS-ERROR"
+                    : "SOCKET-SSL-ERROR";
+                assertEq(err, request(client.copyWithUrl(url), poll), sprintf("%s: copy for %s", token_url, url));
+            }
+            assertEq((), handler.take(), token_url);
+        }
+
+        # the configured server keeps its settings, also in copies
+        LoginClient client(Creds + {
+            "url": tls_a, "ssl_verify_cert": False, "oauth2_alt_token_url": tls_a + "/token",
+        });
+        client.loginGave(tls_b);
+        client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+        assertNothing(request(client, poll));
+        assertNothing(request(client.copyWithUrl(own), poll));
+        assertEq((Signature, Signature), (map $1.sig, handler.take()));
+    }
+
+    locationTest(bool poll) {
+        if (*string reason = TlsClientOptionsServer::unavailable()) {
+            testSkip(reason);
+        }
+        TlsClientOptionsServer srv(handler);
+        TmpDir tmp("token-signer-record-");
+        code write = string sub (string name, data contents) {
+            File f();
+            f.open2(tmp.path + "/" + name, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(contents);
+            f.close();
+            return tmp.path + "/" + name;
+        };
+        string cert = write("client.pem", srv.client_cert);
+        string key = write("client.key", srv.client_key);
+        string cert_der = write("client.der", new SSLCertificate(srv.client_cert).getDER());
+        hash<auto> opts = {"url": srv.mtls_url, "ssl_verify_cert": True, "ssl_ca_file": srv.pki.ca_file};
+        # RestClientIo reads locations with a scheme and DER data; the server requires the client certificate
+        hash<auto> cases = {
+            "certificate locations": opts + {"ssl_cert_path": "file://" + cert, "ssl_key_path": "file://" + key},
+            "DER certificate": opts + {"ssl_cert_path": cert_der, "ssl_cert_der": True, "ssl_key_path": key},
+            "CA location": opts + {
+                "ssl_ca_file": "file://" + srv.pki.ca_file, "ssl_cert_path": cert, "ssl_key_path": key,
+            },
+            "certificate data": opts + {"ssl_cert_data": srv.client_cert, "ssl_key_data": srv.client_key},
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            handler.take();
+            assertNothing(request(getClient(True, i.value), poll), i.key);
+            assertEq((Signature,), (map $1.sig, handler.take()), i.key);
+        }
+    }
+
+    sharedManagerTest(bool poll) {
+        # client proxy, manager proxy, signed
+        foreach list<auto> c in (((NOTHING, NOTHING, True), (other, other, True), (NOTHING, other, False),
+                (other, NOTHING, False), (own, other, False))) {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"proxy_url": c[1]});
+            hash<auto> opts = Creds + {"url": own} + (c[0] ? {"proxy": c[0]} : NOTHING);
+            RestClientIo client(opts, mgr);
+            client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+            handler.take();
+            string label = sprintf("client: %y manager: %y", c[0], c[1]);
+            assertEq(c[2] ? NOTHING : "OAUTH2-ERROR", request(client, poll), label);
+            assertEq(c[2] ? ({"sig": Signature, "proxied": exists c[0]},) : (), handler.take(), label);
+        }
+    }
+
+    cachedTest() {
+        # the proxy of the client is changed before the connection gets its signer
+        for (int i = 0; i < 10; ++i) {
+            CachingConnection conn({"name": "test", "url": own, "opts": Creds});
+            RestClient client = conn.get(False);
+            client.setProxyURL(other);
+            handler.take();
+            bool stop = False;
+            Counter cnt(1);
+            background sub () {
+                on_exit cnt.dec();
+                while (!stop) {
+                    request(client, True);
+                }
+            }();
+            for (int j = 0; j < 20; ++j) {
+                conn.setAltTokenSigner(*string sub (hash<auto> req) { return Signature; }, Header);
+                conn.get(False);
+            }
+            stop = True;
+            cnt.waitForZero();
+            assertEq((), (select handler.take(), $1.sig));
+            assertEq("OAUTH2-SIGNER-SETTINGS-ERROR", request(client, False));
+        }
+    }
+
+    unsignedTest() {
+        RestClient client(Creds + {"url": own}, True);
+        AbstractPollOperation op = client.startOAuth2PollSendRecv();
+        assertEq("SocketPollOperation", op.className());
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 20s);
+        }
+        hash<auto> output = op.getOutput();
+        assertEq("sid=abc", output.info."response-headers"."set-cookie");
+        assertEq("tok-1", output.info."response-headers"."x-token-id");
+    }
+
+    keyTest() {
+        # two keys that are equal without their secrets both stay, with their values
+        hash<auto> result = RestDiagnostics::redact({"a-hidden-value-1": 1, "a-hidden-value-2": 2, "b": 3},
+            NOTHING, NOTHING, NOTHING, ("hidden-value-1", "hidden-value-2"));
+        assertEq((1, 2, 3), result.values());
+        assertEq(3, result.b);
+        assertEq(-1, sprintf("%y", result).find("hidden-value"));
+    }
+
+    #! Fails if a value has the signature as it is or in base64
+    private assertNoSignature(auto value, string label) {
+        string text = sprintf("%y", value);
+        assertEq(-1, text.find(Signature), label);
+        assertEq(-1, text.find(Signature.toBase64()), label + " (base64)");
+    }
+
+    private setEcho(string content_type, string body, hash<auto> hdr = {}, int code = 200, int data_code = 200) {
+        echo.code = code;
+        echo.body = body;
+        echo.hdr = {"Content-Type": content_type} + hdr;
+        echo.data_code = data_code;
+        echo.signatures = ();
+        echo.proofs = ();
+    }
+
+    echoTest() {
+        # successful responses without a token, which return the signature
+        hash<string, list<auto>> cases = {
+            "header": ("application/json", "{}", {"X-Echo": "got {sig}", "Set-Cookie": "a={sig}"}),
+            "header in base64": ("application/json", "{}", {"X-Echo": "{b64}"}),
+            "value": ("application/json", '{"headers": {"X-Sig": "{sig}", "other": "v {sig}"}}'),
+            "key": ("application/json", '{"{sig}": 1}'),
+            "base64": ("application/json", '{"h": "{b64}"}'),
+            "form": ("application/x-www-form-urlencoded", "a={sig}&{sig}=1"),
+            "text": ("text/plain", "X-Sig: {sig}"),
+            "content type": ("text/{sig}", "x"),
+            "invalid JSON": ("application/json", "{sig}"),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach int code in ((200, 202, 302, 400)) {
+                string label = sprintf("%s, %d", i.key, code);
+                setEcho(i.value[0], i.value[1], i.value[2] ?? {}, code);
+                RestClient client(Creds - "token" + {"url": echo_url}, True);
+                client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+                hash<auto> info = {};
+                *hash<ExceptionInfo> error;
+                try {
+                    client.doRequest("GET", "/data", NOTHING, \info);
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                assertTrue(exists error, label);
+                assertEq((Signature,), echo.signatures, label);
+                assertTrue(info.hasKey("response-code") || info.hasKey("response-headers"), label);
+                assertNoSignature(info, label + ": information");
+                assertNoSignature(error, label + ": error");
+            }
+        }
+    }
+
+    echoTokenTest() {
+        # the client gets a token and the request after it fails
+        setEcho("application/json", '{"access_token": "t1", "token_type": "bearer", "note": "{sig}"}',
+            {"X-Echo": "{sig}"}, 200, 500);
+        RestClient client(Creds - "token" + {"url": echo_url}, True);
+        client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+        hash<auto> info = {};
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", sub () { client.doRequest("GET", "/data", NOTHING, \info); });
+        assertEq((Signature,), echo.signatures);
+        assertEq(500, info."response-code");
+        assertNoSignature(info, "information");
+        assertEq("t1", client.getToken());
+
+        # a token that the server makes from the signature is not in the information either
+        setEcho("application/json", '{"access_token": "{sig}", "token_type": "bearer"}');
+        client = new RestClient(Creds - "token" + {"url": echo_url}, True);
+        client.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+        info = {};
+        client.doRequest("GET", "/data", NOTHING, \info);
+        assertNoSignature(info, "token");
+    }
+
+    connectionDestructorTest() {
+        # the client holds the signer of its connection only to tell whether the connection has another one: the
+        # destructor of an object of the signer uses the client while it is released
+        foreach string how in (("another signer", "cleared")) {
+            Queue result();
+            CachingConnection conn({"name": "test", "url": own, "opts": Creds});
+            object client = conn.get(False);
+            {
+                SignerObject obj(client, result);
+                conn.setAltTokenSigner(*string sub (hash<auto> req) { return obj.sign(); }, Header);
+                conn.get(False);
+            }
+            if (how == "another signer") {
+                conn.setAltTokenSigner(\TokenSignerRecordTest::sign(), Header);
+                conn.get(False);
+            } else {
+                conn.clearAltTokenSigner();
+                client.clearAltTokenSigner();
+            }
+            assertEq("ok", result.get(20s), how);
+        }
+    }
+
+    subclassTest(bool io) {
+        # a class that the borrower derives from the client's class reaches no signer of a lent client
+        string cls = io ? "RestClientIo" : "RestClient";
+        hash<string, string> uses = {
+            "member": "return client.alt_token_signer({'body': 'x'});",
+            "getTokenSigner": "return client.getTokenSigner();",
+            "getTokenSignerTransport": "return client.getTokenSignerTransport();",
+            "getTokenSignerFiles": "return client.getTokenSignerFiles();",
+            "getTokenSignerCreationOptions": "return client.getTokenSignerCreationOptions();",
+            "setAltTokenSignerIntern": "client.setAltTokenSignerIntern(string sub (hash<auto> req) { return 'x'; }, "
+                "'X-Sig');",
+            "recordTokenSigner": "client.recordTokenSigner(string sub (hash<auto> req) { return 'x'; }, 'X-Sig');",
+            "copyTokenSigner": sprintf("client.copyTokenSigner(new %sSub({'url': 'http://127.0.0.1:1'}));", cls),
+            "clearTokenSigner": "client.clearTokenSigner();",
+        };
+        string src = sprintf("%%modern\n%%requires %s\nclass %sSub inherits %s {\n    constructor(hash<auto> opts) : "
+            "%s(opts%s) {}\n", cls, cls, cls, cls, io ? "" : ", True");
+        foreach hash<auto> i in (uses.pairIterator()) {
+            src += sprintf("    static auto use%d(%s client) { %s }\n", $#, cls, i.value);
+        }
+        src += sprintf("}\nstring sub use(object client, int n) {\n    try {\n        call_static_method('%sSub', "
+            "'use' + n, client);\n        return 'done';\n    } catch (hash<ExceptionInfo> ex) {\n        "
+            "return ex.err;\n    }\n}\n", cls);
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(src, "subclass");
+        object client = getClient(io);
+        foreach string name in (keys uses) {
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("use", client, $#), name);
+        }
+        # the signer is unchanged
+        handler.take();
+        assertNothing(request(client, False));
+        assertEq((Signature,), (map $1.sig, handler.take()));
+    }
+
+    pollEchoTest(bool io) {
+        # the exceptions and the output of a polling token request, and of a blocking one, in the borrower's hands
+        hash<string, hash<auto>> cases = {
+            "redirect": {"Location": "/denied/{sig}"},
+            "redirect in base64": {"Location": "/denied/{b64}"},
+            "header": {"X-Echo": "{sig}"},
+        };
+        # the server gets a value without the whitespace around it
+        foreach string value in ((Signature, " " + Signature + " \t")) {
+            foreach hash<auto> i in (cases.pairIterator()) {
+                foreach int code in ((200, 301, 302, 307, 400)) {
+                    foreach string func in (("poll_token", "get_token")) {
+                        string label = sprintf("%y, %s, %d, %s", value, i.key, code, func);
+                        setEcho("application/json", '{"{sig}": "{sig}"}', i.value, code);
+                        hash<auto> opts = Creds + {"url": echo_url};
+                        object client = io ? new RestClientIo(opts) : new RestClient(opts, True);
+                        client.setAltTokenSigner(*string sub (hash<auto> req) { return value; }, Header);
+                        auto result = borrower.callFunction(func, client);
+                        assertEq((Signature,), echo.signatures, label);
+                        assertTrue(result.typeCode() == NT_HASH, label);
+                        assertNoSignature(result, label);
+                    }
+                }
+            }
+        }
+    }
+
+    headersTest(bool io) {
+        # a name that is not that of a credential, in two spellings, also when the signer returns no value
+        foreach bool signed in ((True, False)) {
+            foreach bool poll in ((False, True)) {
+                string label = sprintf("signed: %y, polling: %y", signed, poll);
+                setEcho("application/json", '{"access_token": "t1", "token_type": "bearer"}');
+                hash<auto> opts = Creds + {"url": echo_url, "headers": {"X-Proof": "o1", "x-proof": "o2"}};
+                object client = io ? new RestClientIo(opts) : new RestClient(opts, True);
+                client.setAltTokenSigner(*string sub (hash<auto> req) {
+                    return signed ? Signature : NOTHING;
+                }, "X-Proof");
+                assertNothing(request(client, poll), label);
+                assertEq((signed ? Signature : NOTHING,), echo.proofs, label);
+            }
+        }
+        foreach string name in (("X-Sig", "x-sig", "X-SIG")) {
+            foreach bool poll in ((False, True)) {
+                string label = sprintf("%s, %s", name, poll ? "polling" : "blocking");
+                handler.take();
+                object client = getClient(io, {"headers": {name: "other", "X-Kept": "1"}});
+                assertNothing(request(client, poll), label);
+                assertEq((Signature,), (map $1.sig, handler.take()), label);
+            }
+        }
+    }
+
+    #! Makes a token request and returns the token or the error with its text
+    private string tokenResult(bool io, string content_type, string body, *code signer) {
+        setEcho(content_type, body);
+        hash<auto> opts = Creds + {"url": echo_url};
+        object client = io ? new RestClientIo(opts) : new RestClient(opts, True);
+        if (signer) {
+            client.setAltTokenSigner(signer, Header);
+        }
+        try {
+            client.getNewToken();
+            return "token " + client.getToken();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    unsignedResponseTest(bool io) {
+        # content type, body, text in the result: the errors of a client without a signer name what the server sent
+        list<list<string>> cases = (
+            ("application/json", '{"access_token": "t1", "token_type": "bearer", "zz": 1}', "token t1"),
+            ("application/json", '{"zz": 1}', 'keys in the response: ["zz"]'),
+            ("application/x-www-form-urlencoded", "access_token=t1&token_type=bearer", "token t1"),
+            ("application/x-www-form-urlencoded", "a=1&zz=2", 'keys in the response: ["a", "zz"]'),
+            ("text/weird", "xx", "text/weird"),
+        );
+        if (io) {
+            # a field without a value
+            cases += (("application/x-www-form-urlencoded", "access_token=t1&token_type=bearer&flag", "token t1"),);
+        }
+        foreach list<string> i in (cases) {
+            string result = tokenResult(io, i[0], i[1]);
+            assertTrue(result.find(i[2]) >= 0, sprintf("%s %s: %s", i[0], i[1], result));
+        }
+        # the message of the parser
+        string expected;
+        try {
+            parse_json("{bad json");
+        } catch (hash<ExceptionInfo> ex) {
+            expected = ex.desc;
+        }
+        string result = tokenResult(io, "application/json", "{bad json");
+        assertTrue(result.find(expected) >= 0, result);
+    }
+
+    signedResponseTest(bool io) {
+        code signer = \TokenSignerRecordTest::sign();
+        # content type, body, text in the result: the errors do not show the body, its keys or the content type
+        list<list<string>> cases = (
+            ("application/json", '{"access_token": "t1", "token_type": "bearer", "zz": 1}', "token t1"),
+            ("application/json", '{"zzz": 1, "scope": "a"}', 'keys in the response: ["scope"] and 1 other'),
+            ("application/x-www-form-urlencoded", "access_token=t1&token_type=bearer", "token t1"),
+            # not the message of the parser, which can quote the body
+            ("application/json", "{zzz", io
+                ? "JSON-PARSE-ERROR: the body of the OAuth2 token response is not valid JSON"
+                : "DESERIALIZATION-ERROR: the body of the OAuth2 token response (HTTP status 200) cannot be "
+                    "deserialized with its Content-Type"),
+            ("application/json", "", "-ERROR: "),
+            ("text/zzz", "x", "-ERROR: "),
+        );
+        if (io) {
+            cases += (("application/x-www-form-urlencoded", "access_token=t1&token_type=bearer&flag", "token t1"),);
+        }
+        foreach list<string> i in (cases) {
+            string result = tokenResult(io, i[0], i[1], signer);
+            assertTrue(result.find(i[2]) >= 0, sprintf("%s %s: %s", i[0], i[1], result));
+            assertEq(-1, result.find("zzz"), result);
+        }
+    }
+
+    #! The log of the owner does not have the signature either, whatever the token server returns
+    ownerLogTest(bool io) {
+        int logged = 0;
+        foreach int code in ((200, 400, 500)) {
+            foreach string type in (("text/plain", "application/json", "application/x-www-form-urlencoded",
+                "x/" + Signature)) {
+                foreach string body in (("x " + Signature, make_json((Signature, 1)), make_json(Signature),
+                    make_json({"a": Signature}), Signature.toBase64(), "")) {
+                    foreach bool poll in ((False, True)) {
+                        setEcho(type, body, {"X-Echo": Signature}, code);
+                        object client = getClient(io, {"url": echo_url});
+                        Logger::Logger logger("test", Logger::LoggerLevel::getLevelAll());
+                        LogAppender appender();
+                        logger.addAppender(appender);
+                        client.setLogger(logger);
+                        request(client, poll);
+                        string log = foldl $1 + "\n" + $2, appender.messages;
+                        logged += log.val() ? 1 : 0;
+                        string label = sprintf("%d %s %y poll: %y", code, type, body, poll);
+                        assertEq(-1, log.find(Signature), label);
+                        assertEq(-1, log.find(Signature.toBase64()), label);
+                    }
+                }
+            }
+        }
+        # the blocking requests are logged
+        assertGe(72, logged);
+    }
+
+    #! The polling request and the polling ping of RestClient request a token after a 401 response
+    pollResponseTest() {
+        hash<auto> opts = Creds + {
+            "url": echo_url, "oauth2_refresh_token": "refresh-1", "oauth2_auto_refresh": True,
+            "ping_method": "GET", "ping_path": "/data",
+        };
+        # content type, body, and the errors of the request and the ping
+        foreach list<string> c in ((
+            ("application/json", "{" + Signature, "JSON-PARSE-ERROR", "JSON-PARSE-ERROR"),
+            ("text/" + Signature, "x", "REST-ASYNC-ERROR", "REST-PING-ERROR"),
+        )) {
+            foreach bool ping in ((False, True)) {
+                setEcho(c[0], c[1], {}, 200, 401);
+                RestConnection conn({"name": "test", "url": echo_url, "opts": opts - "url"}, getSignerAttributes());
+                RestClient client = conn.get(False);
+                string label = sprintf("%s, ping: %y", c[0], ping);
+                *hash<ExceptionInfo> error;
+                try {
+                    AbstractPollOperation op = ping
+                        ? new RestPingPollOperation(conn, client, opts)
+                        : client.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/data"});
+                    while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                        Socket::poll((info,), 20s);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                assertTrue(exists error, label);
+                assertEq(c[ping ? 3 : 2], error.err, label);
+                assertEq(-1, sprintf("%y %y", error.desc, error.arg).find(Signature), label);
+                assertEq(-1, error.desc.find("secret-1"), label);
+            }
+        }
+    }
+
+    pingResponseTest() {
+        # the polling ping of a connection requests a token after a 401 response
+        hash<string, *code> signers = {"signed": \TokenSignerRecordTest::sign(), "unsigned": NOTHING};
+        foreach hash<auto> i in (signers.pairIterator()) {
+            setEcho("text/zzz", "x", {}, 200, 401);
+            RestConnection conn({
+                "name": "test",
+                "url": echo_url,
+                "opts": Creds + {"ping_method": "GET", "ping_path": "/data"},
+            }, i.value ? getSignerAttributes() : NOTHING);
+            string error = "none";
+            try {
+                AbstractPollOperation op = conn.startPollConnect();
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 20s);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex.err + ": " + ex.desc;
+            }
+            assertEq((i.value ? Signature : NOTHING,), echo.signatures, i.key);
+            assertTrue(error.find("REST-PING-ERROR: ") == 0, error);
+            assertEq(i.value ? -1 : True, i.value ? error.find("zzz") : error.find("zzz") >= 0, error);
+        }
+    }
+
+    lentClientConnectionTest(bool io) {
+        # a connection class of sandboxed code returns a client that it was lent: the client does not get the signer
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+%requires RestClient
+our object lent;
+class LentConnection inherits RestConnection {
+    constructor(hash<auto> config, hash<auto> attr) : RestConnection(config, attr) {
+    }
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return lent;
+    }
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return lent;
+    }
+}
+string sub get(object client, string url) {
+    lent = client;
+    try {
+        LentConnection conn({'name': 'test', 'url': url}, {
+            'alt_token_signer': string sub (hash<auto> req) { return 'other'; },
+            'alt_token_signer_header': 'X-Sig',
+        });
+        lent instanceof RestClient ? conn.get(False) : conn.getAsync(False);
+        return 'done';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "lent");
+        object client = getClient(io);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("get", client, own));
+        handler.take();
+        assertNothing(request(client, False));
+        assertEq((Signature,), (map $1.sig, handler.take()));
+    }
+}

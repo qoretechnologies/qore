@@ -36,8 +36,8 @@ object holding its own reference: "Holder"
 destructor hash cycle
 destructor list cycle
 after the cycles
-hash code member, direct call: 99
-hash code member, reference: 99
+hash code member, direct call: 2
+hash code member, reference: 2
 hash code member with arguments, direct call: 6
 hash code member with arguments, reference: 6
 object code member, direct call: "member"
@@ -56,9 +56,9 @@ named arguments, member holding no value, reference: False
 named arguments, direct call: "world"
 named arguments, reference: "world"
 list held by the reference: 2
-size operators: "abc1", "abc12", 0
-size operators: 2.5, 4.5, 3.0
+size operators: 2, 4, 2
+size operators: 2, 4, 2
 size operators: 3, 5, 4
 subclass typeCode: "child1"
-subtype size: "derived1"
-optional size: "optional1"
+subtype size: 3
+optional size: 2

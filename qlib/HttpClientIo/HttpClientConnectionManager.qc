@@ -5159,6 +5159,18 @@ printf("%d connection(s) migrated\n", migrated);
         return exists opts.client_cert || exists opts.client_pk;
     }
 
+    #! Returns @ref True if this manager does not connect through the given proxy; its proxy is not given out
+    /** @param proxy_url the URL of the proxy, or @ref nothing for no proxy
+
+        @return @ref True if this manager connects through another proxy, or through one if \a proxy_url is not given,
+        or without a proxy if it is
+
+        @since HttpClientIo 1.13 (qore#9741)
+    */
+    bool hasOtherProxy(*string proxy_url) {
+        return (opts.proxy_url ?? "") != (proxy_url ?? "");
+    }
+
     #! Returns @ref True if this manager has TLS options that apply only to the origin that they are given for
     /** These are a verification opt-out (see @ref hasTlsVerificationOptOut()), a pinned certificate
         (\c ssl_pinned_cert) and a client certificate or key (\c client_cert, \c client_pk) of the options of the

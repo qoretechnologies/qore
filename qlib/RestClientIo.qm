@@ -28,9 +28,9 @@
 
 %requires Logger >= 1.5
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.18
+%requires(reexport) RestClient >= 2.21
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.10
+%requires(reexport) HttpClientIo >= 1.13
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires Swagger >= 2.9
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.10";
+    version = "1.12";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,6 +251,25 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_12 Version 1.12
+    - the token signer of a client applies to the server of the token URL that it was set with: a token request to
+      another one raises \c OAUTH2-SIGNER-SETTINGS-ERROR; see
+      @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
+    - code that uses a client can no longer read the signature of a token request:
+      @ref RestClientIo::RestClientIo::startOAuth2PollRefreshToken() "RestClientIo::startOAuth2PollRefreshToken()"
+      returns only the poll operation for a client with a token signer
+      (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
+    - a signed token request does not send the cookies of the client, and those of the response are not stored
+      (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
+    - the errors of an unusable response to a signed token request no longer quote its body, its content type or the
+      names of unknown keys in it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
+
+    @subsection restclientio_v1_11 Version 1.11
+    - the \c oauth2_token_expiry_hint option gives the lifetime of a token in minutes everywhere where it is used
+      (<a href="https://github.com/qoretechnologies/qore/issues/9818">issue 9818</a>)
+
     @subsection restclientio_v1_10 Version 1.10
     - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
       building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
@@ -259,8 +278,7 @@ resp = rc.restGet("/api/data");
       @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
     - the error of a refused token request, or of a token response with an unknown content type, also in a ping, no
-      longer shows the signature of the client's token signer when the token endpoint returns it; the error of another
-      response that cannot be used can still quote its body or the names of its keys
+      longer shows the signature of the client's token signer when the token endpoint returns it
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection restclientio_v1_9 Version 1.9
@@ -1022,7 +1040,8 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c oauth2_auto_refresh: if \c True (default), automatically refresh expired tokens
         - \c oauth2_token_use_basic_auth: if \c True, use HTTP Basic auth for token requests
         - \c oauth2_token_auth_secret_only: if \c True, use only the secret for Basic auth
-        - \c oauth2_token_expiry_hint: hint for token expiry in seconds
+        - \c oauth2_token_expiry_hint: the expected lifetime of a token in minutes, as with
+          @ref RestClient::RestClient "RestClient"; used when the token response has no \c expires_in
         - \c oauth2_token_expiry: known expiry timestamp for an initial token; enables proactive pre-expiry refresh
           (see @ref restclientio_oauth2)
         - \c oauth2_refresh_token: initial refresh token
@@ -1310,10 +1329,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             */
             transient *RestClient::SealedOAuth2Credentials sealed_creds;
 
-            #! Callback for signing token requests to an alternate token URL (proxy)
-            transient *code alt_token_signer;
-            #! Header name for the alt token signer signature
-            transient *string alt_token_signer_header;
+            #! The TLS credentials of the connection that created the client, for its signed token requests (qore#9741)
+            /** transient: never serialized, as those of the connection manager
+            */
+            transient *hash<RestClient::RestConnectionTlsCredentials> token_tls_credentials;
 
             # --- Option update callback ---
 
@@ -1713,6 +1732,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         private:internal initClient(hash<auto> opts0, *HttpClientIo::HttpClientConnectionManager shared_mgr,
                 *hash<RestClient::RestConnectionTlsCredentials> credentials) {
+            if (credentials.cert || credentials.key) {
+                token_tls_credentials = credentials;
+            }
             # the copy for another origin of a client is constructed with the copy of the manager of the original for
             # that origin, also when copySelf() gives the constructor the manager of the original, so that a subclass
             # constructor that creates clients with the manager of the client gives them that copy (qore#9124)
@@ -2580,11 +2602,8 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 copy.takeStateIntern(self);
             }
             # the token requests of the copy are signed as those of this client; the signer is no option (qore#9686)
-            hash<auto> signer = self{"alt_token_signer", "alt_token_signer_header"};
-            if (signer.alt_token_signer) {
-                copy.alt_token_signer = signer.alt_token_signer;
-                copy.alt_token_signer_header = signer.alt_token_signer_header;
-            }
+            copyTokenSigner(copy);
+            copy.token_tls_credentials = token_tls_credentials;
             return copy;
         }
 
@@ -4900,7 +4919,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @return an AbstractPollOperation for the token refresh HTTP request; with sealed OAuth2 credentials
             (\c oauth2_sealed_credentials), a hash with only the key \c "poll": the poll operation of the token
             request, which the credentials make themselves, as its request holds the secret; its output has the
-            \c "code", \c "response-body" and \c "info" keys of the response (qoretechnologies/qore#7248)
+            \c "code", \c "response-body" and \c "info" keys of the response (qoretechnologies/qore#7248); a client
+            with a token signer (see @ref setAltTokenSigner()) also returns only the \c "poll" key for a request to the
+            \c oauth2_alt_token_url, as the request holds the signature (since %RestClientIo 1.12)
+
+            @throw OAUTH2-SIGNER-SETTINGS-ERROR the token URL is on another server than when the token signer was set
 
             @throw OAUTH2-ERROR if no OAuth2 token endpoint URL (\c oauth2_token_url or
             \c oauth2_alt_token_url) is configured for the connection
@@ -4973,15 +4996,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     login -= ("client_id", "client_secret");
                 }
             }
-            if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
-                string body_str = mime_get_form_urlencoded_string(login);
-                *string signature = alt_token_signer({
-                    "method": "POST", "path": req_path,
-                    "url": RestClient::RestClient::getTokenRequestUrl(base_url_str, token_url_str),
-                    "body": body_str, "hdr": auth_hdr,
-                });
-                if (exists signature) {
-                    auth_hdr{alt_token_signer_header} = signature;
+            # a signed request is made by a client of its own, which is not given out (qore#9741)
+            if (has_alt_token_url) {
+                hash<auto> as = getTokenSigner();
+                if (as.alt_token_signer) {
+                    return {"poll": startSignedTokenPoll(as, base_url_str, token_url_str, login, auth_hdr)};
                 }
             }
 
@@ -4991,8 +5010,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # Return a RestClientIo pointing at the token endpoint plus the request
             # parameters. The caller starts the connection async and submits the
             # request once the connection is ready — fully event-driven.
-            RestClientIo token_client = getOAuth2TokenClient(base_url_str,
-                has_alt_token_url && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING);
+            RestClientIo token_client = getOAuth2TokenClient(base_url_str);
             return {
                 "rcio": token_client,
                 "path": req_path,
@@ -5001,9 +5019,246 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             };
         }
 
+        #! Starts a signed token request in a non-blocking I/O operation (qore#9741)
+        /** @param as the token signer, its header and the origin that it was set for
+            @param base_url the origin of the token endpoint, or the URL of this client for a token path
+            @param token_url the token URL as configured
+            @param login the form of the request
+            @param hdr the headers of the request without the signature
+
+            @return the operation, whose output and exceptions do not have the secrets of the request
+
+            @throw OAUTH2-SIGNER-SETTINGS-ERROR see getSignedTokenClient()
+        */
+        private:internal AbstractPollOperation startSignedTokenPoll(hash<auto> as, string base_url, string token_url,
+                hash<auto> login, hash<auto> hdr) {
+            string target = RestClient::RestClient::getTokenRequestUrl(base_url, token_url);
+            RestClient::RestClient sender = getSignedTokenClient(target, as,
+                HttpRedirectFollower::isSameOrigin(url, target) || mgr.hasBoundTlsCredentials());
+            string body = mime_get_form_urlencoded_string(login);
+            string signed_header = as.alt_token_signer_header;
+            addTokenSignature(as, target, body, \hdr);
+            return new RestClient::OAuth2TokenPollOperation(sender.startPollSendRecv("POST", "", body, hdr),
+                auto sub (auto value) {
+                    return redactTokenResponse(value, hdr, signed_header, login);
+                }, auto sub (auto value) {
+                    return hdr{signed_header}
+                        ? RestClient::RestDiagnostics::redactSignature(value, signed_header, hdr{signed_header})
+                        : value;
+                });
+        }
+
+        #! Makes a signed token request (qore#9741)
+        /** @param as the token signer, its header and the origin that it was set for
+            @param base_url the origin of the token endpoint, or the URL of this client for a token path
+            @param token_url the token URL as configured
+            @param login the form of the request
+            @param hdr the headers of the request; the signature is added
+
+            @return the response with the keys \c status_code, \c headers and \c body
+
+            @throw OAUTH2-SIGNER-SETTINGS-ERROR see getSignedTokenClient()
+        */
+        private:internal hash<auto> doSignedTokenRequest(hash<auto> as, string base_url, string token_url,
+                hash<auto> login, reference<hash<auto>> hdr) {
+            string target = RestClient::RestClient::getTokenRequestUrl(base_url, token_url);
+            RestClient::RestClient sender = getSignedTokenClient(target, as,
+                HttpRedirectFollower::isSameOrigin(url, target) || !mgr.hasOriginBoundTlsOptions()
+                    || mgr.hasBoundTlsCredentials());
+            string body = mime_get_form_urlencoded_string(login);
+            addTokenSignature(as, target, body, \hdr);
+            hash<auto> resp;
+            try {
+                resp = sender.send(body, "POST", "", hdr);
+            } catch (hash<ExceptionInfo> ex) {
+                throw ex.err, redactTokenResponse(ex.desc, hdr, as.alt_token_signer_header, login),
+                    redactTokenResponse(ex.arg, hdr, as.alt_token_signer_header, login);
+            }
+            # the cookies of the response are not stored: the token endpoint can return the signature in one, and other
+            # code can read the cookies of the client
+            return {
+                "status_code": resp.status_code,
+                "headers": resp.headers,
+                # the token endpoint can return the signature with the token
+                "body": hdr{as.alt_token_signer_header}
+                    ? RestClient::RestDiagnostics::redactSignature(resp.body, as.alt_token_signer_header,
+                        hdr{as.alt_token_signer_header})
+                    : resp.body,
+            };
+        }
+
+        #! Adds the signature of a token request to its headers, if the signer returns one
+        private:internal nothing addTokenSignature(hash<auto> as, string target, string body,
+                reference<hash<auto>> hdr) {
+            code signer = as.alt_token_signer;
+            *string signature = RestClient::AbstractRestClient::getHeaderValue(signer({
+                "method": "POST",
+                "url": target,
+                "path": get_http_request_target(target),
+                "body": body,
+                "hdr": hdr,
+            }));
+            if (exists signature) {
+                hdr{as.alt_token_signer_header} = signature;
+            }
+        }
+
+        #! Returns the settings for signed token requests, which a copy of this client can lack (qore#9741)
+        private *hash<auto> getTokenSignerSettings() {
+            return {
+                "url": url,
+                "proxy": saved_opts.proxy,
+                "tls": getEffectiveTlsOptions() + mgr.getTlsOptions(),
+            };
+        }
+
+        #! Returns the contents of the TLS files of the client's options for its signed token requests (qore#9741)
+        private *hash<auto> getTokenSignerFiles(*hash<auto> trust) {
+            hash<auto> opts = {} + saved_opts;
+            if (exists trust) {
+                opts = opts - RestClient::ServiceTlsTrustOptions + trust;
+            }
+            # the client certificate is read as for the connection manager, also from a location with a scheme
+            *hash<auto> rv = RestClient::AbstractRestClient::loadTokenSignerFiles(opts
+                - ("ssl_cert_path", "ssl_key_path"));
+            if (!SandboxManager::isLentToRestricted(DOM_FILESYSTEM)) {
+                try {
+                    rv.credentials = getTokenCredentials();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the token request reads them and raises the error
+                }
+            }
+            return rv;
+        }
+
+        #! Returns the client certificate and the key of the options of this client (qore#9741)
+        private:internal *hash<RestClient::RestConnectionTlsCredentials> getTokenCredentials() {
+            *SSLCertificate cert = RestClientIo::loadSslCertificate(saved_opts);
+            *SSLPrivateKey key = RestClientIo::loadSslPrivateKey(saved_opts);
+            if (cert || key) {
+                return <RestClient::RestConnectionTlsCredentials>{"cert": cert, "key": key};
+            }
+        }
+
+        #! Returns the options of the client's construction that select the way to a server, with its URL (qore#9741)
+        private *hash<auto> getTokenSignerCreationOptions() {
+            return RestClient::AbstractRestClient::selectTokenSignerOptions(saved_opts);
+        }
+
+        #! Returns the options for the HTTP version of a signed token request (qore#9741)
+        /** The version is the one that the connection manager of this client uses for the target
+
+            @param target the URL of the request
+            @param proxy if the request is made through a proxy
+
+            @throw HTTPCLIENT-URL-ERROR HTTP/3 is required, and the target has no TLS
+            @throw HTTPCLIENT-PROXY-ERROR HTTP/3 is required, and the request is made through a proxy
+        */
+        private:internal hash<auto> getSignedTokenProtocol(string target, *bool proxy) {
+            bool tls = target =~ /^https:/i;
+            switch (mgr.getProtocolMode()) {
+                case "h1":
+                    # HTTP/1.0 is a version of RestClient only
+                    return {"http_version": "1.1"};
+                case "h2":
+                    # an HTTP proxy cannot forward cleartext HTTP/2
+                    return {"http_version": proxy && !tls ? "1.1" : "2.0"};
+                case "h3":
+                    if (!tls) {
+                        throw "HTTPCLIENT-URL-ERROR", "HTTP/3 requires HTTPS (URL scheme must be https://)";
+                    }
+                    if (proxy) {
+                        throw "HTTPCLIENT-PROXY-ERROR", "HTTP/3 (QUIC) cannot tunnel through HTTP proxies; use "
+                            "protocol \"auto\" or \"h2\" with a proxy";
+                    }
+                    return {"http_version": "3.0"};
+            }
+            return mgr.getEnableHttp3() ? {} : {"http3_mode": "disabled"};
+        }
+
+        #! Returns the client that makes a signed token request (qore#9741)
+        /** The client is made for the one request and is not given out: no connection manager, event queue, log, option
+            or method of this client, which other code can use, sees the signature. It has the timeouts of this client,
+            and the proxy and the TLS settings for the origin of the token URL that the signer was set with, with those
+            of a shared connection manager
+
+            @param target the URL that the signer gets
+            @param as the value of getTokenSigner()
+            @param own_protocol if the request uses the HTTP version of this client; otherwise it is negotiated
+
+            @throw OAUTH2-SIGNER-SETTINGS-ERROR the token URL is not on the origin for which the signer was set
+            @throw OAUTH2-ERROR a shared connection manager has another proxy than the options of this client, or a
+            client certificate that they do not have
+            @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the TLS credentials of the client are not bound to the origin
+        */
+        private:internal RestClient::RestClient getSignedTokenClient(string target, hash<auto> as,
+                bool own_protocol) {
+            # the other settings of this client and its connection manager do not change after their construction
+            checkTokenSignerSettings(as, target);
+            mgr.checkTlsCredentialOrigin(target);
+            hash<auto> settings = as.alt_token_signer_transport;
+            bool same_origin = HttpRedirectFollower::isSameOrigin(settings.url, target);
+            bool own_cert = exists saved_opts.ssl_cert_path || exists saved_opts.ssl_cert_data
+                || exists saved_opts.ssl_key_path || exists saved_opts.ssl_key_data;
+            # the settings of a shared manager that it does not give out
+            if (mgr.hasOtherProxy(settings.proxy) || (mgr.hasBoundTlsCredentials() && !token_tls_credentials)
+                    || (same_origin && mgr.hasClientCertificate() && !own_cert)) {
+                throw "OAUTH2-ERROR", "the shared connection manager of the client has another proxy than the client, "
+                    "or a client certificate that a signed token request cannot use; give them to the client in its "
+                    "options";
+            }
+            hash<auto> tls_opts = RestClient::rest_tls_options_for_url(settings.tls, settings.url, target);
+            # these are set with methods
+            *int verify_mode = remove tls_opts.ssl_verify_mode;
+            *softbool accept_all = remove tls_opts.accept_all_certs;
+            auto pin = remove tls_opts.ssl_pinned_cert;
+            hash<auto> opts = tls_opts + {
+                "url": target,
+                "data": "url",
+                "max_redirects": 0,
+                "error_passthru": True,
+                # the path of the URL is the one that the signer gets, with its escapes
+                "pre_encoded_urls": True,
+                "timeout": getTimeout(),
+                "connect_timeout": getConnectTimeout(),
+            };
+            if (settings.proxy.val()) {
+                opts.proxy = settings.proxy;
+            }
+            if (own_protocol) {
+                opts += getSignedTokenProtocol(target, settings.proxy.val());
+            }
+            RestClient::RestClient sender;
+            if (token_tls_credentials) {
+                opts = RestClient::AbstractRestClient::applyTokenSignerFiles(opts, settings.files - "credentials");
+                # tls-options: none - the TLS options of this client for the token endpoint, with the credentials
+                sender = new RestClient::RestClient(opts, True, token_tls_credentials);
+            } else {
+                opts = RestClient::AbstractRestClient::applyTokenSignerFiles(opts, settings.files - "credentials");
+                # the client certificate of the options is for the server of the client; it is read here, with the
+                # rights of the caller, if it could not be read when the signer was set
+                *hash<RestClient::RestConnectionTlsCredentials> credentials = same_origin && own_cert
+                    ? (settings.files.credentials ?? getTokenCredentials())
+                    : NOTHING;
+                # tls-options: none - the TLS options of this client for the token endpoint
+                sender = credentials
+                    ? new RestClient::RestClient(opts, True, credentials)
+                    : new RestClient::RestClient(opts, True);
+            }
+            if (exists verify_mode) {
+                sender.setSslVerifyMode(verify_mode);
+            }
+            if (exists pin) {
+                sender.setSslPinnedCertificate(HttpClientIo::http_client_ssl_pinned_cert(pin));
+            }
+            if (accept_all) {
+                sender.acceptAllCertificates(True);
+            }
+            return sender;
+        }
+
         #! Returns the client of a token request to the given origin
         /** @param base_url_str the origin of the token endpoint
-            @param signer_header the name of the header of the signature of the request, if any
 
             @return the client of the token request: on the connection manager of this client if it is bound to TLS
             credentials, or else on a manager of its own, with the TLS options of this client for the origin of the
@@ -5021,7 +5276,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             the origin of this client only and cannot be copied by the calling code, and the token endpoint is on
             another origin than this client
         */
-        private:internal RestClientIo getOAuth2TokenClient(string base_url_str, *string signer_header) {
+        private:internal RestClientIo getOAuth2TokenClient(string base_url_str) {
             *HttpClientIo::HttpClientConnectionManager token_mgr;
             # the owner of a copy of the manager, which closes it
             *RestClientIoConnectionManagerOwner token_mgr_owner;
@@ -5055,9 +5310,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # the token endpoint is reached with the TLS verification and trust options of this client; without them,
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
             hash<auto!> token_opts = {"url": base_url_str};
-            if (signer_header) {
-                token_opts.sensitive_headers = (signer_header,);
-            }
             if (!token_mgr) {
                 # the pinned certificate is that of the client's server, the client's own or that of a shared
                 # manager: it applies to a token endpoint on the same origin (scheme, host and port), given by its
@@ -6525,7 +6777,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (token_expiry) {
                 setTokenExpiryIntern(token_expiry);
             } else if (oauth2_token_expiry_hint) {
-                setTokenExpiryIntern(now_us() + seconds(oauth2_token_expiry_hint));
+                setTokenExpiryIntern(now_us() + minutes(oauth2_token_expiry_hint));
             } else {
                 # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
                 remove oauth2_token_expiry;
@@ -6719,9 +6971,17 @@ rest.addSensitiveHeaders("Qorus-Token");
             @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
             @param signer_header the header name for the signature
 
-            @note Any code that can use the client, also a borrower of it, can read the header and the signature of its
-            token requests (@ref startOAuth2PollRefreshToken() returns them) and send them to another server, so a
-            signature must be valid only for its \c url and \c body and for a short time
+            @note The signer applies to the settings that the client has when this method is called. The proxy and the
+            TLS settings of a client do not change; if the server of its token URL is changed with
+            @ref setOAuth2Options(), token requests raise \c OAUTH2-SIGNER-SETTINGS-ERROR until the owner of the
+            client sets the signer again or clears it. Where other code can use the client, the owner first checks or
+            restores the token URL, or makes a new client, as the signer then signs for the server of that URL. Code
+            that uses the client, also a borrower of it, cannot read the signature; see
+            @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
+
+            @note A signed request to the server of the client is made with the HTTP version that the client is
+            configured with; without one, HTTP/2 or HTTP/1.1 is negotiated, and not HTTP/3. It does not send the
+            cookies of the client, and those of the response are not stored
 
             @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
         */
@@ -6732,9 +6992,10 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! The body of setAltTokenSigner(), for the callers that were checked
-        private setAltTokenSignerIntern(code signer, string signer_header) {
-            alt_token_signer = signer;
-            alt_token_signer_header = signer_header;
+        private setAltTokenSignerIntern(code signer, string signer_header, *hash<auto> conn) {
+            recordTokenSigner(signer, signer_header, conn
+                ? conn.origin
+                : RestClient::RestClient::getTokenSignerOrigin(url, oauth2_alt_token_url), conn);
         }
 
         #! Clears the alt token signer callback and header
@@ -6742,8 +7003,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         */
         clearAltTokenSigner() {
             SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
-            remove alt_token_signer;
-            remove alt_token_signer_header;
+            clearTokenSigner();
             forgetConnectionSigner();
         }
 
@@ -7095,23 +7355,6 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
             }
 
-            # Include signed request header if necessary (for proxy-based token requests)
-            *string signed_header;
-            if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
-                string body_str = mime_get_form_urlencoded_string(login);
-                *string signature = alt_token_signer({
-                    "method": "POST",
-                    "url": RestClient::RestClient::getTokenRequestUrl(base_url, token_url),
-                    "path": req_path,
-                    "body": body_str,
-                    "hdr": hdr,
-                });
-                if (exists signature) {
-                    signed_header = alt_token_signer_header;
-                    hdr{signed_header} = signature;
-                }
-            }
-
             # Serialize body as form-urlencoded
             string body = mime_get_form_urlencoded_string(login);
 
@@ -7120,18 +7363,24 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             # Make the token request — no locks held during network I/O; a redirect is not followed, as it would send
             # the credentials in the body again to its target (qore#9035)
-            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(has_alt_token_url
-                && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING);
+            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
             req_opts.max_redirects = 0;
             hash<auto> raw;
-            if (!mgr.hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(url, base_url)) {
+            *string signed_header;
+            *hash<auto> as = has_alt_token_url
+                ? getTokenSigner()
+                : NOTHING;
+            if (as.alt_token_signer) {
+                # a signed request is made by a client of its own, which is not given out (qore#9741)
+                signed_header = as.alt_token_signer_header;
+                raw = doSignedTokenRequest(as, base_url, token_url, login, \hdr);
+            } else if (!mgr.hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(url, base_url)) {
                 raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True, req_opts);
             } else {
                 # a token endpoint on another origin is reached as by the non-blocking token request, with a client
                 # whose TLS options are those of this client for that origin: the verification opt-out of this client
                 # does not apply to it, and the client secret is not sent to an unverified server (qore#9124)
-                RestClientIo token_client = getOAuth2TokenClient(base_url, has_alt_token_url && alt_token_signer
-                    && alt_token_signer_header ? alt_token_signer_header : NOTHING);
+                RestClientIo token_client = getOAuth2TokenClient(base_url);
                 # a client with a manager of its own closes its connections; one on the shared manager does nothing
                 on_exit token_client.close();
                 raw = token_client.getConnectionManager().request(base_url, "POST", req_path, hdr, body, NOTHING,
@@ -7178,10 +7427,14 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             if (resp_body.typeCode() == NT_STRING) {
                 if (raw.headers."content-type" =~ /json/i) {
-                    return parse_json(resp_body);
+                    return signed_header
+                        ? RestClient::RestDiagnostics::parseTokenResponseJson(resp_body)
+                        : parse_json(resp_body);
                 }
                 if (raw.headers."content-type" =~ /form-urlencoded/i) {
-                    return parse_uri_query("?" + resp_body).params;
+                    return signed_header
+                        ? RestClient::RestDiagnostics::parseTokenResponseForm(resp_body, True)
+                        : parse_uri_query("?" + resp_body).params;
                 }
                 # Default: try JSON
                 try {
@@ -7189,6 +7442,13 @@ rest.addSensitiveHeaders("Qorus-Token");
                 } catch () {
                     # fall through
                 }
+            }
+            if (signed_header) {
+                # the error does not show the content type, which the token endpoint chooses (qore#9741)
+                throw "OAUTH2-ERROR", sprintf("cannot parse the OAuth2 token response: %s",
+                    resp_body.val()
+                        ? "its body is not JSON, and its Content-Type is missing or not a supported one"
+                        : "it has no body");
             }
             throw "OAUTH2-ERROR", sprintf("Cannot parse OAuth2 token response with content-type %y",
                 redactTokenResponse(raw.headers."content-type", hdr, signed_header, login));
@@ -7603,8 +7863,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (h.token_type.typeCode() != NT_STRING || h.access_token.typeCode() != NT_STRING) {
                 # only the types and keys: the response holds the tokens
                 throw "OAUTH2-ERROR", sprintf("OAuth2 response is invalid, needs both token_type "
-                    "(type %y) and access_token (type %y); keys in the response: %y", h.token_type.type(),
-                    h.access_token.type(), keys h);
+                    "(type %y) and access_token (type %y); keys in the response: %s", h.token_type.type(),
+                    h.access_token.type(), describeTokenResponseKeys(h));
             }
             *hash<auto> new_opts = update_options ? getUpdateOptionsAfterLogin(h) : NOTHING;
             setOAuth2LoginInfo(h);
@@ -7649,8 +7909,11 @@ rest.addSensitiveHeaders("Qorus-Token");
                     h.expires_in.fullType(), h.expires_in);
                 remove h.expires_in;
             }
-            if (*softint expires_in = h.expires_in ?? expiry_hint) {
+            # the server gives the lifetime in seconds (RFC 6749 5.1); the hint is in minutes (qore#9818)
+            if (*softint expires_in = h.expires_in) {
                 new_opts.oauth2_token_expiry = now_us() + seconds(expires_in);
+            } else if (expiry_hint) {
+                new_opts.oauth2_token_expiry = now_us() + minutes(expiry_hint);
             }
             return new_opts;
         }
@@ -10395,8 +10658,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         # finished dispatching onComplete and released its ref.
         remove oauth2_operation;
         delete oauth2_notifier;
-        # the token endpoint can return the signature or a secret of the request in the content type, which an error
-        # shows; the client of the request declares the header of the signature sensitive (qore#9686)
+        # the token endpoint can return a secret of the request in the content type, which an error shows; a signed
+        # request is made by the poll operation of processOAuth2SealedResult() (qore#9686, qore#9741)
         auto shown_type = RestClient::RestDiagnostics::redact(
             oauth2_rcio.getSafeDiagnostic(resp.headers."content-type", req.headers), NOTHING, NOTHING, NOTHING,
             RestClient::RestDiagnostics::getSecretFieldValues(mime_parse_form_urlencoded_string(req.body ?? "")));
@@ -10404,24 +10667,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
 
         int status_code = resp.status_code.toInt();
         if ((status_code / 100) == 2) {
-            *string content_type = resp.headers."content-type";
-            if (content_type) {
-                content_type =~ s/;.*//;
-            }
-            string body = resp.body ? resp.body.toString() : "";
-            auto parsed_body;
-            switch (content_type) {
-                case MimeTypeJson:
-                    parsed_body = parse_json(body);
-                    break;
-                case MimeTypeFormUrlEncoded:
-                    parsed_body = mime_parse_form_urlencoded_string(body);
-                    break;
-                default:
-                    throw "REST-PING-ERROR",
-                        sprintf("cannot parse OAuth2 token response with Content-Type: %y",
-                            shown_type);
-            }
+            auto parsed_body = RestClient::RestDiagnostics::parseTokenResponse(resp.headers."content-type",
+                resp.body ? resp.body.toString() : "", "REST-PING-ERROR",
+                sprintf("cannot parse OAuth2 token response with Content-Type: %y", shown_type));
             rcio.updateOAuth2Token(parsed_body);
         } else {
             conn.authFailure();
@@ -10433,6 +10681,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     #! Parses the response of a token request made with sealed credentials and stores the new token
     private processOAuth2SealedResult() {
         *hash<auto> out = oauth2_sealed_poller.getOutput();
+        bool signed = oauth2_sealed_poller instanceof RestClient::OAuth2TokenPollOperation;
         delete oauth2_sealed_poller;
         int status_code = out."code".toInt();
         if ((status_code / 100) != 2) {
@@ -10445,18 +10694,10 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         if (content_type) {
             content_type =~ s/;.*//;
         }
-        auto parsed_body;
-        switch (content_type) {
-            case MimeTypeJson:
-                parsed_body = parse_json(body);
-                break;
-            case MimeTypeFormUrlEncoded:
-                parsed_body = mime_parse_form_urlencoded_string(body);
-                break;
-            default:
-                throw "REST-PING-ERROR", sprintf("cannot parse OAuth2 token response with Content-Type: %y",
-                    content_type);
-        }
+        auto parsed_body = RestClient::RestDiagnostics::parseTokenResponse(content_type, body, "REST-PING-ERROR",
+            signed
+                ? NOTHING
+                : sprintf("cannot parse OAuth2 token response with Content-Type: %y", content_type));
         rcio.updateOAuth2Token(parsed_body);
     }
 

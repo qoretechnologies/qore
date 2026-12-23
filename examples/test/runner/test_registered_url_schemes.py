@@ -77,6 +77,47 @@ class RegisteredUrlSchemesTest(unittest.TestCase):
         self.assertEqual([("1r", "registerScheme()"), ("1rs", "\"schemes\" key"),
                           ("1rs", "\"base_scheme_map\" value")], invalid_schemes(text))
 
+    def test_scheme_map(self):
+        """Check declarations, registrations and on-demand loaders together (#9837, #9840)."""
+        modules = set()
+        registered = set()
+        declared = set()
+        cache = QLIB / "ConnectionProvider" / "ConnectionSchemeCache.qc"
+        mapping = cache.read_text().split("SchemeMap = {", 1)[1].split("};", 1)[0]
+        entries = re.findall(r'"([^"]+)"\s*:\s*"([^"]+)"', COMMENT.sub("", mapping))
+        self.assertEqual(len(entries), len(dict(entries)), "duplicate scheme in SchemeMap")
+
+        for path in source_files():
+            module = Path(path.relative_to(QLIB).parts[0]).stem
+            modules.add(module)
+            if path == cache:
+                continue  # recursive calls in the implementation
+            # Skip documentation examples, preserving inline text like the /v1/* route in SGLangRestClient.
+            source = re.sub(r"(?ms)^\s*/\*.*?\*/", "", COMMENT.sub("", path.read_text()))
+            if "MongoDbConnection::SrvScheme" in source:
+                definition = (QLIB / module / "MongoDbConnection.qc").read_text()
+                literal = re.search(r'const SrvScheme = ("[^"]+");', definition).group(1)
+                source = source.replace("MongoDbConnection::SrvScheme", literal)
+            for schemes in SCHEMES_HASH.findall(source):
+                # AbstractConnection also constructs a per-instance scheme with getType() at runtime.
+                declared.update((name, module) for name in HASH_KEY.findall(schemes))
+            for arg in re.findall(r'ConnectionSchemeCache::register(?:Pending)?Scheme\s*\(\s*([^,)]+),', source):
+                self.assertRegex(arg, r'^"[^"]+"$', str(path))
+                registered.add((arg[1:-1], module))
+
+        self.assertGreater(len({mod for _, mod in registered}), 100)
+        self.assertIn(("connect", "ConnectDataProvider"), registered)
+        # Optional modules from other repositories have no source here.
+        self.assertSetEqual(registered, {(scheme, mod) for scheme, mod in entries if mod in modules})
+
+        # ConnectionProvider initializes its own schemes in the cache directly (#9840).
+        initial = cache.read_text().split(">> cache = {", 1)[1].split("};", 1)[0]
+        builtins = {(name, "ConnectionProvider") for name in HASH_KEY.findall(initial)}
+        self.assertIn(("https", "ConnectionProvider"), declared)
+        self.assertIn(("sglangs", "SGLangRestClient"), declared)
+        self.assertIn(("s3compatibles", "AwsRestClient"), declared)
+        self.assertEqual(set(), declared - registered - builtins, "declared schemes without a registration")
+
     def test_qlib(self):
         errors = []
         count = 0

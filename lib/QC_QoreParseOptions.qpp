@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QC_QoreParseOptions.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 //! Opaque parse option container supporting extended options beyond 64 bits
 /** The ParseOptions class encapsulates parse option flags in an opaque container that supports
@@ -148,7 +149,7 @@ ParseOptions merged = opts.merge(other_opts);
 */
 ParseOptions ParseOptions::merge(ParseOptions[QoreParseOptionsData] other) [flags=CONSTANT,NAMED_ARGS] {
     auto [left, right] = pod->snapshotWith(**other);
-    QoreObject* obj = new QoreObject(QC_PARSEOPTIONS, getProgram());
+    QoreObject* obj = qore_new_caller_object(self, QC_PARSEOPTIONS, getProgram());
     obj->setPrivate(CID_PARSEOPTIONS,
         new QoreParseOptionsData(left | right));
     return obj;
@@ -165,7 +166,7 @@ ParseOptions merged = opts.merge(PO_NO_NETWORK);
     @endcode
 */
 ParseOptions ParseOptions::merge(softint parse_options) [flags=CONSTANT,NAMED_ARGS] {
-    QoreObject* obj = new QoreObject(QC_PARSEOPTIONS, getProgram());
+    QoreObject* obj = qore_new_caller_object(self, QC_PARSEOPTIONS, getProgram());
     obj->setPrivate(CID_PARSEOPTIONS,
         new QoreParseOptionsData(pod->get() | QoreParseOptions(parse_options)));
     return obj;
@@ -188,7 +189,7 @@ ParseOptions ParseOptions::merge(string name) [flags=RET_VALUE_ONLY,NAMED_ARGS] 
     if (*xsink) {
         return QoreValue();
     }
-    QoreObject* obj = new QoreObject(QC_PARSEOPTIONS, getProgram());
+    QoreObject* obj = qore_new_caller_object(self, QC_PARSEOPTIONS, getProgram());
     obj->setPrivate(CID_PARSEOPTIONS,
         new QoreParseOptionsData(pod->get() | po));
     return obj;
@@ -206,7 +207,7 @@ ParseOptions masked = opts.mask(other_opts);
 */
 ParseOptions ParseOptions::mask(ParseOptions[QoreParseOptionsData] other) [flags=CONSTANT,NAMED_ARGS] {
     auto [left, right] = pod->snapshotWith(**other);
-    QoreObject* obj = new QoreObject(QC_PARSEOPTIONS, getProgram());
+    QoreObject* obj = qore_new_caller_object(self, QC_PARSEOPTIONS, getProgram());
     obj->setPrivate(CID_PARSEOPTIONS,
         new QoreParseOptionsData(left & right));
     return obj;
@@ -223,7 +224,7 @@ ParseOptions masked = opts.mask(PO_NO_IO);
     @endcode
 */
 ParseOptions ParseOptions::mask(softint parse_options) [flags=CONSTANT,NAMED_ARGS] {
-    QoreObject* obj = new QoreObject(QC_PARSEOPTIONS, getProgram());
+    QoreObject* obj = qore_new_caller_object(self, QC_PARSEOPTIONS, getProgram());
     obj->setPrivate(CID_PARSEOPTIONS,
         new QoreParseOptionsData(pod->get() & QoreParseOptions(parse_options)));
     return obj;
@@ -238,7 +239,7 @@ ParseOptions inverted = opts.invert();
     @endcode
 */
 ParseOptions ParseOptions::invert() [flags=CONSTANT] {
-    QoreObject* obj = new QoreObject(QC_PARSEOPTIONS, getProgram());
+    QoreObject* obj = qore_new_caller_object(self, QC_PARSEOPTIONS, getProgram());
     obj->setPrivate(CID_PARSEOPTIONS,
         new QoreParseOptionsData(~pod->get()));
     return obj;

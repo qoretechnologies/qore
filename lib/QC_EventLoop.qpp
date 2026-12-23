@@ -37,60 +37,131 @@
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_File.h"
 
+#include <algorithm>
+#include <cerrno>
+#include <cstdint>
+#include <list>
+#include <poll.h>
 #include <unordered_map>
+#include <vector>
 
 // Forward declarations for EventNotifier class
 extern qore_classid_t CID_EVENTNOTIFIER;
 extern QoreClass* QC_EVENTNOTIFIER;
 
-// Private data for EventLoop
+//! Private data for EventLoop
+/** Several threads can use an EventLoop (qore#9678): @ref lock protects the native loop and the maps.  A poll that has
+    to wait does so without the lock and without the loop, for the descriptors that show that there can be events; the
+    events themselves are always taken with the lock and without a wait, so they are those of the registrations that
+    exist then, whatever other threads did during the wait: removed and destroyed an object, or gave the number of its
+    descriptor to another one.  A change that the descriptors do not show ends the waits (see wakeWaiters()), and the
+    polls look again.  A poll takes its own references to the objects that it returns before it releases the lock.
+
+    A reference is never released with the lock held: the destructor of an object can run any code.
+*/
 class EventLoopPriv : public AbstractPrivateData {
 public:
-    QoreEventLoop loop;
+    //! An event for the caller of poll(), with its own reference to the object or to the timer's user data
+    struct Event {
+        int events;
+        int64_t timer_id;
+        ValueHolder value;
 
-    // Map of fd -> QoreObject* for registered sockets/files
-    std::unordered_map<int, QoreObject*> obj_map;
-    // Reverse map of QoreObject* -> fd for removal after socket/file is closed
-    std::unordered_map<QoreObject*, int> reverse_map;
-
-    //! Timer user data storage (Qore values are ref-counted)
-    struct TimerData {
-        QoreValue udata;  //!< Referenced Qore value
+        DLLLOCAL Event(int events, int64_t timer_id, QoreValue value, ExceptionSink* xsink) : events(events),
+                timer_id(timer_id), value(value, xsink) {
+        }
     };
-    std::unordered_map<int64_t, TimerData> timer_data_map;
 
-    DLLLOCAL EventLoopPriv(ExceptionSink* xsink) : loop(xsink) {}
+    //! The events of a poll; std::list, as a ValueHolder cannot be moved
+    typedef std::list<Event> event_list_t;
 
-    DLLLOCAL ~EventLoopPriv() {
-        // Note: we don't deref objects here as they should be deref'd when removed
+    DLLLOCAL EventLoopPriv(ExceptionSink* xsink) : loop(xsink) {
     }
 
+    DLLLOCAL bool isValid() const {
+        return loop.isValid();
+    }
+
+    //! Registers an object, or changes the events of its registration
+    /** @return 0 for success, -1 for error (exception raised)
+    */
     DLLLOCAL int add(int fd, int events, QoreObject* obj, ExceptionSink* xsink) {
-        // Keep a reference to the object
+        // the references of the registrations that this one replaces, released after the lock
+        ReferenceHolder<QoreObject> replaced(xsink);
+        ReferenceHolder<QoreObject> previous(xsink);
+        // the reference of this registration, taken before the maps change: they never hold an object without one
         obj->ref();
-        obj_map[fd] = obj;
-        reverse_map[obj] = fd;
-        int rc = loop.add(fd, events, obj, xsink);
-        if (rc < 0) {
-            obj_map.erase(fd);
-            reverse_map.erase(obj);
-            obj->deref(xsink);
+        ReferenceHolder<QoreObject> own(obj, xsink);
+        AutoLocker al(lock);
+        if (deleted) {
+            xsink->raiseException("EVENT-LOOP-ERROR", "the event loop has been deleted");
+            return -1;
         }
-        return rc;
+        auto i = obj_map.find(fd);
+        // also after an error: a wait that ends early only looks again
+        ON_BLOCK_EXIT_OBJ(*this, &EventLoopPriv::wakeWaiters);
+        if (i != obj_map.end() && i->second == obj) {
+            return loop.add(fd, events, obj, xsink);
+        }
+        // the entries are made first, so that an error leaves the maps and the native loop as they were
+        const bool new_fd = i == obj_map.end();
+        if (new_fd) {
+            i = obj_map.emplace(fd, obj).first;
+        }
+        auto ri = reverse_map.find(obj);
+        const bool new_obj = ri == reverse_map.end();
+        // removes the new entries again on every way out before the registration is complete
+        auto undo_guard = MakeGuard([&]() {
+            if (new_fd) {
+                obj_map.erase(i);
+            }
+            if (new_obj && ri != reverse_map.end()) {
+                reverse_map.erase(ri);
+            }
+        });
+        if (new_obj) {
+            ri = reverse_map.emplace(obj, fd).first;
+        }
+        if (loop.add(fd, events, obj, xsink)) {
+            return -1;
+        }
+        undo_guard.Dismiss();
+        own.release();
+        if (!new_fd) {
+            // the descriptor of an object that was closed without being removed belongs to this object now
+            replaced = i->second;
+            reverse_map.erase(i->second);
+            i->second = obj;
+            // the native loop knows the descriptor, not the object: a regular file that it reported for the object that
+            // is replaced has not been reported for this one
+            loop.rearmAlwaysReady(fd);
+        }
+        if (new_obj) {
+            return 0;
+        }
+        // the object was closed and opened again with another descriptor
+        int old_fd = ri->second;
+        ri->second = fd;
+        obj_map.erase(old_fd);
+        previous = obj;
+        return loop.remove(old_fd, xsink);
     }
 
-    DLLLOCAL int remove(int fd, ExceptionSink* xsink) {
-        auto it = obj_map.find(fd);
-        if (it != obj_map.end()) {
-            reverse_map.erase(it->second);
-            it->second->deref(xsink);
-            obj_map.erase(it);
+    //! Changes the events of a registered descriptor
+    DLLLOCAL int modify(int fd, int events, ExceptionSink* xsink) {
+        AutoLocker al(lock);
+        if (loop.modify(fd, events, xsink)) {
+            return -1;
         }
-        return loop.remove(fd, xsink);
+        wakeWaiters();
+        return 0;
     }
 
     //! Remove by object pointer (for when socket/file is already closed)
     DLLLOCAL int removeByObject(QoreObject* obj, ExceptionSink* xsink) {
+        // released after the lock
+        ReferenceHolder<QoreObject> removed(xsink);
+        AutoLocker al(lock);
         auto it = reverse_map.find(obj);
         if (it == reverse_map.end()) {
             // Object not registered, nothing to do
@@ -99,13 +170,275 @@ public:
         int fd = it->second;
         reverse_map.erase(it);
         obj_map.erase(fd);
-        obj->deref(xsink);
+        removed = obj;
+        // no wait has to end: the polls look at the registrations that are left
+        ++changes;
         return loop.remove(fd, xsink);
     }
 
-    DLLLOCAL QoreObject* getObject(int fd) const {
-        auto it = obj_map.find(fd);
-        return it != obj_map.end() ? it->second : nullptr;
+    //! Adds a timer; takes over the reference to the user data
+    DLLLOCAL int64_t addTimer(int64_t deadline_us, QoreValue udata, ExceptionSink* xsink) {
+        ValueHolder holder(udata, xsink);
+        AutoLocker al(lock);
+        if (deleted) {
+            xsink->raiseException("EVENT-LOOP-ERROR", "the event loop has been deleted");
+            return 0;
+        }
+        int64_t id = loop.addTimer(deadline_us, nullptr);
+        try {
+            QoreValue& v = timer_data_map[id];
+            v = holder.release();
+        } catch (...) {
+            loop.cancelTimer(id);
+            throw;
+        }
+        // the timer can be due before the waits end
+        wakeWaiters();
+        return id;
+    }
+
+    //! Cancels a timer; returns true if it was found
+    DLLLOCAL bool cancelTimer(int64_t id, ExceptionSink* xsink) {
+        // released after the lock
+        ValueHolder udata(xsink);
+        AutoLocker al(lock);
+        if (!loop.cancelTimer(id)) {
+            return false;
+        }
+        udata = takeTimerData(id);
+        return true;
+    }
+
+    //! Waits for events; other threads can use the loop during the wait
+    /** @return 0 for success (also without events), -1 for error (exception raised)
+    */
+    DLLLOCAL int poll(event_list_t& rv, int timeout_ms, ExceptionSink* xsink) {
+        const int64_t deadline_us = timeout_ms > 0 ? q_get_monotonic_us() + static_cast<int64_t>(timeout_ms) * 1000 : 0;
+        AutoLocker al(lock);
+        if (deleted || loop.empty()) {
+            return 0;
+        }
+        // the first wait is for the whole time: the clock is read again only after a wait
+        bool waited = false;
+        while (true) {
+            if (takeEvents(rv, xsink)) {
+                return -1;
+            }
+            if (!rv.empty() || !timeout_ms) {
+                return 0;
+            }
+            int64_t wait_us = -1;
+            if (timeout_ms > 0) {
+                wait_us = waited ? deadline_us - q_get_monotonic_us() : static_cast<int64_t>(timeout_ms) * 1000;
+                if (wait_us <= 0) {
+                    return 0;
+                }
+            }
+            waited = true;
+            const int64_t timer_us = loop.getTimerWaitUs();
+            if (timer_us >= 0 && (wait_us < 0 || timer_us < wait_us)) {
+                wait_us = timer_us;
+            }
+            const uint64_t seen = changes;
+            bool ready;
+            if (wait(wait_us, ready, xsink)) {
+                return -1;
+            }
+            if (deleted) {
+                return 0;
+            }
+            if (ready && changes == seen) {
+                // the system reported a descriptor: its events are returned, and if there are none (another thread has
+                // read the data, or the system still watches a descriptor that was closed without being removed while
+                // a duplicate of it is open), the poll ends, as waiting again could end at once every time
+                return takeEvents(rv, xsink);
+            }
+            // nothing was reported and nothing changed until the end of the wait: only a timer can have an event
+            if (!ready && changes == seen && timeout_ms > 0 && q_get_monotonic_us() >= deadline_us
+                    && loop.getTimerWaitUs()) {
+                return 0;
+            }
+        }
+    }
+
+    //! Releases the objects and the timers' data when the EventLoop is deleted; a poll in another thread can still run
+    DLLLOCAL void clear(ExceptionSink* xsink) {
+        std::unordered_map<int, QoreObject*> objs;
+        std::unordered_map<int64_t, QoreValue> timers;
+        {
+            AutoLocker al(lock);
+            deleted = true;
+            objs.swap(obj_map);
+            timers.swap(timer_data_map);
+            reverse_map.clear();
+            wakeWaiters();
+        }
+        for (auto& i : objs) {
+            i.second->deref(xsink);
+        }
+        for (auto& i : timers) {
+            i.second.discard(xsink);
+        }
+    }
+
+    DLLLOCAL size_t size() const {
+        AutoLocker al(lock);
+        return loop.size();
+    }
+
+    DLLLOCAL bool empty() const {
+        AutoLocker al(lock);
+        return loop.empty();
+    }
+
+    DLLLOCAL size_t timerCount() const {
+        AutoLocker al(lock);
+        return loop.timerCount();
+    }
+
+private:
+    //! A thread that waits in poll()
+    struct Waiter {
+        //! Ends the wait
+        ReferenceHolder<QoreEventNotifier> notifier;
+        //! What the thread waits for; keeps its storage from one wait to the next
+        std::vector<struct pollfd> pfds;
+        //! The notifier has been notified and not acknowledged yet
+        bool notified = false;
+
+        DLLLOCAL Waiter(ExceptionSink* xsink) : notifier(new QoreEventNotifier(xsink), nullptr) {
+        }
+
+        DLLLOCAL ~Waiter() {
+            // a notifier runs no code when it is destroyed, and raises no exception
+            ExceptionSink xsink;
+            notifier.release()->deref(&xsink);
+            xsink.clear();
+        }
+    };
+
+    //! Protects everything below; not held while a poll waits
+    mutable QoreThreadLock lock;
+
+    QoreEventLoop loop;
+
+    //! The threads that wait in poll()
+    std::list<Waiter> waiting;
+
+    //! Entries without a thread, kept for the next waits
+    std::list<Waiter> idle;
+
+    //! Counts the changes of the registrations and timers
+    uint64_t changes = 0;
+
+    //! Map of fd -> registered object; each entry holds a reference
+    std::unordered_map<int, QoreObject*> obj_map;
+
+    //! Reverse map of object -> fd for removal after the object is closed
+    std::unordered_map<QoreObject*, int> reverse_map;
+
+    //! The user data of the timers, referenced
+    std::unordered_map<int64_t, QoreValue> timer_data_map;
+
+    //! Set when the EventLoop has been deleted: the native loop's user data can point to objects that are gone
+    bool deleted = false;
+
+    //! Ends the waits of all polls after a change, so that they look again; @ref lock must be held
+    DLLLOCAL void wakeWaiters() {
+        ++changes;
+        for (Waiter& w : waiting) {
+            if (!w.notified) {
+                w.notified = true;
+                w.notifier->notify();
+            }
+        }
+    }
+
+    //! Waits without the lock for something to look at; @ref lock must be held, and is held again after the call
+    /** @param wait_us the longest wait in microseconds, -1 for no limit
+        @param ready set to true if the system reported a registered descriptor
+
+        @return 0 for success, -1 for error (exception raised)
+    */
+    DLLLOCAL int wait(int64_t wait_us, bool& ready, ExceptionSink* xsink) {
+        if (idle.empty()) {
+            idle.emplace_back(xsink);
+            if (*xsink) {
+                idle.pop_back();
+                return -1;
+            }
+        }
+        auto w = idle.begin();
+        w->pfds.clear();
+        w->pfds.push_back({w->notifier->fd(), POLLIN, 0});
+        loop.getWaitDescriptors(w->pfds);
+
+        int rc;
+        int err;
+        {
+            waiting.splice(waiting.end(), idle, w);
+            // destroyed after the lock is held again
+            struct MoveBack {
+                std::list<Waiter>& waiting;
+                std::list<Waiter>& idle;
+                std::list<Waiter>::iterator w;
+
+                ~MoveBack() {
+                    idle.splice(idle.begin(), waiting, w);
+                }
+            } move_back{waiting, idle, w};
+            AutoUnlocker ul(lock);
+            rc = QoreEventLoop::waitForDescriptors(w->pfds, wait_us);
+            err = errno;
+        }
+        if (w->notified) {
+            w->notified = false;
+            w->notifier->acknowledge(xsink);
+        }
+        if (rc < 0) {
+            xsink->raiseErrnoException("EVENT-LOOP-ERROR", err, "waiting for events failed");
+        }
+        if (*xsink) {
+            return -1;
+        }
+        ready = std::any_of(w->pfds.begin() + 1, w->pfds.end(), [](const struct pollfd& p) {
+            return p.revents;
+        });
+        return 0;
+    }
+
+    //! Takes the events that are ready now, without waiting; @ref lock must be held
+    /** @return 0 for success, -1 for error (exception raised)
+    */
+    DLLLOCAL int takeEvents(event_list_t& rv, ExceptionSink* xsink) {
+        if (loop.poll(events, 0, xsink) < 0) {
+            return -1;
+        }
+        // the objects are referenced by obj_map, as the lock is held
+        for (const QoreEventInfo& e : events) {
+            if (e.events & QORE_EV_TIMER) {
+                rv.emplace_back(e.events, e.timer_id, QoreValue(), xsink);
+                rv.back().value = takeTimerData(e.timer_id);
+            } else if (e.udata) {
+                rv.emplace_back(e.events, 0, QoreValue(), xsink);
+                rv.back().value = static_cast<QoreObject*>(e.udata)->refSelf();
+            }
+        }
+        return 0;
+    }
+
+    //! The events of a poll of the native loop; only used by takeEvents(), keeps its storage
+    std::vector<QoreEventInfo> events;
+
+    //! Removes and returns the user data of a timer with its reference; @ref lock must be held
+    DLLLOCAL QoreValue takeTimerData(int64_t id) {
+        auto i = timer_data_map.find(id);
+        if (i == timer_data_map.end()) {
+            return QoreValue();
+        }
+        QoreValue rv = i->second;
+        timer_data_map.erase(i);
+        return rv;
     }
 };
 
@@ -159,6 +492,12 @@ hashdecl Qore::TimerEventInfo {
     file that the system cannot wait for (a directory, or a character device without polling) cannot be added: add()
     raises \c EVENT-LOOP-ERROR.
 
+    @par Use By Several Threads
+    A socket, file, notifier, or timer can be added or removed while another thread waits in poll(), which then waits
+    for the changed set, also when nothing is left in it.  An event that poll() has already taken when its object or
+    timer is removed is still returned; the object stays valid in it.  If the event loop is deleted, poll() returns the
+    events that it has already taken, or @ref nothing.
+
     @note This class is not available with the @ref PO_NO_NETWORK parse option
 
     @since %Qore 3.0
@@ -176,7 +515,7 @@ EventLoop::constructor() {
     if (*xsink) {
         return;
     }
-    if (!holder->loop.isValid()) {
+    if (!holder->isValid()) {
         xsink->raiseException("EVENT-LOOP-ERROR", "Failed to create event loop");
         return;
     }
@@ -187,18 +526,7 @@ EventLoop::constructor() {
 /**
 */
 EventLoop::destructor() {
-    // Remove all registered fds
-    for (auto& [fd, obj] : el->obj_map) {
-        obj->deref(xsink);
-    }
-    el->obj_map.clear();
-
-    // Clean up timer user data
-    for (auto& [id, td] : el->timer_data_map) {
-        td.udata.discard(xsink);
-    }
-    el->timer_data_map.clear();
-
+    el->clear(xsink);
     el->deref(xsink);
 }
 
@@ -291,7 +619,7 @@ nothing EventLoop::modify(Socket[QoreSocketObject] socket, int events) [flags=NA
     if (events & SOCK_POLLOUT) {
         ev |= QORE_EV_WRITE;
     }
-    el->loop.modify(fd, ev, xsink);
+    el->modify(fd, ev, xsink);
 }
 
 //! Removes a socket from the event loop
@@ -389,7 +717,9 @@ if (events) {
     @param timeout_ms Timeout for the poll operation; a negative value waits indefinitely,
            0 returns immediately, positive values wait up to that duration
 
-    @return A list of hash<EventPollInfo> for sockets/files/timers with events, or NOTHING on timeout
+    @return A list of hash<EventPollInfo> for sockets/files/timers with events, or NOTHING on timeout, if the event
+    loop is empty when poll() is called or is deleted by another thread, or if the event that ended the wait is gone
+    (for example, as another thread has read the data that arrived)
 
     @throw EVENT-LOOP-ERROR Poll operation failed
 
@@ -403,32 +733,23 @@ if (events) {
     @since %Qore 3.0 (return type changed from list<hash<SocketPollInfo>> to list<hash<EventPollInfo>>)
 */
 *list<hash<EventPollInfo>> EventLoop::poll(timeout timeout_ms = -1) [flags=NAMED_ARGS] {
-    if (el->loop.empty()) {
-        return QoreValue();
-    }
-
-    std::vector<QoreEventInfo> events;
-    int count = el->loop.poll(events, timeout_ms, xsink);
-    if (*xsink || count <= 0) {
+    EventLoopPriv::event_list_t events;
+    if (el->poll(events, timeout_ms, xsink) || events.empty()) {
         return QoreValue();
     }
 
     ReferenceHolder<QoreListNode> rv(new QoreListNode(hashdeclEventPollInfo->getTypeInfo()), xsink);
-    for (int i = 0; i < count; ++i) {
-        if (events[i].events & QORE_EV_TIMER) {
+    for (EventLoopPriv::Event& e : events) {
+        if (e.events & QORE_EV_TIMER) {
             // Timer event
             ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclEventPollInfo, xsink), xsink);
             if (*xsink) {
                 return QoreValue();
             }
             entry->setKeyValue("events", (int64)SOCK_POLLTIMER, xsink);
-            entry->setKeyValue("timer_id", events[i].timer_id, xsink);
-            // Look up and deliver timer user data
-            auto tit = el->timer_data_map.find(events[i].timer_id);
-            if (tit != el->timer_data_map.end()) {
-                entry->setKeyValue("timer_udata", tit->second.udata, xsink);
-                tit->second.udata = QoreValue();  // transferred to hash
-                el->timer_data_map.erase(tit);
+            entry->setKeyValue("timer_id", e.timer_id, xsink);
+            if (*e.value) {
+                entry->setKeyValue("timer_udata", e.value.release(), xsink);
             }
             if (*xsink) {
                 return QoreValue();
@@ -436,25 +757,21 @@ if (events) {
             rv->push(entry.release(), xsink);
         } else {
             // I/O event
-            QoreObject* obj = static_cast<QoreObject*>(events[i].udata);
-            if (!obj) {
-                continue;
-            }
             // an object deleted (or being deleted) by another thread has no entry: a deleted object is no value for
             // the socket member, and an entry without a socket is a timer event (qore#7779)
-            if (!obj->isCurrent()) [[unlikely]] {
+            if (!e.value->get<QoreObject>()->isCurrent()) [[unlikely]] {
                 continue;
             }
 
             // Convert internal event flags back to SOCK_POLLIN/SOCK_POLLOUT
             int ev = 0;
-            if (events[i].events & QORE_EV_READ) {
+            if (e.events & QORE_EV_READ) {
                 ev |= SOCK_POLLIN;
             }
-            if (events[i].events & QORE_EV_WRITE) {
+            if (e.events & QORE_EV_WRITE) {
                 ev |= SOCK_POLLOUT;
             }
-            if (events[i].events & QORE_EV_ERROR) {
+            if (e.events & QORE_EV_ERROR) {
                 ev |= SOCK_POLLERR;
             }
 
@@ -464,7 +781,7 @@ if (events) {
             }
             entry->setKeyValue("events", ev, xsink);
             // stored as it is: another thread can delete it after the check above
-            qore_hash_private::setKeyValueAsStored(**entry, "socket", obj->refSelf(), xsink);
+            qore_hash_private::setKeyValueAsStored(**entry, "socket", e.value.release(), xsink);
             if (*xsink) {
                 return QoreValue();
             }
@@ -482,7 +799,7 @@ if (events) {
     @return The number of registered sockets/files
 */
 int EventLoop::size() {
-    return el->loop.size();
+    return el->size();
 }
 
 //! Returns True if no sockets/files/timers are registered
@@ -492,7 +809,7 @@ int EventLoop::size() {
     @return True if no sockets/files/timers are registered
 */
 bool EventLoop::empty() {
-    return el->loop.empty();
+    return el->empty();
 }
 
 //! Adds a timer to the event loop
@@ -510,11 +827,7 @@ bool EventLoop::empty() {
 */
 int EventLoop::addTimer(date deadline, auto user_data) [flags=NAMED_ARGS] {
     int64 deadline_us = deadline->getEpochMicrosecondsUTC();
-    int64_t id = el->loop.addTimer(deadline_us, nullptr);
-    // Store the Qore user data separately
-    user_data.refSelf();
-    el->timer_data_map[id] = {user_data};
-    return id;
+    return el->addTimer(deadline_us, user_data.refSelf(), xsink);
 }
 
 //! Cancels a timer
@@ -530,15 +843,7 @@ int EventLoop::addTimer(date deadline, auto user_data) [flags=NAMED_ARGS] {
     @since %Qore 3.0
 */
 bool EventLoop::cancelTimer(int timer_id) [flags=NAMED_ARGS] {
-    bool rv = el->loop.cancelTimer(timer_id);
-    if (rv) {
-        auto it = el->timer_data_map.find(timer_id);
-        if (it != el->timer_data_map.end()) {
-            it->second.udata.discard(xsink);
-            el->timer_data_map.erase(it);
-        }
-    }
-    return rv;
+    return el->cancelTimer(timer_id, xsink);
 }
 
 //! Returns the number of active timers
@@ -550,5 +855,5 @@ bool EventLoop::cancelTimer(int timer_id) [flags=NAMED_ARGS] {
     @since %Qore 3.0
 */
 int EventLoop::timerCount() {
-    return el->loop.timerCount();
+    return el->timerCount();
 }

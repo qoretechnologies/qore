@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationSandboxTest
+
+#! the snapshot of HostAttestation::capture() and the lease of SandboxManager::leaseNetworkFixture() are the caller's
+#! (qore#9565)
+/** The sandboxes of the tenants allow the uncontrolled API, which HostAttestation needs
+    (@ref Qore::SandboxManager::setUncontrolledApiPolicy() "SandboxManager::setUncontrolledApiPolicy()").  Only trusted
+    host code can create a HostAttestation (SandboxManager::createHostAttestation() refuses a call chain with
+    sandboxed code), so its case uses one of host code that got its sandbox later.  Only code that no sandbox governs
+    can grant a lease: its case checks trusted code on a tenant's manager.
+*/
+class CallerCreationSandboxTest inherits CallerCreationTest {
+    public {
+        const Source = "
+HostAttestation sub own_attestation(hash<auto> ctx) {
+    return SandboxManager::createHostAttestation();
+}
+
+SandboxManager sub own_sandbox_manager(hash<auto> ctx) {
+    return new SandboxManager();
+}
+
+object sub capture(HostAttestation att, hash<auto> ctx) {
+    return att.capture();
+}
+
+object sub lease(SandboxManager sm, hash<auto> ctx) {
+    return sm.leaseNetworkFixture(<SandboxNetworkFixture>{
+        \"address\": \"127.0.0.1\",
+        \"port\": ctx.port,
+        \"proto\": QSEC_NET_TCP,
+    }, 1m);
+}
+";
+    }
+
+    constructor() : CallerCreationTest("CallerCreationSandboxTest", Source, 0, True) {
+        addTestCase("HostAttestation::capture()", \attestationTest());
+        addTestCase("SandboxManager", \sandboxTest());
+        set_return_value(main());
+    }
+
+    #! an attestation of host code that got its sandbox later: a snapshot is its caller's
+    /** Only code that no sandbox governs can create an attestation, so the object has no recorded provenance: that of
+        its creator's %Program counts for it.
+    */
+    attestationTest() {
+        Program late = program();
+        HostAttestation att = late.callFunction("own_attestation", {});
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setUncontrolledApiPolicy(True);
+        late.setSandboxManager(sm);
+        Program trusted = program();
+        Program a = tenant();
+        Program b = tenant();
+        hash<string, hash<auto>> results = map {$1.key: {
+            "governed": SandboxManager::isGovernedObject($1.value),
+            "owner of the attestation": late.callFunction("owns", $1.value),
+            "a": a.callFunction("owns", $1.value),
+            "b": b.callFunction("owns", $1.value),
+            "deleted by the owner of the attestation": late.callFunction("del", $1.value),
+        }}, {
+            "trusted": trusted.callFunction("capture", att, {}),
+            "A": a.callFunction("capture", att, {}),
+        }.pairIterator();
+        assertEq({
+            "trusted": {
+                "governed": False, "owner of the attestation": False, "a": False, "b": False,
+                "deleted by the owner of the attestation": Err,
+            },
+            "A": {
+                "governed": True, "owner of the attestation": False, "a": True, "b": False,
+                "deleted by the owner of the attestation": Err,
+            },
+        }, results);
+    }
+
+    sandboxTest() {
+        check({
+            "SandboxManager::leaseNetworkFixture()": ("own_sandbox_manager", "lease",
+                {"directions": ("trusted on A's",)}),
+        }, {"port": 1});
+    }
+}

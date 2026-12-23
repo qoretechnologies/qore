@@ -93,6 +93,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("provider options", \testProviderOptions());
         addTestCase("unary RPC via provider", \testUnaryRpc());
         addTestCase("connection data provider", \testConnectionDataProvider());
+        addTestCase("connection from a configuration", \testConnectionFromConfig());
         addTestCase("connection ping", \testConnectionPing());
         addTestCase("connection TLS verification", \testConnectionTlsVerification());
         addTestCase("provider TLS verification", \testProviderTlsVerification());
@@ -271,6 +272,41 @@ l50Xb2GWQesIt9k5jF5IOw==
             .getChildProvider("SayHello")
             .doRequest({"name": "Connection"});
         assertEq("Hello, Connection!", result.message);
+    }
+
+    #! A connection store creates connections from a configuration hash
+    testConnectionFromConfig() {
+        hash<auto> opts = {"protocol": "h2", "accept_all_certs": True};
+        hash<auto> attr = {"monitor": False, "enabled": True, "locked": True, "debug_data": True,
+            "tags": {"team": "a"}};
+        string conn_url = sprintf("connects://localhost:%d", port);
+        ConnectConnection named("test-conn", "test connection", conn_url, attr, opts);
+        ConnectConnection conn({"name": "test-conn", "desc": "test connection", "url": conn_url, "opts": opts}, attr);
+        assertEq(named.getRealOptions(), conn.getRealOptions(), "options");
+        assertEq(("h2", True), (conn.getRealOptions().protocol, conn.getRealOptions().accept_all_certs));
+        hash<auto> info = conn.getInfo();
+        assertEq(named.getInfo(), info, "description");
+        assertEq((conn_url, False, True, True, True, {"team": "a"}),
+            (info.url, info.monitor, info.enabled, info.locked, info.debug_data, info.tags), "attributes");
+
+        # the connection works
+        auto result = conn.getDataProvider().getChildProvider("Greeter").getChildProvider("SayHello")
+            .doRequest({"name": "Config"});
+        assertEq("Hello, Config!", result.message);
+
+        # without options and attributes
+        ConnectConnection plain({"name": "plain", "url": "connect://localhost:1"});
+        assertEq(new ConnectConnection("plain", "", "connect://localhost:1").getRealOptions(), plain.getRealOptions());
+
+        # negative cases: no name, no URL, an unknown option, and an option with a wrong value
+        assertThrows("OPTION-ARG-ERROR", "\"name\"", sub () { new ConnectConnection({"url": conn_url}); });
+        assertThrows("OPTION-ARG-ERROR", "\"url\"", sub () { new ConnectConnection({"name": "c"}); });
+        assertThrows("CONNECTION-OPTION-ERROR", "unknown", sub () {
+            new ConnectConnection({"name": "c", "url": conn_url, "opts": {"unknown": 1}});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new ConnectConnection({"name": "c", "url": conn_url, "opts": {"accept_all_certs": {"a": 1}}});
+        });
     }
 
     testConnectionPing() {

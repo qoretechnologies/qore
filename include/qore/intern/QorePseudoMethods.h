@@ -135,6 +135,32 @@ DLLLOCAL const QoreMethod* pseudo_classes_find_method(qore_type_t t, const char*
     public), so that the background JIT compilation thread, which has no Qore thread data, can call it
 */
 DLLLOCAL bool pseudo_classes_object_has_method(const char* mname);
+//! First-byte bitmask of all built-in <hash> (and inherited <value>) pseudo-method names, populated in
+//! pseudo_classes_init() (qore#9710)
+DLLLOCAL extern uint64_t qore_pseudo_hash_first_char_mask[4];
+//! Slow path of pseudo_classes_find_hash_method() when the first byte matches the bitmask
+DLLLOCAL const QoreMethod* pseudo_classes_find_hash_method_slow(const char* mname);
+//! returns the built-in <hash> (or inherited <value>) pseudo-method of the name \a mname, or nullptr (qore#9710)
+/** A call of the name on a hash calls this method, whatever the hash holds under the name.  Needs no Qore thread data.
+*/
+static inline const QoreMethod* pseudo_classes_find_hash_method(const char* mname) {
+    assert(mname);
+    unsigned char c = static_cast<unsigned char>(mname[0]);
+    if (!((qore_pseudo_hash_first_char_mask[c >> 6] >> (c & 63)) & 1ULL)) {
+        return nullptr;
+    }
+    return pseudo_classes_find_hash_method_slow(mname);
+}
+//! returns true if \a mname is the name of a built-in <hash> (or inherited <value>) pseudo-method (qore#9710)
+static inline bool pseudo_classes_hash_has_method(const char* mname) {
+    return pseudo_classes_find_hash_method(mname) != nullptr;
+}
+//! calls the method \a m that pseudo_classes_find_hash_method() found on the hash \a h (NT_HASH), so that the method
+//! is looked up once
+DLLLOCAL QoreValue pseudo_hash_method_eval(const QoreMethod& m, const QoreValue h, const QoreListNode* args,
+    ExceptionSink* xsink);
+DLLLOCAL QoreValue pseudo_hash_method_eval(LexicalSemanticPolicy policy, const QoreMethod& m, const QoreValue h,
+    const QoreListNode* args, ExceptionSink* xsink);
 DLLLOCAL const QoreMethod* pseudo_classes_find_method(const QoreTypeInfo* typeInfo, const char* mname, QoreClass*& qc, bool& possible_match);
 DLLLOCAL void qore_pseudo_check_return_type_info(const QoreFunction* func, const QoreTypeInfo* pseudoTypeInfo, const QoreTypeInfo*& returnTypeInfo);
 

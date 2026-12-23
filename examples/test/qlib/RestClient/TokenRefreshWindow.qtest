@@ -18,6 +18,7 @@ class TokenServer inherits AbstractHttpRequestHandler {
         string token = "";
         int token_requests = 0;
         list<string> api_tokens = ();
+        list<string> grant_types = ();
     }
 
     constructor(int expires_in) {
@@ -26,6 +27,11 @@ class TokenServer inherits AbstractHttpRequestHandler {
 
     synchronized int getTokenRequests() {
         return token_requests;
+    }
+
+    #! the grant types of the token requests
+    synchronized list<string> getGrantTypes() {
+        return grant_types;
     }
 
     synchronized list<string> getApiTokens() {
@@ -37,8 +43,10 @@ class TokenServer inherits AbstractHttpRequestHandler {
         if (hdr.method == "POST" && cx.url.path == "oauth/token") {
             ++token_requests;
             hash<auto> form = parse_uri_query("?" + body).params;
-            if (form.grant_type != "client_credentials" || form.client_id != "client"
-                || form.client_secret != "secret") {
+            grant_types += form.grant_type ?? "";
+            if ((form.grant_type != "client_credentials"
+                    && (form.grant_type != "refresh_token" || form.refresh_token != "given-refresh"))
+                || form.client_id != "client" || form.client_secret != "secret") {
                 return makeResponse(401, make_json({"error": "invalid_client"}), {"Content-Type": MimeTypeJson});
             }
             token = sprintf("token-%d", token_requests);
@@ -68,6 +76,7 @@ class TokenRefreshWindowTest inherits QUnit::Test {
         addTestCase("expiry: expires_in absent, initial", \noExpiresInTest());
         addTestCase("expiry: expires_in absent, changed later (renewal after a known expiry)",
             \noExpiresInRenewalTest());
+        map addHintCell($1), hintCells();
         set_return_value(main());
     }
 
@@ -288,6 +297,54 @@ class TokenRefreshWindowTest inherits QUnit::Test {
             assertEq(1, handler.getTokenRequests(), "no more renewals");
             assertEq(("token-1", "token-1", "token-1"), handler.getApiTokens());
         });
+    }
+
+    #! how a client gets a token with a lifetime hint of 30 minutes, and the lifetime that the server gives, if any
+    private static list<hash<auto>> hintCells() {
+        hash<auto> expired = {"token": "given", "oauth2_token_expiry": now_us() - 1m};
+        return (
+            {"cell": "login, no expires_in", "minutes": 30},
+            {"cell": "renewal by a login, no expires_in", "opts": expired, "minutes": 30},
+            {"cell": "refresh token, no expires_in", "opts": expired + {"oauth2_refresh_token": "given-refresh"},
+             "minutes": 30},
+            {"cell": "login, expires_in", "expires_in": 7200, "minutes": 120},
+            {"cell": "refresh token, expires_in", "opts": expired + {"oauth2_refresh_token": "given-refresh"},
+             "expires_in": 7200, "minutes": 120},
+        );
+    }
+
+    private addHintCell(hash<auto> cell) {
+        addTestCase("lifetime hint: " + cell.cell, sub () { runHintCell(cell); });
+    }
+
+    #! the expiry in the client and the one given to update_options agree: the hint is in minutes, and expires_in, which
+    #! is in seconds, comes first (qore#9818)
+    private runHintCell(hash<auto> cell) {
+        TokenServer handler(cell.expires_in ?? 0);
+        runWithServer(handler, sub (string url) {
+            list<hash<auto>> updates = ();
+            {
+                RestClient rest(getOpts(url) + cell.opts + {
+                    "oauth2_token_expiry_hint": 30,
+                    "update_options": sub (hash<auto> opts) { updates += opts; },
+                });
+                assertEq({"ok": True}, rest.get("api").body);
+                assertEq((cell.opts.oauth2_refresh_token ? "refresh_token" : "client_credentials",),
+                    handler.getGrantTypes(), "one token request");
+                assertEq(("token-1",), handler.getApiTokens(), "the new token is used");
+                checkExpiry(rest.getOAuth2Options().oauth2_token_expiry, cell.minutes, "in the client");
+            }
+            list<auto> stored = map $1.oauth2_token_expiry, updates, exists $1.oauth2_token_expiry;
+            assertGt(0, stored.size(), "the expiry is given to update_options");
+            map checkExpiry($1, cell.minutes, "given to update_options"), stored;
+            assertEq("token-1", (map $1.token, updates, exists $1.token).last(), "the token is given as well");
+        });
+    }
+
+    private checkExpiry(*date expiry, int lifetime, string what) {
+        date want = now_us() + minutes(lifetime);
+        assertTrue(exists expiry && expiry > (want - 1m) && expiry < (want + 1m),
+            sprintf("the expiry %s is %d minutes ahead", what, lifetime));
     }
 
     private hash<auto> getOpts(string url) {

@@ -28,7 +28,7 @@
 
 %requires(reexport) QoreLlmUtils
 %requires json
-%requires ProducerClose
+%requires ProducerClose >= 1.2
 
 module QoreAgentStrategies {
     version = "1.0.0";

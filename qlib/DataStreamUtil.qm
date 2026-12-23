@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.4";
+    version = "1.5";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -329,6 +329,11 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+
+    @section datastreamutil_v1_5 DataStreamUtil v1.5
+    - @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" reports the end of a Connect stream once: an error in
+      its last record is no longer followed by an end without an error, with which a failed upload looked complete
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
 
     @section datastreamutil_v1_4 DataStreamUtil v1.4
     - @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()" now matches content coding names
@@ -1489,6 +1494,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @param max_message_size maximum message size in bytes; 0 means no limit;
         defaults to @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE
 
+        The end of the data is reported once: at the last record of the stream (flag \c CONNECT_FLAG_END_STREAM) with any
+        error that it gives, or, without such a record, at the end of the body
+
         @return a closure suitable for use with HTTP receive callback methods; accumulates binary
         data, parses 5-byte Connect frames, deserializes YAML payloads, and dispatches to the
         appropriate callback
@@ -1503,15 +1511,22 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         binary buf = binary();
         # header parsed flag
         bool hp;
+        # the end of the stream has been reported
+        bool done;
         # decode content encoding
         *code dce;
 
         return sub (hash<auto> h) {
+            if (done) {
+                # the end of the body after the last record, which may have given an error (qore#9738)
+                return;
+            }
             # Header delivery
             if (h.hasKey("hdr")) {
                 if (hp) {
                     # Second header delivery = trailer (end of data)
                     eod_cb();
+                    done = True;
                     return;
                 }
                 hp = True;
@@ -1602,6 +1617,8 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                             # Ignore JSON parse errors
                         }
                         eod_cb(err_msg);
+                        # not after an exception: the end of the body then lets the callback finalize its work
+                        done = True;
                         return;
                     }
 

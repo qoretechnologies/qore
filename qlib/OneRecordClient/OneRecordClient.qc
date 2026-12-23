@@ -103,6 +103,9 @@ public class OneRecordClient {
 
         #! Token expiry time
         *date token_expiry;
+
+        #! Default HTTP headers (including optional Basic auth) (qore#9749)
+        hash<auto> default_headers = {};
     }
 
     private:internal {
@@ -152,12 +155,19 @@ public class OneRecordClient {
         client_secret = opts.clientSecret;
         bearer_token = opts.bearerToken;
 
-        # the TLS client options of the caller, checked; the client certificate and key are read now (qore#9130)
+        # the TLS client and HTTP options of the caller, checked; the client certificate and key are read now (qore#9130, qore#9749)
+        hash<auto> http_mgr_opts = HttpClientIo::http_client_http_manager_options(opts);
+        if (opts.headers.typeCode() == NT_HASH) {
+            default_headers += opts.headers;
+        }
+        if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, default_headers, self.url)) {
+            default_headers."Authorization" = auth;
+        }
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts =
             cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>({
                 "connect_timeout": connect_timeout,
                 "request_timeout": timeout,
-            } + ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts));
+            } + ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts) + http_mgr_opts);
         if (opts.proxy.val()) {
             mgr_opts.proxy_url = opts.proxy;
         }
@@ -518,7 +528,7 @@ public class OneRecordClient {
         @throw ONE-RECORD-HTTP-ERROR if the request fails
     */
     private hash<auto> doRequest(string method, string path, *hash<auto> body) {
-        hash<auto> headers = {
+        hash<auto> headers = default_headers + {
             "Content-Type": MimeTypeOneRecord,
             "Accept": MimeTypeOneRecord,
         } + getAuthHeaders();

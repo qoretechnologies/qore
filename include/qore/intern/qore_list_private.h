@@ -421,12 +421,8 @@ struct qore_list_private {
         // the slot is read once
         if (const QoreTypeInfo* cti = complexTypeInfo.get()) {
             const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(cti);
-            // the value's type is only needed for an element type; a value of the element type itself needs no
-            // conversion: tested inline, before the full comparison, which runs for every element assigned
-            // (qore#6628; superSetOf() itself is unchanged here, see qore#6575)
-            const QoreTypeInfo* src_ti;
-            if (QoreTypeInfo::hasType(vti) && vti != (src_ti = vtype ? vtype : holder->getTypeInfo())
-                    && !QoreTypeInfo::superSetOf(vti, src_ti)) {
+            if (QoreTypeInfo::hasType(vti) && !QoreTypeInfo::storesListElementUnchecked(vti,
+                    vtype ? vtype : holder->getTypeInfo(), *holder)) {
                 return convertVal<Native ? ConvertNative : ConvertDefault>(holder, vti, xsink);
             }
             return 0;
@@ -441,12 +437,8 @@ struct qore_list_private {
         // the slot is read once
         if (const QoreTypeInfo* cti = complexTypeInfo.get()) {
             const QoreTypeInfo* vti = QoreTypeInfo::getUniqueReturnComplexList(cti);
-            // the value's type is only needed for an element type; a value of the element type itself needs no
-            // conversion: tested inline, before the full comparison, which runs for every element assigned
-            // (qore#6628; superSetOf() itself is unchanged here, see qore#6575)
-            const QoreTypeInfo* src_ti;
-            if (QoreTypeInfo::hasType(vti) && vti != (src_ti = vtype ? vtype : holder->getTypeInfo())
-                    && !QoreTypeInfo::superSetOf(vti, src_ti)) {
+            if (QoreTypeInfo::hasType(vti) && !QoreTypeInfo::storesListElementUnchecked(vti,
+                    vtype ? vtype : holder->getTypeInfo(), *holder)) {
                 return convertVal<ConvertPolicy>(holder, vti, xsink, policy);
             }
             return 0;

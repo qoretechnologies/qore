@@ -35,6 +35,7 @@
 #include "qore/intern/QC_SQLStatement.h"
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_DatasourcePool.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 extern QoreClass* QC_ABSTRACTDATASOURCE;
 
@@ -50,6 +51,27 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
     server needs an explicit \c BEGIN (\c pgsql) ran the statement, and every later operation up to the commit or
     rollback, with the server's autocommit, so a rollback undid nothing and a savepoint was refused
     (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
+
+    Without autocommit, every executed statement leaves its Datasource, or the connection of its DatasourcePool, in
+    a transaction, a statement that only reads data too.  The server sees this transaction as open (\c pgsql: the
+    session is <tt>idle in transaction</tt>) and keeps its locks until SQLStatement::commit() or
+    SQLStatement::rollback() (or the method of the parent object) is called or the thread ends, which rolls it back
+    with an exception; see @ref thread_resources.  Whether later statements in it see the changes that others commit
+    meanwhile, and how long the server keeps old row versions for it, depends on the isolation level and the
+    statements.  SQLStatement::close(), the end of the result set and the deletion of the statement do not end the
+    transaction.  Therefore end it in the block that executes the statement, for example with \c on_exit, as the
+    following example does.
+
+    Code that executes statements without autocommit with a driver whose server needs an explicit \c BEGIN
+    (\c pgsql), and that was written for %Qore before 3.0, must take the following into account:
+    - what a statement writes is permanent only after a commit
+    - a statement that fails, the first of the transaction too, leaves the server's transaction aborted: roll it back
+      before the connection is used for anything else
+    - a session that waits with an open transaction, after a mere read too, is subject to the server's limit for such
+      sessions (\c pgsql: \c idle_in_transaction_session_timeout)
+    - SQL commands that the server does not allow in a transaction (\c pgsql: <tt>VACUUM</tt>,
+      <tt>CREATE INDEX CONCURRENTLY</tt> and <tt>DROP INDEX CONCURRENTLY</tt>, for example) need a datasource with
+      autocommit enabled
 
     Here is an example executing a select statement:
     @code{.py}
@@ -760,7 +782,10 @@ buffer<int64> ids = result.getColumn("id");
     @since %Qore 3.0
  */
 ColumnarResult SQLStatement::fetchColumnar(softint rows = -1) [flags=NAMED_ARGS] {
-   return qore_columnar_result_to_object(stmt->fetchColumnar((int)rows, xsink), xsink);
+   QoreColumnarResult* columnar = stmt->fetchColumnar((int)rows, xsink);
+   // the object is created for the code that calls this method, after the result (qore#9565)
+   QoreReceiverCallerCreationScope creation_scope(self);
+   return qore_columnar_result_to_object(columnar, xsink);
 }
 
 //! Describes columns in the statement result.

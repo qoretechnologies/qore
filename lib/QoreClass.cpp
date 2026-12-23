@@ -11732,8 +11732,8 @@ const QoreMethod* qore_class_private::parseResolveSelfMethod(const QoreProgramLo
     if (!qc)
         return nullptr;
 
-    // see if class is base class of this class
-    if (qc != cls && (!scl || !scl->isBaseClass(qc, true))) {
+    // see if class is base class of this class (qore#9344)
+    if (!qore_class_private::parseCheckSelfClassAccess(*qc, this)) {
         parse_error(*loc, "'%s' is not a base class of '%s'", qc->getName(), name.c_str());
         return nullptr;
     }
@@ -17448,6 +17448,43 @@ bool qore_class_private::parseCheckPrivateClassAccess(const qore_class_private* 
     return opc->getAccessClassIntern(*this, access, true) || (scl && scl->getAccessClass(*opc, access, true));
 }
 
+bool qore_class_private::parseCheckSelfClassAccess(const qore_class_private* opc) const {
+    if (!opc) {
+        return false;
+    }
+
+    const_cast<qore_class_private*>(opc)->parseResolveHierarchy();
+    ClassAccess access = Public;
+    return opc->getAccessClassIntern(*this, access, true) != nullptr;
+}
+
+bool qore_class_private::parseHasUnresolvedBase() const {
+    if (!scl) {
+        return false;
+    }
+    std::vector<const qore_class_private*> stack;
+    std::unordered_set<const qore_class_private*> seen;
+    stack.push_back(this);
+    seen.insert(this);
+    while (!stack.empty()) {
+        const qore_class_private* cur = stack.back();
+        stack.pop_back();
+        if (!cur->scl) {
+            continue;
+        }
+        for (const BCNode* n : *cur->scl) {
+            if (!n->sclass) {
+                return true;
+            }
+            const qore_class_private* base_priv = n->sclass->priv;
+            if (seen.insert(base_priv).second) {
+                stack.push_back(base_priv);
+            }
+        }
+    }
+    return false;
+}
+
 bool qore_class_private::runtimeCheckPrivateClassAccess(const qore_class_private* qc) const {
     if (!qc) {
         //printd(5, "runtimeCheckPrivateClassAccess() this: %p '%s' no runtime class context: failed\n", this, name.c_str());
@@ -17459,6 +17496,24 @@ bool qore_class_private::runtimeCheckPrivateClassAccess(const qore_class_private
     // the classes by identity, never by name and signature: a class with the name and the signature of another class
     // has no private access to it (qore#7036)
     return qc->getAccessClassIntern(*this, access, true) || (scl && scl->getAccessClass(*qc, access, true));
+}
+
+bool qore_class_private::runtimeCheckSelfClassAccess(const qore_class_private* qc) const {
+    if (!qc) {
+        return false;
+    }
+
+    ClassAccess access = Public;
+    return qc->getAccessClassIntern(*this, access, true) != nullptr;
+}
+
+bool qore_class_private::runtimeCheckSelfClassMembership(const qore_class_private* qc) const {
+    if (!qc) {
+        return false;
+    }
+
+    ClassAccess access = Public;
+    return qc->inAccessHierarchy(*this, access);
 }
 
 const QoreClass* qore_class_private::getContextBoundMethodClass(const QoreClass& obj_cls, const QoreClass& mcls,
@@ -17918,22 +17973,52 @@ const QoreExternalStaticMember* QoreClass::findLocalStaticMember(const char* nam
     return reinterpret_cast<const QoreExternalStaticMember*>(priv->vars.find(name));
 }
 
+void qore_class_private::recordNamespaceInfoIntern(const qore_ns_private* n) {
+    assert(n);
+    n->getPath(decl_ns_path);
+    decl_ns_visible = n->isExportedPath();
+    has_decl_ns_info = true;
+}
+
+void qore_class_private::updateNamespaceVisibilityOnDeleteIntern(const qore_ns_private* n) noexcept {
+    assert(n);
+    decl_ns_visible = n->isExportedPath();
+    has_decl_ns_info = true;
+}
+
+bool qore_class_private::getNamespaceInfo(std::string& out_path, bool& visible) const {
+    std::lock_guard<std::mutex> al(dataLock());
+    if (const qore_ns_private* n = decl_ns.load(std::memory_order_relaxed)) {
+        n->getPath(out_path);
+        visible = n->isExportedPath();
+        return true;
+    }
+    if (!has_decl_ns_info) {
+        return false;
+    }
+    out_path = decl_ns_path;
+    visible = decl_ns_visible;
+    return true;
+}
+
 std::string QoreClass::getNamespacePath(bool anchored) const {
     std::string path;
-    if (!priv || !priv->hasNamespace()) {
+    if (!priv) {
         return path;
     }
-#ifdef DEBUG
-    qore_class_ns_test_hook(this, 3);
-#endif
-    // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered, and
-    // the thread can be one that Qore does not know (qore#8155)
     bool found = false;
-    priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
-        n.getPath(path);
-        found = true;
-    });
-    if (!found) {
+    if (priv->hasNamespace()) {
+#ifdef DEBUG
+        qore_class_ns_test_hook(this, 3);
+#endif
+        // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered, and
+        // the thread can be one that Qore does not know (qore#8155)
+        priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
+            n.getPath(path);
+            found = true;
+        });
+    }
+    if (!found && !priv->getStoredNamespacePath(path)) {
         return path;
     }
     if (!path.empty()) {

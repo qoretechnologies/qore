@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationMiscTest
+
+#! the iterators of Regex::matchIterator(), Channel::iterator() and the iterator pseudo-methods, the Future of
+#! Promise::getFuture() are the caller's; the StreamReader of InputStreamLineIterator::getStreamReader(), from which
+#! the iterator reads too, is the iterator's if a sandbox governs that, else the caller's; the streams of a StreamPipe,
+#! which the pipe keeps, are the pipe's (qore#9565)
+class CallerCreationMiscTest inherits CallerCreationTest {
+    public {
+        const Source = "
+Regex sub own_regex(hash<auto> ctx) {
+    return new Regex(\"a\");
+}
+
+Channel sub own_channel(hash<auto> ctx) {
+    return new Channel(1);
+}
+
+Promise sub own_promise(hash<auto> ctx) {
+    return new Promise();
+}
+
+InputStreamLineIterator sub own_line_iterator(hash<auto> ctx) {
+    return new InputStreamLineIterator(new BinaryInputStream(binary(\"a\\nb\\n\")));
+}
+
+class Holder {
+    public {
+        int a = 1;
+        *list<int> l;
+        *hash<string, int> h;
+    }
+}
+
+Holder sub own_object(hash<auto> ctx) {
+    return new Holder();
+}
+
+#! a list or a hash in an object, so that the value is passed by reference as an object
+Holder sub own_values(hash<auto> ctx) {
+    Holder h();
+    h.l = (1, 2);
+    h.h = {\"a\": 1};
+    return h;
+}
+
+StreamPipe sub own_stream_pipe(hash<auto> ctx) {
+    return new StreamPipe();
+}
+
+object sub object_iterator(Holder o, hash<auto> ctx) {
+    return o.iterator();
+}
+
+object sub list_iterator(Holder o, hash<auto> ctx) {
+    return o.l.iterator();
+}
+
+object sub hash_iterator(Holder o, hash<auto> ctx) {
+    return o.h.pairIterator();
+}
+
+object sub input_stream(StreamPipe p, hash<auto> ctx) {
+    return p.getInputStream();
+}
+
+object sub output_stream(StreamPipe p, hash<auto> ctx) {
+    return p.getOutputStream();
+}
+
+object sub match_iterator(Regex r, hash<auto> ctx) {
+    return r.matchIterator(\"aaa\");
+}
+
+object sub channel_iterator(Channel c, hash<auto> ctx) {
+    return c.iterator();
+}
+
+object sub future(Promise p, hash<auto> ctx) {
+    return p.getFuture();
+}
+
+object sub stream_reader(InputStreamLineIterator i, hash<auto> ctx) {
+    return i.getStreamReader();
+}
+";
+    }
+
+    constructor() : CallerCreationTest("CallerCreationMiscTest", Source) {
+        addTestCase("iterators, futures and readers", \miscTest());
+        set_return_value(main());
+    }
+
+    miscTest() {
+        check({
+            "Regex::matchIterator()": ("own_regex", "match_iterator"),
+            "Channel::iterator()": ("own_channel", "channel_iterator"),
+            "Promise::getFuture()": ("own_promise", "future"),
+            "InputStreamLineIterator::getStreamReader()": ("own_line_iterator", "stream_reader", {
+                "shared_state": True,
+            }),
+            # a pseudo-method has no receiver: its value is not the current object
+            "<object>::iterator()": ("own_object", "object_iterator"),
+            "<list>::iterator()": ("own_values", "list_iterator"),
+            "<hash>::pairIterator()": ("own_values", "hash_iterator"),
+            "StreamPipe::getInputStream()": ("own_stream_pipe", "input_stream", {"internal_shared": True}),
+            "StreamPipe::getOutputStream()": ("own_stream_pipe", "output_stream", {"internal_shared": True}),
+        });
+    }
+}

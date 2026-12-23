@@ -500,7 +500,9 @@ public class DataSchema inherits AbstractVersionedSchema {
         for (int i = 1; i < data.size(); ++i) {
             bool match = True;
             foreach hash<auto> w in (vw.pairIterator()) {
-                if (data[i][pos{w.key}] != w.value) {
+                # A NULL reference key cannot identify an owner with a zero or empty key (#9802).
+                auto key = data[i][pos{w.key}];
+                if ((key === NULL) != (w.value === NULL) || key != w.value) {
                     match = False;
                     break;
                 }

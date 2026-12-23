@@ -36,6 +36,7 @@
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_qf_private.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <unistd.h>
 
@@ -1345,7 +1346,10 @@ TermIOS File::getTerminalAttributes() {
    qore_file_ops(f).getTerminalAttributes(*holder, xsink);
    if (*xsink)
       return QoreValue();
-   return new QoreObject(QC_TERMIOS, getProgram(), holder.release());
+   QoreObject* rv = qore_new_caller_object(self, QC_TERMIOS, getProgram(), *holder);
+   // the object's now
+   holder.release();
+   return rv;
 #else
    return (QoreObject*)missing_method_error("File::getTerminalAttributes", "TERMIOS", xsink);
 #endif

@@ -1,0 +1,752 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires Util
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires Swagger
+%requires QUnit
+%requires reflection
+
+%exec-class OpenApi3RecursiveNullableTypesTest
+
+public class OpenApi3RecursiveNullableTypesTest inherits QUnit::Test {
+    private {
+        const TypeClasses = (
+            "DataProvider::AbstractDataProviderType",
+            "DataProvider::AbstractDataField",
+        );
+    }
+
+    constructor() : Test("OpenApi3RecursiveNullableTypesTest", "1.0") {
+        addTestCase("mutually recursive nullable components keep all fields in both orders",
+            \mutuallyRecursiveUnionBothOrdersTest());
+        addTestCase("HashDataType building-follower invariant, detach, abort, and response_fields sync",
+            \hashDataTypeBuildingInvariantTest());
+        addTestCase("a follower of a build gets defaults and flags, and what it gets is frozen with it",
+            \buildingSyncTest());
+        addTestCase("a type being built and its followers do not keep each other", \buildingReferencesTest());
+        addTestCase("the read-only fields of a frozen follower are frozen", \frozenResponseFieldsTest());
+        addTestCase("sandboxed code cannot make a type of the host follow another", \sandboxFollowerTest());
+        addTestCase("recursive multi-branch and single-branch discriminatorMapping",
+            \recursiveDiscriminatorMappingTest());
+        addTestCase("concurrent shared access, publication checks, and clean release",
+            \concurrentSharedPublicationTest());
+        addTestCase("whole Stripe schema has zero incomplete component types across orders",
+            \wholeStripeZeroIncompleteTest());
+        set_return_value(main());
+    }
+
+    private static hash<auto> makeMutualSpec(bool allow_extra = False, bool with_readonly = False) {
+        hash<auto!> alpha_props = {
+            "early_id": {"type": "string"},
+            "beta": {"anyOf": ({"type": "string"}, {"$ref": "#/components/schemas/Beta"}), "nullable": True},
+            "late_opt": {"type": "string"},
+            "late_req": {"type": "integer"},
+        };
+        if (with_readonly) {
+            alpha_props.late_ro = {"type": "string", "readOnly": True};
+        }
+        hash<auto!> beta_props = {
+            "early_name": {"type": "string"},
+            "alpha": {"anyOf": ({"type": "string"}, {"$ref": "#/components/schemas/Alpha"}), "nullable": True},
+            "late_flag": {"type": "boolean"},
+            "late_code": {"type": "string"},
+        };
+        hash<auto!> alpha_schema = {
+            "type": "object",
+            "properties": alpha_props,
+            "required": ("early_id", "late_req"),
+        };
+        hash<auto!> beta_schema = {
+            "type": "object",
+            "properties": beta_props,
+            "required": ("early_name", "late_code"),
+        };
+        if (allow_extra) {
+            alpha_schema.additionalProperties = True;
+            beta_schema.additionalProperties = True;
+        }
+        hash<auto!> schemas = {
+            "Alpha": alpha_schema,
+            "Beta": beta_schema,
+        };
+        return {
+            "openapi": "3.1.0",
+            "info": {"title": "Mutual", "version": "1.0"},
+            "paths": {},
+            "components": {"schemas": schemas},
+        };
+    }
+
+    private AbstractDataProviderType findUnionHashAlt(AbstractDataProviderType t) {
+        assertTrue(t instanceof QoreUnionDataType, sprintf("expected union type, got %s", t.className()));
+        foreach AbstractDataProviderType alt in (cast<QoreUnionDataType>(t).getUnionTypes()) {
+            if (alt instanceof HashDataType) {
+                return alt;
+            }
+        }
+        throw "TEST-ERROR", sprintf("no HashDataType alternative in %y", t.getName());
+    }
+
+    mutuallyRecursiveUnionBothOrdersTest() {
+        list<string> expected_alpha = ("beta", "early_id", "late_opt", "late_req");
+        list<string> expected_beta = ("alpha", "early_name", "late_code", "late_flag");
+
+        foreach bool allow_extra in ((False, True)) {
+            foreach string first in (("Alpha", "Beta")) {
+                string tag = sprintf("extra=%y first=%s", allow_extra, first);
+                OpenApi3Schema doc = OpenApi3Loader::fromString(
+                    make_json(makeMutualSpec(allow_extra, True)), True);
+
+                string second = first == "Alpha" ? "Beta" : "Alpha";
+                HashDataType t_first = cast<HashDataType>(
+                    cast<SchemaObject>(doc.components.schemas{first}).getDataType());
+                HashDataType t_second = cast<HashDataType>(
+                    cast<SchemaObject>(doc.components.schemas{second}).getDataType());
+
+                HashDataType alpha_t = first == "Alpha" ? t_first : t_second;
+                HashDataType beta_t = first == "Beta" ? t_first : t_second;
+
+                assertEq(expected_alpha, sort(keys alpha_t.getFields()), tag + ": Alpha fields");
+                assertEq(expected_beta, sort(keys beta_t.getFields()), tag + ": Beta fields");
+
+                # Reach the nested nullable *Alpha inside Beta.alpha and *Beta inside Alpha.beta
+                HashDataType nested_alpha = cast<HashDataType>(
+                    findUnionHashAlt(beta_t.getFields().alpha.getType()));
+                HashDataType nested_beta = cast<HashDataType>(
+                    findUnionHashAlt(alpha_t.getFields().beta.getType()));
+
+                assertTrue(nested_alpha.isOrNothingType(), tag + ": nested *Alpha is nullable");
+                assertTrue(nested_beta.isOrNothingType(), tag + ": nested *Beta is nullable");
+                assertEq(expected_alpha, sort(keys nested_alpha.getFields()), tag + ": nested *Alpha fields");
+                assertEq(expected_beta, sort(keys nested_beta.getFields()), tag + ": nested *Beta fields");
+
+                if (allow_extra) {
+                    assertTrue(exists nested_alpha.getDefaultOtherFieldType(),
+                        tag + ": nested *Alpha allows extra fields");
+                    assertEq({"early_id": "a1", "late_req": 7, "late_opt": "hi", "extra": 123},
+                        nested_alpha.acceptsValue({"early_id": "a1", "late_req": 7, "late_opt": "hi", "extra": 123}),
+                        tag + ": nested *Alpha accepts late and extra fields");
+                } else {
+                    assertFalse(exists nested_alpha.getDefaultOtherFieldType(),
+                        tag + ": nested *Alpha forbids extra fields");
+                    # Valid value using late fields must be accepted
+                    assertEq({"early_id": "a1", "late_req": 7, "late_opt": "hi"},
+                        nested_alpha.acceptsValue({"early_id": "a1", "late_req": 7, "late_opt": "hi"}),
+                        tag + ": nested *Alpha accepts late fields");
+                    # Invalid value omitting late required field must be rejected
+                    assertThrows("MISSING-VALUE-ERROR", \nested_alpha.acceptsValue(),
+                        {"early_id": "a1", "late_opt": "hi"},
+                        tag + ": nested *Alpha rejects missing late_req");
+                    # Unknown field must still be rejected
+                    assertThrows("TYPE-VALUE-ERROR", \nested_alpha.acceptsValue(),
+                        {"early_id": "a1", "late_req": 7, "bogus": 1},
+                        tag + ": nested *Alpha rejects unknown field");
+                }
+
+                # Nullable accepts NOTHING
+                assertNothing(nested_alpha.acceptsValue(NOTHING), tag + ": nested *Alpha accepts NOTHING");
+
+                # Same validation checks on nested *Beta
+                assertEq({"early_name": "b1", "late_code": "X", "late_flag": True},
+                    nested_beta.acceptsValue({"early_name": "b1", "late_code": "X", "late_flag": True}),
+                    tag + ": nested *Beta accepts late fields");
+                assertThrows("MISSING-VALUE-ERROR", \nested_beta.acceptsValue(),
+                    {"early_name": "b1", "late_flag": True},
+                    tag + ": nested *Beta rejects missing late_code");
+
+                # Late readOnly field on nested *Alpha must be present in forResponse()
+                AbstractDataProviderType resp_nested_alpha = OpenApi3HashDataType::forResponse(nested_alpha);
+                assertEq(("beta", "early_id", "late_opt", "late_req", "late_ro"),
+                    sort(keys resp_nested_alpha.getFields()),
+                    tag + ": forResponse(nested *Alpha) includes late readOnly field");
+            }
+        }
+    }
+
+    hashDataTypeBuildingInvariantTest() {
+        # 1. Direct HashDataType building-follower invariant: copy(), getOrNothingType(), copyWithConstraints(),
+        #    and chained copy-of-copy all receive late fields, default_other_field_type, and flags
+        HashDataType root("Root");
+        root.beginBuildingFields();
+        assertTrue(root.isBuildingFields(), "root is building");
+        root.addField(new QoreDataField("first", "first", StringType));
+
+        HashDataType c_copy = root.copy();
+        HashDataType c_opt = cast<HashDataType>(root.getOrNothingType());
+        HashDataType c_opt_copy = c_opt.copy();
+        HashDataType c_constr = cast<HashDataType>(c_opt.copyWithConstraints(<DataTypeConstraintInfo>{"min_properties": 1}));
+        assertTrue(c_copy.isBuildingFields(), "copy tracks root building state");
+        assertTrue(c_opt.isBuildingFields(), "getOrNothingType tracks root building state");
+        assertTrue(c_opt_copy.isBuildingFields(), "chained copy tracks root building state");
+
+        # a type registered with a follower follows the type that is being built, not the follower
+        HashDataType c_of_follower("OfFollower");
+        c_opt.registerBuildingFollower(c_of_follower);
+        assertTrue(c_of_follower.isBuildingFields(), "a follower of a follower tracks root building state");
+
+        # Detached followers must NOT be overwritten when root finishes
+        HashDataType c_detached_set = root.copy();
+        c_detached_set.setFields({"custom": new QoreDataField("custom", "", IntType)});
+        assertFalse(c_detached_set.isBuildingFields(), "setFields detaches follower");
+
+        HashDataType c_detached_list = root.copy();
+        c_detached_list.setFieldList((new QoreDataField("only", "", BoolType),));
+        assertFalse(c_detached_list.isBuildingFields(), "setFieldList detaches follower");
+
+        HashDataType c_detached_cwf = root.copyWithFields({"replaced": new QoreDataField("replaced", "", StringType)});
+        assertFalse(c_detached_cwf.isBuildingFields(), "copyWithFields detaches follower");
+
+        HashDataType c_detached_add = root.copy();
+        c_detached_add.addField(new QoreDataField("added", "", StringType));
+        assertFalse(c_detached_add.isBuildingFields(), "addField detaches follower");
+
+        HashDataType c_detached_other = root.copy();
+        c_detached_other.setDefaultOtherFieldType(AbstractDataProviderType::get("int"));
+        assertFalse(c_detached_other.isBuildingFields(), "setDefaultOtherFieldType detaches follower");
+
+        HashDataType c_detached_deep = cast<HashDataType>(root.getDeepOrNothingType());
+        assertFalse(c_detached_deep.isBuildingFields(), "getDeepOrNothingType gives a type of its own");
+
+        # Add late fields and clear default_other_field_type AFTER copies were taken
+        root.addField(new QoreDataField("late", "late", IntType));
+        root.setDefaultOtherFieldType();
+        root.finishBuildingFields(True);
+
+        assertFalse(root.isBuildingFields(), "root finished building");
+        foreach HashDataType f in ((c_copy, c_opt, c_opt_copy, c_constr, c_of_follower)) {
+            assertFalse(f.isBuildingFields(), f.getName() + ": follower cleared building_source");
+            assertEq(("first", "late"), sort(keys f.getFields()), f.getName() + ": synced late field");
+            assertFalse(exists f.getDefaultOtherFieldType(), f.getName() + ": synced default_other_field_type");
+            assertEq({"first": "a", "late": 5}, f.acceptsValue({"first": "a", "late": 5}),
+                f.getName() + ": accepts late field");
+            assertThrows("MISSING-VALUE-ERROR", \f.acceptsValue(), {"first": "a"},
+                f.getName() + ": rejects missing late required field");
+            assertThrows("TYPE-VALUE-ERROR", \f.acceptsValue(), {"first": "a", "late": 5, "extra": 1},
+                f.getName() + ": rejects unknown field");
+        }
+        assertNothing(c_opt.acceptsValue(NOTHING), "c_opt remains nullable");
+        assertThrows("MISSING-VALUE-ERROR", \c_copy.acceptsValue(), NOTHING, "c_copy remains mandatory");
+        assertEq(("custom",), sort(keys c_detached_set.getFields()), "setFields follower preserved");
+        assertEq(("only",), sort(keys c_detached_list.getFields()), "setFieldList follower preserved");
+        assertEq(("replaced",), sort(keys c_detached_cwf.getFields()), "copyWithFields follower preserved");
+
+        assertEq(("added", "first"), sort(keys c_detached_add.getFields()), "addField follower preserved");
+        assertEq("int", c_detached_other.getDefaultOtherFieldType().getName(),
+            "setDefaultOtherFieldType follower preserved");
+        assertEq(("first",), sort(keys c_detached_deep.getFields()), "getDeepOrNothingType follower preserved");
+        assertEq({}, c_detached_deep.acceptsValue({}), "the fields of the deep variant remain optional");
+
+        # 2. Aborted build (commit=False) clears tracking without syncing late fields
+        HashDataType aborted("Aborted");
+        aborted.beginBuildingFields();
+        aborted.addField(new QoreDataField("a", "", StringType));
+        HashDataType aborted_copy = aborted.copy();
+        aborted.addField(new QoreDataField("b", "", IntType));
+        aborted.finishBuildingFields(False);
+        assertFalse(aborted.isBuildingFields(), "aborted root cleared");
+        assertFalse(aborted_copy.isBuildingFields(), "aborted follower cleared");
+        assertEq(("a",), sort(keys aborted_copy.getFields()), "aborted follower not synced");
+
+        # 3. SwaggerHashDataType response_fields sync for copies derived during building
+        SwaggerHashDataType sw(AutoHashType, "SwItem");
+        sw.beginBuildingFields();
+        sw.addField(new QoreDataField("id", "", StringType));
+        SwaggerHashDataType sw_opt = cast<SwaggerHashDataType>(sw.getOrNothingType());
+        sw.addField(new QoreDataField("name", "", StringType));
+        sw.addResponseField(new QoreDataField("ro_late", "", StringType), "name");
+        sw.setDefaultOtherFieldType();
+        sw.finishBuildingFields(True);
+        assertEq(("id", "name"), sort(keys sw_opt.getFields()), "SwaggerHashDataType follower synced fields");
+        hash<string, AbstractDataProviderType> sw_copies = {};
+        AbstractDataProviderType sw_resp = SwaggerHashDataType::forResponse(sw_opt, \sw_copies);
+        assertEq(("id", "name", "ro_late"), sort(keys sw_resp.getFields()),
+            "SwaggerHashDataType follower synced response_fields");
+    }
+
+    private static auto getMember(object obj, string name) {
+        # the member is that of the base class that declares it
+        string cls = obj instanceof AbstractDataField ? "DataProvider::AbstractDataField"
+            : "DataProvider::AbstractDataProviderType";
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).getValue(obj);
+    }
+
+    #! what else a follower gets: defaults, flags, and values that are frozen as in a setter
+    buildingSyncTest() {
+        HashDataType root("Root");
+        root.beginBuildingFields();
+        HashDataType copy = root.copy();
+        HashDataType opt = cast<HashDataType>(root.getOrNothingType());
+        HashDataType frozen = root.copy();
+        frozen.freeze();
+        # a type that is no copy and that is registered twice is updated as well
+        HashDataType other("Other");
+        root.registerBuildingFollower(other);
+        root.registerBuildingFollower(other);
+        # the root does not follow itself
+        root.registerBuildingFollower(root);
+        QoreDataField late("late", "late", IntOrNothingType, 5);
+        root.addField(late);
+        HashDataType rest("rest");
+        root.setDefaultOtherFieldType(rest);
+        assertNeq(True, getMember(late, "frozen"), "the premise: the field is not frozen");
+        root.finishBuildingFields();
+
+        assertFalse(root.isBuildingFields(), "the build has ended");
+        foreach HashDataType t in ((copy, frozen, other)) {
+            assertEq({"late": 5}, t.acceptsValue({}), "the default value of a late field");
+            assertEq("rest", t.getDefaultOtherFieldType().getName(), "the type of other fields");
+            assertTrue(t.isOrNothingType(), "a type whose fields all have defaults is optional");
+            assertEq({"late": 5}, t.getDefaultValue(), "the default value of the type");
+        }
+        # as a variant that is made after the build
+        assertEq(root.getOrNothingType().acceptsValue(NOTHING), opt.acceptsValue(NOTHING), "the optional variant");
+        assertEq({"late": 5}, opt.acceptsValue({}), "the default value in the optional variant");
+        assertTrue(getMember(late, "frozen"), "what a frozen follower gets is frozen");
+        assertTrue(getMember(rest, "frozen"), "the type of other fields of a frozen follower is frozen");
+
+        # flags that decide about later changes and checks
+        HashDataType flags("Flags");
+        flags.beginBuildingFields();
+        HashDataType follower = flags.copy();
+        flags.addField(new QoreDataField("must", "must", StringType));
+        flags.addField(new QoreDataField("x", "x", StringOrNothingType));
+        flags.addField(new QoreDataField("y", "y", StringOrNothingType));
+        flags.setRequiredGroups((("x", "y"),));
+        flags.setDefaultOtherFieldType(AbstractDataProviderType::get("int"));
+        flags.setDynamicTag();
+        flags.finishBuildingFields();
+        assertTrue(follower.getTags().dynamic, "the tag of dynamic values");
+        assertEq(flags.getRequiredGroups(), follower.getRequiredGroups(), "the required groups");
+        assertEq({"must": "a", "x": "b", "z": 1}, follower.acceptsValue({"must": "a", "x": "b", "z": 1}));
+        assertThrows("TYPE-VALUE-ERROR", \follower.acceptsValue(), {"must": "a", "x": "b", "z": "no int"});
+        # a type with a required field does not become optional with the default value of another field
+        follower.addField(new QoreDataField("def", "def", IntOrNothingType, 1));
+        assertFalse(follower.isOrNothingType(), "the type has a required field");
+        # the type of other fields was set by the build, so a field added later does not remove it
+        assertEq({"must": "a", "x": "b", "z": 1, "def": 1}, follower.acceptsValue({"must": "a", "x": "b", "z": 1}),
+            "other fields after a field was added");
+
+        assertThrows("REQUIRED-FIELD-GROUP-ERROR", \follower.acceptsValue(), {"must": "a"});
+
+        # a default value that the type refuses is not given
+        HashDataType refused("Refused");
+        refused.beginBuildingFields();
+        HashDataType refused_copy = refused.copy();
+        refused.addField(new QoreDataField("d", "d", IntType, 1));
+        refused.addField(new QoreDataField("x", "x", StringOrNothingType));
+        refused.setRequiredGroups((("x",),));
+        refused.finishBuildingFields();
+        assertNothing(refused_copy.getDefaultValue(), "a default value without a required group");
+
+        # a type without fields
+        HashDataType none("None");
+        none.beginBuildingFields();
+        HashDataType none_copy = none.copy();
+        none.setDefaultOtherFieldType();
+        none.finishBuildingFields();
+        assertEq({}, none_copy.acceptsValue({}), "no fields");
+
+        # a copy that is made after the build follows nothing
+        assertFalse(root.copy().isBuildingFields(), "a later copy");
+    }
+
+    #! a type being built and its followers refer to each other weakly
+    buildingReferencesTest() {
+        HashDataType root("Root");
+        root.beginBuildingFields();
+        hash<auto> weak = {};
+        {
+            HashDataType gone = root.copy();
+            assertTrue(gone.isBuildingFields(), "a follower");
+            weak.gone := gone;
+        }
+        assertFalse(weak.gone ? True : False, "a follower that nothing holds is destroyed during the build");
+        HashDataType kept = root.copy();
+        root.registerBuildingFollower(kept);
+        root.addField(new QoreDataField("a", "a", StringType));
+        root.finishBuildingFields();
+        assertEq(("a",), keys kept.getFields(), "a follower that is held gets the fields");
+        assertFalse(kept.isBuildingFields(), "the build has ended");
+
+        # the build of a type that is destroyed is never ended
+        HashDataType orphan("Orphan");
+        {
+            HashDataType source("Source");
+            source.beginBuildingFields();
+            orphan = source.copy();
+            assertTrue(orphan.isBuildingFields(), "the source is being built");
+            weak.source := source;
+        }
+        assertFalse(weak.source ? True : False, "a follower does not keep the type that it follows");
+        assertFalse(orphan.isBuildingFields(), "nothing is being built");
+        HashDataType orphan_copy = orphan.copy();
+        assertFalse(orphan_copy.isBuildingFields(), "a copy of the follower");
+        orphan_copy.addField(new QoreDataField("b", "b", StringType));
+        assertEq(("b",), keys orphan_copy.getFields(), "a field can be added");
+    }
+
+    #! the read-only fields that a frozen follower gets are frozen
+    frozenResponseFieldsTest() {
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json(makeMutualSpec()), True);
+        OpenApi3HashDataType o3(AutoHashType, "O3", cast<SchemaObject>(doc.components.schemas.Alpha));
+        SwaggerHashDataType sw(AutoHashType, "Sw");
+        foreach HashDataType root in ((o3, sw)) {
+            root.beginBuildingFields();
+            HashDataType follower = root.copy();
+            follower.freeze();
+            QoreDataField ro("ro", "read-only", StringType);
+            (root instanceof SwaggerHashDataType ? cast<SwaggerHashDataType>(root) : cast<OpenApi3HashDataType>(root)).addResponseField(ro);
+            assertNeq(True, getMember(ro, "frozen"), root.className() + ": the premise: the field is not frozen");
+            root.finishBuildingFields();
+            assertTrue(getMember(ro, "frozen"), root.className());
+        }
+    }
+
+    #! code of a sandbox can build types of its own, but not make a type of the host follow them
+    sandboxFollowerTest() {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        p.loadModule("DataProvider");
+        p.parse("%modern
+%requires DataProvider
+int sub own() {
+    HashDataType root('root');
+    root.beginBuildingFields();
+    HashDataType c = root.copy();
+    root.addField(new QoreDataField('a', 'a', AbstractDataProviderType::get('string')));
+    root.finishBuildingFields();
+    return c.getFields().size();
+}
+sub follow(HashDataType t) {
+    HashDataType root('root');
+    root.beginBuildingFields();
+    root.registerBuildingFollower(t);
+}
+sub begin(HashDataType t) {
+    t.beginBuildingFields();
+}
+sub finish(HashDataType t) {
+    t.finishBuildingFields();
+}", "sandbox");
+        assertEq(1, p.callFunction("own"), "a build in the sandbox");
+        HashDataType host("host");
+        host.addField(new QoreDataField("h", "h", StringType));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \p.callFunction(), ("follow", host));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \p.callFunction(), ("begin", host));
+        assertFalse(host.isBuildingFields(), "the type of the host follows nothing");
+        host.beginBuildingFields();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \p.callFunction(), ("finish", host));
+        assertTrue(host.isBuildingFields(), "the build of the host goes on");
+        host.finishBuildingFields();
+        assertEq(("h",), keys host.getFields(), "the fields of the host's type");
+    }
+
+    private static hash<auto> makeDiscriminatorSpec(bool single_branch) {
+        hash<string, string> mapping = {"dog": "#/components/schemas/Dog"};
+        if (!single_branch) {
+            mapping.cat = "#/components/schemas/Cat";
+        }
+        hash<auto!> schemas = {
+            "Pet": {
+                "type": "object",
+                "required": ("kind",),
+                "properties": {"kind": {"type": "string"}},
+                "discriminator": {
+                    "propertyName": "kind",
+                    "mapping": mapping,
+                },
+            },
+            "Dog": {
+                "allOf": (
+                    {"$ref": "#/components/schemas/Pet"},
+                    {
+                        "type": "object",
+                        "properties": {
+                            "buddy": {"$ref": "#/components/schemas/Pet"},
+                            "breed": {"type": "string"},
+                            "late_tag": {"type": "integer"},
+                        },
+                        "required": ("breed",),
+                    },
+                ),
+            },
+        };
+        if (!single_branch) {
+            schemas.Cat = {
+                "allOf": (
+                    {"$ref": "#/components/schemas/Pet"},
+                    {
+                        "type": "object",
+                        "properties": {
+                            "friend": {"$ref": "#/components/schemas/Pet"},
+                            "lives": {"type": "integer"},
+                        },
+                        "required": ("lives",),
+                    },
+                ),
+            };
+        }
+        return {
+            "openapi": "3.1.0",
+            "info": {"title": "Disc", "version": "1.0"},
+            "paths": {},
+            "components": {"schemas": schemas},
+        };
+    }
+
+    recursiveDiscriminatorMappingTest() {
+        list<string> expected_dog = ("breed", "buddy", "kind", "late_tag");
+        list<string> expected_cat = ("friend", "kind", "lives");
+
+        foreach bool single_branch in ((False, True)) {
+            foreach string first in (("Dog", "Pet")) {
+                string tag = sprintf("single=%y first=%s", single_branch, first);
+                OpenApi3Schema doc = OpenApi3Loader::fromString(
+                    make_json(makeDiscriminatorSpec(single_branch)), True);
+
+                if (first == "Dog") {
+                    HashDataType dog_t = cast<HashDataType>(
+                        cast<SchemaObject>(doc.components.schemas.Dog).getDataType());
+                    assertEq(expected_dog, sort(keys dog_t.getFields()), tag + ": Dog fields");
+                }
+
+                AbstractDataProviderType pet_req = cast<SchemaObject>(doc.components.schemas.Pet).getDataType(True);
+                AbstractDataProviderType pet_opt = cast<SchemaObject>(doc.components.schemas.Pet).getDataType(False);
+                HashDataType dog_t = cast<HashDataType>(
+                    cast<SchemaObject>(doc.components.schemas.Dog).getDataType());
+                assertEq(expected_dog, sort(keys dog_t.getFields()), tag + ": Dog fields (all)");
+
+                if (single_branch) {
+                    assertTrue(pet_req instanceof OpenApi3HashDataType, tag + ": single Pet is HashDataType");
+                    assertTrue(pet_opt instanceof OpenApi3HashDataType, tag + ": single *Pet is HashDataType");
+                    assertEq(expected_dog, sort(keys pet_req.getFields()), tag + ": single Pet fields");
+                    assertEq(expected_dog, sort(keys pet_opt.getFields()), tag + ": single *Pet fields");
+                    assertEq({"kind": "dog", "breed": "husky", "late_tag": 9},
+                        pet_opt.acceptsValue({"kind": "dog", "breed": "husky", "late_tag": 9}),
+                        tag + ": single *Pet accepts late fields");
+                    assertThrows("MISSING-VALUE-ERROR", \pet_opt.acceptsValue(), {"kind": "dog", "late_tag": 9},
+                        tag + ": single *Pet rejects missing late required field");
+                    assertNothing(pet_opt.acceptsValue(NOTHING), tag + ": single *Pet accepts NOTHING");
+                } else {
+                    assertTrue(pet_req instanceof OpenApi3DiscriminatorDataType,
+                        tag + ": multi Pet is OpenApi3DiscriminatorDataType");
+                    assertTrue(pet_opt instanceof OpenApi3DiscriminatorDataType,
+                        tag + ": multi *Pet is OpenApi3DiscriminatorDataType");
+                    foreach AbstractDataProviderType alt in (cast<QoreUnionDataType>(pet_opt).getUnionTypes()) {
+                        HashDataType ht = cast<HashDataType>(alt);
+                        if (ht.getName() =~ /Dog/) {
+                            assertEq(expected_dog, sort(keys ht.getFields()), tag + ": multi *Pet Dog branch");
+                        } else {
+                            assertEq(expected_cat, sort(keys ht.getFields()), tag + ": multi *Pet Cat branch");
+                        }
+                    }
+                    assertEq({"kind": "dog", "breed": "husky", "late_tag": 9},
+                        pet_opt.acceptsValue({"kind": "dog", "breed": "husky", "late_tag": 9}),
+                        tag + ": multi *Pet accepts Dog with late fields");
+                    assertThrows("MISSING-VALUE-ERROR", \pet_opt.acceptsValue(), {"kind": "dog", "late_tag": 9},
+                        tag + ": multi *Pet rejects Dog missing late required field");
+                    assertEq({"kind": "cat", "lives": 9},
+                        pet_opt.acceptsValue({"kind": "cat", "lives": 9}),
+                        tag + ": multi *Pet accepts Cat");
+                    assertNothing(pet_opt.acceptsValue(NOTHING), tag + ": multi *Pet accepts NOTHING");
+                }
+                # Also verify the buddy field inside Dog has complete fields
+                AbstractDataProviderType buddy_t = dog_t.getFields().buddy.getType();
+                assertEq({"kind": "dog", "breed": "collie", "late_tag": 3},
+                    buddy_t.acceptsValue({"kind": "dog", "breed": "collie", "late_tag": 3}),
+                    tag + ": Dog.buddy accepts late fields");
+
+                # Strict publication check passes
+                SandboxManager::checkPublishedObjects(pet_opt);
+                SandboxManager::checkPublishedObjects(dog_t);
+            }
+        }
+    }
+
+    concurrentSharedPublicationTest() {
+        # threads that read the types of a mutually recursive schema at the same time
+        hash<auto> weak = {};
+        {
+            OpenApi3Schema doc = OpenApi3Loader::fromString(make_json(makeMutualSpec(False, True)), True);
+            HashDataType alpha_t = cast<HashDataType>(cast<SchemaObject>(doc.components.schemas.Alpha).getDataType());
+            HashDataType beta_t = cast<HashDataType>(cast<SchemaObject>(doc.components.schemas.Beta).getDataType());
+
+            SandboxManager::checkPublishedObjects(alpha_t);
+            SandboxManager::checkPublishedObjects(beta_t);
+            SandboxManager::freezePublishedObjects(alpha_t, TypeClasses, True);
+
+            int nthreads = 6;
+            Counter ready(nthreads);
+            Counter go(1);
+            # stopWait() returns when each thread has released what the task held, also its local variables
+            ThreadPool threads();
+            on_exit threads.stopWait();
+            Mutex err_lock();
+            list<string> errors = ();
+
+            for (int i = 0; i < nthreads; ++i) {
+                int tid = i;
+                threads.submit(sub () {
+                    ready.dec();
+                    go.waitForZero();
+                    try {
+                        HashDataType start = (tid % 2 == 0) ? alpha_t : beta_t;
+                        hash<string, AbstractDataField> f = start.getFields();
+                        if (tid % 2 == 0) {
+                            HashDataType nb = cast<HashDataType>(findUnionHashAlt(f.beta.getType()));
+                            if (sort(keys nb.getFields()) != ("alpha", "early_name", "late_code", "late_flag")) {
+                                throw "FIELD-MISMATCH", sprintf("tid %d: Beta fields=%y", tid, sort(keys nb.getFields()));
+                            }
+                            nb.acceptsValue({"early_name": "b", "late_code": "c", "late_flag": True});
+                        } else {
+                            HashDataType na = cast<HashDataType>(findUnionHashAlt(f.alpha.getType()));
+                            if (sort(keys na.getFields()) != ("beta", "early_id", "late_opt", "late_req")) {
+                                throw "FIELD-MISMATCH", sprintf("tid %d: Alpha fields=%y", tid, sort(keys na.getFields()));
+                            }
+                            na.acceptsValue({"early_id": "a", "late_req": 1, "late_opt": "o"});
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        err_lock.lock();
+                        on_exit err_lock.unlock();
+                        push errors, sprintf("tid %d: %s: %s", tid, ex.err, ex.desc);
+                    }
+                });
+            }
+            ready.waitForZero();
+            go.dec();
+            threads.stopWait();
+            assertEq((), errors, "concurrent recursive access had zero errors");
+
+            SandboxManager::checkPublishedObjects(alpha_t);
+            SandboxManager::checkPublishedObjects(beta_t);
+            weak.doc := doc;
+            weak.alpha := alpha_t;
+            weak.beta := beta_t;
+        }
+        # Verify clean release without leaks
+        foreach string k in (("doc", "alpha", "beta")) {
+            bool alive = True;
+            try {
+                object o = weak{k};
+                if (!exists o) {
+                    alive = False;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                alive = False;
+            }
+            assertFalse(alive, sprintf("%s released cleanly after doc drop", k));
+        }
+    }
+
+    private static hash<string, int> sweepStripeSchema(OpenApi3Schema s, list<string> entrypoints,
+            reference<int> incomplete, reference<*HashDataType> nested_price_out) {
+        hash<string, hash<string, bool>> expected = {};
+        foreach hash<auto> pair in (s.components.schemas.pairIterator()) {
+            if (pair.value instanceof SchemaObject) {
+                SchemaObject so = cast<SchemaObject>(pair.value);
+                if (so.properties) {
+                    expected{"#/components/schemas/" + pair.key} =
+                        map {$1.key: True}, so.properties.pairIterator(), !$1.value.readOnly;
+                }
+            }
+        }
+        hash<string, bool> visited = {};
+        list<AbstractDataProviderType> q = ();
+        foreach string cname in (entrypoints) {
+            if (s.components.schemas{cname} instanceof SchemaObject) {
+                push q, cast<SchemaObject>(s.components.schemas{cname}).getDataType(True);
+            }
+        }
+        hash<string, int> counts = {};
+        incomplete = 0;
+        for (int qi = 0; qi < q.size(); ++qi) {
+            AbstractDataProviderType t = q[qi];
+            string uh = get_object_unique_hash(t);
+            if (visited{uh}) {
+                continue;
+            }
+            visited{uh} = True;
+            if (t instanceof HashDataType) {
+                HashDataType ht = cast<HashDataType>(t);
+                hash<string, AbstractDataField> fields = ht.getFields() ?? {};
+                *string id = ht.getSchemaIdentity();
+                if (id && exists expected{id}) {
+                    if (fields.size() != expected{id}.size()) {
+                        ++incomplete;
+                    }
+                    counts{id} = fields.size();
+                    if (id == "#/components/schemas/price" && ht.isOrNothingType() && !nested_price_out) {
+                        nested_price_out = ht;
+                    }
+                }
+                foreach AbstractDataField f in (fields.iterator()) {
+                    push q, f.getType();
+                }
+            } else if (t instanceof QoreUnionDataType) {
+                foreach AbstractDataProviderType u in (cast<QoreUnionDataType>(t).getUnionTypes()) {
+                    push q, u;
+                }
+            } else if (t instanceof ListDataType) {
+                *AbstractDataProviderType et = t.getElementType();
+                if (et) {
+                    push q, et;
+                }
+            }
+        }
+        return counts;
+    }
+
+    wholeStripeZeroIncompleteTest() {
+        string schema_path = get_script_dir() + "/../../../../qlib/StripeDataProvider/stripe-openapi3.json";
+        hash<auto> parsed = parse_json(ReadOnlyFile::readTextFile(schema_path));
+
+        list<string> order_a = ("price", "product", "charge", "invoice", "subscription", "customer",
+            "payment_intent", "account", "issuing.card", "issuing.authorization");
+        list<string> order_b = ("account", "issuing.authorization", "issuing.card", "payment_intent",
+            "customer", "subscription", "invoice", "charge", "product", "price");
+
+        hash<string, int> baseline;
+        foreach list<string> ord in ((order_a, order_b)) {
+            OpenApi3Schema s(schema_path, parsed);
+            on_exit delete s;
+
+            int incomplete = -1;
+            *HashDataType nested_price;
+            hash<string, int> counts = sweepStripeSchema(s, ord, \incomplete, \nested_price);
+            assertEq(0, incomplete, sprintf("Stripe first=%s: 0 incomplete component types", ord[0]));
+            assertTrue(counts.size() > 100, sprintf("Stripe first=%s: visited >100 components", ord[0]));
+            if (!baseline) {
+                baseline = counts;
+            } else {
+                assertEq(baseline, counts, sprintf("Stripe first=%s: counts match baseline", ord[0]));
+            }
+            assertTrue(exists nested_price, sprintf("Stripe first=%s: found nested *price", ord[0]));
+            # Realistic Stripe price containing late fields "product" and "type" that were missing before #9671
+            hash<auto> sample_price = {
+                "active": True,
+                "billing_scheme": "per_unit",
+                "created": 1700000000,
+                "currency": "usd",
+                "id": "price_123",
+                "livemode": False,
+                "metadata": {},
+                "object": "price",
+                "product": "prod_123",
+                "type": "one_time",
+            };
+            hash<auto> accepted = nested_price.acceptsValue(sample_price);
+            assertEq("prod_123", accepted.product, sprintf("Stripe first=%s: *price accepts late product", ord[0]));
+            assertEq("one_time", accepted.type, sprintf("Stripe first=%s: *price accepts late type", ord[0]));
+        }
+    }
+}

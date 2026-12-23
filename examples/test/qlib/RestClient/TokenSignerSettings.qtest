@@ -1,0 +1,762 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires reflection
+%requires ../../TestCertificates.qm
+%requires ../../TlsClientOptionsFixture.qm
+%requires FsUtil
+
+%exec-class TokenSignerSettingsTest
+
+#! A token signer applies to the settings of the client that it was set with (qore#9741)
+
+const Header = "X-Sig";
+
+#! A certificate that no server here has
+const OtherCertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+#! Sandboxed code that a client is lent to: changes it and makes a token request
+const BorrowerCode = "%modern
+%requires RestClient
+%requires RestClientIo
+
+string sub go(object client, string method, list<auto> args, bool poll) {
+    call_object_method_args(client, method, args);
+    try {
+        if (!poll) {
+            if (client instanceof RestClientIo) {
+                client.setOAuth2Options({'oauth2_token_expiry': 2020-01-01});
+                client.restDoRequest('GET', '/data');
+            } else {
+                client.getNewToken();
+            }
+            return 'signed';
+        }
+        auto op = client instanceof RestClientIo
+            ? client.startOAuth2PollRefreshToken().poll
+            : client.startOAuth2PollSendRecv();
+        while (*hash<auto> info = op.continuePoll()) {
+            Socket::poll((info,), 10s);
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+    return 'signed';
+}
+";
+
+#! Answers every request with a token and notes it; the server is also the proxy of the other server
+class SettingsHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex lck();
+        list<auto> requests = ();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # only the token requests are noted
+        if (cx.raw_path !~ /\/data$/) {
+            AutoLock al(lck);
+            push requests, {
+                "raw_path": cx.raw_path, "signature": hdr."x-sig", "port": cx."socket-info".port,
+                "proxied": cx.raw_path =~ /^http:/,
+            };
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "body": '{"access_token":"t1","token_type":"bearer","expires_in":3600}',
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+
+    list<auto> take() {
+        AutoLock al(lck);
+        on_exit requests = ();
+        return requests;
+    }
+}
+
+#! A connection class of trusted code that returns the same client again
+class CachingConnection inherits RestConnection {
+    private {
+        *RestClient client;
+    }
+
+    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(config, attr) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        client = client ?? cast<RestClient>(RestConnection::getImpl(connect, rtopts));
+        return client;
+    }
+}
+
+class TokenSignerSettingsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        SettingsHandler handler();
+        string own;
+        string other;
+        string tls;
+        SSLCertificate cert(TestCertificates::CertPem);
+        int calls = 0;
+        #! code that the signer runs: between the check of the settings and the request
+        *code<nothing()> during;
+
+        const Creds = {
+            "oauth2_client_id": "id", "oauth2_client_secret": "secret", "oauth2_token_url": "/unused",
+            "token": "t0", "oauth2_grant_type": "client_credentials",
+        };
+        const Error = "OAUTH2-SIGNER-SETTINGS-ERROR";
+
+        #! the changes of a client that end its signer, by the text of the error
+        const Changes = {
+            "setURL": "the server of the token URL",
+            "setProxyURL": "the proxy",
+            "setProxyUserPassword": "the proxy",
+            "setProxySecure": "the proxy",
+            "clearProxyURL": "the proxy",
+            "clearProxyUserPassword": "the proxy",
+            "setSecure": "the server of the token URL",
+            "setOAuth2Options": "the server of the token URL",
+            "setSslVerifyMode": "the verification mode",
+            "acceptAllCertificates": "the acceptance of all certificates",
+            "setSslPinnedCertificate": "the pinned certificate",
+        };
+
+        #! public methods of RestClient that change it and do not end the signer, with the reason
+        const OtherMethods = {
+            "none of the settings of a request to the token server": (
+                "setAllowAnyResponse", "setAssumedEncoding", "setConnectionPath", "clearConnectionPath",
+                "setContentEncoding", "setSendEncoding", "setSerialization", "setDefaultPath", "setEncoding",
+                "setEncodingPassthru", "setErrorPassthru", "setRedirectPassthru", "setHttpFieldsAtTopLevel",
+                "setPreEncodedUrls", "setMaxRedirects", "setMaxResponseBodySize", "setMaxSseEventSize",
+                "setHTTPVersion", "setHttp3Mode", "setHttp2Mode", "setNoDelay", "setPersistent", "clearPersistent",
+                "setTimeout", "setConnectTimeout", "setUseConnectionManager", "setUserPassword", "clearUserPassword",
+                "setUrlPathMask", "setValidator", "setValidatorOf", "setToken", "clearToken", "setUpdateOptionsCode",
+                "setLogger", "setLevel", "setServerOwned", "setAltTokenSigner", "clearAltTokenSigner",
+                "setAltTokenSignerFor", "setAltTokenSignerOriginFor", "setValidatorFor", "setFirstConnectionCallback",
+            ),
+            "for the socket of this client, which a signed request does not use": (
+                "acceptSSL", "clearStats", "clearWarningQueue", "setWarningQueue", "setEventQueue", "setCharset",
+                "resetHttp2Stream", "resetQuicStream", "setAlpnProtocols", "setHttp2ConnectProtocolEnabled",
+                "setHttp2Enabled", "setHttp2InputStreamSendBound", "setHttp2MaxRequestBodySize", "setHttp2Settings",
+                "setHttp2StreamPriority", "setHttp2StreamSendLimit", "setHttp3ConnectProtocolEnabled",
+                "setHttpFastExtraHeaders", "setHttpFastRoutes", "setMaxChunkedBodySize", "setMaxHeaderSize",
+                "setMaxLineSize", "setQuicInputStreamSendBound", "setQuicStreamSendLimit", "setRecvTimeout",
+                "setSendTimeout", "setSourceHostLookup", "setUserTimeout",
+                # these cannot be read, and the class documentation says that a signed request does not use them
+                "setSslCaLocations", "setSslTrustStore", "setCertificate", "setPrivateKey",
+                "setCertificateAndPrivateKey",
+            ),
+            "the counterpart of a change": ("resetSslVerifyMode",),
+        };
+    }
+
+    constructor() : QUnit::Test("TokenSignerSettingsTest", "1.0", \ARGV) {
+        foreach bool poll in ((False, True)) {
+            string how = poll ? "polling" : "blocking";
+            foreach string method in (keys Changes) {
+                addTestCase(sprintf("%s: %s()", how, method), \changeTest(), (method, poll));
+                addTestCase(sprintf("%s: %s() by sandboxed code", how, method), \borrowerTest(), (method, poll));
+                addTestCase(sprintf("%s: %s() while the request is signed", how, method), \duringTest(),
+                    (method, poll));
+            }
+            addTestCase(how + ": methods that do not end the signer", \unrelatedTest(), poll);
+            addTestCase(how + ": the TLS settings of the client's own server", \ownServerTest(), poll);
+            addTestCase(how + ": copies", \copyTest(), poll);
+            addTestCase(how + ": a proxy that the signer was set with", \proxyTest(), poll);
+            foreach bool io in ((False, True)) {
+                string label = sprintf("%s: %s: ", how, io ? "RestClientIo" : "RestClient");
+                addTestCase(label + "the options of the connection", \connectionTest(), (io, poll));
+                addTestCase(label + "escapes in the token path", \escapeTest(), (io, poll));
+            }
+        }
+        addTestCase("the verification of the server", \tlsTest());
+        foreach bool io in ((False, True)) {
+            foreach bool poll in ((False, True)) {
+                addTestCase(sprintf("%s, %s: TLS files", io ? "RestClientIo" : "RestClient",
+                    poll ? "polling" : "blocking"), \filesTest(), (io, poll));
+            }
+        }
+        addTestCase("a connection that returns a client again", \cachingTest());
+        addTestCase("the public methods of the clients", \methodsTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("token", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        own = "http://127.0.0.1:" + server.addListener(opts).port;
+        other = "http://127.0.0.1:" + server.addListener(opts).port;
+        tls = "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": cert, "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+    }
+
+    #! a signed request verifies its server with the settings that the signer was set with
+    tlsTest() {
+        hash<auto> opts = {"url": tls};
+        foreach bool poll in ((False, True)) {
+            string how = poll ? "polling: " : "blocking: ";
+            code refused = sub (object client, string label) {
+                handler.take();
+                bool ok;
+                try {
+                    request(client, poll);
+                } catch (hash<ExceptionInfo> ex) {
+                    ok = ex.err =~ /SSL|TLS|CERT/ || ex.desc =~ /certificate/;
+                    assertTrue(ok, how + label + ": " + ex.err + ": " + ex.desc);
+                }
+                assertTrue(ok, how + label);
+                assertEq((), handler.take(), how + label);
+            };
+            # the certificate of the server is not trusted
+            foreach bool io in ((False, True)) {
+                refused(getClient(io, opts + {"ssl_verify_cert": True}), "not trusted");
+                checkSigned(getClient(io, opts + {"ssl_verify_cert": False}), poll, how + "option");
+            }
+            object client = getClient(False, opts + {"ssl_verify_cert": True});
+            # a trust store set with a method makes other requests of the client possible, but not a signed one
+            client.setSslTrustStore(new SSLTrustStore((cert,)));
+            refused(client, "trust store set after the signer");
+            client.setAltTokenSigner(\sign(), Header);
+            refused(client, "trust store set before the signer");
+
+            foreach string method in (("setSslVerifyMode", "acceptAllCertificates", "setSslPinnedCertificate")) {
+                client = getClient(False, opts + {"ssl_verify_cert": True});
+                change(client, method);
+                checkRefused(client, poll, Changes{method}, how + method);
+                client.setAltTokenSigner(\sign(), Header);
+                if (method == "acceptAllCertificates") {
+                    # the option turns the verification on, whatever certificates are accepted
+                    continue;
+                }
+                checkSigned(client, poll, how + method + ", signer set after it");
+            }
+        }
+    }
+
+    #! the TLS settings that apply only to the server of the client do not become those of another token server
+    ownServerTest(bool poll) {
+        hash<auto> opts = {"url": own, "oauth2_alt_token_url": tls + "/token", "ssl_verify_cert": False};
+        # the verification is only off for the server of the client
+        object client = getClient(False, opts);
+        checkNotTrusted(client, poll, "another token server");
+        client.setURL(tls);
+        checkNotTrusted(client, poll, "the client is moved to the token server");
+        client = getClient(False, opts).copyWithUrl(tls + "/x");
+        checkNotTrusted(client, poll, "a copy on the token server");
+        client = getClient(True, opts);
+        checkNotTrusted(client, poll, "RestClientIo");
+        checkNotTrusted(client.copyWithUrl(tls + "/x"), poll, "a RestClientIo copy on the token server");
+        # a pin applies only to the server of the client, which is the token server here: a copy for another server
+        # does not have it, but its signed requests do
+        foreach bool io in ((False, True)) {
+            client = getClient(io, {
+                "url": tls, "oauth2_alt_token_url": tls + "/token", "ssl_verify_cert": False,
+                "ssl_pinned_cert": new SSLCertificate(OtherCertPem),
+            });
+            foreach object c in ((client, client.copyWithUrl(own + "/x"))) {
+                checkNotTrusted(c, poll, "a pin for another certificate", "pinned|certificate");
+            }
+        }
+        # the URL is changed after the check of the settings
+        client = getClient(False, opts);
+        on_exit remove during;
+        during = nothing sub () { client.setURL(tls); };
+        checkNotTrusted(client, poll, "moved while the request is signed");
+        remove during;
+
+        # the owner sets the signer for the client on the token server
+        client.setURL(tls);
+        client.setAltTokenSigner(\sign(), Header);
+        checkSigned(client, poll, "the server of the client");
+        # and the client can use another server then: its token server is still its own
+        client.setURL(own);
+        checkSigned(client, poll, "the client is moved away");
+
+        # a setting of the client turns the verification on for the other token server
+        client = getClient(False, {"url": own, "oauth2_alt_token_url": tls + "/token"});
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        client.setAltTokenSigner(\sign(), Header);
+        checkNotTrusted(client, poll, "a mode set with a method");
+        during = nothing sub () { client.resetSslVerifyMode(); };
+        checkNotTrusted(client, poll, "a mode reset while the request is signed");
+        remove during;
+
+        hash<auto> config = {
+            "name": "c", "url": own,
+            "opts": getConnectionOptions({"oauth2_alt_token_url": tls + "/token", "ssl_verify_cert": False}),
+        };
+        hash<auto> attr = {"alt_token_signer": \sign(), "alt_token_signer_header": Header};
+        foreach bool io in ((False, True)) {
+            RestConnection conn(config, attr);
+            checkNotTrusted(get(conn, io), poll, "a connection");
+            conn.real_url = tls;
+            checkRefused(get(conn, io), poll, "the server of the connection", "a moved connection");
+            conn.real_url = other;
+            checkNotTrusted(get(conn, io), poll, "a connection moved to a third server");
+        }
+    }
+
+    #! the CA certificates and the client certificate of files are those that the signer was set with
+    filesTest(bool io, bool poll) {
+        if (*string reason = TlsClientOptionsServer::unavailable()) {
+            testSkip(reason);
+        }
+        TlsClientOptionsServer srv(handler);
+        TmpDir tmp("token-signer-settings-");
+        string ca = tmp.path + "/ca.pem";
+        string crt = tmp.path + "/client.pem";
+        string key = tmp.path + "/client.key";
+        code write = sub (string path, string text) {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(text);
+            f.close();
+        };
+        code reset = sub () {
+            write(ca, ReadOnlyFile::readTextFile(srv.pki.ca_file));
+            write(crt, srv.client_cert);
+            write(key, srv.client_key);
+        };
+        reset();
+        # the server requires the client certificate, so a signed request that arrives has presented it
+        hash<auto> opts = {
+            "url": srv.mtls_url, "ssl_verify_cert": True, "ssl_ca_file": ca, "ssl_cert_path": crt, "ssl_key_path": key,
+        };
+        object client = getClient(io, opts);
+        checkSigned(client, poll, "files");
+        checkSigned(getClient(io, opts - "ssl_ca_file" + {"ssl_ca_path": srv.pki.ca_path}), poll, "CA directory");
+        checkSigned(getClient(io, opts + {
+            "ssl_key_path": srv.client_enc_key_file, "ssl_key_password": TlsClientOptionsFixture::KeyPassword,
+        }), poll, "encrypted key");
+
+        # a sandbox that cannot read files can use the client
+        foreach int po in ((PO_NEW_STYLE, PO_NEW_STYLE | PO_NO_FILESYSTEM)) {
+            client = getClient(io, opts);
+            Program p(po);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("tenant-a");
+            sm.setNetworkDefaultPolicy(True);
+            sm.setFilesystemDefaultPolicy(False);
+            p.setSandboxManager(sm);
+            p.parse(BorrowerCode, "borrower");
+            handler.take();
+            if (io) {
+                # the data request of such code is refused, which is another matter: only the token request counts
+                p.callFunction("go", client, "setTimeout", (20s,), poll);
+            } else {
+                assertEq("signed", p.callFunction("go", client, "setTimeout", (20s,), poll));
+            }
+            assertEq(("sig",), (map $1.signature, handler.take()));
+        }
+
+        # a change of the files after the signer was set changes nothing
+        client = getClient(io, opts);
+        write(ca, TestCertificates::CertPem);
+        write(crt, "none");
+        write(key, "none");
+        handler.take();
+        if (poll) {
+            request(client, True);
+        } else {
+            # only the token request: RestClientIo reads the files for the connection of another request
+            client.getNewToken();
+        }
+        assertEq(("sig",), (map $1.signature, handler.take()), "changed files");
+        # and a client certificate is not used for another token server: the server refuses the request
+        reset();
+        client = getClient(io, opts + {"url": srv.url, "oauth2_alt_token_url": srv.mtls_url + "/token"});
+        handler.take();
+        *string err;
+        try {
+            request(client, poll);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertTrue(err.val());
+        assertEq((), handler.take(), "another token server");
+    }
+
+    #! the request fails as its server is not trusted
+    private checkNotTrusted(object client, bool poll, string label, string text = "certificate") {
+        handler.take();
+        *string err;
+        try {
+            request(client, poll);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        assertRegex(text, err ?? "no error", label);
+        assertEq((), handler.take(), label);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private *string sign(hash<auto> req) {
+        ++calls;
+        if (during) {
+            during();
+        }
+        return "sig";
+    }
+
+    private object getClient(bool io, *hash<auto> opts) {
+        opts = Creds + {"url": own, "oauth2_alt_token_url": "/token"} + opts;
+        object rv = io ? new RestClientIo(opts) : new RestClient(opts, True);
+        rv.setAltTokenSigner(\sign(), Header);
+        return rv;
+    }
+
+    #! the arguments of the method for a change
+    private list<auto> getArgs(string method) {
+        switch (method) {
+            case "setURL":
+            case "setProxyURL": return (other,);
+            case "setProxyUserPassword": return ("u", "p");
+            case "setProxySecure":
+            case "setSecure":
+            case "acceptAllCertificates": return (True,);
+            case "setOAuth2Options": return ({"oauth2_alt_token_url": other + "/token"},);
+            case "setSslVerifyMode": return (SSL_VERIFY_NONE,);
+            case "setSslPinnedCertificate": return (cert,);
+        }
+        return ();
+    }
+
+    #! changes the client with the given method
+    private change(object client, string method) {
+        call_object_method_args(client, method, getArgs(method));
+    }
+
+    #! undoes the change
+    private undo(object client, string method) {
+        switch (method) {
+            case "setURL": client.setURL(own); break;
+            case "setProxyURL": client.clearProxyURL(); break;
+            case "setProxyUserPassword": client.setProxyURL(other); break;
+            case "setProxySecure": client.setProxySecure(False); break;
+            case "setSecure": client.setURL(own); break;
+            case "setOAuth2Options": client.setOAuth2Options({"oauth2_alt_token_url": "/token"}); break;
+            case "clearProxyUserPassword": client.setProxyUserPassword("u", "p"); break;
+            case "clearProxyURL": client.setProxyURL(other); break;
+            case "setSslVerifyMode": client.resetSslVerifyMode(); break;
+            case "acceptAllCertificates": client.acceptAllCertificates(False); break;
+            case "setSslPinnedCertificate": client.setSslPinnedCertificate(); break;
+        }
+    }
+
+    #! the token URL of a RestClient does not change with its OAuth2 options
+    private bool isIo(string method) {
+        return method == "setOAuth2Options";
+    }
+
+    #! the options of a client for a change that needs a proxy
+    private *hash<auto> getOptions(string method) {
+        if (method == "clearProxyUserPassword") {
+            return {"proxy": replace(other, "//", "//u:p@")};
+        }
+        return method =~ /^(setProxy(UserPassword|Secure)|clearProxyURL)$/ ? {"proxy": other} : NOTHING;
+    }
+
+    private request(object client, bool poll) {
+        if (!poll) {
+            if (client instanceof RestClientIo) {
+                # getNewToken() can be called only once a minute: the request renews its expired token
+                client.setOAuth2Options({"oauth2_token_expiry": 2020-01-01});
+                client.restDoRequest("GET", "/data");
+            } else {
+                client.getNewToken();
+            }
+            return;
+        }
+        AbstractPollOperation op = client instanceof RestClientIo
+            ? client.startOAuth2PollRefreshToken().poll
+            : client.startOAuth2PollSendRecv();
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 10s);
+        }
+    }
+
+    private checkSigned(object client, bool poll, string label, bool proxied = False) {
+        handler.take();
+        calls = 0;
+        request(client, poll);
+        assertEq(1, calls, label + ": calls");
+        list<auto> sent = handler.take();
+        assertEq(("sig",), (map $1.signature, sent), label + ": signature");
+        assertEq((proxied,), (map $1.proxied, sent), label + ": proxy");
+    }
+
+    private checkRefused(object client, bool poll, string what, string label) {
+        handler.take();
+        calls = 0;
+        assertThrows(Error, what, \request(), (client, poll), label);
+        assertEq(0, calls, label + ": calls");
+        assertEq((), handler.take(), label + ": requests");
+    }
+
+    changeTest(string method, bool poll) {
+        *hash<auto> opts = getOptions(method);
+        object client = getClient(isIo(method), opts);
+        checkSigned(client, poll, "before", exists opts);
+        # a change that is undone before a request leaves the settings that the signer was set with
+        change(client, method);
+        undo(client, method);
+        checkSigned(client, poll, "changed and undone", exists opts);
+
+        change(client, method);
+        checkRefused(client, poll, Changes{method}, "changed");
+        checkRefused(client, poll, Changes{method}, "changed, again");
+        undo(client, method);
+        checkRefused(client, poll, Changes{method}, "undone after a request");
+        client.setAltTokenSigner(\sign(), Header);
+        checkSigned(client, poll, "signer set again", exists opts);
+
+        change(client, method);
+        checkRefused(client, poll, Changes{method}, "changed again");
+        undo(client, method);
+        client.clearAltTokenSigner();
+        if (isIo(method) && poll) {
+            # without a signer the caller gets the data of the request and makes it
+            assertNothing(client.startOAuth2PollRefreshToken().poll);
+            return;
+        }
+        handler.take();
+        request(client, poll);
+        assertEq((NOTHING,), (map $1.signature, handler.take()), "signer cleared");
+    }
+
+    #! code of a sandbox that the client is lent to can change it, but gets no signature for the changed settings
+    borrowerTest(string method, bool poll) {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+
+        object client = getClient(isIo(method), getOptions(method));
+        handler.take();
+        calls = 0;
+        assertEq("signed", p.callFunction("go", client, "setTimeout", (20s,), poll), "unrelated change");
+        assertEq(("sig",), (map $1.signature, handler.take()), "unrelated change");
+        calls = 0;
+        string rv = p.callFunction("go", client, method, getArgs(method), poll);
+        assertRegex("^" + Error + ": .*" + Changes{method}, rv);
+        assertEq(0, calls);
+        assertEq((), handler.take());
+        # the change is allowed, and the owner of the client does not get a signature for it either
+        checkRefused(client, poll, Changes{method}, "request of the owner");
+    }
+
+    #! a change that comes after the check does not change the request, and ends the signer for the next one
+    duringTest(string method, bool poll) {
+        *hash<auto> opts = getOptions(method);
+        object client = getClient(isIo(method), opts);
+        on_exit remove during;
+        during = nothing sub () { change(client, method); };
+        handler.take();
+        calls = 0;
+        request(client, poll);
+        assertEq(1, calls);
+        list<auto> sent = handler.take();
+        assertEq(("sig",), (map $1.signature, sent));
+        assertEq((exists opts,), (map $1.proxied, sent));
+        assertEq(((exists opts ? own : "") + "/token",), (map $1.raw_path, sent));
+        remove during;
+        checkRefused(client, poll, Changes{method}, "the next request");
+    }
+
+    unrelatedTest(bool poll) {
+        object client = getClient(False);
+        client.setTimeout(20s);
+        client.setConnectTimeout(20s);
+        client.addDefaultHeaders({"X-Other": "1"});
+        client.setUserPassword("u", "p");
+        client.setMaxRedirects(3);
+        client.setSslCaLocations();
+        client.setSslTrustStore();
+        client.setToken("bearer", "t2");
+        checkSigned(client, poll, "unrelated changes");
+    }
+
+    copyTest(bool poll) {
+        object client = getClient(False, {"proxy": other});
+        checkSigned(client.copyWithUrl(own + "/x"), poll, "copy", True);
+        client.clearProxyURL();
+        # a copy has the options of the original, and so the proxy that the signer was set with
+        checkSigned(client.copyWithUrl(own + "/x"), poll, "copy of a changed client", True);
+        checkRefused(client, poll, "the proxy", "changed client");
+        checkRefused(client.copyWithUrl(own + "/x"), poll, "the proxy", "copy of a client without its signer");
+        # a proxy that was set with a method is no option of the copy, but the signer was set with it
+        client = getClient(False);
+        client.setProxyURL(other);
+        client.setAltTokenSigner(\sign(), Header);
+        checkSigned(client.copyWithUrl(own + "/x"), poll, "copy without the proxy of the signer", True);
+
+        client = getClient(False);
+        object copy = client.copyWithUrl(own + "/x");
+        copy.setProxyURL(other);
+        checkRefused(copy, poll, "the proxy", "changed copy");
+        checkSigned(client, poll, "the original of a changed copy");
+    }
+
+    proxyTest(bool poll) {
+        object client = getClient(False);
+        client.clearAltTokenSigner();
+        client.setProxyURL(other);
+        client.setAltTokenSigner(\sign(), Header);
+        checkSigned(client, poll, "a proxy set before the signer", True);
+        checkSigned(getClient(True, {"proxy": other}), poll, "RestClientIo with a proxy", True);
+    }
+
+    private hash<auto> getConnectionOptions(*hash<auto> opts) {
+        hash<auto!> rv = {};
+        map rv{$1.key} = $1.value, (Creds + {"oauth2_alt_token_url": "/token"}).pairIterator();
+        map rv{$1.key} = $1.value, opts.pairIterator();
+        return rv;
+    }
+
+    private object get(RestConnection conn, bool io, *hash<auto> rtopts) {
+        return io ? conn.getAsync(False, rtopts) : conn.get(False, rtopts);
+    }
+
+    connectionTest(bool io, bool poll) {
+        hash<auto> config = {
+            "name": "c", "url": own, "opts": getConnectionOptions(),
+        };
+        hash<auto> attr = {"alt_token_signer": \sign(), "alt_token_signer_header": Header};
+        RestConnection conn(config, attr);
+        checkSigned(get(conn, io), poll, "no change");
+        checkSigned(get(conn, io, {"timeout": 20s}), poll, "another option for one client");
+        checkRefused(get(conn, io, {"proxy": other}), poll, '"proxy"', "a proxy for one client");
+        checkRefused(get(conn, io, {"ssl_verify_cert": False}), poll, '"ssl_verify_cert"',
+            "verification for one client");
+        checkSigned(get(conn, io), poll, "the next client");
+        conn.real_opts.proxy = other;
+        checkRefused(get(conn, io), poll, '"proxy"', "a changed option");
+        conn.setAltTokenSigner(\sign(), Header);
+        checkSigned(get(conn, io), poll, "signer set again", True);
+        remove conn.real_opts.proxy;
+        checkRefused(get(conn, io), poll, '"proxy"', "a removed option");
+
+        # the options that the connection was created with
+        config.opts = getConnectionOptions({"proxy": other, "ssl_verify_cert": True});
+        checkSigned(get(new RestConnection(config, attr), io), poll, "with options", True);
+    }
+
+    #! a client that its connection returns again does not get the signer for the settings that a user changed
+    cachingTest() {
+        hash<auto> config = {
+            "name": "c", "url": own, "opts": getConnectionOptions(),
+        };
+        hash<auto> attr = {"alt_token_signer": \sign(), "alt_token_signer_header": Header};
+        CachingConnection conn(config, attr);
+        object client = conn.get(False);
+        checkSigned(client, False, "first");
+        client.setProxyURL(other);
+        assertTrue(conn.get(False) === client);
+        checkRefused(conn.get(False), False, "the proxy", "changed");
+        checkRefused(conn.get(False), False, "the proxy", "changed, after a request");
+        # another signer is also for the settings that the client had at first
+        conn.setAltTokenSigner(*string sub (hash<auto> req) { return sign(req); }, Header);
+        checkRefused(conn.get(False), False, "the proxy", "changed, another signer");
+
+        # a client that was returned and changed before the connection got its signer
+        conn = new CachingConnection(config);
+        client = conn.get(False);
+        client.setProxyURL(other);
+        conn.setAltTokenSigner(\sign(), Header);
+        checkRefused(conn.get(False), False, "the proxy", "changed before the signer was set");
+        # the owner of the client sets the signer for its current settings
+        client.setAltTokenSigner(\sign(), Header);
+        checkSigned(client, False, "signer of the owner", True);
+    }
+
+    #! the server gets the path that the signer gets, also with escapes in it
+    escapeTest(bool io, bool poll) {
+        foreach string path in (("/to%20ken", "/to ken", "/a%2Fb/token?x=%20y", "/token?a=b&c=%26")) {
+            foreach string base in (("", own)) {
+                object client = getClient(io, {"oauth2_alt_token_url": base + path});
+                *string signed;
+                client.setAltTokenSigner(*string sub (hash<auto> req) {
+                    signed = req.path;
+                    assertEq(own + req.path, req.url);
+                    return "sig";
+                }, Header);
+                handler.take();
+                request(client, poll);
+                assertEq((signed,), (map $1.raw_path, handler.take()), base + path);
+                assertEq(replace(path, " ", "%20"), signed);
+            }
+        }
+    }
+
+    #! every public method that sets something is known: a new one must be put into one of the lists above
+    methodsTest() {
+        hash<string, bool> known = {};
+        map known{$1} = True, keys Changes;
+        foreach list<auto> names in (OtherMethods.iterator()) {
+            map known{$1} = True, names;
+        }
+        hash<string, bool> unknown = {};
+        foreach Class cls in (Class::forName("RestClient::RestClient").getClassHierarchy()) {
+            foreach AbstractMethod m in (cls.getNormalMethods()) {
+                string name = m.getName();
+                if (name =~ /^(set|clear|accept|reset)[A-Z]/ && !known{name}
+                        && (map $1, m.getVariants(), $1.getAccessModifierString() == "public").size()) {
+                    unknown{name} = True;
+                }
+            }
+        }
+        assertEq((), sort(keys unknown), "RestClient");
+
+        # RestClientIo gets its proxy and the verification of its server only when it is created
+        hash<string, bool> found = {};
+        foreach Class cls in (Class::forName("RestClientIo::RestClientIo").getClassHierarchy()) {
+            foreach AbstractMethod m in (cls.getNormalMethods()) {
+                string name = m.getName();
+                if (name =~ /^(set|clear|accept|reset)[A-Z]/ && !known{name}
+                        && (map $1, m.getVariants(), $1.getAccessModifierString() == "public").size()) {
+                    found{name} = True;
+                }
+            }
+        }
+        assertEq((), sort(keys found), "RestClientIo");
+    }
+}

@@ -1126,9 +1126,17 @@ ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseLi
     }
 }
 
+void ConstantReleaseList::releaseValues() {
+    if (values) {
+        QoreListNode* list = values;
+        values = nullptr;
+        list->deref(xsink);
+    }
+}
+
 ConstantReleaseList::~ConstantReleaseList() {
     // the values first: their destructors can read the constants, whose entries are deleted afterwards
-    values->deref(xsink);
+    releaseValues();
     released.clear();
     if (active) {
         assert(*active == this);
@@ -1164,7 +1172,7 @@ bool ConstantReleaseList::holdShared(ConstantEntry* ce) {
 }
 
 ConstantEntry* ConstantReleaseList::findReleased(const ConstantList* cl, const char* name) const {
-    // only references that are first resolved while the values are released search here
+    // only references first resolved during teardown search here
     for (auto& i : released) {
         if (i.first == cl && !strcmp(i.second->getName(), name)) {
             return i.second;

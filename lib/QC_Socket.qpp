@@ -45,6 +45,7 @@
 #include "qore/intern/WebSocketCloseRecord.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreTlsExporter.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/QoreSSLCertificate.h"
 #include "qore/QoreSSLPrivateKey.h"
 #include "qore/intern/QoreObjectIntern.h"
@@ -943,7 +944,13 @@ static QoreValue socket_exec_accept(QoreObject* self, QoreSocketObject* s, int t
         return QoreValue();
     }
 
-    ValueHolder output(accept_poller->getOutput(), xsink);
+    ValueHolder output(xsink);
+    {
+        // the Socket of the accepted connection is created for the code that calls accept(), not for the code that
+        // created the listening socket (qore#9565); getOutput() runs no Qore code
+        QoreReceiverCallerCreationScope creation_scope(self);
+        output = accept_poller->getOutput();
+    }
     if (*xsink) {
         return QoreValue();
     }
@@ -2772,6 +2779,10 @@ bool Socket::isServerOwned() [guard=none; flags=CONSTANT] {
     never in a value that handler code gets; handler code gets the connection socket (see getServerSocket()).  The
     alias is made once for the connection socket: no code can get another one, also when the first one is gone.
 
+    The alias shares the state of the connection with the connection socket: if a sandbox governs the connection socket,
+    it governs and owns the alias too, whoever calls this method; otherwise the alias is created for the calling code
+    (see @ref sandbox_object_ownership).
+
     While the alias exists, it keeps the connection socket.  Closing or shutting down the connection through either
     object acts on the connection, which the other object then sees closed.
 
@@ -2791,6 +2802,8 @@ Socket Socket::getServerAlias() [guard=none] {
         return QoreValue();
     }
     my_socket_priv* priv = my_socket_priv::getPriv(*s);
+    // released after the lock if an exception is thrown: the destructor takes the lock
+    ReferenceHolder<QoreObject> alias(xsink);
     AutoLocker al(priv->m);
     if (priv->server_owned.load(std::memory_order_acquire) != self) {
         xsink->raiseException("SOCKET-SERVER-OWNED-ERROR", "the socket is not marked as the connection socket of a "
@@ -2805,15 +2818,21 @@ Socket Socket::getServerAlias() [guard=none] {
         return QoreValue();
     }
     assert(!priv->server_alias && !priv->server_owner_ref);
-    // the alias shares the private data, which holds a reference to the connection socket while the alias exists
+    // the alias is created for the code that calls this method (qore#9565): the socket only remembers which object is
+    // its alias and holds no reference to it, and the alias is returned once
+    alias = qore_new_caller_object(self, QC_SOCKET, getProgram(), s);
+    // the alias shares the private data; its reference is taken once it exists
     s->ref();
-    QoreObject* alias = new QoreObject(QC_SOCKET, getProgram(), s);
     ++priv->obj_count;
+    // the owner of the connection socket can change the connection's state through that object, so a sandbox that
+    // governs the connection socket governs the alias too
+    qore_object_private::get(**alias)->setSharedStateProvenance(*qore_object_private::get(*self));
+    // nothing below throws; the private data holds a reference to the connection socket while the alias exists
     priv->server_alias_made = true;
-    priv->server_alias = alias;
+    priv->server_alias = *alias;
     self->ref();
     priv->server_owner_ref = self;
-    return alias;
+    return alias.release();
 }
 
 //! Returns @ref True if the socket is the alias of the connection socket of a server (see getServerAlias())
@@ -2879,7 +2898,7 @@ AbstractPollOperation<auto> Socket::startPollConnect(string target) [flags=NAMED
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketConnectPollOperation(xsink, false, target->c_str(), s),
         xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -2913,7 +2932,7 @@ AbstractPollOperation<auto> Socket::startPollConnectSsl(string target) [flags=NA
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketConnectPollOperation(xsink, true, target->c_str(), s),
         xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -2943,7 +2962,7 @@ AbstractPollOperation<auto> Socket::startPollSend(string data) [flags=NAMED_ARGS
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketSendPollOperation(xsink,
         tmp ? tmp.release() : data->stringRefSelf(), s), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -2964,7 +2983,7 @@ AbstractPollOperation<auto> Socket::startPollSend(string data) [flags=NAMED_ARGS
 AbstractPollOperation<auto> Socket::startPollSend(binary data) [flags=NAMED_ARGS] {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketSendPollOperation(xsink, data->binRefSelf(), s), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3055,7 +3074,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponse(int status_code, s
     // Create the poll operation
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketSendPollOperation(xsink, result.release(), s), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3146,7 +3165,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseAndReadHeader(int s
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(
         new SocketSendAndReadHeaderPollOperation(xsink, result.release(), s, deadline_ms), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3256,7 +3275,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStreamAndReadHe
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3354,7 +3373,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseAndReadHeade
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3454,7 +3473,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpResponseWithStream(int stat
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3542,7 +3561,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttpChunkedResponseWithStream(i
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3567,7 +3586,7 @@ AbstractPollOperation<auto> Socket::startPollAccept() {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketAcceptPollOperation(xsink, s),
         xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3591,7 +3610,7 @@ AbstractPollOperation<auto> Socket::startPollAccept() {
 AbstractPollOperation<auto> Socket::startPollRecvString(int size) [flags=NAMED_ARGS] {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketRecvPollOperation(xsink, size, s, true), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3615,7 +3634,7 @@ AbstractPollOperation<auto> Socket::startPollRecvString(int size) [flags=NAMED_A
 AbstractPollOperation<auto> Socket::startPollRecvBinary(int size) [flags=NAMED_ARGS] {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketRecvPollOperation(xsink, size, s, false), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3638,7 +3657,7 @@ AbstractPollOperation<auto> Socket::startPollRecvBinary(int size) [flags=NAMED_A
 AbstractPollOperation<auto> Socket::startPollRecvData() {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketRecvDataPollOperation(xsink, s, false), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3704,7 +3723,7 @@ AbstractPollOperation<auto> Socket::startPollLingeringClose(int max_discard = 0)
     if (*xsink) {
         return QoreValue();
     }
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3747,7 +3766,7 @@ AbstractPollOperation<auto> Socket::startPollReadHttpBody(int content_length, bo
     if (*xsink) {
         return QoreValue();
     }
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3771,7 +3790,7 @@ AbstractPollOperation<auto> Socket::startPollReadHttpBody(int content_length, bo
 AbstractPollOperation<auto> Socket::startPollRecvUntilBytesString(string pattern) [flags=NAMED_ARGS] {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketRecvUntilBytesPollOperation(xsink, pattern, s, true), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3795,7 +3814,7 @@ AbstractPollOperation<auto> Socket::startPollRecvUntilBytesString(string pattern
 AbstractPollOperation<auto> Socket::startPollRecvUntilBytesBinary(string pattern) [flags=NAMED_ARGS] {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketRecvUntilBytesPollOperation(xsink, pattern, s, false), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3834,7 +3853,7 @@ AbstractPollOperation<auto> Socket::startPollRecvFrom(*int max_size) [flags=NAME
 
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketRecvFromPollOperation(xsink, ms, s), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3867,7 +3886,7 @@ AbstractPollOperation<auto> Socket::startPollSendTo(
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketSendToPollOperation(xsink,
         host->c_str(), port, fam, data->binRefSelf(), s), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3911,7 +3930,7 @@ AbstractPollOperation<auto> Socket::startPollSendTo(
 AbstractPollOperation<auto> Socket::startPollReadHttpHeader() {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketReadHttpHeaderPollOperation(xsink, s), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3926,7 +3945,7 @@ AbstractPollOperation<auto> Socket::startPollReadHttpHeader() {
 AbstractPollOperation<auto> Socket::startPollReadServerSentEvent() {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketReadServerSentEventPollOperation(xsink, s), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3960,7 +3979,7 @@ AbstractPollOperation<auto> Socket::startPollUpgradeClientToSSL() {
     ReferenceHolder<QoreSocketObject> sock_ref(s, xsink);
     ReferenceHolder<SocketPollOperationBase> poller(new SocketUpgradeClientSslPollOperation(xsink, s), xsink);
     sock_ref.release();
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -3993,7 +4012,7 @@ AbstractPollOperation<auto> Socket::startPollUpgradeServerToSSL() {
     ReferenceHolder<QoreSocketObject> sock_ref(s, xsink);
     ReferenceHolder<SocketPollOperationBase> poller(new SocketUpgradeServerSslPollOperation(xsink, s), xsink);
     sock_ref.release();
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -4472,6 +4491,11 @@ Socket Socket::accept() {
     @return When a new connection is accepted and a TLS/SSL session has been successfully negotiated, a new Socket
     object is returned for the new connectio
 
+    @note the new Socket object is created where the TLS/SSL session is negotiated, by the I/O thread of the
+    asynchronous I/O controller, and not for the calling code (see
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()"); the Socket objects that
+    accept() returns are created for the calling code
+
     @throw SOCKET-NOT-OPEN The socket is not bound
     @throw SOCKET-CLOSED The socket was closed by another thread while waiting for a connection
     @throw SOCKET-ACCEPT-ERROR Error in accepting connection
@@ -4493,6 +4517,11 @@ Socket Socket::acceptSSL() {
     @param timeout_ms If a timeout value is passed and the connection takes longer to establish than the timeout, then @ref nothing is returned. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
 
     @return If no connection is accepted within the timeout period, then @ref nothing is returned, otherwise a Socket object for the new connection is returned.
+
+    @note the new Socket object is created where the TLS/SSL session is negotiated, by the I/O thread of the
+    asynchronous I/O controller, and not for the calling code (see
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()"); the Socket objects that
+    accept() returns are created for the calling code
 
     @throw SOCKET-NOT-OPEN The socket is not bound
     @throw SOCKET-CLOSED The socket was closed by another thread while waiting for a connection
@@ -7611,7 +7640,7 @@ AbstractPollOperation<auto> Socket::startPollIdleAndReadHttpHeader(timeout idle_
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(
         new SocketSendAndReadHeaderPollOperation(xsink, nothing_to_send.release(), s, deadline_ms), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -8357,7 +8386,10 @@ nothing Socket::setSslPinnedCertificate(binary der) [flags=NAMED_ARGS] {
     if (*xsink) {
         return QoreValue();
     }
-    return new QoreObject(QC_SSLCERTIFICATE, getProgram(), cert.release());
+    QoreObject* rv = qore_new_caller_object(self, QC_SSLCERTIFICATE, getProgram(), *cert);
+    // the object's now
+    cert.release();
+    return rv;
 }
 
 //! Sets the flag for capturing remote X.509 certificates; by default no capture of remote certificates is performed
@@ -8385,6 +8417,10 @@ bool Socket::captureRemoteCertificates(bool enabled = True) [flags=NAMED_ARGS] {
     @endcode
 
     @return any remote certificate captured or @ref nothing if there is none
+
+    @note the certificate object is created once, when the certificate is captured during the TLS handshake, and kept
+    by the socket: every call returns the same object, which is not created for the calling code (see
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()")
 
     @see captureRemoteCertificates()
 
@@ -8684,7 +8720,7 @@ AbstractPollOperation<auto> Socket::startPollReadHttp2Request(*hash<auto> option
     bool headers_only = options ? options->getKeyValue("headers_only").getAsBool() : false;
     (reinterpret_cast<SocketHttp2ServerPollOperation*>(*poller))->setHeadersOnly(headers_only);
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -8749,7 +8785,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2Response(int stream_id, in
             headers, body_bin),
         xsink
     );
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -8821,7 +8857,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2StreamingResponse(int stre
     if (*xsink) {
         return QoreValue();
     }
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -9020,7 +9056,7 @@ AbstractPollOperation<auto> Socket::startPollSendHttp2ConnectResponse(int stream
             headers, nullptr, true),  // is_connect=true
         xsink
     );
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -9224,7 +9260,10 @@ int Socket::sendHttp2StreamWebSocketClose(int stream_id, binary frame, softbool 
     if (!rec) {
         return QoreValue();
     }
-    return new QoreObject(QC_WEBSOCKETCLOSERECORD, getProgram(), rec.refSelf());
+    QoreObject* rv = qore_new_caller_object(self, QC_WEBSOCKETCLOSERECORD, getProgram(), rec.get());
+    // the object's reference: taken once the object exists
+    rec.refSelf();
+    return rv;
 }
 
 //! Sends HTTP/2 trailer headers on a server-side stream
@@ -9392,7 +9431,7 @@ AbstractPollOperation<auto> Socket::startPollHttp2Flush() {
         new SocketHttp2FlushPollOperation(xsink, s),
         xsink
     );
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -9440,7 +9479,7 @@ AbstractPollOperation<auto> Socket::startPollHttp2Flush() {
 AbstractPollOperation<auto> Socket::startPollHttp2ClientMultiplex() {
     s->ref();
     ReferenceHolder<SocketPollOperationBase> poller(new SocketHttp2ClientMultiplexPollOperation(xsink, s), xsink);
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -9567,7 +9606,7 @@ AbstractPollOperation<auto> Socket::startPollQuicConnect(string host, int port, 
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -9670,7 +9709,7 @@ AbstractPollOperation<auto> Socket::startPollQuicAccept(*hash<auto> options) [fl
         }
     }
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -9738,7 +9777,7 @@ AbstractPollOperation<auto> Socket::startPollQuicSendResponse(int session_id, in
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -10751,7 +10790,7 @@ AbstractPollOperation<auto> Socket::startPollQuicSendStreamingResponse(int sessi
         return QoreValue();
     }
 
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
     poller->setSelf(*rv);
     poller.release();
 
@@ -10882,7 +10921,10 @@ int Socket::submitQuicStreamWebSocketClose(int session_id, int stream_id, binary
     if (!rec) {
         return QoreValue();
     }
-    return new QoreObject(QC_WEBSOCKETCLOSERECORD, getProgram(), rec.refSelf());
+    QoreObject* rv = qore_new_caller_object(self, QC_WEBSOCKETCLOSERECORD, getProgram(), rec.get());
+    // the object's reference: taken once the object exists
+    rec.refSelf();
+    return rv;
 }
 
 //! Sends body data on a streaming HTTP/3 response

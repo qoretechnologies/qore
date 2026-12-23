@@ -3073,6 +3073,10 @@ static AbstractQoreNode* processCall(int sline, int eline, int scol, int ecol, Q
             char* cstr = strdup(str->c_str());
             assert(cstr);
 
+            // h{"name"}() calls the code that a hash holds under the name of a built-in hash method (qore#9710);
+            // for any other name, it is the same call as h.name()
+            bool brace_call = hodon->isBraces() && pseudo_classes_hash_has_method(cstr);
+
             MethodCallNode* mc = new MethodCallNode(loc, cstr, args);
 
             // destroy the original operator and create a new operator object
@@ -3080,7 +3084,11 @@ static AbstractQoreNode* processCall(int sline, int eline, int scol, int ecol, Q
             QoreValue l = hodon->swapLeft(QoreValue());
             hodon->deref(nullptr);
 
-            $$ = qore_make_dot_call(policy, loc, l, mc);
+            QoreDotEvalOperatorNode* call = qore_make_dot_call(policy, loc, l, mc);
+            if (brace_call) {
+                call->setBraceCall();
+            }
+            $$ = call;
         } else {
             $$ = nullptr;
             if ($1.getType() == NT_VARREF) {
@@ -7293,7 +7301,7 @@ exp:
         }
         ParseNode::bindSemanticPolicy($$, @2.semantic_policy);
     }
-    | exp '{' exp '}'                   { $$ = (new QoreHashObjectDereferenceOperatorNode(qore_program_private::get(*getProgram())->getLocation(@1.first_line, @3.last_line, @1.first_col, @3.last_col), $1, $3)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
+    | exp '{' exp '}'                   { $$ = (new QoreHashObjectDereferenceOperatorNode(qore_program_private::get(*getProgram())->getLocation(@1.first_line, @3.last_line, @1.first_col, @3.last_col), $1, $3, nullptr, true)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
     | exp RANGE exp                     { $$ = (new QoreRangeOperatorNode(qore_program_private::get(*getProgram())->getLocation(@1.first_line, @3.last_line, @1.first_col, @3.last_col), $1, $3)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
     | exp '.' exp                       { $$ = (process_dot(@1.first_line, @3.last_line, $1, $3)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
     | exp DOT_KW_IDENTIFIER             { $$ = (new QoreHashObjectDereferenceOperatorNode(qore_program_private::get(*getProgram())->getLocation(@1.first_line, @2.last_line, @1.first_col, @2.last_col), $1, $2)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
@@ -7419,7 +7427,7 @@ exp_n:
         }
         ParseNode::bindSemanticPolicy($$, @2.semantic_policy);
     }
-    | exp_n '{' exp '}'                   { $$ = (new QoreHashObjectDereferenceOperatorNode(qore_program_private::get(*getProgram())->getLocation(@1.first_line, @3.last_line, @1.first_col, @3.last_col), $1, $3)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
+    | exp_n '{' exp '}'                   { $$ = (new QoreHashObjectDereferenceOperatorNode(qore_program_private::get(*getProgram())->getLocation(@1.first_line, @3.last_line, @1.first_col, @3.last_col), $1, $3, nullptr, true)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
     | exp_n RANGE exp                     { $$ = (new QoreRangeOperatorNode(qore_program_private::get(*getProgram())->getLocation(@1.first_line, @3.last_line, @1.first_col, @3.last_col), $1, $3)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
     | exp_n '.' exp                       { $$ = (process_dot(@1.first_line, @3.last_line, $1, $3)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }
     | exp_n DOT_KW_IDENTIFIER             { $$ = (new QoreHashObjectDereferenceOperatorNode(qore_program_private::get(*getProgram())->getLocation(@1.first_line, @2.last_line, @1.first_col, @2.last_col), $1, $2)); ParseNode::bindSemanticPolicy($$, @2.semantic_policy); }

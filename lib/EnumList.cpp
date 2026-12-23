@@ -129,7 +129,7 @@ EnumList::EnumList(const EnumList& old, const QoreParseOptions& po, qore_ns_priv
 
             QoreEnumDecl* ed = new QoreEnumDecl(*i.second);
             qore_enum_decl_private* p = qore_enum_decl_private::get(*ed);
-            p->setNamespace(ns);
+            p->setNamespaceCopy(ns, *qore_enum_decl_private::get(*i.second));
             // the Program that the namespace is copied into does not export the public user enums that it
             // inherited, as it does not export the classes that it inherited (qore#8994); the copy is the list's own
             if (p->isUserPublic()) {

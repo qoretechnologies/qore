@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationSocketPollTest
+
+#! the operations of the Socket::startPoll*() methods that caller-creation-socket.qtest does not check are the caller's
+#! (qore#9565)
+/** The operations are only created, not driven: the ownership is decided when the object is created.  Not checked here,
+    as they need a QUIC session or a WebSocket stream with a close record: startPollQuicSendResponse(),
+    startPollQuicSendStreamingResponse(), getHttp2StreamWebSocketCloseRecord() and
+    getQuicStreamWebSocketCloseRecord(); test_caller_creation_sites.py checks that they create the object for the
+    caller.
+*/
+class CallerCreationSocketPollTest inherits CallerCreationTest {
+    public {
+        #! the receivers
+        const Source = "
+#! a socket that is connected to the listener of the test
+Socket sub own_connected(hash<auto> ctx) {
+    Socket s();
+    s.connect(\"127.0.0.1:\" + ctx.port, 10s);
+    return s;
+}
+
+#! a connected socket with an HTTP/2 server session: the first poll of the operation starts it, and the session stays
+#! when the operation is deleted
+Socket sub own_http2(hash<auto> ctx) {
+    Socket s = own_connected(ctx);
+    object op = s.startPollReadHttp2Request();
+    op.continuePoll();
+    delete op;
+    return s;
+}
+
+#! a new socket
+Socket sub own_new(hash<auto> ctx) {
+    return new Socket();
+}
+
+#! a bound UDP socket
+Socket sub own_udp(hash<auto> ctx) {
+    Socket s();
+    s.bindINET(\"127.0.0.1\", 0, True, AF_INET, SOCK_DGRAM);
+    return s;
+}
+";
+
+        #! the function that creates the receiver and the arguments of the call, by method
+        const Calls = {
+            "startPollConnect": ("own_new", "\"127.0.0.1:1\""),
+            "startPollConnectSsl": ("own_new", "\"127.0.0.1:1\""),
+            "startPollSend": ("own_connected", "<01>"),
+            "startPollSendHttpResponse": ("own_connected", "200, \"OK\", \"1.1\", {}, \"x\""),
+            "startPollSendHttpResponseAndReadHeader": ("own_connected", "200, \"OK\", \"1.1\", {}, \"x\", 10s"),
+            "startPollSendHttpResponseWithStream": ("own_connected",
+                "200, \"OK\", \"1.1\", {}, new StringInputStream(\"x\"), 1"),
+            "startPollSendHttpResponseWithStreamAndReadHeader": ("own_connected",
+                "200, \"OK\", \"1.1\", {}, new StringInputStream(\"x\"), 1, 10s"),
+            "startPollSendHttpChunkedResponseWithStream": ("own_connected",
+                "200, \"OK\", \"1.1\", {}, new StringInputStream(\"x\")"),
+            "startPollSendHttpChunkedResponseAndReadHeader": ("own_connected",
+                "200, \"OK\", \"1.1\", {}, new StringInputStream(\"x\"), 10s"),
+            "startPollRecvString": ("own_connected", "1"),
+            "startPollRecvBinary": ("own_connected", "1"),
+            "startPollRecvData": ("own_connected", ""),
+            "startPollRecvUntilBytesString": ("own_connected", "\"x\""),
+            "startPollRecvUntilBytesBinary": ("own_connected", "\"x\""),
+            "startPollLingeringClose": ("own_connected", ""),
+            "startPollReadHttpHeader": ("own_connected", ""),
+            "startPollReadHttpBody": ("own_connected", "1, False, False"),
+            "startPollIdleAndReadHttpHeader": ("own_connected", "10s"),
+            "startPollUpgradeClientToSSL": ("own_connected", ""),
+            "startPollUpgradeServerToSSL": ("own_connected", ""),
+            "startPollRecvFrom": ("own_udp", ""),
+            "startPollSendTo": ("own_udp", "\"127.0.0.1\", 1, <01>"),
+            "startPollReadHttp2Request": ("own_connected", ""),
+            "startPollHttp2ClientMultiplex": ("own_connected", ""),
+            "startPollHttp2Flush": ("own_http2", ""),
+            "startPollSendHttp2Response": ("own_http2", "1, 200, {}, \"x\""),
+            "startPollSendHttp2StreamingResponse": ("own_http2",
+                "1, 200, {}, new StringInputStream(\"x\")"),
+            "startPollSendHttp2ConnectResponse": ("own_http2", "1, 200"),
+            "startPollQuicConnect": ("own_udp", "\"127.0.0.1\", 1"),
+            "startPollQuicAccept": ("own_udp", ""),
+        };
+    }
+
+    constructor() : CallerCreationTest("CallerCreationSocketPollTest", Source + callSource()) {
+        addTestCase("Socket operations", \pollTest());
+        set_return_value(main());
+    }
+
+    pollTest() {
+        # the listener that the connected sockets of the cases connect to; their connections wait in its backlog
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0);
+        listener.listen(200);
+        check((map {sprintf("Socket::%s()", $1.key): ($1.value[0], $1.key)}, Calls.pairIterator()),
+            {"port": listener.getSocketInfo().port});
+    }
+
+    #! a function for each method, with the name of the method
+    private static string callSource() {
+        return foldl $1 + $2, (map sprintf("object sub %s(Socket s, hash<auto> ctx) {\n    return s.%s(%s);\n}\n",
+            $1.key, $1.key, $1.value[1]), Calls.pairIterator());
+    }
+}

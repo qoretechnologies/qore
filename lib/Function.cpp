@@ -70,6 +70,7 @@
 #include "qore/intern/QoreAmbientDateLiteral.h"
 
 #include <algorithm>
+#include <iterator>
 #include <atomic>
 #include <bit>
 #include <cassert>
@@ -2722,6 +2723,19 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
 
     // add call to call stack; push builtin location on the stack if executing builtin c++ code
     if (ct == CT_BUILTIN) {
+        // a builtin variant that a method of a user class inherits, for a receiver with provenance (qore#9565)
+        if (getContext()) [[unlikely]] {
+            qore_mark_builtin_variant_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this),
+                static_cast<const QoreStackLocation*>(this));
+        }
+        // the creator of the call reference that the call is made through (qore#9565): call_ref_po is read before its
+        // storage is taken for the frame of a foreign call reference call below, and the names of the arguments, whose
+        // storage the creator takes, are not read any more
+        if (call_ref_po && call_ref_po->creator_pgm) [[unlikely]] {
+            assert(!(call_flags & QCEF_REFERENCE_CREATOR));
+            reference_creator = call_ref_po;
+            call_flags |= QCEF_REFERENCE_CREATOR;
+        }
         stack_loc = update_get_runtime_stack_builtin_location(td, this, stmt, pgm, old_runtime_loc, frame_pgm);
     } else {
         stack_loc = update_get_runtime_stack_location(td, this, stmt, pgm, frame_pgm);
@@ -2731,8 +2745,8 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     // code or of a builtin function or method: the frame of a builtin that the reference names (a reference to
     // Datasource::exec()) records the Program of the library code that runs the reference, which did not make the
     // call (qore#9135); the destructor restores the previous frame when call_ref_foreign and restore_stack are set.
-    // call_ref_po, which shares its storage, is read only by the variant search, which is done before the frame is
-    // pushed
+    // call_ref_po, which shares its storage, is read only by the variant search and for the reference's creator above,
+    // both done by now
     if (call_ref_foreign) [[unlikely]] {
         old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
     }
@@ -6308,6 +6322,23 @@ bool QoreFunction::hasInheritedVariants() const {
     return false;
 }
 
+bool QoreFunction::hasNonPublicMethodVariants() const {
+    if (!getClass()) {
+        return false;
+    }
+    for (const auto& entry : ilist) {
+        if (entry.access() != Public) {
+            return true;
+        }
+        for (const AbstractQoreFunctionVariant* v : entry.func->vlist) {
+            if (skip_method_variant(entry.func, v, nullptr, false)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const AbstractQoreFunctionVariant* QoreFunction::getSinglePositionalMethodVariant(unsigned nargs) const {
     if (numVariants() != 1) {
         return nullptr;
@@ -6973,11 +7004,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNamed(const Qor
             }
         }
 
-        if (runtime_match) {
-            assert(!variant);
-            break;
+        // Finish the class first: a later variant can break a tie. If several candidates remain
+        // and no winner is known, a better score in a parent must not decide the call (qore#9774).
+        if (!variant && npv > 1 && std::next(aqfi) != aqfe) {
+            runtime_match = true;
+            if (type_param_inst) {
+                type_param_inst->clear();
+            }
         }
-        if (variant) {
+        if (variant || runtime_match) {
             break;
         }
     }
@@ -7573,11 +7608,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariantNoDiagnostics(c
             }
         }
 
-        if (runtime_match) {
-            assert(!variant);
-            break;
+        // Finish the class first: a later variant can break a tie. If several candidates remain
+        // and no winner is known, a better score in a parent must not decide the call (qore#9774).
+        if (!variant && npv > 1 && std::next(aqfi) != aqfe) {
+            runtime_match = true;
+            if (type_param_inst) {
+                type_param_inst->clear();
+            }
         }
-        if (variant) {
+        if (variant || runtime_match) {
             break;
         }
     }
@@ -8436,7 +8475,11 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
         const type_vec_t& argTypeInfo, const qore_class_private* class_ctx, int& err,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_inst,
         const type_vec_t* explicit_type_args, const arg_value_vec_t* args_with_value,
-        const QoreTypeInfo** deferred_rt, bool drop_pass) const {
+        const QoreTypeInfo** deferred_rt, bool drop_pass,
+        const AbstractQoreFunctionVariant** deferred_candidate) const {
+    if (deferred_candidate) {
+        *deferred_candidate = nullptr;
+    }
     if (type_param_inst) {
         type_param_inst->clear();
     }
@@ -8784,20 +8827,15 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
             }
         }
 
-        // stop searching if we have to match at runtime
-        if (runtime_match) {
-            assert(!variant);
-            break;
-        }
-
-        if (runtime_match) {
-            if (variant) {
-                variant = nullptr;
+        // Finish the class first: a later variant can break a tie. If several candidates remain
+        // and no winner is known, a better score in a parent must not decide the call (qore#9774).
+        if (!variant && npv > 1 && std::next(aqfi) != aqfe) {
+            runtime_match = true;
+            if (type_param_inst) {
+                type_param_inst->clear();
             }
-            break;
         }
-        // issue 1229: stop searching the class hierarchy if a match found
-        if (variant) {
+        if (variant || runtime_match) {
             break;
         }
     }
@@ -8859,6 +8897,9 @@ const AbstractQoreFunctionVariant* QoreFunction::parseFindVariant(const QoreProg
         // the call has the type of a value of any of the variants that could be resolved (issue #5686)
         if (deferred_rt) {
             *deferred_rt = union_rt;
+        }
+        if (deferred_candidate && !drop_pass) {
+            *deferred_candidate = variant;
         }
         variant = nullptr;
         runtime_match = true;
@@ -11740,9 +11781,13 @@ static std::vector<QoreJIT::BatchCallee> collectBatchCallees(const QoreIRFunctio
 
                 callee_ir = &callee_ir->nativeBody();
                 std::vector<const LocalVar*> capture_locals;
+                // the native closure call gives the closure the values of its captured variables, which the caller
+                // reads when it makes the call: only for a body that runs no other code, which could write one of them
+                // (qore#9688)
                 if (batch_only && closure_captures && !closure_captures->empty()
-                        && !qore_ir_get_readonly_scalar_closure_captures(
-                            *callee_ir, closure_captures, capture_locals)) {
+                        && (!qore_ir_get_readonly_scalar_closure_captures(
+                                *callee_ir, closure_captures, capture_locals)
+                            || !qore_ir_closure_body_takes_captures_by_value(variant, *callee_ir, capture_locals))) {
                     continue;
                 }
 

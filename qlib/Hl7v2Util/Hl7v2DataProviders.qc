@@ -129,12 +129,25 @@ public namespace Hl7v2Util {
             string path;
         }
 
+        private:internal {
+            #! The absolute path of the output file
+            /** A provider that was deserialized has none, and it is not used if a derived class has changed the path
+            */
+            transient *string output_path;
+
+            #! The path that @ref output_path was made from
+            transient *string prepared_path;
+        }
+
         #! Creates the write provider from options
         constructor(*hash<auto> opts) {
             if (!opts.path) {
                 throw "HL7V2-WRITE-ERROR", "`path` must be provided";
             }
+            check_creator_file_access("the 'path' option of the HL7 v2 write data provider");
             path = opts.path;
+            output_path = absolute_path(opts.path) ? opts.path : getcwd2() + DirSep + opts.path;
+            prepared_path = path;
         }
 
         #! Returns the provider name
@@ -174,7 +187,7 @@ public namespace Hl7v2Util {
             # the path is the creator's input (qore#7806)
             check_creator_file_access("the 'path' option of the HL7 v2 write data provider");
             File f();
-            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.open2(prepared_path == path ? output_path : path, O_CREAT | O_WRONLY | O_TRUNC);
             f.write(text);
             return {
                 "path": path,

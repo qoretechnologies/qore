@@ -35,6 +35,7 @@
 #include "qore/intern/SqlMutationContext.h"
 #include "qore/intern/QC_Datasource.h"
 #include "qore/intern/QC_DatasourcePool.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 // the private data of AbstractDatasource; it has no state, as the methods implemented by AbstractDatasource only use
 // the object, but a builtin method can only be called on an object with the private data of its class.  Datasource
@@ -62,8 +63,11 @@ static QoreObject* qore_abstract_datasource_vselect_columnar(QoreObject* self, c
         return nullptr;
     }
 
-    return qore_columnar_result_to_object(
-        qore_columnar_result_from_value(*result, nullptr, "AbstractDatasource::vselect()", xsink), xsink);
+    QoreColumnarResult* columnar = qore_columnar_result_from_value(*result, nullptr, "AbstractDatasource::vselect()",
+        xsink);
+    // the object is created for the code that calls this method, after the result (qore#9565)
+    QoreReceiverCallerCreationScope creation_scope(self);
+    return qore_columnar_result_to_object(columnar, xsink);
 }
 
 // AbstractDatasource itself carries no Qore values (its private data is the abstract interface); concrete C++

@@ -44,6 +44,19 @@ public class HashDataType inherits QoreDataType {
         #! Fields
         hash<string, AbstractDataField> fields;
 
+        #! True while a schema builder is populating this type's fields and default_other_field_type (qore#9671)
+        transient bool building_fields = False;
+
+        #! Weak references to the copies derived while this type is still building, by their unique hashes; synced in
+        #! finishBuildingFields() (qore#9671)
+        /** Weak, as is building_source: with strong references, the garbage collector walks the type and all its copies
+            with each change of one of them
+        */
+        transient *hash<auto> building_followers;
+
+        #! Weak reference to the type being built that this copy follows, if any (qore#9671)
+        transient *HashDataType building_source;
+
         #! allow other fields
         *AbstractDataProviderType default_other_field_type =
             Priv::get_data_type(AbstractDataProviderType::anyType);
@@ -116,8 +129,109 @@ public class HashDataType inherits QoreDataType {
     #! Copy and set new fields in the copy
     HashDataType copyWithFields(hash<string, AbstractDataField> fields) {
         HashDataType rv = copy();
+        remove rv.building_source;
         rv.fields = fields;
         return rv;
+    }
+
+    #! Marks this type as actively having its fields populated by a schema builder (qore#9671)
+    /** Any copy derived via @ref copy(), @ref getOrNothingType(), @ref getMandatoryType(), or
+        @ref copyWithConstraints() while building is active is registered as a follower and updated with the complete
+        fields and @c default_other_field_type when @ref finishBuildingFields() runs, making truncated recursive copies
+        impossible.
+
+        @see finishBuildingFields()
+        @since DataProvider 3.33
+    */
+    beginBuildingFields() {
+        checkChange("fields");
+        building_fields = True;
+    }
+
+    #! Returns @ref True if the fields of this type, or of the type that it follows, are still being added (qore#9671)
+    /** @since DataProvider 3.33
+    */
+    bool isBuildingFields() {
+        # a type that was destroyed before its build ended gives no object
+        return building_fields || (building_source ? True : False);
+    }
+
+    #! Registers a type that gets the fields of this type when @ref finishBuildingFields() is called (qore#9671)
+    /** @param follower a copy or derived HashDataType constructed while this type is still being built
+
+        @since DataProvider 3.33
+    */
+    registerBuildingFollower(HashDataType follower) {
+        HashDataType root = building_source ?? self;
+        if (!root.building_fields || follower === root) {
+            return;
+        }
+        # the follower gets the fields of another type: refused where a setter is refused
+        follower.checkChange("fields");
+        follower.building_source := root;
+        root.building_followers{get_object_unique_hash(follower)} := follower;
+    }
+
+    #! Completes field building on this type and syncs all derived copies registered while building (qore#9671)
+    /** Always call from an @c on_exit block paired with @ref beginBuildingFields() so transient follower references
+        are cleared before the type is frozen or returned even when an exception interrupts the build.
+
+        @param commit if @ref True, sync the completed fields and @c default_other_field_type onto every still-attached
+        follower; if @ref False (aborted build), only clear transient build state
+
+        @since DataProvider 3.33
+    */
+    finishBuildingFields(bool commit = True) {
+        if (!building_fields) {
+            return;
+        }
+        checkChange("fields");
+        building_fields = False;
+        *hash<auto> followers = remove building_followers;
+        foreach string key in (keys followers) {
+            # a copy that has been destroyed gives no object
+            *HashDataType follower = followers{key};
+            if (!follower || follower.building_source !== self) {
+                continue;
+            }
+            remove follower.building_source;
+            if (commit) {
+                syncBuiltFieldsTo(follower);
+            }
+        }
+    }
+
+    #! Copies the completed fields and field-dependent flags from this builder onto \a target (qore#9671)
+    /** Subclasses that carry additional build-time field metadata (such as read-only response fields) override this
+        method and call @c HashDataType::syncBuiltFieldsTo(target).
+    */
+    private syncBuiltFieldsTo(HashDataType target) {
+        # what the target gets is checked as in a setter, before the target is changed
+        target.checkChange("fields");
+        list<object> held = cast<list<object>>(fields ? fields.values() : ());
+        if (default_other_field_type) {
+            push held, default_other_field_type;
+        }
+        if (held) {
+            target.freezeHeldList(held);
+        }
+        # a type without fields has no value here
+        target.fields = fields ?? {};
+        target.required_fields = boolean(required_fields);
+        target.default_value = default_value;
+        target.default_value_needs_check = boolean(default_value_needs_check);
+        target.required_groups = required_groups;
+        if (!target.or_nothing_type && optional_by_defaults) {
+            target.setOptionalByDefaults(True);
+        } else if (target.or_nothing_type) {
+            target.optional_by_defaults = boolean(optional_by_defaults);
+        }
+        target.default_other_field_type = default_other_field_type;
+        target.manual_default_other_field_type = manual_default_other_field_type;
+        target.has_default_other_field_type = has_default_other_field_type;
+        if (tags.dynamic && !target.tags.dynamic) {
+            target.setDynamicTag();
+        }
     }
 
     #! Makes a copy of the type that belongs to the code that makes it
@@ -128,8 +242,16 @@ public class HashDataType inherits QoreDataType {
         types and fields that it holds are those of the original, and those added to it are frozen only if it is
         frozen (qore#7728, qore#7667)
     */
-    copy() {
-        # no own guarded state
+    copy(HashDataType old) {
+        # Clear build-tracking state on the copy; if the original is still being built (or follows a builder still in
+        # progress), register this copy so finishBuildingFields() syncs the complete fields and default_other_field_type
+        # onto it before the build completes (qore#9671)
+        building_fields = False;
+        remove building_followers;
+        remove building_source;
+        if (old.building_fields || old.building_source) {
+            (old.building_source ?? old).registerBuildingFollower(self);
+        }
     }
 
     #! Sets the default field type for unlisted fields
@@ -140,6 +262,7 @@ public class HashDataType inherits QoreDataType {
         if (default_other_field_type && (frozen || SandboxManager::isSharedObject(self))) {
             freezeHeld(default_other_field_type);
         }
+        remove building_source;
         self.default_other_field_type = default_other_field_type;
         if (default_other_field_type) {
             has_default_other_field_type = default_other_field_type.hasType();
@@ -550,6 +673,8 @@ invoice.addField(new QoreDataField("approved", "Approval status", BoolOrNothingT
         if (frozen || shared_object || SandboxManager::isSharedObject(self)) {
             freezeHeld(field);
         }
+        # a type that is changed on its own no longer follows the type that it was copied from (qore#9671)
+        remove building_source;
         postProcessAddedField(fields{field.getName()} = field);
         return self;
     }
@@ -593,6 +718,7 @@ node.setFields(fields);
                 required_fields = True;
             }
         }
+        remove building_source;
         return self;
     }
 
@@ -646,6 +772,7 @@ response.setFieldList((id_field, name_field));
             }
             applyFieldList(fields);
         }
+        remove building_source;
         return self;
     }
 
@@ -686,6 +813,8 @@ response.setFieldList((id_field, name_field));
         if (frozen || shared_object || SandboxManager::isSharedObject(self)) {
             freezeHeld(field);
         }
+        # a type that is changed on its own no longer follows the type that it was copied from (qore#9671)
+        remove building_source;
         postProcessAddedField(fields{field.getName()} = field);
         return self;
     }
@@ -802,6 +931,7 @@ response.setFieldList((id_field, name_field));
         }
         # recursively return "or nothing" typed fields in any case
         HashDataType rv = QoreDataType::getOrNothingType();
+        remove rv.building_source;
         map rv.fields{$1.key} = $1.value.getOrNothingType(), fields.pairIterator();
         return rv;
     }

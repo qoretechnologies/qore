@@ -2197,6 +2197,11 @@ union<int, string> sub getValue(bool useInt) {
     \c int \c 1, and
     <tt>cast\<union\<int, float\>\>(1.5)</tt> the \c float \c 1.5.
 
+    A \c date member keeps both absolute and relative dates. A \c date<absolute> or \c date<relative> member
+    keeps only dates of its subtype. For example, <tt>union\<softint, date\<absolute\>\></tt> keeps an absolute
+    date and converts a relative date to an integer, in either member order. If no member accepts the date,
+    the assignment raises \c RUNTIME-TYPE-ERROR.
+
     In the selection of an @ref overloading "overloaded" variant, a scalar value that a member keeps as it is has the
     score of that member, whatever the order of the members, whether the argument's type is known at parse time or
     only at run time: with <tt>f(softint)</tt> and <tt>f(union\<softint, string\>)</tt>, <tt>f("1")</tt> calls the

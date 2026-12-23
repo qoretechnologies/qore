@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "ko": {
+      "messages": {
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.desc": {
+          "source": "A connection to an agent that speaks the AG-UI (Agent User Interaction) protocol: a POST of a run input returns a Server-Sent Events stream of agent events",
+          "message": "AG-UI(Agent User Interaction) 프로토콜을 사용하는 에이전트에 대한 연결입니다. 실행 입력을 POST로 보내면 에이전트 이벤트가 Server-Sent Events 스트림으로 반환됩니다"
+        },
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.display_name": {
+          "source": "AG-UI connection",
+          "message": "AG-UI 연결"
+        },
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.short_desc": {
+          "source": "A connection to an AG-UI agent endpoint",
+          "message": "AG-UI 에이전트 엔드포인트에 대한 연결"
+        }
+      }
+    }
+  }
+}

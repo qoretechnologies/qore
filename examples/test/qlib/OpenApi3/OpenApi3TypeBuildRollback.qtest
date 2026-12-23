@@ -32,6 +32,8 @@ class OpenApi3TypeBuildRollbackTest inherits QUnit::Test {
         addTestCase("concurrent first builds of one document are serialized", \concurrentBuildTest());
         addTestCase("a nested build joins the build in progress, and a failure undoes its writes",
             \transactionTest());
+        addTestCase("a build whose thread is to be stopped undoes all of its writes", \stoppedBuildTest(), False);
+        addTestCase("a nested build whose thread is to be stopped undoes all of its writes", \stoppedBuildTest(), True);
         set_return_value(main());
     }
 
@@ -219,5 +221,68 @@ class OpenApi3TypeBuildRollbackTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
         }
         assertEq((), log, "the writes of a build that succeeded are not undone by a later failure");
+    }
+
+    #! A request to stop the thread is pending when the writes are undone, as after a build that was stopped by one
+    stoppedBuildTest(bool nested) {
+        OpenApi3Schema doc = document();
+        SchemaObject node = cast<SchemaObject>(doc.components.schemas.Node);
+        *AbstractDataProviderType stopped;
+        list<int> undone = ();
+        list<string> errs = ();
+        # a call for each number: the closures would share the variable of a loop
+        code record = sub (int i) {
+            doc.recordTypeBuildWrite(sub () { undone += i; });
+        };
+        code build = sub () {
+            doc.runTypeBuild(sub () {
+                foreach int i in (xrange(5)) {
+                    record(i);
+                }
+                stopped = node.getDataType();
+                foreach int i in (xrange(5, 10)) {
+                    record(i);
+                }
+                # another thread makes the request; it ends the wait and stays pending
+                int tid = gettid();
+                Counter never(1);
+                background cancel_thread(tid, "test");
+                try {
+                    never.waitForZero();
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("THREAD-CANCELLED", ex.err, "the request");
+                }
+                throw "BUILD-FAILED", "the build fails with the request pending";
+            });
+        };
+        # in a thread of its own: the request stays pending until the thread clears it
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                if (nested) {
+                    doc.runTypeBuild(sub () {
+                        try {
+                            build();
+                        } catch (hash<ExceptionInfo> ex) {
+                            errs += ex.err;
+                            clear_thread_cancel();
+                        }
+                    });
+                } else {
+                    build();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errs += ex.err;
+                clear_thread_cancel();
+            }
+        }();
+        done.waitForZero();
+        assertEq(("BUILD-FAILED",), errs, "the error of the build");
+        assertEq((9, 8, 7, 6, 5, 4, 3, 2, 1, 0), undone, "each write is undone once, the last one first");
+        assertTrue(exists stopped, "the stopped build made a type");
+        AbstractDataProviderType now = node.getDataType();
+        assertFalse(now === stopped, "the type of the stopped build is not in the cache");
+        assertEq(getFreshInfo(("Node",)), (structure(now.getInfo()),), "the type that is built next is complete");
     }
 }

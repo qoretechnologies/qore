@@ -1838,7 +1838,8 @@ static const QoreMethod* runtime_call_ref_find_method(const qore_class_private* 
 }
 
 static QoreValue do_method_intern(QoreObject* self, const QoreMethod* meth, ClassAccess access, bool callable,
-        const char* name, const qore_class_private* pcls, const qore_class_private* found_ctx, ExceptionSink* xsink) {
+        const char* name, const qore_class_private* pcls, const qore_class_private* found_ctx, QoreObject* code_obj,
+        ExceptionSink* xsink) {
     // the constructor, destructor and copy method run only when an object is created, deleted or copied, also when
     // a base class declares them (qore#6783)
     if (qore_class_private::checkReferenceable(*meth, xsink)) {
@@ -1887,7 +1888,8 @@ static QoreValue do_method_intern(QoreObject* self, const QoreMethod* meth, Clas
         // method, whose context could select every variant of the method, also a private:internal or private variant
         // that the creating code cannot call (qore#6859); a reference to a private method made in its class can still
         // be called from anywhere
-        return QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, self, meth, found_ctx));
+        return QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, self, meth, found_ctx,
+            code_obj));
     }
     // a value created at run time: it records the permissions of the code creating it, which a call through it runs
     // with (see ResolvedCallReferenceNodeIntern::getCreatorParseOptions())
@@ -1895,7 +1897,8 @@ static QoreValue do_method_intern(QoreObject* self, const QoreMethod* meth, Clas
         LocalStaticMethodCallReferenceNode::getRuntimeReceiverTypeInfo(*meth, pcls->cls, runtime_get_class())));
 }
 
-QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* identifier, ExceptionSink* xsink) {
+QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* identifier, QoreObject* code_obj,
+        ExceptionSink* xsink) {
     // the value of an enum member cannot hold a call reference, which could be called later (qore#9207)
     if (qore_enum_member_eval_refuses_user_code(xsink, "getting a call reference by name")) {
         return QoreValue();
@@ -1924,7 +1927,7 @@ QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* iden
                 found_ctx, self ? qore_class_private::get(*self->getClass()) : nullptr);
             //printd(5, "get_call_reference_intern() '%s' -> cls: '%s' ctx: '%s' meth: %p\n", name->c_str(), cls->getName(), class_ctx ? class_ctx->name.c_str() : "n/a", meth);
             if (meth) {
-                return do_method_intern(self, meth, access, callable, name->c_str(), pcls, found_ctx, xsink);
+                return do_method_intern(self, meth, access, callable, name->c_str(), pcls, found_ctx, code_obj, xsink);
             }
         }
     } else if (self) {
@@ -1934,7 +1937,7 @@ QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* iden
         const qore_class_private* found_ctx = nullptr;
         const QoreMethod* meth = runtime_call_ref_find_method(pcls, name->c_str(), access, callable, found_ctx);
         if (meth) {
-            return do_method_intern(self, meth, access, callable, name->c_str(), pcls, found_ctx, xsink);
+            return do_method_intern(self, meth, access, callable, name->c_str(), pcls, found_ctx, code_obj, xsink);
         }
     }
 
@@ -1958,11 +1961,13 @@ QoreValue qore_call_reference_with_lent_call(QoreValue rv, const QoreCarriedLent
     return rv;
 }
 
-QoreValue get_call_reference_by_name(QoreObject* self, const QoreStringNode* identifier, ExceptionSink* xsink) {
+QoreValue get_call_reference_by_name(QoreObject* self, const QoreStringNode* identifier, QoreObject* code_obj,
+        ExceptionSink* xsink) {
     // a reference made by name in a lent Program call carries the record of the call, if any (qore#8690)
     QoreCarriedLentCall rec;
     rec.captureInCall();
-    return qore_call_reference_with_lent_call(get_call_reference_intern(self, identifier, xsink), rec, xsink);
+    return qore_call_reference_with_lent_call(get_call_reference_intern(self, identifier, code_obj, xsink), rec,
+        xsink);
 }
 
 static void concatASCII(QoreString &str, unsigned char c) {

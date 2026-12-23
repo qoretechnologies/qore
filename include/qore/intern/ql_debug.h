@@ -258,7 +258,9 @@ DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference
 
 //! called once a thread that runs code of another Program holds a Program for a call of its code, before the code
 //! runs: by ProgramThreadCountContextHelper::set() once the thread is counted in the Program, and by
-//! QoreNativeCallProgramPin::pin(); called with no lock held; set by dbg_hold_program_entry()
+//! QoreNativeCallProgramPin::pin(); also by QoreReceiverCallerCreationScope once it holds the Program whose code
+//! created a method reference, for the object that a builtin method creates; called with no lock held; set by
+//! dbg_hold_program_entry()
 typedef void (*qore_dbg_program_entry_hook_t)(QoreProgram* pgm);
 DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook;
 
@@ -864,6 +866,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
     //! left (the thread that drives the operation, with the socket's lock held; qore#9267)
     Http3DrainClose,
+    //! Http3ServerPollOperation::registerStreamQueue() stored the object of the queue in its member and is about to
+    //! register the queue (the registering thread, with no lock held; armed for the operation's object; qore#9678)
+    Http3QueueObjectStored,
     //! an HTTP/3 client poll operation's read pass read again after its send, found the session open, and is about to
     //! send what that read left to send; only a pass of a connection with a request that waits for the peer's
     //! acknowledgement reaches it (the thread that drives the operation, with the socket's lock held; qore#9267)

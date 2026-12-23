@@ -57,6 +57,8 @@ public class YamlRpcClientIo {
             manager that the client creates, also the managers that close() creates again (qore#9124)
         */
         hash<auto> tls_mgr_opts = {};
+        #! HTTP-level connection manager options forwarded from opts (qore#9749)
+        hash<auto> http_mgr_opts = {};
         #! Proxy URL forwarded to every connection manager of the client (qore#9722)
         *string proxy_url;
     }
@@ -178,6 +180,13 @@ YamlRpcClientIo client("http://localhost:8080/YAML", {"timeout": 30000});
         if (opts.headers.typeCode() == NT_HASH) {
             default_headers += opts.headers;
         }
+        http_mgr_opts = HttpClientIo::http_client_http_manager_options(opts);
+        if (!exists http_protocol && http_mgr_opts.protocol) {
+            http_protocol = http_mgr_opts.protocol;
+        }
+        if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, default_headers, self.url)) {
+            default_headers."Authorization" = auth;
+        }
 
         mgr = createConnectionManager();
     }
@@ -235,6 +244,13 @@ YamlRpcClientIo client({"url": "http://localhost:8080/YAML", "timeout": 30000});
         };
         if (opts.headers.typeCode() == NT_HASH) {
             default_headers += opts.headers;
+        }
+        http_mgr_opts = HttpClientIo::http_client_http_manager_options(opts);
+        if (!exists http_protocol && http_mgr_opts.protocol) {
+            http_protocol = http_mgr_opts.protocol;
+        }
+        if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, default_headers, self.url)) {
+            default_headers."Authorization" = auth;
         }
 
         mgr = createConnectionManager();
@@ -456,6 +472,8 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
             };
         # the caller's TLS client options, for every manager of the client (qore#9124)
         mgr_opts += tls_mgr_opts;
+        # HTTP-level connection manager options (qore#9749)
+        mgr_opts += http_mgr_opts - "protocol";
         if (proxy_url.val()) {
             mgr_opts.proxy_url = proxy_url;
         }

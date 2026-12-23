@@ -1499,11 +1499,9 @@ bool QoreReflectionCaller::canSeeClass(const QoreProgram* target, const QoreClas
     if (const qore_ns_private* n = priv->enterNamespace(ns_entry)) {
         return qore_reflection_ns_exported(*n->ns);
     }
-    // a public class whose namespace has been cleared has none to hide it (a destroyed root namespace has cleared
-    // the namespaces of its classes first); a namespace that the calling thread cannot enter hides the class (fails
-    // closed): only a thread unknown to Qore cannot, on which no QoreReflectionCaller can be made (its constructor
-    // reads the thread's data), so the line is a defense in depth
-    return !priv->hasNamespace();
+    // if the declaring namespace has been cleared, use its stored export visibility (qore#8784);
+    // a namespace that is still set but could not be entered hides the class (fails closed)
+    return !priv->hasNamespace() && priv->isNamespaceVisible();
 }
 
 int QoreReflectionCaller::checkModuleExport(bool visible, const char* kind, const char* name,
@@ -1536,11 +1534,12 @@ struct QoreReflectionCallCheckPriv {
     QoreReflectionCallCheckPriv() = default;
 
     //! sets the caller's restrictions as the override
-    QoreReflectionCallCheckPriv(const QoreParseOptions& mask, const QoreParseOptions& value) {
+    QoreReflectionCallCheckPriv(const QoreParseOptions& mask, const QoreParseOptions& value,
+            const QoreProgram* caller_pgm) {
         // keeps the state of a sandboxed caller, so that the module code that the call runs inherits its restrictions
         // as it does in a direct call, but not the module call state, which would give the module's own options and
         // its declared domains to code that is not the module's (qore#8670)
-        override.setReflectionCall(mask, value);
+        override.setReflectionCall(mask, value, caller_pgm);
     }
 
     void setReflectionCreator(const QoreProgram* creator_pgm) {
@@ -1599,7 +1598,8 @@ QoreReflectionCallCheckHelper::QoreReflectionCallCheckHelper(const QoreReflectio
     // restrictions on top of the target Program's options
     QoreParseOptions mask, value;
     caller.getCallRestrictionOverride(mask, value);
-    std::unique_ptr<QoreReflectionCallCheckPriv> p(new QoreReflectionCallCheckPriv(mask, value));
+    std::unique_ptr<QoreReflectionCallCheckPriv> p(
+        new QoreReflectionCallCheckPriv(mask, value, caller.getProgram()));
     if (cls) {
         p->setReflectionCreator(caller.getProgram());
     }

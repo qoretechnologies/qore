@@ -1031,6 +1031,73 @@ int FunctionCallBase::parseInitCallArgs(QoreParseContext& parse_context, QorePar
     return err;
 }
 
+// A variable's declaration alone does not guarantee a value (a member can be unassigned, for example).
+static bool parse_has_string_result(QoreValue arg, bool allow_local) {
+    if (arg.getType() == NT_STRING) {
+        return true;
+    }
+    if (!arg.hasNode()) {
+        return false;
+    }
+    const AbstractQoreNode* n = arg.getInternalNode();
+    if (n->getType() == NT_VARREF) {
+        auto* var = static_cast<const VarRefNode*>(n);
+        return allow_local && var->parseIsDefinitelyAssignedLocal() && var->getTypeInfo() == stringTypeInfo;
+    }
+    // A literal forces concatenation even when the other operand is NOTHING. Require the parser's string
+    // result as well, since a list or buffer takes precedence. Do not rely on a variable to force concatenation
+    // with e.g. an integer: a later loop iteration may have removed the variable (qore#9765).
+    if (auto* plus = dynamic_cast<const QorePlusOperatorNode*>(n)) {
+        return plus->getTypeInfo() == stringTypeInfo
+            && (plus->getLeft().getType() == NT_STRING || plus->getRight().getType() == NT_STRING);
+    }
+    // A range of a string gives a string even when the range is empty, unlike a single index.
+    if (auto* range = dynamic_cast<const QoreSquareBracketsRangeOperatorNode*>(n)) {
+        // An absent sequence raises an exception before the call.
+        return range->getTypeInfo() == stringTypeInfo && parse_has_string_result(range->get(0), true);
+    }
+    if (auto* qm = dynamic_cast<const QoreQuestionMarkOperatorNode*>(n)) {
+        return parse_has_string_result(qm->getExpression(1), allow_local)
+            && parse_has_string_result(qm->getExpression(2), allow_local);
+    }
+    return false;
+}
+
+// Only recheck the reason for deferral. Preserve the parse type and keep generic, abstract, restricted and
+// excess-argument calls on their original dispatch paths.
+static bool parse_can_bind_string_call(const AbstractQoreFunctionVariant* candidate, const QoreTypeInfo* return_type,
+        const QoreListNode& args, const QoreParseCallArgs& call, const QoreFunction& func,
+        const qore_class_private* class_ctx, const QoreTypeInfo* receiver_type_info) {
+    const MethodVariantBase* method = candidate->getMethodVariantBase();
+    const UserVariantBase* user = candidate->getUserVariantBase();
+    if (!method || !user || method->getAccess() != Public || method->isAbstract()
+            || candidate->getFunctionality() || (candidate->getFlags() & QCF_CONDITIONAL_ACCESS)
+            || candidate->getSignature()->needsTypeParameterSubstitution()
+            || user->getUserSignature()->declaresTypeParameters() || candidate->parseGetReturnTypeInfo() != return_type
+            || args.size() > candidate->getSignature()->numParams()) {
+        return false;
+    }
+    arg_value_vec_t present;
+    for (size_t i = 0; i < call.args_with_value.size(); ++i) {
+        if (call.args_with_value[i] || call.arg_type_info[i] != stringTypeInfo) {
+            continue;
+        }
+        // A bare local in a conditional arm can be absent on a later loop iteration. Only allow that arm
+        // when the sole local overload takes either value at this position before any inherited overload.
+        bool allow_local = func.numVariants() == 1 && func.first() == candidate
+            && candidate->getSignature()->getParamTypeInfo(i) == autoTypeInfo;
+        if (!parse_has_string_result(args.retrieveEntry(i), allow_local)) {
+            continue;
+        }
+        if (present.empty()) {
+            present = call.args_with_value;
+        }
+        present[i] = true;
+    }
+    return !present.empty() && !func.parseOtherVariantMayMatch(candidate, receiver_type_info, nullptr,
+        call.arg_type_info, class_ctx, parse_get_parse_options(), &present);
+}
+
 int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreParseContext& parse_context,
         QoreFunction* func, qore_ns_private* ns, QoreParseCallArgs& call_args, bool infer_class_receiver_from_args,
         const char* receiver_inference_call_desc, bool dispatch_on_receiver, int64* out_call_flags) {
@@ -1129,13 +1196,14 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
         type_param_instantiation.clear();
         // the return type of a call whose variant is resolved at run time only because another variant could match
         const QoreTypeInfo* deferred_rt = nullptr;
+        const AbstractQoreFunctionVariant* candidate = nullptr;
         variant = named_args
             ? func->parseFindVariantNamed(loc, argTypeInfo, arg_names, class_ctx, err, named_binding,
                 receiver_type_info, &type_param_instantiation, has_explicit_type_args ? &explicit_type_args : nullptr,
                 &args_with_value, &deferred_rt, allow_runtime_arg_names)
             : func->parseFindVariant(loc, argTypeInfo, class_ctx, err, receiver_type_info,
                 &type_param_instantiation, has_explicit_type_args ? &explicit_type_args : nullptr,
-                &args_with_value, &deferred_rt);
+                &args_with_value, &deferred_rt, false, &candidate);
 
         if (named_args) {
             // a call whose variant is resolved at run time keeps the binding of its arguments (see
@@ -1284,6 +1352,14 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 call_flags = func->parseGetUniqueCallFlags(class_ctx);
             }
         }
+        // A stronger proof of presence is only for binding. Apply it after the usual diagnostics and return
+        // type inference, without changing named calls or calls dispatched on the receiver (qore#9765).
+        if (candidate && !err && !dispatch_on_receiver && args && !has_explicit_type_args
+                && !(parse_context.pflag & PF_CONST_METHOD)
+                && parse_can_bind_string_call(candidate, parse_context.typeInfo, *args, call_args, *func,
+                    class_ctx, receiver_type_info)) {
+            variant = candidate;
+        }
         if (out_call_flags) {
             *out_call_flags = call_flags;
         }
@@ -1385,6 +1461,16 @@ QORE_INTERN_ALWAYS_INLINE QoreValue SelfFunctionCallNode::evalCommon(LexicalSema
 
     // the location of this call is the location of the call stack frame of the called code
     QoreRcCallSiteHelper call_site(rc, loc);
+
+    // Defense-in-depth runtime check for class-qualified non-static calls (e.g. deferred AOT expressions):
+    // self must be an instance of the target class (membership, ignoring private:internal edge visibility; qore#9344)
+    if (qc && self->getClass() != qc
+            && !qore_class_private::runtimeCheckSelfClassMembership(*qc, qore_class_private::get(*self->getClass()))) {
+        xsink->raiseException("METHOD-CALL-ERROR",
+            "cannot call non-static method '%s::%s()' on object of class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method->getName(), self->getClassName(), qc->getName(), self->getClassName());
+        return QoreValue();
+    }
 
     // an override's call of the version of its base class can select the variant that it overrides also if it is
     // private for a class that sandboxed code declared (qore#6843); out of line, as only such a call needs it
@@ -1781,6 +1867,11 @@ int SelfFunctionCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
             // parse exception raised if !qc
             if (!qc) {
                 // parse exception raised already
+                return -1;
+            }
+            // target class must be the calling class or an accessible base class of it (qore#9344)
+            if (!qore_class_private::parseCheckSelfClassAccess(*qc, class_ctx)) {
+                parse_error(*loc, "'%s' is not a base class of '%s'", qc->getName(), class_ctx->name.c_str());
                 return -1;
             }
             // raises a parse exception if it fails
@@ -2835,8 +2926,8 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                         return -1;
                     }
                 }
-            } else if (pc && class_ctx) {
-                // checks access already
+            } else if (pc && class_ctx && qore_class_private::parseCheckSelfClassAccess(*qc, class_ctx)) {
+                // checks access already; non-static methods may only be called when self is an instance of qc (qore#9344)
                 method = qore_class_private::get(*qc)->parseFindAnyMethodStaticFirst(scope->getIdentifier(),
                     class_ctx);
                 if (method && !method->isStatic() && !strcmp(method->getName(), "copy")) {
@@ -2997,6 +3088,7 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                         if (import_qc) {
                             qore_class_private* import_priv = qore_class_private::get(*import_qc);
                             import_method = pc && class_ctx
+                                    && qore_class_private::parseCheckSelfClassAccess(*import_qc, class_ctx)
                                 ? import_priv->parseFindAnyMethodStaticFirst(
                                     scope->getIdentifier(), class_ctx)
                                 : import_priv->parseFindStaticMethod(
@@ -3023,6 +3115,18 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                     }
 
                     return parseArgs(parse_context, nullptr, nullptr);
+                }
+            }
+
+            if (qc && pc && !qore_class_private::get(*pc)->parseHasUnresolvedBase()
+                    && !qore_class_private::parseCheckSelfClassAccess(*qc, qore_class_private::get(*pc))) {
+                const QoreMethod* nonstatic = qore_class_private::get(*qc)->parseFindAnyMethodStaticFirst(
+                    scope->getIdentifier(), class_ctx);
+                if (nonstatic && !nonstatic->isStatic()) {
+                    parse_error(*loc, "cannot call non-static method '%s::%s()' from class '%s': '%s' is not a "
+                        "base class of '%s'", qc->getName(), scope->getIdentifier(), pc->getName(), qc->getName(),
+                        pc->getName());
+                    return -1;
                 }
             }
 

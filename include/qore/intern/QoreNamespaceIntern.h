@@ -440,6 +440,21 @@ public:
     */
     std::unique_ptr<QoreTypeDeclRefs> left_out_decl_refs;
 
+    // The members that isExportedPath() reads are declared before the lists: a list whose copy fails releases its entries
+    // while the namespace is constructed, and an entry reads them then (namespaceDeleted(); qore#8784)
+
+    // 0 = root namespace, ...
+    unsigned depth = 0;
+
+    bool root = false,   // is this the root namespace?
+        pub = false,      // is this namespace public (inherited by child programs or programs importing user modules)
+        builtin = false,  // is this namespace builtin?
+        imported = false, // was this namespace imported?
+        parseCommitRuntimeInitDone = false; // has parseCommitRuntimeInit() been called?
+
+    // pointer to parent namespace (nullptr if this is the root namespace or an unattached namespace)
+    const qore_ns_private* parent = nullptr;
+
     QoreClassList classList;       // class map
     HashDeclList hashDeclList;     // hashdecl map
     EnumList enumList;             // enum map
@@ -489,15 +504,6 @@ public:
     //! another type is an error (see parseInitTypedefs(); qore#8975)
     std::vector<std::pair<std::string, std::unique_ptr<TypedefEntry>>> pending_typedef_redecls;
 
-    // 0 = root namespace, ...
-    unsigned depth = 0;
-
-    bool root = false,   // is this the root namespace?
-        pub,      // is this namespace public (inherited by child programs or programs importing user modules)
-        builtin,  // is this namespace builtin?
-        imported = false, // was this namespace imported?
-        parseCommitRuntimeInitDone = false; // has parseCommitRuntimeInit() been called?
-
     //! set for the namespace that a binary module registered with QoreModuleInfo::ns
     /** Its content is released when the module is deleted (see QoreNamespace::purge()), never by a C++ static
         destructor; debug builds assert that it is empty if it is destroyed after the types were freed
@@ -510,9 +516,6 @@ public:
         Qore::) on every module import; never false when hasUserExports() is true.
     */
     bool may_have_user_exports = false;
-
-    // pointer to parent namespace (nullptr if this is the root namespace or an unattached namespace)
-    const qore_ns_private* parent = nullptr;
 
     //! the namespace that this namespace is a copy of, if that one was not in the tree of a root namespace when it was
     //! copied (qore#8665)
@@ -539,8 +542,8 @@ public:
     kvmap_t kvmap;
 
     // used with builtin namespaces
-    DLLLOCAL qore_ns_private(QoreNamespace* n_ns, const char* n) : name(n), ns(n_ns), constant(this), pub(true),
-            builtin(true) {
+    DLLLOCAL qore_ns_private(QoreNamespace* n_ns, const char* n) : name(n), ns(n_ns), pub(true),
+            builtin(true), constant(this) {
         size_t i = name.rfind("::");
         path = name;
         if (i == std::string::npos) {
@@ -568,8 +571,9 @@ public:
         : name(n),
             path(old.getPathString()),
             decl_seq(old.decl_seq),
-            constant(this), pub(old.pub),
+            pub(old.pub),
             builtin(old.builtin),
+            constant(this),
             from_modules(old.from_modules) {
         assert(name.rfind("::") == std::string::npos);
         assert(path.rfind("::", 0) == 0);
@@ -588,6 +592,11 @@ public:
             path(old.getPathString()),
             decl_seq(old.decl_seq),
             ns(ns),
+            depth(old.depth),
+            root(old.root),
+            pub(old.builtin ? true : false),
+            builtin(old.builtin),
+            imported(old.imported || (!old.root && !old.builtin)),
             classList(old.classList, po, this),
             hashDeclList(old.hashDeclList, po, this),
             enumList(old.enumList, po, this),
@@ -595,11 +604,6 @@ public:
             nsl(old.nsl, po, *this),
             func_list(old.func_list, this, po),
             var_list(old.var_list, po),
-            depth(old.depth),
-            root(old.root),
-            pub(old.builtin ? true : false),
-            builtin(old.builtin),
-            imported(old.imported || (!old.root && !old.builtin)),
             may_have_user_exports(old.may_have_user_exports),
             class_handler(old.class_handler) {
         // the copy of a namespace that is not in the tree of a root namespace (one that a binary module created)
@@ -686,6 +690,17 @@ public:
         if (need_next && !root) {
             str.append("::");
         }
+    }
+
+    //! Returns true if this namespace and every ancestor namespace up to the root is exported
+    //! (root, builtin, public, or imported) (qore#8784)
+    DLLLOCAL bool isExportedPath() const {
+        for (const qore_ns_private* i = this; i; i = i->parent) {
+            if (!i->root && !i->builtin && !i->pub && !i->imported) {
+                return false;
+            }
+        }
+        return true;
     }
 
     DLLLOCAL const char* getModuleName() const {
@@ -1465,8 +1480,8 @@ protected:
     std::vector<std::string> from_modules;
 
     // called from the root namespace constructor only
-    DLLLOCAL qore_ns_private(QoreNamespace* n_ns) : ns(n_ns), constant(this), root(true), pub(true), builtin(true),
-            path("::") {
+    DLLLOCAL qore_ns_private(QoreNamespace* n_ns) : path("::"), ns(n_ns), root(true), pub(true), builtin(true),
+            constant(this) {
     }
 
     DLLLOCAL void setModuleName() {

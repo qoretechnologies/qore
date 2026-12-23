@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "zh-TW": {
+      "messages": {
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.desc": {
+          "source": "A connection to an agent that speaks the AG-UI (Agent User Interaction) protocol: a POST of a run input returns a Server-Sent Events stream of agent events",
+          "message": "連線至使用 AG-UI（Agent User Interaction）通訊協定的代理程式：以 POST 傳送執行輸入後，會以 Server-Sent Events 串流傳回代理程式的事件"
+        },
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.display_name": {
+          "source": "AG-UI connection",
+          "message": "AG-UI 連線"
+        },
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.short_desc": {
+          "source": "A connection to an AG-UI agent endpoint",
+          "message": "連線至 AG-UI 代理程式端點"
+        }
+      }
+    }
+  }
+}

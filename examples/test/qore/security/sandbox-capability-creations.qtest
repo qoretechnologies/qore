@@ -1,0 +1,414 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# what host code makes for a sandboxed caller in a trusted build (SandboxManager::createTrustedBuildCall()) and in a
+# system-policy call (SandboxManager::createSystemPolicyCall()), compared with what the host makes with no sandboxed
+# caller (qore#9806): made in a build, it is the host's; made in a system-policy call, it keeps the caller's sandbox
+
+%modern
+%no-child-restrictions
+%allow-debugger
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class SandboxCapabilityCreationsTest
+
+#! the code of the host: "make" makes one set of values; the capabilities run it for a sandboxed caller
+const HostSource = "%modern
+our string readable;
+our Queue gate(); our Queue ready(); our Queue jobs(); our Queue answers(); our Queue destroyed();
+our hash<string, hash<auto>> made();
+our hash<string, code> calls();
+our *string seen;
+
+# what governs the code that runs now
+string sub who() {
+    string fs;
+    try {
+        ReadOnlyFile f(readable);
+        fs = \"read\";
+    } catch (hash<ExceptionInfo> ex) {
+        fs = ex.err;
+    }
+    string domain;
+    try {
+        domain = SandboxManager::getCallerIsolationDomain() ?? \"none\";
+    } catch (hash<ExceptionInfo> ex) {
+        domain = ex.err;
+    }
+    string lock;
+    try {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        lock = \"locked\";
+    } catch (hash<ExceptionInfo> ex) {
+        lock = ex.err;
+    }
+    return sprintf(\"restricted=%y domain=%s file=%s lock=%s\", SandboxManager::isRestricted(), domain, fs, lock);
+}
+class Later { string ask() { return who(); } }
+class Item {
+    public { *code cb; *Queue end; *Later late; *Later late_built; }
+    destructor() { if (end) { end.push(who()); } }
+    string ask() { return who(); }
+    string later() { Later l(); return l.ask(); }
+    string closure() { code c = string sub () { return who(); }; return c(); }
+    string kept() { if (!late) { late = new Later(); } return late.ask(); }
+    string kept_built(string name) { if (!late_built) { calls.build(\"late\", name); } return late_built.ask(); }
+    string thread() { Queue q(); background sub () { q.push(who()); }(); return q.get(); }
+}
+nothing sub make(string name, *code cb) {
+    Item i();
+    if (cb) {
+        i.cb = cb;
+        seen = cb();
+    }
+    object arg;
+    try {
+        throw \"MADE\", \"an exception object\", new Later();
+    } catch (hash<ExceptionInfo> ex) {
+        arg = ex.arg;
+    }
+    made{name} = {
+        \"object\": i, \"closure\": string sub () { return who(); }, \"method\": \\i.ask(), \"exception\": arg,
+    };
+}
+string sub wait_in_call() {
+    ready.push(True);
+    try {
+        gate.get();
+        return \"finished\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+int sub start_threads(int n) {
+    Queue release();
+    Counter running();
+    int started;
+    on_exit {
+        for (int i = 0; i < started; ++i) {
+            release.push(True);
+        }
+        running.waitForZero();
+    }
+    for (int i = 0; i < n; ++i) {
+        running.inc();
+        try {
+            background sub () { on_exit running.dec(); release.get(); }();
+            ++started;
+        } catch (hash<ExceptionInfo> ex) {
+            running.dec();
+            break;
+        }
+    }
+    return started;
+}
+nothing sub worker() {
+    while (*code c = jobs.get()) {
+        try {
+            answers.push(c());
+        } catch (hash<ExceptionInfo> ex) {
+            answers.push(ex.err);
+        }
+    }
+    answers.push(\"ended\");
+}
+nothing sub start_worker() { background worker(); }
+auto sub run(string what, auto arg, *code cb) {
+    switch (what) {
+        case \"make\": make(arg, cb); break;
+        case \"late\": made{arg}.object.late_built = new Later(); break;
+        case \"wait\": return wait_in_call();
+        case \"threads\": return start_threads(arg);
+        case \"worker\": start_worker(); break;
+    }
+}
+nothing sub init(string file) {
+    readable = file;
+    code build = SandboxManager::createTrustedBuildCall(\\run());
+    code system = SandboxManager::createSystemPolicyCall(\\run());
+    calls = {
+        \"build\": build,
+        \"system\": system,
+        \"system-in-build\": SandboxManager::createTrustedBuildCall(auto sub (string what, auto arg, *code cb) {
+            return system(what, arg, cb);
+        }),
+        \"build-in-system\": SandboxManager::createSystemPolicyCall(auto sub (string what, auto arg, *code cb) {
+            return build(what, arg, cb);
+        }),
+        \"build-in-build\": SandboxManager::createTrustedBuildCall(auto sub (string what, auto arg, *code cb) {
+            return build(what, arg, cb);
+        }),
+        \"host\": \\run(),
+    };
+}
+auto sub call(string how, string what, auto arg, *code cb) { return calls{how}(what, arg, cb); }
+string sub use(string name, string what) {
+    hash<auto> h = made{name};
+    switch (what) {
+        case \"object\": return h.object.ask();
+        case \"later\": return h.object.later();
+        case \"later-closure\": return h.object.closure();
+        case \"thread\": return h.object.thread();
+        case \"kept\": return h.object.kept();
+        case \"kept-built\": return h.object.kept_built(name);
+        case \"exception\": return h.exception.ask();
+        case \"stored-callback\": return (h.object.cb)();
+    }
+    return h{what}();
+}
+auto sub get(string name, string what) { return made{name}{what}; }
+object sub take(string name) { Item i = made{name}.object; i.end = destroyed; remove made{name}; return i; }
+string sub job(code c) { jobs.push(c); return answers.get(); }
+";
+
+const TenantSource = "%modern
+auto sub run(code c) { return c(); }
+string sub ask(object o) { return o.ask(); }
+nothing sub drop(code get) { object o = get(); }
+code sub own(code c) { return string sub () { return c(); }; }
+string sub hello() { return \"tenant code has run\"; }
+code sub get_hello() { return \\hello(); }
+";
+
+public class SandboxCapabilityCreationsTest inherits QUnit::Test {
+    private {
+        Program host;
+        hash<string, Program> tenants;
+        hash<string, SandboxManager> managers;
+        TmpDir dir("qore-9806-");
+
+        #! the ways in which a value can be used
+        const Uses = ("object", "later", "later-closure", "thread", "closure", "method", "exception");
+
+        #! the calls that detach what they make from the caller
+        const Detached = ("build", "system-in-build", "build-in-system", "build-in-build");
+
+        const HostResult = "restricted=False domain=none file=read lock=locked";
+    }
+
+    constructor() : Test("SandboxCapabilityCreationsTest", "1.0", \ARGV) {
+        addTestCase("what a trusted build makes is the host's", \buildTest());
+        addTestCase("what a system-policy call makes keeps the caller's sandbox", \systemTest());
+        addTestCase("what an object of a build makes later and keeps", \keptLaterTest());
+        addTestCase("what is made lifts no restriction of the code that uses it", \directUseTest());
+        addTestCase("the caller's closure keeps the caller's sandbox", \closureTest());
+        addTestCase("the destructor runs as for an object of the host", \destructorTest());
+        addTestCase("the caller's interrupt and thread limit during the call", \duringTest());
+        addTestCase("the caller is deleted", \deletedTest());
+        addTestCase("a thread that a build starts keeps the isolation domain of the caller", \workerTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        string file = dir.path + DirSep + "readable.txt";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("x");
+        f.close();
+
+        host = new Program(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        host.parse(HostSource, "capability-creations-host");
+        host.run();
+        host.callFunction("init", file);
+        tenants = {};
+        managers = {};
+        foreach string name in (("a", "b")) {
+            Program p(PO_MODERN | (PO_LOCKDOWN & ~PO_NO_THREAD_CLASSES & ~PO_NO_THREAD_CONTROL));
+            SandboxManager sm();
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+            sm.setIsolationDomain("tenant-" + name);
+            sm.setFilesystemDefaultPolicy(False);
+            p.setSandboxManager(sm);
+            p.parse(TenantSource, "tenant-" + name);
+            tenants{name} = p;
+            managers{name} = sm;
+        }
+    }
+
+    #! runs host code that the code of a tenant calls
+    private auto from(string tenant, string func, *softlist<auto> args) {
+        return tenants{tenant}.callFunction("run", auto sub () { return host.callFunctionArgs(func, args); });
+    }
+
+    private string useFrom(*string tenant, string name, string what) {
+        return tenant ? from(tenant, "use", (name, what)) : host.callFunction("use", name, what);
+    }
+
+    private string tenantResult(string name, *string domain) {
+        return sprintf("restricted=True domain=%s file=FILESYSTEM-ACCESS-DENIED lock=locked", domain ?? "tenant-" + name);
+    }
+
+    buildTest() {
+        host.callFunction("call", "host", "make", "host");
+        map from("a", "call", ($1, "make", $1)), Detached;
+        foreach bool interrupted in ((False, True)) {
+            if (interrupted) {
+                managers.a.requestInterrupt();
+            }
+            on_exit managers.a.clearInterrupt();
+            foreach string name in (("host",) + Detached) {
+                foreach string what in (Uses) {
+                    string label = sprintf("%s, %s, first caller interrupted: %y", name, what, interrupted);
+                    assertEq(HostResult, useFrom(NOTHING, name, what), label + ": used by the host");
+                    assertEq(tenantResult("b"), useFrom("b", name, what), label + ": used for another tenant");
+                    if (!interrupted) {
+                        assertEq(tenantResult("a"), useFrom("a", name, what), label + ": used for the first caller");
+                    }
+                }
+            }
+        }
+    }
+
+    systemTest() {
+        from("a", "call", ("system", "make", "system"));
+        foreach string what in (Uses) {
+            # the call masks the policy of the caller only
+            assertEq("restricted=True domain=tenant-a file=read lock=locked", useFrom(NOTHING, "system", what),
+                what + ": used by the host");
+            assertEq(tenantResult("a"), useFrom("a", "system", what), what + ": used for the caller");
+            # the sandboxes of two domains govern the code: a thread cannot be started, and there is no single domain
+            if (what == "thread") {
+                assertThrows("SANDBOX-ISOLATION-ERROR", \useFrom(), ("b", "system", what));
+            } else {
+                assertEq(tenantResult("b", "SANDBOX-ISOLATION-ERROR"), useFrom("b", "system", what),
+                    what + ": used for another tenant");
+            }
+        }
+        managers.a.requestInterrupt();
+        on_exit managers.a.clearInterrupt();
+        assertEq("restricted=True domain=tenant-a file=read lock=PROGRAM-INTERRUPTED",
+            useFrom(NOTHING, "system", "object"), "the caller's interrupt reaches the object");
+    }
+
+    #! A build makes no object the host's that a method of its objects makes later in the call of a tenant
+    keptLaterTest() {
+        from("a", "call", ("build", "make", "build"));
+        assertEq(tenantResult("a"), useFrom("a", "build", "kept"));
+        assertEq(tenantResult("a"), useFrom("a", "build", "kept-built"));
+        assertEq(tenantResult("a"), useFrom(NOTHING, "build", "kept"), "the host uses what was made in the call");
+        assertEq(HostResult, useFrom(NOTHING, "build", "kept-built"), "the host uses what was made in a build");
+        assertEq(HostResult, useFrom(NOTHING, "build", "object"), "the object that keeps them is the host's");
+        managers.a.requestInterrupt();
+        on_exit managers.a.clearInterrupt();
+        assertEq("restricted=True domain=tenant-a file=FILESYSTEM-ACCESS-DENIED lock=PROGRAM-INTERRUPTED",
+            useFrom(NOTHING, "build", "kept"));
+        assertEq(HostResult, useFrom(NOTHING, "build", "kept-built"));
+    }
+
+    directUseTest() {
+        host.callFunction("call", "host", "make", "host");
+        from("a", "call", ("build", "make", "build"));
+        foreach string name in (("host", "build")) {
+            foreach string tenant in (("a", "b")) {
+                foreach string what in (("object", "exception")) {
+                    assertEq(tenantResult(tenant), tenants{tenant}.callFunction("ask",
+                        host.callFunction("get", name, what)), sprintf("%s: %s called by %s", name, what, tenant));
+                }
+                foreach string what in (("closure", "method")) {
+                    assertEq(tenantResult(tenant), tenants{tenant}.callFunction("run",
+                        host.callFunction("get", name, what)), sprintf("%s: %s called by %s", name, what, tenant));
+                }
+            }
+        }
+    }
+
+    closureTest() {
+        code own = tenants.a.callFunction("own", string sub () { return host.callFunction("who"); });
+        foreach string how in (("build", "system")) {
+            from("a", "call", (how, "make", how, own));
+            assertEq(tenantResult("a"), host.getGlobalVariable("seen"), how + ": called in the call");
+            assertEq(tenantResult("a"), useFrom(NOTHING, how, "stored-callback"), how + ": stored, called by the host");
+        }
+    }
+
+    destructorTest() {
+        Queue destroyed = host.getGlobalVariable("destroyed");
+        foreach string how in (("host", "build")) {
+            code make = sub () {
+                if (how == "host") {
+                    host.callFunction("call", how, "make", how);
+                } else {
+                    from("a", "call", (how, "make", how));
+                }
+            };
+            make();
+            tenants.a.callFunction("drop", object sub () { return host.callFunction("take", how); });
+            assertEq(tenantResult("a"), destroyed.get(), how + ": the last reference is the tenant's");
+            make();
+            host.callFunction("take", how);
+            assertEq(HostResult, destroyed.get(), how + ": the last reference is the host's");
+        }
+    }
+
+    duringTest() {
+        managers.a.setMaxThreads(3);
+        assertEq(5, from("a", "call", ("build", "threads", 5)), "the threads of a build do not count for the caller");
+        assertEq(3, from("a", "call", ("system", "threads", 5)), "those of a system-policy call do");
+        managers.a.setMaxThreads(0);
+
+        # an operation that waits ends with the interrupt in a system-policy call, and with what it waits for in a build
+        foreach hash<auto> i in ({"build": "finished", "system": "PROGRAM-INTERRUPTED"}.pairIterator()) {
+            string how = i.key;
+            Queue result();
+            background sub () {
+                try {
+                    result.push(from("a", "call", (how, "wait")));
+                } catch (hash<ExceptionInfo> ex) {
+                    # the caller's own code is interrupted when the call returns
+                    result.push(ex.err);
+                }
+            }();
+            Queue ready = host.getGlobalVariable("ready");
+            Queue gate = host.getGlobalVariable("gate");
+            ready.get();
+            managers.a.requestInterrupt();
+            if (how == "build") {
+                gate.push(True);
+            }
+            assertEq(i.value, result.get(), how + ": the operation");
+            managers.a.clearInterrupt();
+        }
+    }
+
+    deletedTest() {
+        from("a", "call", ("build", "make", "build"));
+        delete tenants.a;
+        remove managers.a;
+        assertEq(HostResult, useFrom(NOTHING, "build", "closure"));
+        assertEq(HostResult, useFrom(NOTHING, "build", "object"));
+        assertEq(tenantResult("b"), useFrom("b", "build", "object"));
+    }
+
+    workerTest() {
+        code hello = tenants.b.callFunction("get_hello");
+        # the thread belongs to the domain of the caller of the build: no code of another domain runs in it
+        checkWorker("SANDBOX-ISOLATION-ERROR", hello, "started in a build", sub () {
+            from("a", "call", ("build", "worker"));
+        });
+        checkWorker("tenant code has run", hello, "started by the host", sub () {
+            host.callFunction("call", "host", "worker");
+        });
+    }
+
+    #! starts a worker, checks what the job gives in it, and ends it
+    /** The worker has ended when this returns, so that it takes no job of the next one, which reads the same queue
+        (qore#9882)
+    */
+    private checkWorker(string expected, code job, string name, code start) {
+        Queue jobs = host.getGlobalVariable("jobs");
+        Queue answers = host.getGlobalVariable("answers");
+        start();
+        {
+            # the empty entry ends the worker, also when the check fails
+            on_exit jobs.push();
+            assertEq(expected, host.callFunction("job", job), name);
+        }
+        assertEq("ended", answers.get(60s), name + ": the worker has ended");
+    }
+}

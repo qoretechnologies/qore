@@ -259,8 +259,10 @@ void qore_object_private::setCreatorOwnership(QoreSandboxContext* undetached) {
     } detached_owner{undetached};
     // a builtin method that creates the object for its caller, while the frames of its receiver cannot be told from
     // the others (a record of an elided frame is missing): the provenance names every sandbox of the thread, also that
-    // of the receiver's creator, so it cannot be the owner; the object is given the owner that matches no sandboxed
-    // caller (fails closed, qore#7921, qore#9040), and every sandbox of the thread still governs it
+    // of the receiver's creator, so it cannot be the owner; or the method is called through a call reference of
+    // sandboxed code whose Program was deleted, so that the owner is not known (qore#9565); the object is given the
+    // owner that matches no sandboxed caller (fails closed, qore#7921, qore#9040), and every sandbox of the thread
+    // still governs it
     if (qore_creation_receiver_lost()) {
         QoreSandboxContext* unrecorded = qore_sandbox_unrecorded_owner();
         unrecorded->ref();
@@ -412,10 +414,20 @@ bool qore_creator_is_sandbox_owner(const QoreSandboxContext*& owner_provenance) 
     qore_resolve_reflection_creator(pgm, self);
     // a builtin method that creates an object for its caller (QoreReceiverCallerCreationScope): the object of the
     // calling code decides, not the receiver, whose owner is not the creator of the new object; the calling code is
-    // compared without the receiver's frames (qore#9040)
+    // compared without the frames that the call applied for the receiver (qore#9040); if a method of the receiver
+    // called the builtin method, the receiver is the object of the calling code (qore#9565)
     const QoreObject* creation_receiver = qore_creation_receiver();
     if (creation_receiver && self == creation_receiver) {
         self = runtime_get_caller_object();
+    }
+    // through a call reference, the object is created for the code that created the reference: its Program is current,
+    // and its object is the one that it had then, not the one whose method makes the call (qore#9565)
+    if (const QoreCreationReference* reference = creation_receiver ? qore_creation_reference() : nullptr) {
+        // that Program was deleted: the caller, whose Program is current instead, does not own the object
+        if (reference->lost) {
+            return false;
+        }
+        self = reference->self;
     }
     if (pgm && qore_program_is_sandboxed(pgm)) {
         return true;
@@ -429,7 +441,7 @@ bool qore_creator_is_sandbox_owner(const QoreSandboxContext*& owner_provenance) 
     // an object whose owner could not be recorded (qore_sandbox_unrecorded_owner()) matches no caller: what trusted
     // class code creates in its methods while sandboxed code exists takes that owner too (fails closed, qore#7921)
     if (self_owner != qore_sandbox_unrecorded_owner() && !(creation_receiver
-            ? qore_receiver_caller_created(self_owner, creation_receiver)
+            ? qore_creation_caller_created(self_owner)
             : qore_sandbox_current_code_created(self_owner, true))) {
         return false;
     }
@@ -5216,6 +5228,19 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
             builtin_origin->deref();
         }
         builtin_origin = src_bo;
+    }
+}
+
+void qore_object_private::setSharedStateProvenance(const qore_object_private& source) {
+    assert(this != &source);
+    // true if code that a sandbox governs created the object, or a sandbox owns it; the restrictions of its creator
+    // alone do not count (qore#6948)
+    auto sandboxed = [] (const qore_object_private& o) {
+        return o.created_detached || o.created_unmanaged_sandboxed || o.getSandboxOwner()
+            || (o.sandbox_provenance && qore_provenance_is_sandbox_made(*o.sandbox_provenance));
+    };
+    if (sandboxed(source) || ((source.sandbox_provenance || source.builtin_origin) && !sandboxed(*this))) {
+        setCopyProvenance(source);
     }
 }
 

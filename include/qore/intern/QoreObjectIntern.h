@@ -2602,6 +2602,19 @@ public:
     //! Gives a copy of \a source, which no other code has yet, the creation provenance of \a source (qore#7033)
     DLLLOCAL void setCopyProvenance(const qore_object_private& source);
 
+    //! Gives an object that shares changeable state with \a source, and which no other code has yet, the creation
+    //! provenance of \a source if that is the stricter one (qore#9565)
+    /** A builtin method that returns another object for the state of its receiver (an alias) creates it for the calling
+        code.  The code that owns \a source can still change the state through \a source, so if a sandbox governs
+        \a source, the new object has its provenance and its owner, as a copy of it would, whoever calls the method: the
+        checks of a process-wide registration, which read what the object recorded, decide for both objects alike.
+        Otherwise the new object keeps those of the calling code, with the restrictions of the creator of \a source if
+        no sandbox governs the calling code.
+
+        @throw std::bad_alloc the caller must release the new object
+    */
+    DLLLOCAL void setSharedStateProvenance(const qore_object_private& source);
+
     //! Returns the sandbox context that owns the object, or nullptr if no sandbox owns it (qore#6842)
     //! Gives references to the values of the members of the object at every access level, from its internal storage
     //! (also the members of each class, private:internal members), for the value-aware registration checks (qore#7745)

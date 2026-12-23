@@ -16,6 +16,16 @@ enum EI : int {
     Two = 2,
 }
 
+typedef AbsoluteOrInt = union<softint, date<absolute>>;
+
+auto sub date_param(AbsoluteOrInt v) {
+    return v;
+}
+
+*union<date<relative>, softstring> sub date_return(date v) {
+    return v;
+}
+
 typedef UIS = union<int, string>;
 typedef UON = *union<int, string>;
 
@@ -75,6 +85,26 @@ union<softlist, object> sub param_softlist_object(union<softlist, object> v) {
 
 union<softlist, object> sub ret_softlist_object(B o) {
     return o;
+}
+
+# A typed hash or another non-scalar member must not decide the cast by itself (qore#9776).
+sub optional_casts(auto v, auto i, auto h, auto s, auto n, auto bad) {
+    show_call("cast-optional-hash-int-date", auto sub () { return cast<*union<hash<string, int>, int, date>>(5); });
+    show_call("cast-optional-hash-date-int", auto sub () { return cast<*union<hash<string, int>, date, int>>(5); });
+    show_call("cast-optional-int-hash-date", auto sub () { return cast<*union<int, hash<string, int>, date>>(5); });
+    show_call("cast-optional-int-date-hash", auto sub () { return cast<*union<int, date, hash<string, int>>>(5); });
+    show_call("cast-optional-date-hash-int", auto sub () { return cast<*union<date, hash<string, int>, int>>(5); });
+    show_call("cast-optional-date-int-hash", auto sub () { return cast<*union<date, int, hash<string, int>>>(5); });
+    show_call("cast-optional-hash-date", auto sub () { return cast<*union<hash<string, int>, *date>>(v); });
+    show_call("cast-optional-date-hash", auto sub () { return cast<*union<*date, hash<string, int>>>(v); });
+    show_call("cast-optional-hash-int", auto sub () { return cast<*union<hash<string, int>, int>>(i); });
+    show_call("cast-optional-int-hash", auto sub () { return cast<*union<int, hash<string, int>>>(h); });
+    show_call("cast-optional-list-int", auto sub () { return cast<*union<list<string>, int>>(i); });
+    show_call("cast-optional-enum-int", auto sub () { return cast<*union<EI, int>>(i); });
+    show_call("cast-optional-class-int", auto sub () { return cast<*union<B, int>>(i); });
+    show_call("cast-optional-hash-softint", auto sub () { return cast<*union<hash<string, int>, softint>>(s); });
+    show_call("cast-optional-nothing", auto sub () { return cast<*union<hash<string, int>, int>>(n); });
+    show_call("cast-optional-invalid", auto sub () { return cast<*union<hash<string, int>, int>>(bad); });
 }
 
 sub run(EI e, int i, float f, string s, B o) {
@@ -139,6 +169,39 @@ sub run(EI e, int i, float f, string s, B o) {
         hash<MH> mh = <MH>{"ie": MI::Two, "ei": MI::Two};
         show("module-hashdecl-int-enum", mh.ie);
         show("module-hashdecl-enum-int", mh.ei);
+    }
+
+    # A date member only keeps its own subtype (qore#9739). An incompatible date must reach the
+    # converting member in either order, also when the source has the same signature as the target.
+    {
+        date rel = 2s;
+        date abs = 2026-01-01;
+        show("param-absolute-relative", date_param(rel));
+        show("param-absolute-absolute", date_param(abs));
+        show("return-relative-absolute", date_return(abs));
+        show("return-relative-relative", date_return(rel));
+        union<softfloat, *date<relative>> opt = abs;
+        show("optional-relative-absolute", opt);
+        opt = rel;
+        show("optional-relative-relative", opt);
+        union<AbsoluteOrInt, bool> nested = rel;
+        show("nested-absolute-relative", nested);
+        show("cast-absolute-relative", cast<union<date<absolute>, softint>>(rel));
+        list<union<softint, date>> src = (rel, abs);
+        list<AbsoluteOrInt> dst = src;
+        show("list-absolute-relative", dst[0]);
+        show("list-absolute-absolute", dst[1]);
+        show("list-original-relative", src[0]);
+        hash<string, union<date<relative>, softnumber>> h = {"d": abs};
+        show("hash-relative-absolute", h.d);
+        union<date<absolute>, date<relative>, softstring> both = rel;
+        show("both-relative", both);
+        try {
+            union<int, date<absolute>> strict = rel;
+            show("strict-relative", strict);
+        } catch (hash<ExceptionInfo> ex) {
+            printf("strict-relative=%s\n", ex.err);
+        }
     }
 
     # dates and containers
@@ -292,4 +355,32 @@ sub run(EI e, int i, float f, string s, B o) {
     }
 }
 
+# A cast used as an lvalue cannot store through a container whose type it would have to change.
+sub container_casts(auto h, auto l) {
+    show_call("cast-write-wrong-hash", auto sub () {
+        cast<*union<hash<string, float>, string>>(h).a = 3;
+        return h;
+    });
+    show_call("cast-write-wrong-list", auto sub () {
+        cast<union<string, list<float>>>(l)[0] = 3;
+        return l;
+    });
+    if (h.a !== 1 || l[0] !== 1) {
+        throw "CAST-WRITE-ERROR", "a rejected cast modified the container";
+    }
+    cast<*union<string, hash<string, int>>>(h).a = 2;
+    cast<union<list<int>, string>>(l)[0] = 2;
+    if (h.a !== 2 || l[0] !== 2) {
+        throw "CAST-WRITE-ERROR", "a matching member must allow the write";
+    }
+    show("cast-write-hash", h);
+    show("cast-write-list", l);
+    show("cast-softlist-nothing", cast<*union<softlist<auto>, string>>(NOTHING));
+}
+
+hash<string, int> cast_hash = {"a": 1};
+list<int> cast_list = (1, 2);
+container_casts(cast_hash, cast_list);
+
+optional_casts(2020-01-01, 5, {"a": 1}, "5", NOTHING, new D());
 run(EI::Two, 1, 1.5, "1", new D());

@@ -309,7 +309,8 @@ class AOTQccCloseOnExecTest inherits QUnit::Test {
             "^" + AOTQccCloseOnExecTest::quoteRegex(qo) + "\\.d\\.tmp\\.[0-9]+$",
             "^" + AOTQccCloseOnExecTest::quoteRegex(src) + "$",
             # the temporary file (mkostemp()) that the stamp is published from
-            "^" + AOTQccCloseOnExecTest::quoteRegex(tmp.path) + "/\\.a\\.qo\\.compile-contract\\.tmp\\.[A-Za-z0-9]{6}$",
+            "^" + AOTQccCloseOnExecTest::quoteRegex(tmp.path)
+                + "/\\.a\\.qo\\.compile-contract\\.stamp\\.tmp\\.[0-9]+\\.[A-Za-z0-9]{6}$",
         ));
     }
 

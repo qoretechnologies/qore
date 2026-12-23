@@ -8675,6 +8675,17 @@ bool qore_ir_body_is_context_free(const AbstractQoreFunctionVariant* variant, co
         &BatchCalleeInfo::context_free_body);
 }
 
+bool qore_ir_closure_body_takes_captures_by_value(const AbstractQoreFunctionVariant* variant,
+        const QoreIRFunction& ir_func, const std::vector<const LocalVar*>& captures) {
+    // no batch callees: a body that makes a call is not proven to run no other code; never destroyed: code run by
+    // static destructors and atexit handlers can still use it (qore#8424)
+    static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& no_callees
+        = *new std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>;
+    std::unordered_set<const LocalVar*> capture_set(captures.begin(), captures.end());
+    return qore_aot_fast_entry_is_context_independent(variant, ir_func, no_callees,
+        capture_set.empty() ? nullptr : &capture_set);
+}
+
 //! Returns true if \a type_info is a plain, auto, or scalar-element list type whose construction/coercion
 //! cannot inspect class access, run user code, or hold objects when populated with scalar values.
 static bool qore_aot_is_scalar_or_auto_list_type(const QoreTypeInfo* type_info) {
@@ -21873,12 +21884,7 @@ static bool compileAOTClosureBodiesForOwner(size_t owner_index, QoreProgram* pgm
             std::vector<const LocalVar*> leaf_captures;
             if (!closure_capture_count
                     || qore_ir_get_readonly_scalar_closure_captures(*ir_func, closure_captures, leaf_captures)) {
-                std::unordered_set<const LocalVar*> leaf_capture_set(leaf_captures.begin(), leaf_captures.end());
-                // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-                static const std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>& no_callees
-                    = *new std::unordered_map<const AbstractQoreFunctionVariant*, BatchCalleeInfo>;
-                callref_leaf_body = qore_aot_fast_entry_is_context_independent(variant, *ir_func, no_callees,
-                    leaf_capture_set.empty() ? nullptr : &leaf_capture_set);
+                callref_leaf_body = qore_ir_closure_body_takes_captures_by_value(variant, *ir_func, leaf_captures);
             }
         }
         if ((dispatch || native_dispatch || native_guarded_dispatch || callref_candidate) && !metadata_only
@@ -28247,6 +28253,10 @@ bool QoreAOT::compile(QoreProgram* pgm,
                     body.embedLocalClosureFlags();
                     // Classify locals as IR-only vs AST-visible for optimization
                     body.computeIROnlyLocals();
+                    // A read of a top-level container/string/binary that the statement then changes in place
+                    // (e.g. splice l, l.size(), 0, x) is released after its last use, as in StatementBlock.cpp
+                    // and AOT function lowering, so that the in-place change does not copy it (qore#8695, qore#9644)
+                    body.releasePlainLocalReadsBeforeWrites(true);
                 };
                 prepare_top_level(*ir_func);
                 if (separate_native) {

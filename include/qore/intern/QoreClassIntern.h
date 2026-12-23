@@ -4597,6 +4597,12 @@ private:
         class is unchanged.
     */
     std::atomic<qore_ns_private*> decl_ns{nullptr};
+    //! stored namespace path (without leading "::") kept after decl_ns is cleared; guarded by dataLock() (qore#8784)
+    std::string decl_ns_path;
+    //! true once decl_ns_path and decl_ns_visible have been recorded from a namespace; guarded by dataLock() (qore#8784)
+    bool has_decl_ns_info = false;
+    //! true if the declaring namespace and all its ancestors are exported; guarded by dataLock() (qore#8784)
+    bool decl_ns_visible = true;
 public:
     BCList* scl = nullptr;          // base class list
     //! whether a base class of the class, at any level, is a builtin class: -1 not known yet, 0 no, 1 yes; known once
@@ -6106,6 +6112,30 @@ public:
     DLLLOCAL void namespaceOwnerChanged() {
         std::lock_guard<std::mutex> al(dataLock());
         resetNamespaceOwnerIntern();
+        if (const qore_ns_private* n = decl_ns.load(std::memory_order_relaxed)) {
+            recordNamespaceInfoIntern(n);
+        }
+    }
+
+    //! Returns true and copies the stored namespace path (without leading "::") if recorded; guarded by dataLock()
+    //! (qore#8784)
+    DLLLOCAL bool getStoredNamespacePath(std::string& out_path) const {
+        std::lock_guard<std::mutex> al(dataLock());
+        if (!has_decl_ns_info) {
+            return false;
+        }
+        out_path = decl_ns_path;
+        return true;
+    }
+
+    //! Returns true and writes the namespace path (without leading "::") and export visibility, reading the live
+    //! namespace if present or the stored values after namespaceDeleted() (qore#8784)
+    DLLLOCAL bool getNamespaceInfo(std::string& out_path, bool& visible) const;
+
+    //! Returns the stored export visibility of the declaring namespace (true if never in a namespace) (qore#8784)
+    DLLLOCAL bool isNamespaceVisible() const {
+        std::lock_guard<std::mutex> al(dataLock());
+        return has_decl_ns_info ? decl_ns_visible : true;
     }
 
     //! Returns the namespace that declared the class, or nullptr, for code that keeps it alive
@@ -6230,7 +6260,9 @@ public:
         // getNamespaceOwnerSlow()): the namespace is not destroyed until it is released
         qore_decl_ns_clear_lock(dataLock(), name.c_str());
         std::lock_guard<std::mutex> al(dataLock(), std::adopt_lock);
-        if (decl_ns.load(std::memory_order_relaxed) == n) {
+        if (n && decl_ns.load(std::memory_order_relaxed) == n) {
+            // refresh visibility (bool only, no allocation) before clearing decl_ns (qore#8784)
+            updateNamespaceVisibilityOnDeleteIntern(n);
             // set first, as the readers test (hasNamespace() || !ns_deleted) and (!hasNamespace() && ns_deleted)
             // (qore#8155)
             ns_deleted = true;
@@ -8984,7 +9016,15 @@ public:
     }
 
     DLLLOCAL bool parseCheckPrivateClassAccess(const qore_class_private* qc = parse_get_class_priv()) const;
+    //! Returns true if \a opc is this class or an accessible subclass of this class (qore#9344)
+    DLLLOCAL bool parseCheckSelfClassAccess(const qore_class_private* opc) const;
+    //! Returns true if this class or any resolved ancestor has an unresolved base class (qore#9344)
+    DLLLOCAL bool parseHasUnresolvedBase() const;
     DLLLOCAL bool runtimeCheckPrivateClassAccess(const qore_class_private* qc = runtime_get_class()) const;
+    //! Returns true if \a qc is this class or an accessible subclass of this class at runtime (qore#9344)
+    DLLLOCAL bool runtimeCheckSelfClassAccess(const qore_class_private* qc = runtime_get_class()) const;
+    //! Returns true if \a qc is this class or derives from this class through any inheritance edge (qore#9344)
+    DLLLOCAL bool runtimeCheckSelfClassMembership(const qore_class_private* qc = runtime_get_class()) const;
 
     // this = class to find in "oc"
     DLLLOCAL qore_type_result_e parseCheckCompatibleClass(const qore_class_private& oc) const {
@@ -9586,9 +9626,27 @@ public:
         return qc.priv->parseCheckPrivateClassAccess(oqc);
     }
 
+    //! Returns true if \a oqc is \a qc or an accessible subclass of \a qc (qore#9344)
+    DLLLOCAL static bool parseCheckSelfClassAccess(const QoreClass& qc,
+            const qore_class_private* oqc = parse_get_class_priv()) {
+        return qc.priv->parseCheckSelfClassAccess(oqc);
+    }
+
     DLLLOCAL static bool runtimeCheckPrivateClassAccess(const QoreClass& qc,
             const qore_class_private* oqc = runtime_get_class()) {
         return qc.priv->runtimeCheckPrivateClassAccess(oqc);
+    }
+
+    //! Returns true if \a oqc is \a qc or an accessible subclass of \a qc at runtime (qore#9344)
+    DLLLOCAL static bool runtimeCheckSelfClassAccess(const QoreClass& qc,
+            const qore_class_private* oqc = runtime_get_class()) {
+        return qc.priv->runtimeCheckSelfClassAccess(oqc);
+    }
+
+    //! Returns true if \a oqc is \a qc or derives from \a qc through any inheritance edge (qore#9344)
+    DLLLOCAL static bool runtimeCheckSelfClassMembership(const QoreClass& qc,
+            const qore_class_private* oqc = runtime_get_class()) {
+        return qc.priv->runtimeCheckSelfClassMembership(oqc);
     }
 
     //! Returns true if code running in a class context can call a variant of a method found by name at run time
@@ -9901,8 +9959,17 @@ private:
     //! sets the namespace; called with dataLock() held
     DLLLOCAL void setNamespaceIntern(qore_ns_private* n) {
         resetNamespaceOwnerIntern();
+        if (n) {
+            recordNamespaceInfoIntern(n);
+        }
         decl_ns.store(n, std::memory_order_release);
     }
+
+    //! Records decl_ns_path and decl_ns_visible from \a n; called with dataLock() held (qore#8784)
+    DLLLOCAL void recordNamespaceInfoIntern(const qore_ns_private* n);
+
+    //! Refreshes decl_ns_visible (no allocation) when \a n is being destroyed; called with dataLock() held (qore#8784)
+    DLLLOCAL void updateNamespaceVisibilityOnDeleteIntern(const qore_ns_private* n) noexcept;
 
     //! makes the readers look up the Program that owns the namespace again; called with dataLock() held
     DLLLOCAL void resetNamespaceOwnerIntern() const {

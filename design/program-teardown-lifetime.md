@@ -84,9 +84,12 @@ resolves a reference to a constant by name when the code first runs, where the o
 from the parse: the release list keeps the entries of the cleared lists by name until it deletes them, and the Program's
 teardown makes it the Program's `const_release_list`, which `qore_aot_resolve_constant_path_value()` searches for a
 name that the namespaces and classes no longer have; a reference that first runs then finds the same entry as the
-other modes, with the same result (`FirstReader` in `constant-teardown-destructors/teardown.q`).  An entry that
-another Program's list holds too keeps a reference of the release list while it can be found, as that Program can
-release it at any time.  The namespaces deleted with `QoreNamespace::clear()` and `purgeAll()` release their
+other modes, with the same result (`FirstReader` in `constant-teardown-destructors/teardown.q`).  The Program calls
+`releaseValues()` before clearing thread data but keeps the entries and the index until it has cleared both the
+family's data and the Program's own thread data.  A destructor run by that cleanup can still read a shared constant
+such as `stderr`, while a released constant still reads as no value (`ThreadReader` and `WarmReader`, #9826).
+An entry shared with another Program keeps a reference from the release list while it can be found, as the other
+Program can release it at any time.  The namespaces deleted with `QoreNamespace::clear()` and `purgeAll()` release their
 constants in the same way, but no Program searches their release list.
 
 A thread that deletes a Program it runs code in does not wait for itself: `deferDerefIfRunning()` keeps the
@@ -100,13 +103,15 @@ operator has its Program as its context from its registration and holds its coun
 `op_background_thread()` calls `leave_background_thread_program()` before that, as
 `ProgramThreadCountContextHelper::restoreContext()` restores the outer Program context before it releases the count
 (the runtime location, which the scoped location helpers restore for a nested context, is reset with it), so the
-thread's teardown (`ThreadData::del()`, which runs the destructors of its thread-local data) runs in no Program of its
+thread's teardown (`end_thread_data()`, which runs the destructors of its thread-local data) runs in no Program of its
 own, as a thread started with `q_run_thread()` does, while the Program can be deleted (qore#6629).  Every other
 thread end that frees thread data (`q_run_thread()` and its users, foreign and reserved foreign threads, the signal
 thread, the main thread) has no Program context then either, as only a `background` thread is registered with one;
 so a destructor that such a teardown runs enters its class's Program with a counted entry, which the Program's
 deletion waits for or refuses once `ptid` is set, and runs no code of a deleted Program (qore#7012; a fork child
-abandons the other threads' data without running it).
+abandons the other threads' data without running it).  The values of the exceptions of the thread's code, of its
+resource handlers and of the exit handler are destroyed before that, while the thread still holds its Program's count
+(qore#9699).
 
 The debug build calls `qore_program_private_base::dbg_teardown_hook` after step 2 (it can wait) and in step 3
 after `ptid` is set (under `plock`; it must not wait).  `dbg_hold_program_teardown()`,

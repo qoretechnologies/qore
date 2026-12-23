@@ -10259,7 +10259,7 @@ static bool qoreIrContainerLiteralMayRaise(const QoreTypeInfo* ti, bool hash, si
     // a constant value whose type is accepted as it is cannot fail the check
     for (size_t i = 0; i < count; ++i) {
         QoreValue value = entry(i);
-        if (!value.isValue() || !QoreTypeInfo::superSetOf(vt, value.getTypeInfo())) {
+        if (!value.isValue() || !QoreTypeInfo::storesListElementUnchecked(vt, value.getTypeInfo(), value)) {
             return true;
         }
     }
@@ -17178,7 +17178,6 @@ static bool qore_ir_type_may_require_dot_eval_name_dispatch(const QoreTypeInfo* 
     for (const QoreReturnSpec& spec : type_info->return_vec) {
         switch (spec.spec.getType()) {
             case NT_OBJECT:
-            case NT_HASH:
             case NT_WEAKREF:
             case NT_WEAKREF_HASH:
             case NT_REFERENCE:
@@ -17509,16 +17508,6 @@ QoreIRValue QoreIRLowering::lowerDotEval(const QoreValue& expr, std::string& err
             const QoreTypeInfo* receiver_type = m->getSourceType();
             pseudo_receiver_has_value = not_overridden && QoreTypeInfo::hasType(receiver_type)
                 && !QoreTypeInfo::parseAcceptsReturns(receiver_type, NT_NOTHING);
-        }
-        // a hash whose member of the method's name is a call reference is called through it before any
-        // pseudo-method (QoreDotEvalOperatorNode::evalWithBase()), and the reference checks its object before the
-        // arguments are evaluated: a receiver that can be a hash is checked (issue #6225)
-        if (pseudo_receiver_has_value) {
-            const QoreTypeInfo* source_type = m->getSourceType();
-            if (!QoreTypeInfo::hasType(source_type) || QoreTypeInfo::parseAcceptsReturns(source_type, NT_HASH)
-                    || QoreTypeInfo::parseAcceptsReturns(source_type, NT_WEAKREF_HASH)) {
-                pseudo_receiver_has_value = false;
-            }
         }
     }
     // a call of an overloaded user method that the parser resolved but that is dispatched by name at run time (see

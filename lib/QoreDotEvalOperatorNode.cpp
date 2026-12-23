@@ -35,6 +35,9 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/CallReferenceCallNode.h"
+#include "qore/intern/ObjectMethodReferenceNode.h"
+#include "qore/intern/QoreHashObjectDereferenceOperatorNode.h"
 #include "qore/intern/FunctionCallNode.h"
 #include "qore/intern/typed_hash_decl_private.h"
 
@@ -92,16 +95,19 @@ QoreValue QoreDotEvalOperatorNode::evalWithBaseCommon(QoreValue base, ExceptionS
         }
 
         case NT_WEAKREF_HASH: {
-            // FIXME: inefficient
-            // the hash is held with a reference of its own while its member is called (qore#7198)
-            ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
-            const AbstractQoreNode* ref = check_call_ref(*h, m->getName());
-            if (ref) {
-                if constexpr (Lexical) {
-                    return qore_resolved_call_reference_node_ops(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)).invokeLexical(m->getArgs(), xsink,
-                        policy);
-                } else {
-                    return reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(m->getArgs(), xsink);
+            // Built-in hash pseudo-methods take precedence over code stored under their name (qore#9710)
+            if (!(m->isPseudo() && m->pseudoAcceptsType(NT_HASH)) && !pseudo_classes_hash_has_method(m->getName())) {
+                // the hash is held with a reference of its own while its member is called (qore#7198)
+                ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
+                const AbstractQoreNode* ref = check_call_ref(*h, m->getName());
+                if (ref) {
+                    if constexpr (Lexical) {
+                        return qore_resolved_call_reference_node_ops(
+                            reinterpret_cast<const ResolvedCallReferenceNode*>(ref)).invokeLexical(m->getArgs(),
+                                xsink, policy);
+                    } else {
+                        return reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(m->getArgs(), xsink);
+                    }
                 }
             }
             // the type is known on this path, so it is not kept across the call above
@@ -116,17 +122,10 @@ QoreValue QoreDotEvalOperatorNode::evalWithBaseCommon(QoreValue base, ExceptionS
         }
 
         case NT_HASH: {
-            const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), m->getName());
-            if (ref) {
-                if constexpr (Lexical) {
-                    return qore_resolved_call_reference_node_ops(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)).invokeLexical(m->getArgs(), xsink,
-                        policy);
-                } else {
-                    return reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(m->getArgs(), xsink);
-                }
+            // a call that is not bound to a method of hashes finds what it calls by name
+            if (!(m->isPseudo() && m->pseudoAcceptsType(NT_HASH))) {
+                return evalHashByName<Lexical>(policy, base, xsink);
             }
-            // the type is known on this path, so it is not kept across the call above
-            bt = NT_HASH;
             break;
         }
 
@@ -135,6 +134,31 @@ QoreValue QoreDotEvalOperatorNode::evalWithBaseCommon(QoreValue base, ExceptionS
     }
 
     return evalPseudoWithBase<Lexical>(policy, base, bt, xsink);
+}
+
+template <bool Lexical>
+QoreValue QoreDotEvalOperatorNode::evalHashByName(LexicalSemanticPolicy policy, QoreValue base,
+        ExceptionSink* xsink) const {
+    const char* mname = m->getName();
+    // a built-in method takes precedence over code that the hash holds under its name, which is then not looked up
+    // (qore#9710)
+    if (const QoreMethod* pm = pseudo_classes_find_hash_method(mname)) {
+        // a named call resolved at run time has a receiver of a class type
+        assert(!m->getRuntimeArgNames());
+        if constexpr (Lexical) {
+            return pseudo_hash_method_eval(policy, *pm, base, m->getArgs(), xsink);
+        } else {
+            return pseudo_hash_method_eval(*pm, base, m->getArgs(), xsink);
+        }
+    } else if (const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), mname)) {
+        if constexpr (Lexical) {
+            return qore_resolved_call_reference_node_ops(
+                reinterpret_cast<const ResolvedCallReferenceNode*>(ref)).invokeLexical(m->getArgs(), xsink, policy);
+        } else {
+            return reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(m->getArgs(), xsink);
+        }
+    }
+    return evalPseudoWithBase<Lexical>(policy, base, NT_HASH, xsink);
 }
 
 template <bool Lexical>
@@ -278,10 +302,13 @@ int qore_check_method_call_receiver(QoreValue base, const char* name, const Qore
             break;
 
         case NT_WEAKREF_HASH: {
-            // a check that keeps nothing: the hash is held while its member is checked (qore#7198)
-            ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
-            if (const AbstractQoreNode* ref = check_call_ref(*h, name)) {
-                return qore_check_hash_call_ref(ref, xsink);
+            // Built-in hash pseudo-methods take precedence over code stored under their name (qore#9710)
+            if (!(pseudo && qore_pseudo_class_accepts_type(qc, NT_HASH)) && !pseudo_classes_hash_has_method(name)) {
+                // a check that keeps nothing: the hash is held while its member is checked (qore#7198)
+                ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
+                if (const AbstractQoreNode* ref = check_call_ref(*h, name)) {
+                    return qore_check_hash_call_ref(ref, xsink);
+                }
             }
             break;
         }
@@ -291,8 +318,11 @@ int qore_check_method_call_receiver(QoreValue base, const char* name, const Qore
             break;
 
         case NT_HASH:
-            if (const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), name)) {
-                return qore_check_hash_call_ref(ref, xsink);
+            // Built-in hash pseudo-methods take precedence over code stored under their name (qore#9710)
+            if (!(pseudo && qore_pseudo_class_accepts_type(qc, NT_HASH)) && !pseudo_classes_hash_has_method(name)) {
+                if (const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), name)) {
+                    return qore_check_hash_call_ref(ref, xsink);
+                }
             }
             break;
 
@@ -351,7 +381,7 @@ QoreValue QoreDotEvalOperatorNode::evalRuntimeNamedWithArgs(QoreListNode* args, 
     return call->execPseudoNamed({}, *base, xsink);
 }
 
-// A hash calls a code member of the same name before it tries the pseudo-method.
+// A hash calls a code member when the method name is not a built-in hash pseudo-method (qore#9710).
 static bool hashMayCallMember(const QoreTypeInfo* receiver) {
     if (!QoreTypeInfo::parseAcceptsReturns(receiver, NT_HASH)) {
         return false;
@@ -359,52 +389,6 @@ static bool hashMayCallMember(const QoreTypeInfo* receiver) {
     // A hashdecl can have a subtype that adds a callable member of this name.
     const QoreTypeInfo* member_type = QoreTypeInfo::getComplexHashValueType(receiver);
     return !QoreTypeInfo::hasType(member_type) || QoreTypeInfo::parseAccepts(member_type, codeTypeInfo);
-}
-
-bool QoreDotEvalOperatorNode::parseCallsHashMember(const QoreTypeInfo* receiver, const QoreFunction* func,
-        const QoreParseCallArgs& call_args, const QoreTypeInfo*& member_rt) const {
-    member_rt = nullptr;
-    // a named call or a call with explicit type arguments cannot call the code that a hash holds, which takes neither
-    if (call_args.named_args || m->hasExplicitTypeArgs()) {
-        return false;
-    }
-    // the type of the receiver decides, also the type that an assignment narrowed a variable of an auto type to: the
-    // value of such a variable has that type (hash<auto> h = {"a": 1} holds a hash<string, int>, which cannot be given
-    // code under a key), until an assignment of another value narrows it again
-    if (!QoreTypeInfo::parseAcceptsReturns(receiver, NT_HASH)) {
-        return false;
-    }
-    // the receiver can hold code under the name
-    const QoreTypeInfo* member_type;
-    // a hashdecl can hold code only in a member of the name that can hold code (unlike for hashMayCallMember(),
-    // which allows a member that a subtype adds, a hashdecl without such a member keeps the pseudo-method's checks)
-    if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(receiver)) {
-        const HashDeclMemberInfo* mi = typed_hash_decl_private::get(*hd)->parseFindMember(m->getName());
-        if (!mi) {
-            return false;
-        }
-        member_type = qore_substitute_type_params_if_needed(mi->getTypeInfo(), receiver);
-        if (QoreTypeInfo::hasType(member_type) && !QoreTypeInfo::parseAccepts(member_type, codeTypeInfo)) {
-            return false;
-        }
-    } else {
-        member_type = QoreTypeInfo::getComplexHashValueType(receiver);
-        if (QoreTypeInfo::hasType(member_type) && !QoreTypeInfo::parseAccepts(member_type, codeTypeInfo)) {
-            return false;
-        }
-        // the values of a hash have no declared code type that the result could have
-        member_type = nullptr;
-    }
-    // the pseudo-method does not accept the arguments, also with the values that they can have at run time
-    bool runtime_possible = false;
-    if (func->parseFindVariantNoDiagnostics(call_args.arg_type_info, parse_get_class_priv(), receiver, nullptr,
-            nullptr, &runtime_possible) || runtime_possible) {
-        return false;
-    }
-    if (const QoreComplexCodeTypeInfo* cct = QoreTypeInfo::getComplexCodeType(member_type)) {
-        member_rt = cct->getReturnType();
-    }
-    return true;
 }
 
 int QoreDotEvalOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
@@ -495,6 +479,50 @@ void QoreDotEvalOperatorNode::parseFoldPureCall(QoreValue& val, QoreParseContext
     xsink.clear();
 }
 
+//! returns true if every value of the type is a hash
+bool qore_type_is_hash(const QoreTypeInfo* type_info) {
+    if (!QoreTypeInfo::hasType(type_info)) {
+        return false;
+    }
+    for (const QoreReturnSpec& spec : type_info->return_vec) {
+        if (spec.spec.getType() != NT_HASH) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int QoreDotEvalOperatorNode::parseInitBraceCall(QoreValue& val, QoreParseContext& parse_context,
+        const QoreTypeInfo* receiver_type, int err) {
+    assert(val.getInternalNode() == this);
+    SimpleRefHolder<QoreDotEvalOperatorNode> del(this);
+    const QoreProgramLocation* call_loc = loc;
+    QoreValue receiver = left;
+    left = QoreValue();
+    QoreValue target;
+    // a hash type gives the call the return type of the code of the element.  A variable of a declared hash type that
+    // holds no value has no code to call, as a hash without the key: a built-in method called instead could return a
+    // value of another type than the code's
+    if (qore_type_is_hash(receiver_type)) {
+        target = new QoreHashObjectDereferenceOperatorNode(call_loc, receiver, new QoreStringNode(m->getName()),
+            nullptr, true);
+    } else {
+        // what is called depends on the value: see qore_make_brace_call_target()
+        ParseObjectMethodReferenceNode* ref = new ParseObjectMethodReferenceNode(call_loc, receiver,
+            strdup(m->getName()));
+        ref->setBraceCall();
+        target = ref;
+    }
+    CallReferenceCallNode* call = qore_make_reference_call(getSemanticPolicy(), call_loc, target, m->takeParseArgs());
+    val = call;
+    parse_context.typeInfo = nullptr;
+    // the receiver, which is initialized already, is not initialized again
+    if (parse_init_same_level(call, val, parse_context) && !err) {
+        err = -1;
+    }
+    return err;
+}
+
 int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
     // turn off "return value ignored" flags
@@ -507,6 +535,10 @@ int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& p
     // whose method is then dispatched at run time (qore#5774)
     if (const QoreTypeInfo* src = QoreTypeInfo::getTypeParameterSourceType(typeInfo)) {
         typeInfo = src;
+    }
+    // x{"name"}(...) with the name of a built-in hash method: a receiver that can be a hash is not called as x.name()
+    if (brace_call && (!QoreTypeInfo::hasType(typeInfo) || QoreTypeInfo::parseAccepts(hashTypeInfo, typeInfo))) {
+        return parseInitBraceCall(val, parse_context, typeInfo, err);
     }
     bool readonly_receiver = parse_is_readonly_receiver_expression(left, parse_context.pflag);
 
@@ -535,7 +567,7 @@ int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& p
         } else if (!QoreTypeInfo::hasType(typeInfo) || QoreTypeInfo::parseAccepts(objectTypeInfo, typeInfo)) {
             parse_context.recordUserCode("calls method", mname, "()");
             parse_context.user_code->append(" of a value whose class is not known when it is parsed");
-        } else if (hashMayCallMember(typeInfo)) {
+        } else if (hashMayCallMember(typeInfo) && !pseudo_classes_hash_has_method(mname)) {
             parse_context.recordUserCode("calls method", mname, "()");
             parse_context.user_code->append(" of a hash, which can call the code that the hash holds under the name");
         }
@@ -637,29 +669,14 @@ int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& p
             meth = pseudo_classes_find_method(typeInfo, mname, qc, possible_match);
 
             if (meth) {
-                QoreFunction* func = qore_method_private::get(*meth)->getFunction();
-                parse_context.typeInfo = nullptr;
-                QoreParseCallArgs call_args;
-                if (m->parseInitCallArgs(parse_context, call_args) && !err) {
-                    err = -1;
-                }
-                // a call that the pseudo-method does not accept calls the code that the hash can hold under the
-                // name (#2703)
-                const QoreTypeInfo* member_rt = nullptr;
-                if (parseCallsHashMember(typeInfo, func, call_args, member_rt)) {
-                    if (m->parseArgsFindVariant(parse_context, nullptr, nullptr, call_args) && !err) {
-                        err = -1;
-                    }
-                    parse_context.typeInfo = returnTypeInfo = member_rt;
-                    return err;
-                }
-
                 m->setPseudo(typeInfo);
                 // save method for optimizing calls later
                 m->parseSetClassAndMethod(qc, meth);
 
                 // check parameters, if any
-                if (m->parseArgsFindVariant(parse_context, func, nullptr, call_args) && !err) {
+                parse_context.typeInfo = nullptr;
+                QoreFunction* func = qore_method_private::get(*meth)->getFunction();
+                if (m->parseArgs(parse_context, func, nullptr) && !err) {
                     err = -1;
                 }
                 if (readonly_receiver
@@ -667,11 +684,6 @@ int QoreDotEvalOperatorNode::parseInitIntern(QoreValue& val, QoreParseContext& p
                         static_cast<const MethodVariantBase*>(m->getParseCheckVariant()), func)
                     && !err) {
                     err = -1;
-                }
-                // Operators must use the result of the code member when the hash can supply one (#7362).
-                if (hashMayCallMember(typeInfo)) {
-                    parse_context.analysis.clear();
-                    parse_context.typeInfo = nullptr;
                 }
                 returnTypeInfo = parse_context.typeInfo;
                 return err;
@@ -1031,11 +1043,16 @@ AbstractQoreNode* QoreDotEvalOperatorNode::makeCallReference() {
     left.clear();
     char *meth = m->takeName();
     const QoreProgramLocation* nloc = loc;
+    const bool brace_ref = brace_call;
     this->deref();
 
     //printd(5, "made parse object method reference: exp=%p meth=%s\n", exp, meth);
 
-    return new ParseObjectMethodReferenceNode(nloc, exp, meth);
+    ParseObjectMethodReferenceNode* rv = new ParseObjectMethodReferenceNode(nloc, exp, meth);
+    if (brace_ref) {
+        rv->setBraceReference();
+    }
+    return rv;
 }
 
 QoreOperatorNode* QoreDotEvalOperatorNode::copyBackground(ExceptionSink* xsink) const {

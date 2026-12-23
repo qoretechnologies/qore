@@ -140,16 +140,67 @@ teardown steps that append to the same `ExceptionSink`:
 | `START_FAILED` | the entry handler failed |
 
 A cancellation request does not determine the outcome; only the exception that ended the thread does. Exceptions
-raised after the snapshot (object release, `purge_thread_resources()`, the exit handler, thread-local destructors)
+raised after the snapshot (object release, `end_thread_resources()`, the exit handler, thread-local destructors)
 are reported in `cleanup_error` and do not change the outcome.
 
 ### Finish
 
-`op_background_thread()` currently ends with: exit handler (`entry_frame.exit()`), sandbox slot release, Program
-deregistration (`btp->del()`), thread-local data destruction (`td->del()`), `handleExceptions()`, thread cleanup
-functions, and TID release (`thread_list.deleteDataRelease()`).
+`op_background_thread()` ends with: thread resource handlers (`end_thread_resources()`), exit handler
+(`entry_frame.exit()`), sandbox slot release, Program deregistration (`btp->del()`), release of the Program that
+compiled the thread's code, if it is another one (`releaseProgram()`, see below), thread-local data destruction
+(`end_thread_data()`), thread cleanup functions, and TID release (`thread_list.deleteDataRelease()`).
 
-`FINISHED` is published after `td->del()` and before `deleteDataRelease()`:
+The exceptions of each step are reported (`handleExceptions()`) before the next step, not once at the end: reporting an
+exception destroys its values, whose destructors run Qore code. Such code enters its Program, and needs the thread's
+Program data (`ThreadData::tpd`) for that; it can also raise new exceptions, take thread resources and save
+thread-local data. `end_thread_data()` therefore releases the thread's data, reports the exceptions of that and
+releases the thread resources, until a round finds nothing. The thread keeps its (empty) Program data until
+`ThreadData` is deleted, the main thread until its last release (`delete_thread_local_data()`) (qore#9699).
+
+The rounds are bounded, as code can leave something new in each one, such as a thread resource handler that sets
+itself again. There is one count for all of them (`ThreadData::release_rounds`, `count_release_round()`): the rounds
+of `end_thread_data()`, each repetition of the release of the thread's data (`ThreadProgramData::del()`), and each
+purge of the thread's resources after which their cleanup has left new ones (qore#9789), also when a cleanup routine
+calls a cleanup function. After `QORE_THREAD_RELEASE_ROUNDS` rounds, `save_thread_data()` saves nothing, and the
+resources whose cleanup can run Qore code are refused with an exception before they are taken
+(`qore_check_set_thread_resource()`): in the Qore function `set_thread_resource()`, in `ConnectionPool::acquire()`
+(`resetResource()`), and where an action that uses a connection takes the transaction lock of a `Datasource` or a
+connection of a `DatasourcePool` that the thread does not hold already (the rollback runs the mutation observer); an
+action that needs none, such as the close of a statement, is not refused. The C++ function `set_thread_resource()`
+never refuses: a lock that is taken but not tracked would stay held with a pointer to the deleted `ThreadData`. A
+class of the library whose cleanup can run Qore code must therefore call the check first; the check is not exported
+to modules. The resources that the thread has at the limit are all cleaned up, after a last release of the thread's
+data, which can use a connection that the thread still holds (`end_thread_resources()` returns at the limit for
+that).
+
+The releases of resources in a thread that goes on have the same limit, and the count and the refusal are reset after
+them (`ReleaseRoundsHelper`): `release_thread_resources()` (a pool worker between two tasks, the signal thread after a
+handler, the main thread before the modules are deleted) and the deletion of a Program
+(`purge_pgm_thread_resources()`). Only a cleanup function that a program calls itself, `purge_thread_resources()`, has
+no limit.
+
+The data is released after `btp->del()`, so the thread does not count in its Program any more when the destructors of
+the data run. The values of the exceptions of the thread's code, its resource handlers and the exit handler are
+destroyed before `btp->del()`, as they were part of the code's work in the Program.
+
+The other thread ends (`q_run_thread()`, foreign threads, the main thread, the signal handling thread) use
+`end_thread_data()` in the same way. The threads that run the thread cleanup functions while they have their data
+(`tclist`; not the main thread and the signal handling thread) call it again after them. `op_background_thread()` and
+`q_run_thread()` then release what they captured from the starting code: its caller Program, its run-time parse options
+and its sandbox. No Qore code may run there, as the options and the sandbox do not govern the thread any more: the
+captures hold their Programs with dependency references only (debug builds assert that nothing is left). A Program that
+compiled the thread's code, but is not the one that it runs in, is held with a thread count
+(`QoreForeignCodeProgramHold`), whose release can complete a deletion and run destructors. It is therefore released
+before the thread's data (`QoreThreadRuntimeParseOptionsHelper::releaseProgram()`), like the Program of the thread.
+
+As the exceptions of each step are reported separately, a thread whose code raises an exception and that also holds a
+lock at its end writes two reports, not one with a chained exception.
+
+`cleanup_error` is the first exception that a step added to the thread's sink. An exception raised by the destructor of
+a value of another exception is reported by the sink that clears that one (`clearIntern()`), and is not in the event;
+nor is one raised by the release of the Program that compiled the thread's code.
+
+`FINISHED` is published after the thread's data has been released and before `deleteDataRelease()`:
 
 - the thread no longer counts in the Program and its thread-local destructors have run, so the event means the
   thread's work is over;

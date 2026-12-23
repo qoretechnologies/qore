@@ -143,6 +143,27 @@ public class ConnectConnection inherits ConnectionProvider::AbstractConnectionWi
             : AbstractConnectionWithInfo(name, desc, url, attributes, options) {
     }
 
+    #! Creates the connection from its configuration, as a connection store does
+    /** @param config with the following keys:
+        - \c name (required string): the connection name
+        - \c display_name (optional string): the display name
+        - \c short_desc (optional string): a short description in plain text
+        - \c desc (optional string): a long description with markdown formatting
+        - \c url (required string): the connection URL (connect:// or connects://)
+        - \c opts (optional hash): connection options
+        - \c logger (optional LoggerInterface object): logger for the connection
+        @param attr optional connection attributes
+        - \c monitor (optional bool): should the connection be monitored? Default: True
+        - \c enabled (optional bool): is the connection enabled? Default: True
+        - \c locked (optional bool): is the connection locked? Default: False
+        - \c debug_data (optional bool): debug data? Default: False
+        - \c tags (optional hash): tags for the connection; no default value
+
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
+    */
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+    }
+
     #! Returns a data provider for this connection
     /** @return a ConnectDataProvider configured for this connection
     */

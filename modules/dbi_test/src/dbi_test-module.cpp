@@ -691,6 +691,17 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
         return QoreValue();
     }
 
+    // "dbitest-result-set": the result is a statement of the connection, as a driver returns a result set (a cursor
+    // of Oracle, for example) with Datasource::getSQLStatementObjectForResultSet() (qore#9565)
+    if (str && !strcmp(str->c_str(), "dbitest-result-set")) {
+        ++conn->calls;
+        std::unique_ptr<DbiTestStmt> s(new DbiTestStmt);
+        s->sql = *str;
+        s->prepare_tid = q_gettid();
+        // the function takes the statement's data in every case, also when it throws
+        return ds->getSQLStatementObjectForResultSet(s.release());
+    }
+
     ++conn->direct_execs;
     ++conn->calls;
 

@@ -1,0 +1,90 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationDirFileTest
+
+#! the File and Dir objects of Dir::openFile() and Dir::openDir(), the operation of ReadOnlyFile::startPollRead() and
+#! the TermIOS object of File::getTerminalAttributes() are the caller's (qore#9565)
+class CallerCreationDirFileTest inherits CallerCreationTest {
+    public {
+        const Source = "
+#! a File open on a pseudo-terminal
+File sub own_terminal(hash<auto> ctx) {
+    File f();
+    f.open2(\"/dev/ptmx\", O_RDWR);
+    return f;
+}
+
+object sub terminal_attributes(File f, hash<auto> ctx) {
+    return f.getTerminalAttributes();
+}
+
+Dir sub own_dir(hash<auto> ctx) {
+    Dir d();
+    d.chdir(ctx.path);
+    return d;
+}
+
+ReadOnlyFile sub own_file(hash<auto> ctx) {
+    return new ReadOnlyFile(ctx.path + \"/f.txt\");
+}
+
+object sub open_file(Dir d, hash<auto> ctx) {
+    return d.openFile(\"f.txt\", O_RDONLY);
+}
+
+object sub open_dir(Dir d, hash<auto> ctx) {
+    return d.openDir(\"sub\");
+}
+
+object sub start_poll_read(ReadOnlyFile f, hash<auto> ctx) {
+    return f.startPollRead(ctx.path + \"/f.txt\");
+}
+";
+    }
+
+    constructor() : CallerCreationTest("CallerCreationDirFileTest", Source) {
+        addTestCase("Dir and File", \dirFile());
+        addTestCase("File::getTerminalAttributes()", \terminalAttributes());
+        set_return_value(main());
+    }
+
+    terminalAttributes() {
+        # a pseudo-terminal is needed, not a terminal on the standard streams
+        try {
+            File f();
+            f.open2("/dev/ptmx", O_RDWR);
+            f.getTerminalAttributes();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("no pseudo-terminal can be opened: %s: %s", ex.err, ex.desc));
+        }
+        check({
+            "File::getTerminalAttributes()": ("own_terminal", "terminal_attributes"),
+        });
+    }
+
+    dirFile() {
+        TmpDir td("caller-creation-");
+        mkdir(td.path + "/sub");
+        File f();
+        f.open2(td.path + "/f.txt", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("text");
+        f.close();
+        check({
+            "Dir::openFile()": ("own_dir", "open_file"),
+            "Dir::openDir()": ("own_dir", "open_dir"),
+            "ReadOnlyFile::startPollRead()": ("own_file", "start_poll_read"),
+        }, {"path": td.path});
+    }
+}

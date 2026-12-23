@@ -8,9 +8,51 @@
 %requires ../SqlUtil/PgsqlTestIsolation.qm
 %exec-class MigrationTest
 
+# Loses the answer to the first commit of each explicit transaction
+class LostCommitDatasource inherits Datasource {
+    public {
+        #! what happens to a transaction whose answer is lost: "committed" or "rolled back"
+        *string outcome;
+        int lost = 0;
+        int transactions = 0;
+    }
+
+    private {
+        bool in_transaction = False;
+        bool repeated = False;
+    }
+
+    constructor(string connstr) : Datasource(connstr) {
+    }
+
+    nothing beginTransaction() {
+        Datasource::beginTransaction();
+        in_transaction = True;
+        ++transactions;
+    }
+
+    nothing commit() {
+        if (!in_transaction || !outcome || repeated) {
+            Datasource::commit();
+            in_transaction = repeated = False;
+            return;
+        }
+        if (outcome == "committed") {
+            Datasource::commit();
+        } else {
+            Datasource::rollback();
+        }
+        in_transaction = False;
+        repeated = True;
+        ++lost;
+        throw "DATASOURCEPOOL-PROCESS-ERROR", "the answer to the commit was lost", {"commit_outcome_unknown": True};
+    }
+}
+
 class MigrationTest inherits QUnit::Test {
     constructor() : Test("DataSchemaTableMigration", "1.0") {
         addTestCase("nullable backfill", \backfill());
+        addTestCase("a page is repeated after a commit with an unknown outcome", \unknownCommit());
         set_return_value(main());
     }
 
@@ -88,6 +130,43 @@ class MigrationTest inherits QUnit::Test {
             matrix(ds, "binary", (), (), values, sql_type);
         }
         matrix(ds, "binary", (<4142>,), (<4142>,), (), pg ? "bytea" : "blob");
+    }
+
+    # The answer to the first commit of every page is lost; the page was either committed or rolled back.
+    unknownCommit() {
+        hash<auto> plan = contract("int", "validated_cast");
+        plan.backfill.batch_size = 3;
+        hash<auto> expected;
+        foreach *string outcome in ((NOTHING, "committed", "rolled back")) {
+            string label = outcome ?? "no error";
+            LostCommitDatasource ds("sqlite3:@:memory:");
+            on_exit ds.rollback();
+            ds.exec("create table payments (id integer primary key not null, legacy text)");
+            map ds.exec("insert into payments (id, legacy) values (%v, %v)", $#, $1), ("0", "x", "2", "3", "", "y", "6",
+                NULL, "z", "9");
+            ds.commit();
+
+            ds.outcome = outcome;
+            hash<auto> report = Schema::DataSchemaTableMigration::execute_with_report(ds, plan);
+            ds.outcome = NOTHING;
+            # 4 pages: 3 with 3 rows and one with 1 row
+            assertEq(outcome ? 4 : 0, ds.lost, label);
+            assertEq(outcome ? 8 : 4, ds.transactions, label);
+            hash<auto> result = {
+                "report": report,
+                "payments": ds.selectRows("select * from payments order by id"),
+                "quarantine": map $1 - "schema_migration_quarantined_at",
+                    ds.selectRows("select * from payments_quarantine order by id"),
+            };
+            if (!outcome) {
+                expected = result;
+                assertEq(5, report.updated_rows);
+                assertEq(4, report.newly_quarantined_rows);
+                assertEq((1, 4, 5, 8), (map $1.id, result.quarantine));
+                continue;
+            }
+            assertEq(expected, result, label);
+        }
     }
 
     # The conversion label records the plan. The canonical type determines the value to store.

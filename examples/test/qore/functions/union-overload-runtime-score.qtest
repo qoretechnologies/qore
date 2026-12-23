@@ -31,6 +31,12 @@ string sub d3(union<softint, string> p) { return "union:" + p.type(); }
 string sub d3r(union<softint, string> p) { return "union:" + p.type(); }
 string sub d3r(*softstring p) { return "*softstring:" + p.type(); }
 
+# The date validator and the converting softint spec both take NT_DATE (qore#9739).
+string sub dateLast(softint p) { return "softint:" + p.type(); }
+string sub dateLast(union<softint, date<absolute>> p) { return "union:" + p.type(); }
+string sub dateFirst(softint p) { return "softint:" + p.type(); }
+string sub dateFirst(union<date<absolute>, softint> p) { return "union:" + p.type(); }
+
 # softlist<string> and a union with a string member, both declaration orders and both member orders
 string sub s1(softlist<string> p) { return "softlist:" + p.type(); }
 string sub s1(union<softint, string> p) { return "union:" + p.type(); }
@@ -140,6 +146,7 @@ class K {
 
 class UnionOverloadRuntimeScoreTest inherits QUnit::Test {
     constructor() : Test("UnionOverloadRuntimeScore", "1.0") {
+        addTestCase("date subtype and conversion", \dateTest());
         addTestCase("#9141 pairs", \pairsTest());
         addTestCase("softlist<string> and unions", \softlistTest());
         addTestCase("int for a union with a converting first member", \intTest());
@@ -159,6 +166,16 @@ class UnionOverloadRuntimeScoreTest inherits QUnit::Test {
         assertEq(expect, untyped_res, label + ": untyped argument");
         assertEq(expect, ref(arg), label + ": call reference");
         assertEq(expect, call_function(fname, arg), label + ": call_function()");
+    }
+
+    dateTest() {
+        # The same call site sees alternating kinds of date. Only the absolute date is an exact match.
+        foreach date d in ((2026-01-01, 1s, 2026-01-02)) {
+            auto a = d;
+            string expected = d == 1s ? "softint:integer" : "union:date";
+            check("date last", expected, dateLast(d), dateLast(a), \dateLast(), "dateLast", d);
+            check("date first", expected, dateFirst(d), dateFirst(a), \dateFirst(), "dateFirst", d);
+        }
     }
 
     pairsTest() {

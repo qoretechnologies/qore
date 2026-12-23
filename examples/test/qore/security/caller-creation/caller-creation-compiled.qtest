@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class CallerCreationCompiledTest
+
+#! what a builtin method creates through a call reference is that of the code that created the reference, also if that
+#! code is compiled with qcc (qore#9565)
+/** The worker, a program of trusted code, creates references and closures in a function and in a method of an object
+    that tenant A owns, and calls them itself and through the code of the tenants A and B.  It is run in each execution
+    mode and as executables; caller-creation-references.qtest has the whole table.
+*/
+class CallerCreationCompiledTest inherits QUnit::Test {
+    public {
+        #! the expected results by creator and caller, whatever the class and the kind of call: "new" in the same code
+        #! gives the same
+        const Expected = {
+            "trusted": {
+                "trusted": "not governed, owner none",
+                "A": "governed, owner none",
+                "B": "governed, owner none",
+                "trusted in a method of A's object": "governed, owner none",
+                "B in a method of B's object": "governed, owner none",
+            },
+            "method of A's object": {
+                "trusted": "governed, owner A",
+                "A": "governed, owner A",
+                "B": "governed, owner none",
+                "trusted in a method of A's object": "governed, owner A",
+                "B in a method of B's object": "governed, owner none",
+            },
+        };
+
+        #! the calls that the worker compares
+        const Calls = ("new", "closure", "reference", "reference by name");
+    }
+
+    private {
+        string worker = get_script_dir() + "/caller-creation-compiled-worker.q";
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir tmp("caller-creation-compiled-");
+    }
+
+    constructor() : QUnit::Test("CallerCreationCompiledTest", "1.0", \ARGV) {
+        File f();
+        f.open2(tmp.path + "/f.txt", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("text");
+        f.close();
+        addTestCase("every execution mode", \modesTest());
+        addTestCase("qcc executables", \compiledTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            check(sprintf("%s -b --enable-debug --exec-mode=%s %s", quote(qore_bin), mode, quote(worker)), mode);
+        }
+    }
+
+    compiledTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        # the library that qcc and the executables run with: that of the interpreter
+        string libdir = quote(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        string env = sprintf("LD_LIBRARY_PATH=%s:$LD_LIBRARY_PATH DYLD_LIBRARY_PATH=%s:$DYLD_LIBRARY_PATH "
+            "QORE_LIBDIR=%s ", libdir, libdir, libdir);
+        foreach string opt in ("0", "3") {
+            string exe = sprintf("%s/worker-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s%s -O%s -o %s %s 2>&1", env, quote(qcc_bin), opt, quote(exe),
+                quote(worker)), \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (!rc) {
+                # -b must be the first argument of a compiled program
+                check(env + quote(exe) + " -b", "qcc -O" + opt);
+            }
+        }
+    }
+
+    #! runs the worker and compares its results
+    private check(string command, string desc) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s f.txt", command,
+            quote(tmp.path)));
+        assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+        assertEq(expectedOutput(), r.stdout, desc);
+        assertEq("", r.stderr, desc + ": stderr");
+    }
+
+    #! returns the output of the worker
+    private static string expectedOutput() {
+        hash<auto> creators = Expected + {"method of A's deleted object": Expected."method of A's object"};
+        string rv;
+        foreach string cls in ("Dir", "OverloadDir") {
+            foreach string how in (Calls) {
+                foreach hash<auto> creator in (creators.pairIterator()) {
+                    foreach hash<auto> caller in (creator.value.pairIterator()) {
+                        rv += sprintf("%s: %s: created by %s, called by %s: %s\n", cls, how, creator.key, caller.key,
+                            caller.value);
+                    }
+                }
+            }
+        }
+        return rv;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

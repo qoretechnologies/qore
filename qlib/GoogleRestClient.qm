@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module GoogleRestClient {
-    version = "1.1.0";
+    version = "1.2.0";
     desc = "user module for calling Google REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -105,6 +105,11 @@ printf("%Y\n", ans.body);
     variables.
 
     @section Googlerestclientrelnotes Release Notes
+
+    @subsection Googlerestclientv1_2_0 GoogleRestClient v1.2.0
+    - @ref GoogleRestClient::GoogleRestConnection constructed from a configuration without \c opts reports the
+      missing required options with \c CONNECTION-OPTION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9837">issue 9837</a>)
 
     @subsection Googlerestclientv1_1_0 GoogleRestClient v1.1.0
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -426,7 +431,7 @@ public class GoogleRestConnection inherits RestClient::RestConnection {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr)
-            : RestConnection(config + {"opts": GoogleRestConnection::getOptions(config.opts)}, attr) {
+            : RestConnection(config + {"opts": GoogleRestConnection::getOptions(config.opts ?? {})}, attr) {
     }
 
     #! returns \c "grest"

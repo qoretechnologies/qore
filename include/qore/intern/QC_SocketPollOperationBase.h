@@ -164,6 +164,20 @@ enum : int {
 //! Returns the caller-supplied inner operation of a DelegatingPollOperation that is a native operation, or nullptr
 DLLLOCAL SocketPollOperationBase* qore_delegating_poll_op_inner_base(SocketPollOperationBase* op);
 
+//! Returns the operation whose getOutput() creates a new object for the code that collects the output of @p op, or
+//! nullptr (qore#9565)
+/** Only an accept operation (SocketAcceptPollOperation) creates its output, the Socket of the accepted connection, when
+    its getOutput() is called, and runs no %Qore code doing so; a chain of DelegatingPollOperation objects whose inner
+    operations are all native is followed to it, as each one's getOutput() calls its inner operation's natively.
+    SocketPollOperationBase::getOutput() and DelegatingPollOperation::getOutput() call the getOutput() of the returned
+    operation in a creation scope for their caller.
+
+    Each level is decided by its exact type (a vtable load and a type_info comparison; both classes are final), so
+    that the call that most operations make returns after one comparison, and no member is added to the public
+    SocketPollOperationBase, whose layout is part of the module API (design/module-api-version.md)
+*/
+DLLLOCAL SocketPollOperationBase* qore_poll_output_creator_for_caller(SocketPollOperationBase* op);
+
 //! Returns the caller-supplied operation of the delegate step (PollPipeline::addDelegate()) that a PollPipeline runs,
 //! or nullptr
 DLLLOCAL SocketPollOperationBase* qore_poll_pipeline_delegate_op(SocketPollOperationBase* op);

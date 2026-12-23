@@ -1,0 +1,71 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes whose caller Programs set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class RestrictedModuleElevatedCapabilityTest
+
+#! Tests that an elevated host capability that module code of a restricted caller calls acts for the host (qore#8840)
+/** The caller Program has a sandbox and restrictive parse options, so that its calls of module code set the module
+    call state, and calls the library module Rmec, whose code calls a capability of the host that
+    SandboxManager::createSystemPolicyCall() made.  The capability acts for the application of the host Program, as it
+    does when the caller's own code calls it ("Elevated code acts for the application of its own Program" in the
+    sandboxing documentation); the module code attributed it to the caller's application.  The module's own code that is
+    not elevated runs for the caller's application.
+
+    The script restricted-module-elevated-capability/case.q runs in the default and in every execution mode, and its
+    output must be restricted-module-elevated-capability/expected.txt.  The application is read with a hook of the
+    debug library, so the test is skipped with a release library.
+*/
+class RestrictedModuleElevatedCapabilityTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+        #! the directory with the module, the script and the expected output
+        string src_dir;
+    }
+
+    constructor() : QUnit::Test("RestrictedModuleElevatedCapabilityTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        src_dir = get_script_dir() + "/restricted-module-elevated-capability";
+        addTestCase("elevated capability called by module code", \capabilityTest());
+        set_return_value(main());
+    }
+
+    #! runs the script in every mode, and compares the results of all modes at once, so a failure shows every mode
+    capabilityTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the application is read with a hook of the debug library");
+        }
+        string expected = ReadOnlyFile::readTextFile(src_dir + "/expected.txt");
+        hash<string, hash<auto>> want = {};
+        hash<string, hash<auto>> got = {};
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(mode));
+            want{mode} = {"stdout": expected, "stderr": "", "loader_warnings": (), "rc": 0};
+            got{mode} = {"stdout": r.stdout, "stderr": r.stderr, "loader_warnings": r.loader_warnings, "rc": r.rc};
+        }
+        assertEq(want, got);
+    }
+
+    #! the command that runs the script with a caller in \a mode (the default execution mode if \c "default")
+    private string command(string mode) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        string path = src_dir + ":" + qlib_dir + (env_dir ? ":" + env_dir : "");
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s %s", libqore_dir, libqore_dir, libqore_dir, path, qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, src_dir + "/case.q", mode);
+    }
+}

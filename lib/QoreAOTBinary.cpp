@@ -1570,6 +1570,18 @@ static void qore_aot_bind_default_function_call_variant(FunctionCallNode* fcn, c
     }
 }
 
+static const QoreMethod* qore_aot_find_default_static_method(const QoreClass* qc, const char* name) {
+    if (!qc || !name || !*name) {
+        return nullptr;
+    }
+    // A default is read during class loading. The loader's access can hide the local method
+    // and expose just the parent's overloads, as for a deferred call in the body (qore#9756).
+    if (const QoreMethod* local = qore_class_private::get(*qc)->parseFindLocalStaticMethod(name)) {
+        return local;
+    }
+    return qc->findStaticMethod(name);
+}
+
 //! binds the builtin variant that a deserialized no-argument static method call default resolves to
 static void qore_aot_bind_default_static_method_call_variant(StaticMethodCallNode* smcn, const QoreMethod* m) {
     assert(smcn);
@@ -3821,6 +3833,16 @@ static bool qore_aot_type_signature_has_weak_arg_type(const type_vec_t& arg_type
     return false;
 }
 
+const QoreMethod* qore_aot_local_static_call(const QoreClass* qc, const QoreAOTStaticMethodRef& ref) {
+    // findStaticMethod() checks the ambient class, which can be different from the lexical caller
+    // during lazy loading. It can return just the parent, losing a private:internal child variant
+    // before the value-based search can check access (qore#9756). Keep the complete overload set.
+    if (!qc || ref.sig_text || !ref.method_name) {
+        return nullptr;
+    }
+    return qore_class_private::get(*qc)->findLocalCommittedStaticMethod(ref.method_name);
+}
+
 const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signature(QoreProgram* pgm,
         QoreFunction* func, const char* arg_type_sig, const qore_class_private* class_ctx,
         const QoreTypeInfo* receiver_type_info, QoreTypeParamInstantiation* type_param_instantiation,
@@ -3858,28 +3880,27 @@ const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signat
         return nullptr;
     }
 
-    // Only argument types — not a resolved variant — were serialized because the
-    // parser deferred variant selection: the method is overloaded and selection
-    // depends on runtime argument types.  Runtime type-vector matching here is
-    // stricter than value-based dispatch and, for an overloaded method where a
-    // more-specific variant matches only via a defaulted trailing parameter (e.g.
-    // a (string, hash<auto>, X, *bool) overload alongside a less-specific
-    // (string, auto, X) overload, called with 3 args), it can select the
-    // less-specific exact-arg-count variant that the parser and interpreter would
-    // never pick.  For an overloaded method, defer variant selection to
-    // value-based runtime dispatch (matching the interpreter and develop's AOT
-    // path) rather than risk pre-binding the wrong variant.  Returning nullptr
-    // leaves the call node without a pre-bound variant, so it dispatches by value
-    // at call time.  This also avoids taking the program parse lock at AOT-load
-    // time (the single-variant fallback below would otherwise require it), which
-    // can invert lock order against a concurrent parse waiting on AOT init.
+    // Only argument types were serialized. With several local variants the type-vector search can
+    // prefer an exact argument count over a more specific overload with a defaulted parameter.
+    // Keep these calls unbound for value-based dispatch, as in the interpreter.
     if (func->numVariants() > 1) {
         return nullptr;
     }
 
+    // Some serialized calls lack the lexical class of the caller. A public-only search there can
+    // bind a parent even when the calling method or closure can see a private child overload.
+    if (!class_ctx && func->hasNonPublicMethodVariants()) {
+        return nullptr;
+    }
+
+    // numVariants() counts only the variants declared here. The type-vector search requires equal arity,
+    // so it can skip a child that accepts an omitted argument and bind the parent instead (qore#9756).
+    // For inherited overloads use only the parser's check below. If another variant can match, leave the
+    // choice to the same value-based dispatch as the interpreter.
     ExceptionSink xsink;
-    const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&xsink, arg_types, class_ctx,
-        receiver_type_info, type_param_instantiation);
+    const AbstractQoreFunctionVariant* variant = func->hasOnlyOwnVariants()
+        ? func->runtimeFindVariant(&xsink, arg_types, class_ctx, receiver_type_info, type_param_instantiation)
+        : nullptr;
     if (xsink) {
         xsink.clear();
     }
@@ -3896,10 +3917,8 @@ const AbstractQoreFunctionVariant* qore_aot_resolve_variant_from_arg_type_signat
         return variant;
     }
 
-    // Single variant only: runtime type-vector matching is stricter than the
-    // parser and can reject valid parse-time calls such as a hashdecl value
-    // passed to an optional hashdecl parameter.  Fall back to parse-equivalent
-    // matching (which can only resolve to that single variant here).
+    // The parser also accepts calls that the type-vector search rejects, such as a hashdecl value
+    // passed to an optional hashdecl parameter. It leaves the call unbound if the choice depends on values.
     //
     // That matching reads only committed variants, their signatures, and the
     // current Program's parse options -- the same committed data
@@ -18430,15 +18449,7 @@ bool QoreAOTBinaryDeserializer::finalizePreIndex(std::string& error) {
             const QoreClass* qc = !pd.class_path.empty()
                 ? resolveClassRefForSession(pd.class_path.c_str())
                 : nullptr;
-            const QoreMethod* m = nullptr;
-            if (qc && !pd.method_name.empty()) {
-                m = qc->findStaticMethod(pd.method_name.c_str());
-                if (!m) {
-                    qore_class_private* qcp = qore_class_private::get(
-                        *const_cast<QoreClass*>(qc));
-                    m = qcp->parseFindLocalStaticMethod(pd.method_name.c_str());
-                }
-            }
+            const QoreMethod* m = qore_aot_find_default_static_method(qc, pd.method_name.c_str());
             if (!m) {
                 error = "cannot resolve deferred static method default '";
                 error += qoreAOTDescribeClassRef(pd.class_path.c_str());
@@ -21906,15 +21917,7 @@ static bool readAndSetupVariantSignature(
             const QoreClass* qc = (class_path && *class_path)
                 ? qoreAOTResolveClassRefForDeserialization(pgm, class_path)
                 : nullptr;
-            const QoreMethod* m = nullptr;
-            if (qc && mname && *mname) {
-                m = qc->findStaticMethod(mname);
-                if (!m) {
-                    qore_class_private* qcp = qore_class_private::get(
-                        *const_cast<QoreClass*>(qc));
-                    m = qcp->parseFindLocalStaticMethod(mname);
-                }
-            }
+            const QoreMethod* m = qore_aot_find_default_static_method(qc, mname);
             if (m) {
                 StaticMethodCallNode* smcn = new StaticMethodCallNode(call_loc, m, (QoreParseListNode*)nullptr);
                 param_defaults[j] = QoreValue(smcn);

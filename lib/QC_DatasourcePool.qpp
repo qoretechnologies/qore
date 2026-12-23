@@ -1028,7 +1028,10 @@ ColumnarResult DatasourcePool::selectColumnar(string sql, ...) {
    if (*xsink) {
       return QoreValue();
    }
-   return qore_columnar_result_to_object(ds->selectColumnar(sql, *vargs, xsink), xsink);
+   QoreColumnarResult* columnar = ds->selectColumnar(sql, *vargs, xsink);
+   // the object is created for the code that calls this method, after the result (qore#9565)
+   QoreReceiverCallerCreationScope creation_scope(self);
+   return qore_columnar_result_to_object(columnar, xsink);
 }
 
 //! Executes an %SQL select statement on the server and returns the first row as a hash (the column values)
@@ -1189,7 +1192,10 @@ auto DatasourcePool::vselectTyped(string sql, *softlist<auto> arguments) [flags=
  */
 ColumnarResult DatasourcePool::vselectColumnar(string sql, *softlist<auto> arguments)
         [flags=NAMED_ARGS] {
-   return qore_columnar_result_to_object(ds->selectColumnar(sql, arguments, xsink), xsink);
+   QoreColumnarResult* columnar = ds->selectColumnar(sql, arguments, xsink);
+   // the object is created for the code that calls this method, after the result (qore#9565)
+   QoreReceiverCallerCreationScope creation_scope(self);
+   return qore_columnar_result_to_object(columnar, xsink);
 }
 
 //! Executes a select statement on the server and returns the first row as a hash (column names and values), taking a list for all bind arguments

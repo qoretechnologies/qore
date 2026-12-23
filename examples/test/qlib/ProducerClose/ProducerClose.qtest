@@ -161,9 +161,13 @@ class ProducerCloseTest inherits QUnit::Test {
         addTestCase("a completion during the close signal is the only one", \twoCompletersTest());
         addTestCase("a call reference is refused as the close request", \callReferenceTest());
         addTestCase("a sandboxed caller cannot have the host call its code", \sandboxTest());
+        addTestCase("a cancelled thread completes the run", \cancelledTest());
+        addTestCase("a thread that is cancelled in its close request completes the run", \cancelledRequestTest());
         addTestCase("misuse is refused", \misuseTest());
         addTestCase("the host's registration and completion cannot be reached from outside the classes",
             \privateMembersTest());
+        addTestCase("a submission ends once on release or starter failure", \submissionTest());
+        addTestCase("a cancelled worker releases its submission", \cancelSubmissionTest());
         set_return_value(main());
     }
 
@@ -301,6 +305,78 @@ class ProducerCloseTest inherits QUnit::Test {
         assertEq(0, order.get());
         assertEq("completed 1", host.log.get());
         assertEq("signal", st.signals.get());
+    }
+
+    #! A pool keeps the submission until it drops it. A starter that throws can also have saved or run the code.
+    submissionTest() {
+        ProducerCloseControl ctl();
+        TestState st();
+        ProducerCloseRun run = openRun(ctl, st);
+        Queue held();
+        Queue events();
+        code<nothing()> body = sub () { events.push("body"); };
+        code<nothing(bool)> done = sub (bool ran) { events.push(ran ? "ended" : "dropped"); };
+
+        assertTrue(run.threadStarted());
+        assertEq(42, run.startCountedThread(int sub (code fn) {
+            held.push(fn);
+            return 42;
+        }, body, done));
+        assertEq(1, run.getInfo().threads);
+        assertEq(0, events.size());
+        held.get();
+        assertEq(0, run.getInfo().threads);
+        assertEq("dropped", events.get(1s));
+
+        foreach bool started in (False, True) {
+            assertTrue(run.threadStarted());
+            code starter = int sub (code fn) {
+                held.push(fn);
+                if (started) {
+                    fn();
+                }
+                throw "START-ERROR", "refused";
+            };
+            assertThrows("START-ERROR", "refused", \run.startCountedThread(), (starter, body, done));
+            assertEq(0, run.getInfo().threads);
+            code late = held.get();
+            late();
+            if (started) {
+                assertEq("body", events.get(1s));
+            }
+            assertEq(started ? "ended" : "dropped", events.get(1s));
+            assertEq(0, events.size(), "a late or duplicate invocation does nothing");
+        }
+        run.finish();
+        assertTrue(run.isClosed());
+    }
+
+    #! Cancellation can interrupt the invocation itself. Release the queued reference in either case.
+    cancelSubmissionTest() {
+        foreach bool execute in (True, False) {
+            ProducerCloseControl ctl();
+            TestState st();
+            ProducerCloseRun run = openRun(ctl, st);
+            Queue held();
+            Queue ended();
+            assertTrue(run.threadStarted());
+            run.startCountedThread(int sub (code fn) {
+                held.push(fn);
+                return 42;
+            }, sub () {}, sub (bool ran) { ended.push(ran); });
+            run.finish();
+            assertEq(1, run.getInfo().threads);
+            ProducerCloseTest::runCancelled(sub () {
+                *code fn;
+                defer_thread_cancel(sub () { fn = held.get(); });
+                if (execute) {
+                    fn();
+                }
+            });
+            assertTrue(run.waitClosed(2s));
+            assertEq(0, run.getInfo().threads);
+            assertEq(1, ended.size());
+        }
     }
 
     threadTest() {
@@ -754,6 +830,152 @@ hash<auto> sub try_register(*ProducerClose::ProducerCloseControl given) {
         TestState st();
         openRun(trusted, st);
         assertEq("registered 1", host.log.get());
+    }
+
+    #! calls code in a new thread with a cancellation request pending
+    /** @return the error that the code raised, if any
+    */
+    private static *string runCancelled(code<nothing()> c, *code<nothing()> setup) {
+        Queue tids();
+        Queue result();
+        Counter gate(1);
+        background sub () {
+            on_error result.push("SETUP-ERROR");
+            if (setup) {
+                setup();
+            }
+            on_exit {
+                *string err;
+                try {
+                    c();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                result.push(err);
+            }
+            try {
+                # the request is made while it is deferred, so that it is pending afterwards
+                defer_thread_cancel(sub () {
+                    tids.push(gettid());
+                    gate.waitForZero(20s);
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the request; it stays pending
+            }
+        }();
+        cancel_thread(tids.get(20s), "test");
+        gate.dec();
+        return result.get(20s);
+    }
+
+    cancelledTest() {
+        hash<string, code<nothing(ProducerCloseRun)>> before = {
+            "thread": sub (ProducerCloseRun run) { run.threadStarted(); },
+            "thread recorded first": sub (ProducerCloseRun run) { run.threadStarted(); },
+            "late thread": sub (ProducerCloseRun run) { run.threadStarted(); },
+            "thread not started": sub (ProducerCloseRun run) { run.threadStarted(); },
+            "hold": sub (ProducerCloseRun run) { run.addHold(); },
+        };
+        hash<string, code<nothing(ProducerCloseRun)>> setup = {
+            "late thread": sub (ProducerCloseRun run) { run.threadRunning(); },
+            "callback": sub (ProducerCloseRun run) { run.enter(); },
+        };
+        hash<string, code<nothing(ProducerCloseRun)>> after = {
+            "thread": sub (ProducerCloseRun run) {
+                on_exit run.threadEnded();
+                run.threadRunning();
+            },
+            "thread recorded first": sub (ProducerCloseRun run) {
+                run.threadRunning();
+                on_exit run.threadEnded();
+            },
+            "late thread": sub (ProducerCloseRun run) { run.threadEnded(); },
+            "thread not started": sub (ProducerCloseRun run) { run.threadNotStarted(); },
+            "hold": sub (ProducerCloseRun run) { run.releaseHold(); },
+            "callback": sub (ProducerCloseRun run) { run.leave(); },
+            "finish": sub (ProducerCloseRun run) { run.finish(); },
+        };
+        foreach string label in (keys after) {
+            # the work ends before or after the close request
+            foreach bool closing in (False, True) {
+                if (closing && label == "finish") {
+                    continue;
+                }
+                cancelledCase(label + (closing ? ", closing" : ""), closing, before{label}, setup{label},
+                    after{label});
+            }
+        }
+    }
+
+    cancelledRequestTest() {
+        TestHost host();
+        ProducerCloseControl ctl;
+        {
+            ThreadCapabilityScope scope(host.caps());
+            ctl = new ProducerCloseControl();
+        }
+        TestState st();
+        ProducerCloseRun run = openRun(ctl, st);
+        Queue result();
+        background sub () {
+            *string err;
+            try {
+                # cancelled by another thread while the close signal runs; the request stays pending
+                int tid = gettid();
+                run.requestClose(sub () {
+                    Counter requested(1);
+                    background sub () {
+                        cancel_thread(tid, "test");
+                        requested.dec();
+                    }();
+                    defer_thread_cancel(sub () { requested.waitForZero(20s); });
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            result.push(err);
+        }();
+        *string err = result.get(20s);
+        assertTrue(!exists err || err == "THREAD-CANCELLED", "no other error: " + (err ?? "none"));
+        assertTrue(run.isClosed(), "the run has completed");
+        assertEq(1, host.completed(1), "the host was told once");
+    }
+
+    private cancelledCase(string label, bool closing, *code<nothing(ProducerCloseRun)> before,
+            *code<nothing(ProducerCloseRun)> setup, code<nothing(ProducerCloseRun)> after) {
+        TestHost host();
+        ProducerCloseControl ctl;
+        {
+            ThreadCapabilityScope scope(host.caps());
+            ctl = new ProducerCloseControl();
+        }
+        TestState st();
+        ProducerCloseRun run = openRun(ctl, st);
+        if (before) {
+            before(run);
+        }
+        code<nothing()> body = sub () {
+            if (closing) {
+                # made here, as a callback is refused once the run is closing
+                defer_thread_cancel(sub () { run.requestClose(); });
+            }
+            after(run);
+        };
+        *code<nothing()> prepare;
+        if (setup) {
+            prepare = sub () { setup(run); };
+        }
+        *string err = ProducerCloseTest::runCancelled(body, prepare);
+        # the cancellation is raised at the next cancellation point: in the call or after it
+        assertTrue(!exists err || err == "THREAD-CANCELLED", label + ": no other error: " + (err ?? "none"));
+        hash<ProducerCloseInfo> info = run.getInfo();
+        assertEq((0, 0, 0), (info.threads, info.holds, info.in_flight), label + ": nothing is left in progress");
+        # a finished run completes without a close request
+        assertEq(closing || label == "finish", run.isClosed(), label + ": completed by the work itself");
+        run.requestClose();
+        assertTrue(run.isClosed(), label + ": the run has completed");
+        assertEq(1, host.completed(1), label + ": the host was told once");
+        assertFalse(run.inRun(), label);
     }
 
     misuseTest() {

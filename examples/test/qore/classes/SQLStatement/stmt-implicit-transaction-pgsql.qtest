@@ -49,6 +49,8 @@ public class StmtImplicitTransactionPgsqlTest inherits QUnit::Test {
         addTestCase("a describe-only execution starts the transaction", \describeTest());
         addTestCase("a statement that fails after the implicit begin", \failedStatementTest());
         addTestCase("SQLStatement::rollback() and SQLStatement::commit()", \statementCommitRollbackTest());
+        addTestCase("a select for update made through a statement locks the row", \selectForUpdateTest());
+        addTestCase("the end of a statement does not end the transaction", \statementEndTest());
         addTestCase("an explicit transaction is unchanged", \explicitTransactionTest());
         addTestCase("an autocommit datasource is unchanged", \autocommitTest());
         addTestCase("a statement of a DatasourcePool", \poolTest());
@@ -223,6 +225,46 @@ public class StmtImplicitTransactionPgsqlTest inherits QUnit::Test {
             stmt.commit();
         }
         assertEq(1, committedRows(), "a statement after the rollback of a failed transaction commits");
+    }
+
+    selectForUpdateTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        ds.exec(sprintf("insert into %s values (10)", TableName));
+        ds.commit();
+        Datasource other(getConnStr());
+        string sql = sprintf("select id from %s for update skip locked", TableName);
+        SQLStatement stmt(ds);
+        stmt.prepare(sprintf("select id from %s for update", TableName));
+        assertTrue(stmt.next(), "the row is read");
+        assertEq((), other.selectRows(sql), "the row is locked");
+        other.rollback();
+        stmt.commit();
+        assertEq(1, other.selectRows(sql).size(), "the commit released the row");
+        other.rollback();
+    }
+
+    statementEndTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        int pid = ds.selectRow("select pg_backend_pid() as pid").pid;
+        ds.rollback();
+        Datasource other(getConnStr());
+        code state = string sub () {
+            on_exit other.rollback();
+            return other.selectRow("select state from pg_stat_activity where pid = %v", pid).state;
+        };
+        SQLStatement stmt(ds);
+        stmt.prepare("select 1 as x");
+        while (stmt.next()) {
+        }
+        assertEq("idle in transaction", state(), "after the last row");
+        stmt.close();
+        assertEq("idle in transaction", state(), "after close()");
+        delete stmt;
+        assertEq("idle in transaction", state(), "after the deletion of the statement");
+        ds.commit();
+        assertEq("idle", state(), "after the commit");
     }
 
     statementCommitRollbackTest() {

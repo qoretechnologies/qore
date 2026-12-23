@@ -32,6 +32,7 @@
 #include <qore/QoreColumnarResult.h>
 
 #include "qore/intern/QC_ColumnarResult.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 // Type tag only — `AbstractSQLStatement` is a Qore-language abstract class
 // implemented per-driver (e.g. Qore::SQL::SQLStatement).  No C++ iterator
@@ -69,8 +70,11 @@ static QoreObject* qore_abstract_sqlstatement_fetch_columnar(QoreObject* self, i
         return nullptr;
     }
 
-    return qore_columnar_result_to_object(
-        qore_columnar_result_from_value(*result, nullptr, "AbstractSQLStatement::fetchColumns()", xsink), xsink);
+    QoreColumnarResult* columnar = qore_columnar_result_from_value(*result, nullptr,
+        "AbstractSQLStatement::fetchColumns()", xsink);
+    // the object is created for the code that calls this method, after the result (qore#9565)
+    QoreReceiverCallerCreationScope creation_scope(self);
+    return qore_columnar_result_to_object(columnar, xsink);
 }
 
 //! This class defines an abstract interface for the @ref Qore::SQL::SQLStatement "SQLStatement" class

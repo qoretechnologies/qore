@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module Sap4HanaRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling SAP4Hana REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -87,6 +87,11 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section sap4hanarestclientrelnotes Release Notes
+
+    @subsection sap4hanarestclientv1_4 Sap4HanaRestClient v1.4
+    - correct the scheme name and HTTPS mapping of @ref Sap4HanaRestClient::Sap4HanaRestConnection
+      to match the registered scheme \c sap4hanarests
+      (<a href="https://github.com/qoretechnologies/qore/issues/9840">issue 9840</a>)
 
     @subsection sap4hanarestclientv1_3 Sap4HanaRestClient v1.3
     - code that is lent a connection now gets its OAuth2 options instead of \c PERMISSION-DENIED: lending an object
@@ -259,10 +264,10 @@ public class Sap4HanaRestConnection inherits RestClient::RestConnection {
             "desc": "A connection to SAP S/4 Hana REST API services",
             "cls": Class::forName("Sap4HanaRestConnection"),
             "schemes": {
-                "sap4haharests": True,
+                "sap4hanarests": True,
             },
             "base_scheme_map": {
-                "https": "sap4haharests",
+                "https": "sap4hanarests",
             },
             "options": RestConnection::ConnectionScheme.options + {
                 "apikey": <ConnectionOptionInfo>{

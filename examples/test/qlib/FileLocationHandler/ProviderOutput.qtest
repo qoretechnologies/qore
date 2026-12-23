@@ -1,0 +1,1022 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires CsvUtil
+%requires FixedLengthUtil
+%requires EdifactUtil
+%requires JsonFileDataProvider
+%requires YamlDocumentDataProvider
+%requires FileDataProvider
+%requires FileLocationHandler
+%requires Hl7v2Util
+
+%exec-class ProviderOutputTest
+
+#! Inspecting a write provider must not create or truncate a file (qore#9835)
+class ProviderOutputTest inherits QUnit::Test {
+    private {
+        const Spec = {"r": {"a": {"length": 1, "type": "string"}}};
+        const Names = ("csv", "csv-direct", "fixed", "fixed-direct", "edi", "edi-direct", "json", "yaml",
+            "hl7", "file");
+
+        #! The providers that open their destination with the first record
+        const FileNames = ("csv", "csv-direct", "fixed", "fixed-direct", "edi", "edi-direct");
+
+        #! The code of the Programs that create providers and that they are lent to
+        const ProgramSource = '
+%requires DataProvider
+%requires CsvUtil
+%requires FixedLengthUtil
+%requires EdifactUtil
+const Spec = {"r": {"a": {"length": 1, "type": "string"}}};
+AbstractDataProvider sub make(string name, string path) {
+    switch (name) {
+        case "csv": return new CsvWriteDataProvider({"path": path, "headers": ("a",)});
+        case "csv-direct": return new CsvWriteDataProvider(path, {"headers": ("a",)});
+        case "fixed": return new FixedLengthWriteDataProvider({"path": path, "spec": Spec});
+        case "fixed-direct": return new FixedLengthWriteDataProvider(path, Spec, {"file_flags": O_TRUNC});
+        case "edi": return new EdifactWriteDataProvider({"path": path});
+        case "edi-direct": return new EdifactWriteDataProvider(path);
+    }
+    throw "TEST-ERROR", name;
+}
+AbstractDataProvider sub makeConfined(string root, string name, string path) {
+    return SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, \make(), (name, path));
+}
+string sub useError(AbstractDataProvider p, hash<auto> rec) {
+    try {
+        p.createRecord(rec);
+        p.finishCreate();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
+    }
+    return "ok";
+}
+# createRecord() gives the error of the output in the description
+string sub use(AbstractDataProvider p, hash<auto> rec) {
+    string err = useError(p, rec);
+    *string rv = (err =~ x/^(?:CREATE-RECORD-ERROR: )?([-A-Z]+): /)[0];
+    return rv ?? err;
+}
+auto sub call(code c) {
+    return c();
+}
+';
+
+        #! Code that makes a link that leads out of the directory that its call is confined to
+        const MoveLinkSource = '
+# runs in a call that is confined to root: the link leads to a file in root until it is moved
+string sub moveLink(string root, string name, hash<auto> rec) {
+    string path = root + "/a/l";
+    AbstractDataProvider p = make(name, path);
+    unlink(path);
+    symlink("../../outside", root + "/a/b/l");
+    rename(root + "/a/b/l", path);
+    return useError(p, rec);
+}
+';
+    }
+
+    constructor() : Test("provider output", "1.0", \ARGV) {
+        addTestCase("inspect and discard", \inspectTest());
+        addTestCase("first record and empty result", \outputTest());
+        addTestCase("constructor options and delayed open errors", \errorTest());
+        addTestCase("changing directories cannot redirect output", \locationTest());
+        addTestCase("a provider of the host is lent before its output is opened", \lendTest());
+        addTestCase("a provider with a network location is lent", \lendNetworkTest());
+        addTestCase("a creator that may not write the file", \confinedTest());
+        addTestCase("open errors", \openErrorTest());
+        addTestCase("different threads", \threadTest());
+        addTestCase("refused and later records", \recordTest());
+        addTestCase("failed outputs", \failedOutputTest());
+        addTestCase("derived classes", \derivedClassTest());
+        addTestCase("providers can be serialized", \serializationTest());
+        addTestCase("complete data that the receiver refuses are not sent again", \refusedDataTest());
+        set_return_value(main());
+    }
+
+    private static AbstractDataProvider provider(string name, string path) {
+        switch (name) {
+            case "csv": return new CsvWriteDataProvider({"path": path, "headers": ("a",)});
+            case "csv-direct": return new CsvWriteDataProvider(path, {"headers": ("a",)});
+            case "fixed": return new FixedLengthWriteDataProvider({"path": path, "spec": Spec});
+            case "fixed-direct": return new FixedLengthWriteDataProvider(path, Spec, {"file_flags": O_TRUNC});
+            case "edi": return new EdifactWriteDataProvider({"path": path});
+            case "edi-direct": return new EdifactWriteDataProvider(path);
+            case "json": return new JsonFileWriteDataProvider({"path": path});
+            case "yaml": return new YamlDocumentWriteDataProvider({"path": path});
+            case "hl7": return new Hl7v2WriteDataProvider({"path": path});
+            case "file": return new FileCreateDataProvider({"root": dirname(path)});
+        }
+        throw "TEST-ERROR", name;
+    }
+
+    private static seed(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("original");
+    }
+
+    inspectTest() {
+        TmpDir dir("output-inspect-");
+        foreach string name in (Names) {
+            foreach bool exists_before in (False, True) {
+                string path = dir.path + "/" + name;
+                if (exists_before) {
+                    seed(path);
+                }
+                AbstractDataProvider p = provider(name, path);
+                assertEq(exists_before, is_file(path), name);
+                p.getInfo();
+                p.getCreateOptions();
+                p.getCreateRecordType();
+                try {
+                    p.getRecordType();
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(name == "hl7" ? "UNIMPLEMENTED" : "INVALID-OPERATION", ex.err, name);
+                }
+                # Write-only providers can refuse an example that requires reading the first record.
+                try {
+                    p.getExampleRecordData();
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("INVALID-OPERATION", ex.err, name);
+                }
+                p.rollback();
+                delete p;
+                assertEq(exists_before, is_file(path), name);
+                if (exists_before) {
+                    assertEq("original", ReadOnlyFile::readTextFile(path), name);
+                }
+            }
+        }
+    }
+
+    private static hash<auto> record(string name, string path) {
+        if (name =~ /^fixed/) {
+            return {"type": "r", "record": {"a": "x"}};
+        }
+        if (name =~ /^edi/) {
+            return {"tag": "UNH", "elements": ("x",)};
+        }
+        if (name == "hl7") {
+            return {"tag": "PID", "fields": ("x",)};
+        }
+        if (name == "file") {
+            return {"path": basename(path), "data": "x"};
+        }
+        return {"a": "x"};
+    }
+
+    outputTest() {
+        TmpDir dir("output-create-");
+        foreach string name in (Names) {
+            string path = dir.path + "/" + name;
+            AbstractDataProvider p = provider(name, path);
+            if (name == "file") {
+                p.doRequest(record(name, path));
+            } else {
+                p.createRecord(record(name, path));
+            }
+            if (name != "json" && name != "yaml") {
+                assertTrue(is_file(path), name);
+            }
+            p.finishCreate();
+            string data = ReadOnlyFile::readTextFile(path);
+            assertTrue(data =~ /x/, name);
+            if (name =~ /^csv/) {
+                assertEq("a\nx\n", data, name);
+            }
+            if (name != "file" && name != "hl7") {
+                unlink(path);
+                AbstractDataProvider missing = provider(name, path);
+                assertFalse(is_file(path), name);
+                missing.finishCreate();
+                assertTrue(is_file(path), name);
+                seed(path);
+                AbstractDataProvider empty = provider(name, path);
+                assertEq("original", ReadOnlyFile::readTextFile(path), name);
+                empty.finishCreate();
+                string expected = name =~ /^csv/ ? "a\n" : (name == "json" ? "[]" : "");
+                assertEq(expected, ReadOnlyFile::readTextFile(path), name);
+            }
+        }
+    }
+
+    errorTest() {
+        TmpDir dir("output-error-");
+        string path = dir.path + "/missing/output";
+        assertThrows("CSVFILEWRITER-ERROR", sub () {
+            new CsvWriteDataProvider(path, {"datamap": "invalid"});
+        });
+        assertThrows("FIXED-LENGTH-UTIL-PADDING-ERROR", sub () {
+            new FixedLengthWriteDataProvider(path, {"r": {"a": {"length": 1, "padding": "bad"}}});
+        });
+        foreach string name in (Names) {
+            if (name == "file") {
+                continue;
+            }
+            AbstractDataProvider p = provider(name, path);
+            *string msg;
+            try {
+                p.createRecord(record(name, path));
+                p.finishCreate();
+            } catch (hash<ExceptionInfo> ex) {
+                msg = ex.desc;
+            }
+            assertTrue(exists msg && msg.find(path) >= 0, name + ": " + (msg ?? "no error"));
+        }
+    }
+
+    locationTest() {
+        TmpDir dir("output-path-");
+        TmpDir other("output-other-");
+        string cwd = getcwd2();
+        on_exit chdir(cwd);
+        foreach string name in (Names) {
+            if (name == "file") {
+                continue;
+            }
+            assertEq(0, chdir(dir.path));
+            AbstractDataProvider p = provider(name, name);
+            assertEq(0, chdir(other.path));
+            p.createRecord(record(name, name));
+            p.finishCreate();
+            assertTrue(is_file(dir.path + "/" + name), name);
+            assertFalse(is_file(other.path + "/" + name), name);
+        }
+    }
+
+    private static AbstractDataProvider callMaker(Program p, string name, string path) {
+        return p.callFunction("make", name, path);
+    }
+
+    #! Returns "ok" or the error of writing and finishing with the code of the Program
+    private static string useIn(Program p, AbstractDataProvider prov, string name) {
+        return p.callFunction("use", prov, record(name, name));
+    }
+
+    #! Returns a Program with the given parse options that can create and use the providers
+    private static Program getProgram(int options = 0, *SandboxManager sm, string more = "") {
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | options);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(ProgramSource + more, "program");
+        return p;
+    }
+
+    #! Returns a sandbox that allows only the files below the given directory
+    private static SandboxManager getFileSandbox(string root) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(root, QSEC_ALL);
+        return sm;
+    }
+
+    private static string getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    #! The destination of a provider of the host is opened with the access of the host, whoever writes the first record
+    lendTest() {
+        TmpDir dir("output-lend-");
+        string root = realpath(dir.path);
+        mkdir(root + "/allowed");
+        hash<string, Program> borrowers = {
+            "file policy": getProgram(0, getFileSandbox(root + "/allowed")),
+            "no file system": getProgram(PO_NO_FILESYSTEM),
+            "no file system and information": getProgram(PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO | PO_NO_NETWORK),
+        };
+        foreach string name in (FileNames) {
+            foreach hash<auto> i in (borrowers.pairIterator()) {
+                string label = name + ", " + i.key;
+                string path = root + "/" + name;
+                AbstractDataProvider p = provider(name, path);
+                assertFalse(is_file(path), label);
+                assertEq("ok", useIn(i.value, p, name), label);
+                assertTrue(ReadOnlyFile::readTextFile(path) =~ /x/, label);
+                unlink(path);
+            }
+        }
+        # a creator that is restricted in other ways
+        Program restricted = getProgram(PO_NO_NETWORK | PO_NO_EXTERNAL_INFO | PO_NO_PROCESS_CONTROL
+            | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC);
+        foreach string name in (FileNames) {
+            string path = root + "/" + name;
+            seed(path);
+            AbstractDataProvider p = callMaker(restricted, name, path);
+            assertEq("original", ReadOnlyFile::readTextFile(path), name);
+            assertEq("ok", useIn(borrowers."file policy", p, name), name);
+            assertNeq("original", ReadOnlyFile::readTextFile(path), name);
+            unlink(path);
+        }
+    }
+
+    #! The same for a network location: the parse options and the policy of the borrower do not count
+    lendNetworkTest() {
+        Socket srv();
+        srv.bindINET("127.0.0.1", "0");
+        srv.listen();
+        int port = srv.getSocketInfo().port;
+        Queue bodies();
+        bool stop = False;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            while (!stop) {
+                try {
+                    *Socket s = srv.accept(100ms);
+                    if (!s) {
+                        continue;
+                    }
+                    string request = "";
+                    # all requests end with an empty chunk
+                    while (request !~ /\r\n0\r\n\r\n$/) {
+                        request += s.recvBinary(1, 20s).toString("utf8");
+                    }
+                    bodies.push(request);
+                    s.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } catch (hash<ExceptionInfo> ex) {
+                    bodies.push(ex.err);
+                }
+            }
+        }();
+        on_exit {
+            stop = True;
+            done.waitForZero();
+        }
+        string url = sprintf("http://127.0.0.1:%d/x", port);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        foreach string name in ("csv", "fixed") {
+            foreach hash<auto> i in ({
+                "host": getProgram(),
+                "no network": getProgram(PO_NO_NETWORK),
+                "network policy": getProgram(0, sm),
+            }.pairIterator()) {
+                string label = name + ", " + i.key;
+                AbstractDataProvider p = provider(name, url);
+                assertEq("ok", useIn(i.value, p, name), label);
+                assertRegex("x\n", bodies.get(20s), label);
+            }
+            # restricted code cannot create one that the host connects then
+            assertEq("PERMISSION-DENIED", getError(sub () {
+                callMaker(getProgram(PO_NO_NETWORK), name, url);
+            }), name);
+            AbstractDataProvider p = callMaker(getProgram(0, sm), name, url);
+            assertEq("NETWORK-ACCESS-DENIED", useIn(getProgram(), p, name), name);
+        }
+        assertEq(0, bodies.size());
+    }
+
+    #! The access that the creator does not have is refused at the creation, and the policy stays with the provider
+    confinedTest() {
+        TmpDir dir("output-confined-");
+        string root = realpath(dir.path) + "/root";
+        string outside = realpath(dir.path) + "/outside";
+        mkdir(root);
+        Program host = getProgram();
+        Program borrower = getProgram(0, getFileSandbox(root + "/none"));
+        foreach string name in (FileNames) {
+            seed(outside);
+            symlink(outside, root + "/link");
+            foreach string path in (outside, root + "/link", root + "/../outside") {
+                assertEq("FILESYSTEM-ACCESS-DENIED", getError(sub () {
+                    SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, \callMaker(), (host, name, path));
+                }), name + " " + path);
+                assertEq("FILESYSTEM-ACCESS-DENIED", getError(sub () {
+                    callMaker(getProgram(0, getFileSandbox(root)), name, path);
+                }), name + " " + path);
+            }
+            unlink(root + "/link");
+            # an allowed path can be used after the call, also by other code; it is open already, so that a link that
+            # replaces it does not lead out of the directory
+            string path = root + "/" + name;
+            AbstractDataProvider p = SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, \callMaker(),
+                (host, name, path));
+            assertTrue(is_file(path), name);
+            unlink(path);
+            symlink(outside, path);
+            assertEq("ok", useIn(borrower, p, name), name);
+            assertEq("original", ReadOnlyFile::readTextFile(outside), name);
+            unlink(path);
+            # the same for sandboxed code that confines its call to a part of what its sandbox allows
+            foreach bool by_host in (False, True) {
+                Program sandboxed = getProgram(0, getFileSandbox(realpath(dir.path)));
+                p = by_host
+                    ? SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, \callMaker(), (sandboxed, name, path))
+                    : sandboxed.callFunction("makeConfined", root, name, path);
+                assertTrue(is_file(path), name);
+                unlink(path);
+                symlink(outside, path);
+                assertEq("ok", useIn(host, p, name), name);
+                assertEq("original", ReadOnlyFile::readTextFile(outside), name);
+                unlink(path);
+                assertEq("FILESYSTEM-ACCESS-DENIED", getError(sub () {
+                    sandboxed.callFunction("makeConfined", root, name, outside);
+                }), name);
+            }
+
+            # code in the confined call makes a link that leads out of the directory after the creation
+            mkdir(root + "/a");
+            mkdir(root + "/a/b");
+            foreach Program restricted in (getProgram(0, NOTHING, MoveLinkSource),
+                    getProgram(PO_NO_NETWORK | PO_NO_UNCONTROLLED_APIS | PO_NO_EXTERNAL_PROCESS | PO_NO_PROCESS_CONTROL
+                        | PO_NO_EMBEDDED_LOGIC, NOTHING, MoveLinkSource),
+                    getProgram(0, getFileSandbox(realpath(dir.path)), MoveLinkSource)) {
+                assertEq("ok", SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, string sub () {
+                    return restricted.callFunction("moveLink", root, name, record(name, name));
+                }), name);
+                assertEq("../../outside", readlink(root + "/a/l"), name);
+                assertEq("original", ReadOnlyFile::readTextFile(outside), name);
+                unlink(root + "/a/l");
+            }
+
+            # sandboxed code whose policies cannot be read
+            foreach int options in (PO_NO_UNCONTROLLED_APIS, PO_NO_UNCONTROLLED_APIS | PO_NO_PROCESS_CONTROL
+                    | PO_NO_NETWORK) {
+                Program sandboxed = getProgram(options, getFileSandbox(realpath(dir.path)));
+                foreach bool confined in (False, True) {
+                    p = confined
+                        ? SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, \callMaker(), (sandboxed, name, path))
+                        : callMaker(sandboxed, name, path);
+                    assertEq("ok", useIn(sandboxed, p, name), name);
+                    assertTrue(ReadOnlyFile::readTextFile(path) =~ /x/, name);
+                    unlink(path);
+                    p = confined
+                        ? SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, \callMaker(), (sandboxed, name, path))
+                        : callMaker(sandboxed, name, path);
+                    unlink(path);
+                    symlink(outside, path);
+                    assertEq("ok", useIn(host, p, name), name);
+                    assertEq("original", ReadOnlyFile::readTextFile(outside), name);
+                    unlink(path);
+                }
+                assertEq("FILESYSTEM-ACCESS-DENIED", getError(sub () {
+                    SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, \callMaker(), (sandboxed, name, outside));
+                }), name);
+            }
+
+            # a call with the system policy that is confined, for sandboxed code
+            {
+                Program sandboxed = getProgram(0, getFileSandbox(realpath(dir.path)));
+                p = sandboxed.callFunction("call", AbstractDataProvider sub () {
+                    return SandboxManager::callWithSystemPolicy(AbstractDataProvider sub () {
+                        return SandboxManager::callWithFilesystemRoot(root, QSEC_ALL, \callMaker(), (host, name, path));
+                    });
+                });
+                assertTrue(is_file(path), name);
+                unlink(path);
+            }
+
+            # the policy of a sandboxed creator is checked again when the destination is opened; it is not opened before
+            SandboxManager sm = getFileSandbox(root);
+            p = callMaker(getProgram(0, sm), name, path);
+            assertFalse(is_file(path), name);
+            symlink(outside, path);
+            assertEq("FILESYSTEM-ACCESS-DENIED", useIn(host, p, name), name);
+            unlink(path);
+            p = callMaker(getProgram(0, sm), name, path);
+            sm.addFilesystemDeniedPath(root);
+            assertEq("FILESYSTEM-ACCESS-DENIED", useIn(host, p, name), name);
+            assertFalse(is_file(path), name);
+            assertEq("original", ReadOnlyFile::readTextFile(outside), name);
+        }
+    }
+
+    #! The error of a destination is only shown to code that may know it
+    openErrorTest() {
+        TmpDir dir("output-hidden-");
+        string root = realpath(dir.path);
+        string cwd = getcwd2();
+        on_exit chdir(cwd);
+        assertEq(0, chdir(root));
+        foreach string name in (FileNames) {
+            string path = root + "/missing/file";
+            foreach Program p in (getProgram(PO_NO_FILESYSTEM), getProgram(PO_NO_EXTERNAL_INFO),
+                    getProgram(0, getFileSandbox(root))) {
+                string err = p.callFunction("useError", provider(name, path), record(name, name));
+                assertRegex("the output cannot be opened", err, name);
+                assertEq(-1, err.find(root), name);
+            }
+            # a relative path is not completed for the creator
+            Program p = getProgram(PO_NO_EXTERNAL_INFO);
+            string err = p.callFunction("useError", callMaker(p, name, "missing/file"), record(name, name));
+            assertRegex("missing/file", err, name);
+            assertEq(-1, err.find(root), name);
+            err = getProgram().callFunction("useError", provider(name, path), record(name, name));
+            assertTrue(err.find(path) >= 0, name);
+        }
+    }
+
+    #! A provider can be created, written and finished in different threads
+    threadTest() {
+        TmpDir dir("output-thread-");
+        foreach string name in (FileNames) {
+            string path = dir.path + "/" + name;
+            Queue results();
+            code in_thread = auto sub (code c) {
+                background sub () {
+                    try {
+                        results.push(c() ?? "ok");
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+                return results.get(20s);
+            };
+            auto p = in_thread(AbstractDataProvider sub () { return provider(name, path); });
+            for (int i = 0; i < 2; ++i) {
+                assertEq("hash", in_thread(string sub () {
+                    return p.createRecord(record(name, path)).type();
+                }), name);
+            }
+            assertEq("ok", in_thread(sub () { p.finishCreate(); }), name);
+            assertEq(2, (ReadOnlyFile::readTextFile(path) =~ x/(x)/g).size(), name);
+        }
+    }
+
+    #! Records after finishCreate(), and a first record that is refused
+    recordTest() {
+        TmpDir dir("output-record-");
+        foreach string name in (FileNames) {
+            string path = dir.path + "/" + name;
+            seed(path);
+            AbstractDataProvider p = provider(name, path);
+            if (name !~ /^csv/) {
+                assertThrows("CREATE-RECORD-ERROR", \p.createRecord(), {"type": "unknown", "record": {}}, name);
+                assertEq("original", ReadOnlyFile::readTextFile(path), name);
+            }
+            p.createRecord(record(name, path));
+            p.finishCreate();
+            string first = ReadOnlyFile::readTextFile(path);
+            if (name == "csv") {
+                assertThrows("CREATE-RECORD-ERROR", "closed", \p.createRecord(), record(name, path));
+            } else {
+                p.createRecord(record(name, path));
+                string both = ReadOnlyFile::readTextFile(path);
+                assertEq(first, both.substr(0, first.size()), name);
+                assertGt(first.size(), both.size(), name);
+            }
+            # no error and no change
+            string data = ReadOnlyFile::readTextFile(path);
+            p.finishCreate();
+            assertEq(data, ReadOnlyFile::readTextFile(path), name);
+        }
+    }
+
+    #! A provider that has no open output can be serialized, also in a hash or list, before and after the first record
+    /** The CSV, fixed-length and EDIFACT providers have an output object, which cannot be serialized
+    */
+    serializationTest() {
+        TmpDir dir("output-serialization-");
+        foreach string name in ("json", "yaml", "hl7") {
+            foreach int count in (0, 1) {
+                foreach string container in ("none", "hash", "list") {
+                    string label = sprintf("%s %d %s", name, count, container);
+                    string path = dir.path + "/" + name;
+                    seed(path);
+                    AbstractDataProvider p = name == "hl7" ? new Hl7v2WriteDataProvider({"path": path})
+                        : provider(name, path);
+                    hash<auto> rec = name == "hl7" ? {"tag": "PID", "fields": ("first",)} : {"a": "first"};
+                    if (count && name != "hl7") {
+                        p.createRecord(rec);
+                    }
+                    auto data = container == "hash" ? {"p": p} : container == "list" ? (p,) : p;
+                    data = Serializable::deserialize(Serializable::serialize(data));
+                    AbstractDataProvider q = container == "hash" ? data.p : container == "list" ? data[0] : data;
+                    assertEq("original", ReadOnlyFile::readTextFile(path), label);
+                    q.createRecord(rec);
+                    q.finishCreate();
+                    # the original writes the same data
+                    string written = ReadOnlyFile::readTextFile(path);
+                    p.createRecord(rec);
+                    p.finishCreate();
+                    assertEq(ReadOnlyFile::readTextFile(path), written, label);
+                    assertNeq("original", written, label);
+                    assertEq(name == "hl7" ? 1 : count + 1, (written =~ x/(first)/g).size(), label);
+                }
+            }
+        }
+    }
+
+    #! The error of the receiver is raised, and dropping the provider does not send the complete data once more
+    /** Without a new call, the receiver gets the data once; a new call sends them again, as the caller asks for it
+    */
+    refusedDataTest() {
+        TestHandler handler();
+        FileLocationHandler::registerHandler("providerrefused", handler);
+        const string Location = "providerrefused://x";
+        handler.io_error = <ExceptionInfo>{"err": "TEST-ERROR", "desc": "refused"};
+        foreach string name in ("json", "yaml", "csv", "fixed") {
+            foreach string call in (name =~ /json|yaml/ ? ("finishCreate", "commit") : ("finishCreate",)) {
+                string label = name + " " + call;
+                TestStream stream();
+                handler.streams = (stream, new TestStream(), new TestStream());
+                handler.opened = 0;
+                AbstractDataProvider p = provider(name, Location);
+                p.createRecord(record(name, ""));
+                assertThrows("TEST-ERROR", "refused", sub () { call_object_method(p, call); }, NOTHING, label);
+                assertEq((1, 1), (handler.opened, stream.closes), label);
+                delete p;
+                assertEq(1, handler.opened, label);
+            }
+        }
+        # a repeated call
+        handler.streams = (new TestStream(), new TestStream(), new TestStream());
+        handler.opened = 0;
+        JsonFileWriteDataProvider p({"path": Location});
+        p.createRecord({"a": "x"});
+        assertThrows("TEST-ERROR", "refused", \p.commit());
+        remove handler.io_error;
+        p.commit();
+        delete p;
+        assertEq(2, handler.opened);
+    }
+
+    #! A class that inherits from a provider can have own members of any name, and can use and change inherited ones
+    derivedClassTest() {
+        TmpDir dir("output-derived-");
+        string path = dir.path + "/file";
+        hash<auto> classes = {
+            "CsvWriteDataProvider": ("csv", ("literal_path", "path_output", "path_writer"), NOTHING),
+            "FixedLengthWriteDataProvider": ("fixed", ("output", "output_writer", "file_name"), NOTHING),
+            "EdifactWriteDataProvider": ("edi", ("output", "output_writer"), NOTHING),
+            "JsonFileWriteDataProvider": ("json", ("opener", "prepared_path"), "path"),
+            "YamlDocumentWriteDataProvider": ("yaml", ("opener", "prepared_path"), "opts.path"),
+            "Hl7v2WriteDataProvider": ("hl7", ("output_path", "prepared_path"), "path"),
+        };
+        foreach hash<auto> i in (classes.pairIterator()) {
+            (string name, list<string> members, *string inherited) = i.value;
+            hash<auto> opts = {"path": path}
+                + (name == "csv" ? {"headers": ("a",)} : name == "fixed" ? {"spec": Spec} : {});
+            hash<auto> rec = name == "hl7" ? {"tag": "PID", "fields": ("x",)} : record(name, path);
+            foreach string access in ("private", "public", "private:internal") {
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+%%requires EdifactUtil
+%%requires JsonFileDataProvider
+%%requires YamlDocumentDataProvider
+%%requires Hl7v2Util
+class Derived inherits %s {
+    %s {
+%s
+    }
+    constructor(hash<auto> opts) : %s(opts) {
+        %s
+    }
+}
+int sub test(hash<auto> opts, hash<auto> rec) {
+    Derived d(opts);
+    d.createRecord(rec);
+    d.finishCreate();
+    return hstat(opts.path).size;
+}", i.key, access, (map sprintf("        *int %s;", $1), members).join("\n"), i.key,
+                    (map $1 + " = 1;", members).join(" ")), name);
+                assertGt(0, p.callFunction("test", opts, rec), name + " " + access);
+            }
+            if (inherited) {
+                # the path that a derived class sets is the one written to
+                seed(path);
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("
+%%requires JsonFileDataProvider
+%%requires YamlDocumentDataProvider
+%%requires Hl7v2Util
+class Derived inherits %s {
+    constructor(hash<auto> opts, string path) : %s(opts) {
+        self.%s = path;
+    }
+}
+sub test(hash<auto> opts, string path, hash<auto> rec) {
+    Derived d(opts, path);
+    d.createRecord(rec);
+    d.finishCreate();
+}", i.key, i.key, inherited), name);
+                p.callFunction("test", opts, path + "-other", rec);
+                assertEq("original", ReadOnlyFile::readTextFile(path), name);
+                assertRegex("x", ReadOnlyFile::readTextFile(path + "-other"), name);
+                unlink(path + "-other");
+            }
+        }
+        # a derived class with a writer of its own for the same file: the provider does not empty the file after it
+        foreach list<string> i in (
+            ("csv", "CsvWriteDataProvider(path, {'headers': ('a',)})",
+                "writer = new CsvFileWriter(path, {'headers': ('a',)})"),
+            ("csv", "CsvWriteDataProvider({'path': path, 'headers': ('a',)})",
+                "writer = new CsvFileWriter(path, {'headers': ('a',)})"),
+            ("fixed", "FixedLengthWriteDataProvider(path, Spec, {'file_flags': O_TRUNC})",
+                "writer = new FixedLengthFileWriter(path, Spec)"),
+            ("fixed", "FixedLengthWriteDataProvider({'path': path, 'spec': Spec})",
+                "writer = new FixedLengthFileWriter(path, Spec)"),
+            ("edi", "EdifactWriteDataProvider(path)", "m_writer = new EdifactFileWriter(path)"),
+        ) {
+            unlink(path);
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+%%requires EdifactUtil
+const Spec = {'r': {'a': {'length': 1, 'type': 'string'}}};
+class Derived inherits %s {
+    constructor(string path) : %s {
+        %s;
+    }
+}
+sub test(string path, list<auto> records) {
+    Derived d(path);
+    map d.createRecord($1), records;
+    d.finishCreate();
+}", i[1].split("(")[0], i[1], i[2]), i[1]);
+            p.callFunction("test", path, (record(i[0], path), record(i[0], path)));
+            assertEq(2, (ReadOnlyFile::readTextFile(path) =~ x/(x)/g).size(), i[1]);
+        }
+        # records that a derived class writes with the inherited writer are in the file also without finishCreate()
+        foreach list<string> i in (
+            ("CsvWriteDataProvider(path, {'headers': ('a',)})", "writer.writeLine({'a': 'x'})", "a\nx\n"),
+            ("CsvWriteDataProvider({'path': path, 'headers': ('a',)})", "writer.writeLine({'a': 'x'})", "a\nx\n"),
+            ("FixedLengthWriteDataProvider({'path': path, 'spec': {'r': {'a': {'length': 1, 'type': 'string'}}}})",
+                "writer.write({'type': 'r', 'record': {'a': 'x'}})", "x\n"),
+            ("EdifactWriteDataProvider(path)", "m_writer.writeSegment('UNH', ('x',))", "UNH+x'"),
+        ) {
+            seed(path);
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+%%requires EdifactUtil
+class Derived inherits %s {
+    constructor(string path) : %s {}
+    add() {
+        %s;
+    }
+}
+sub test(string path) {
+    Derived d(path);
+    d.add();
+}", i[0].split("(")[0], i[0], i[1]), i[0]);
+            p.callFunction("test", path);
+            assertEq(i[2], ReadOnlyFile::readTextFile(path), i[0]);
+        }
+        # a derived class sets its own writer after the first record: the location with this record is completed
+        {
+            TestHandler handler();
+            FileLocationHandler::registerHandler("providerderived", handler);
+            foreach list<string> i in (
+                ("csv", "CsvWriteDataProvider({'path': 'providerderived://x', 'headers': ('a',)})",
+                    "new CsvWriter(stream, {'headers': ('a',)})", "a\nx\n"),
+                ("fixed", "FixedLengthWriteDataProvider({'path': 'providerderived://x', 'spec': Spec})",
+                    "new FixedLengthWriter(stream, Spec)", "x\n"),
+            ) {
+                TestStream stream();
+                TestStream own();
+                handler.streams = (stream,);
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+const Spec = {'r': {'a': {'length': 1, 'type': 'string'}}};
+class Derived inherits %s {
+    constructor() : %s {}
+    set(OutputStream stream) {
+        writer = %s;
+    }
+}
+sub test(OutputStream stream, hash<auto> rec) {
+    Derived d();
+    d.createRecord(rec);
+    d.set(stream);
+    d.createRecord(rec);
+    d.finishCreate();
+}", i[1].split("(")[0], i[1], i[2]), i[0]);
+                p.callFunction("test", own, record(i[0], ""));
+                assertEq((i[3], 1), (stream.data, stream.closes), i[0]);
+                assertEq((i[3], 0), (own.data, own.closes), i[0]);
+            }
+        }
+        # a stream and a writer of a derived class: the stream is closed, and the file is left alone
+        {
+            seed(path);
+            TestStream stream();
+            Program p(PO_NEW_STYLE);
+            p.parse("
+%requires CsvUtil
+class Derived inherits CsvWriteDataProvider {
+    constructor(string path, OutputStream stream) : CsvWriteDataProvider({'path': path, 'headers': ('a',)}) {
+        location_stream = stream;
+        writer = new CsvWriter(stream, {'headers': ('a',)});
+    }
+}
+sub test(string path, OutputStream stream) {
+    Derived d(path, stream);
+    d.createRecord({'a': 'x'});
+    d.finishCreate();
+    d.finishCreate();
+}", "stream");
+            p.callFunction("test", path, stream);
+            assertEq(("a\nx\n", 1), (stream.data, stream.closes));
+            assertEq("original", ReadOnlyFile::readTextFile(path));
+        }
+        # the inherited members with the options and the path
+        Program p(PO_NEW_STYLE);
+        p.parse("
+%requires EdifactUtil
+class Derived inherits EdifactWriteDataProvider {
+    constructor(string path, hash<auto> opts) : EdifactWriteDataProvider(path, opts) {}
+    list<auto> get() { return (m_path, m_opts); }
+}
+auto sub test(string path) { Derived d(path, {'pretty_print': True}); return d.get(); }", "edifact");
+        assertEq((path, {"pretty_print": True}), p.callFunction("test", path));
+    }
+
+    #! A failed output never looks complete
+    failedOutputTest() {
+        TestHandler handler();
+        FileLocationHandler::registerHandler("provider-output-test", handler);
+        const string Location = "provider-output-test://x";
+
+        # the header cannot be written: the output is not used without it, and not completed
+        {
+            TestStream stream();
+            stream.fail_write = 1;
+            handler.streams = (stream,);
+            CsvWriteDataProvider p({"path": Location, "headers": ("a",)});
+            assertThrows("CREATE-RECORD-ERROR", "write failed", \p.createRecord(), {"a": "x"});
+            assertThrows("CREATE-RECORD-ERROR", "write failed", \p.createRecord(), {"a": "x"});
+            assertThrows("TEST-ERROR", "write failed", \p.finishCreate());
+            assertEq((1, 1, 0), (handler.opened, stream.writes, stream.closes));
+        }
+        # the output cannot be completed: each call says so
+        foreach hash<auto> opts in ({"headers": ("a",)}, {"spec": Spec}) {
+            TestStream stream();
+            stream.fail_close = True;
+            handler.streams = (stream,);
+            AbstractDataProvider p = opts.spec ? new FixedLengthWriteDataProvider({"path": Location} + opts)
+                : new CsvWriteDataProvider({"path": Location} + opts);
+            p.createRecord(record(opts.spec ? "fixed" : "csv", ""));
+            assertThrows("TEST-ERROR", "close failed", \p.finishCreate());
+            assertThrows("TEST-ERROR", "close failed", \p.finishCreate());
+            assertEq(1, stream.closes);
+        }
+        # two threads open the output for the first record: it is opened once, with one header
+        {
+            TestStream stream();
+            handler.streams = (stream, new TestStream());
+            handler.opened = 0;
+            ProviderOutputStream output(Location);
+            output.write(binary("header\n"));
+            Queue second();
+            Queue opened_again();
+            handler.hook = sub () {
+                if (handler.opened == 1) {
+                    background sub () { second.push(getError(\output.open())); }();
+                    # a second open would come now; it must not come
+                    assertThrows("QUEUE-TIMEOUT", \opened_again.get(), 500ms);
+                } else {
+                    opened_again.push(True);
+                }
+            };
+            output.open();
+            assertEq("ok", second.get(20s));
+            output.write(binary("record\n"));
+            output.finish();
+            assertEq((1, "header\nrecord\n", 1), (handler.opened, stream.data, stream.closes));
+        }
+        remove handler.hook;
+        # a write that is interrupted: the receiver does not take the data as complete
+        foreach string name in ("json", "yaml") {
+            StreamPipe pipe(False, -1, 4096);
+            # the thread that writes gets the stream
+            Qore::OutputStream output = pipe.getOutputStream();
+            output.unassignThread();
+            handler.streams = (Qore::OutputStream sub () {
+                output.reassignThread();
+                return output;
+            },);
+            AbstractDataProvider p = provider(name, Location);
+            p.createRecord({"a": strmul("x", 100000)});
+            Queue result();
+            Counter reading(1);
+            Counter cancelled(1);
+            PipeInputStream input = pipe.getInputStream();
+            input.unassignThread();
+            background sub () {
+                try {
+                    input.reassignThread();
+                    input.read(1);
+                    reading.dec();
+                    cancelled.waitForZero();
+                    while (input.read(1024)) {}
+                    result.push("complete");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            }();
+            Queue commit();
+            int tid = background sub () {
+                commit.push(getError(sub () { call_object_method(p, "commit"); }));
+            }();
+            assertEq(0, reading.waitForZero(20s), name);
+            cancel_thread(tid);
+            assertEq("THREAD-CANCELLED", commit.get(20s), name);
+            cancelled.dec();
+            assertEq("THREAD-CANCELLED", result.get(20s), name);
+            handler.streams = (new TestStream(),);
+            delete p;
+        }
+    }
+}
+
+#! A stream in memory that can fail
+class TestStream inherits Qore::OutputStream {
+    public {
+        string data = "";
+        int writes = 0;
+        int closes = 0;
+        int fail_write = 0;
+        bool fail_close = False;
+    }
+
+    write(binary b) {
+        if (++writes == fail_write) {
+            throw "TEST-ERROR", "write failed";
+        }
+        data += b.toString();
+    }
+
+    close() {
+        ++closes;
+        if (fail_close) {
+            throw "TEST-ERROR", "close failed";
+        }
+    }
+}
+
+#! Gives the streams of the test for its scheme
+class TestHandler inherits AbstractFileLocationHandler {
+    public {
+        list<auto> streams = ();
+        int opened = 0;
+        *code hook;
+        #! the error of the background output, such as the answer of a server
+        *hash<ExceptionInfo> io_error;
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        ++opened;
+        if (hook) {
+            hook();
+        }
+        auto stream = shift streams;
+        OutputStreamWrapper w(stream instanceof Qore::OutputStream ? stream : stream(), new WaitGroup());
+        if (io_error) {
+            w.setIoError(io_error);
+        }
+        return w;
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNSUPPORTED";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return cast<hash<string, hash<FileHandlerOptionInfo>>>({});
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return cast<hash<string, hash<FileHandlerOptionInfo>>>({});
+    }
+}

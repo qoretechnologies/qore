@@ -34,7 +34,7 @@
 
 %requires(reexport) reflection
 %requires SandboxPublication
-%requires(reexport) Util >= 3.0
+%requires(reexport) Util >= 3.9
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
 %requires(reexport) Logger >= 1.5
@@ -53,9 +53,15 @@ module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync());
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
-    # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that);
+    # THREAD_CONTROL also for the module's own code that defers thread cancellation (defer_thread_cancel()) while it
+    # records a failure or the end of a call: the end of a catalog change listener call, a retained options failure,
+    # an initialization failure, the failures of a round of output-type callbacks, the start and end of a job of a
+    # catalog worker and the end of a worker, a delivery of catalog changes that a stop ended, the restore and the end
+    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
+    # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.31";
+    version = "3.33";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1171,6 +1177,11 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - Hashes: <tt>{a=1, b=two}</tt>; a key and its value are separated by <tt>=</tt>, never <tt>:</tt>
       (<tt>{id: 1}</tt> is refused with \c DPQL-E014, which says to use <tt>=</tt>), and a key with a <tt>:</tt> is
       written in quotes: <tt>{&quot;a:b&quot;=1}</tt>
+    - A list or a hash holds literal values and the inline binary data <tt>$hexdata&lt;0a0b&gt;</tt>,
+      <tt>$base64data&lt;...&gt;</tt> and <tt>$base64urldata&lt;...&gt;</tt> only: an expression (\c %EVAL=) and a
+      placeholder that reads a file or a URL (<tt>$&lt;...&gt;</tt>, <tt>$json&lt;...&gt;</tt> ...) are refused with
+      \c DPQL-E013 (see @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()"); in quotes they are
+      text
     - In a list or a hash, a key or a value with a space is written in quotes
       (<tt>(&quot;New York&quot;, Paris)</tt>), but for a date with a time after a space; two values without a
       <tt>,</tt> between them (<tt>(1 2)</tt>) are refused with \c DPQL-E001, and an entry between braces without
@@ -2312,6 +2323,48 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_33 DataProvider v3.33
+    - a DPQL list or hash literal and the option string of a DPQL action (<tt>\@app/action{...}</tt>) are read with
+      @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": an expression (\c %EVAL=) and a
+      placeholder that reads a file or a URL raise \c DPQL-PARSE-ERROR (\c DPQL-E013) in a literal and
+      \c PARSE-ERROR in an option string for all calling code, instead of being evaluated or read (or raising
+      \c PERMISSION-DENIED for restricted code) (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
+      9695</a>)
+    - the options of a factory string (@ref DataProvider::DataProvider::getFactoryObjectFromString()
+      "DataProvider::getFactoryObjectFromString()" and
+      @ref DataProvider::DataProvider::getFactoryObjectFromStringUseEnv() "getFactoryObjectFromStringUseEnv()") are
+      read with @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": an expression and a
+      placeholder that reads a file or a URL raise \c PROVIDER-ERROR, and the error of an option string that cannot
+      be parsed never gives the option string (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
+      9695</a>)
+    - a factory string and a DPQL provider spec (\c dpql-set-context) hold one option string, which starts at the
+      first \c "{" if it comes before the first \c "/", and is followed by nothing or a \c "/" path; with or without
+      an option string, a child name in the path may hold path parameters such as \c "{id}" or \c "{name}.json" (a
+      name of letters, digits, \c "_", \c "." and \c "-" in curly brackets, as in
+      \c "swagger{schema=...}/pets/{id}/get" or \c "factory/pets/{id}"): any other curly bracket (of an option
+      string that is not closed, that a \c "}" in a quoted value ends early, or of a second one; also in the name of a
+      factory, a connection or a child data provider) raises \c PROVIDER-ERROR or \c CONTEXT-ERROR, which names only
+      the text before the first \c "{", so that the errors that give the name never give option text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
+    - a copy or variant of a @ref DataProvider::HashDataType "HashDataType" that is made while the fields of the type
+      are still being added gets the fields that are added later (see
+      @ref DataProvider::HashDataType::beginBuildingFields() "beginBuildingFields()" and
+      @ref DataProvider::HashDataType::finishBuildingFields() "finishBuildingFields()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9671">issue 9671</a>)
+
+    @section dataprovider_v3_32 DataProvider v3.32
+    - a reader that may not build the deferred output type of an action keeps getting the retained failure of its
+      callback when its retry is due and no catalog worker can attempt the callback again (there is none, the workers
+      were stopped, also while the retry was queued, or one cannot start) or the reader is loading a module, rather
+      than \c DATA-PROVIDER-LAZY-INIT-ERROR or \c DATA-PROVIDER-LAZY-WORKER-STOPPED
+      (<a href="https://github.com/qoretechnologies/qore/issues/9692">issue 9692</a>)
+    - an error raised by an action callback or by a catalog change listener is given to sandboxed callers only as
+      plain data
+      (<a href="https://github.com/qoretechnologies/qore/issues/9682">issue 9682</a>)
+    - a lazy registration that fails with an error code that is not a string is retained as failed, rather than run
+      again by each reader, which got a type error
+      (<a href="https://github.com/qoretechnologies/qore/issues/9682">issue 9682</a>)
 
     @section dataprovider_v3_31 DataProvider v3.31
     - fixed @ref DataProvider::Observable::handoverObservers() "Observable::handoverObservers()", which raised

@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class TopLevelLocalClearedInCallTest
+
+#! A top-level local cleared or replaced by a callee is destroyed immediately in every mode and in AOT executables (qore#9644)
+/** Top-level locals are in scope for every function, method, and destructor even when they are not closure-bound.
+    Caching a strong reference to a top-level local's value in a native reload tracker, pre-instantiated entry cleanup
+    slot, or IR interpreter slot cache delayed destruction past the callee's \c remove or reassignment and could
+    inflate container refcounts observed by callees.  The worker
+    (\c top-level-local-cleared-in-call/top-level-local-cleared-in-call.q) exercises top-level object, container,
+    closure, reference, and scalar locals across direct calls, destructors, closures, \c on_exit handlers, hot tiered
+    functions, and call-argument lifetime guards; every mode, the IR tier, and qcc executables must print the output of
+    the AST interpreter (\c top-level-local-cleared-in-call.expected).
+*/
+class TopLevelLocalClearedInCallTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/top-level-local-cleared-in-call";
+        string worker = dir + "/top-level-local-cleared-in-call.q";
+    }
+
+    constructor() : QUnit::Test("TopLevelLocalClearedInCallTest", "1.0", \ARGV) {
+        addTestCase("every execution mode prints the output of the AST", \testModes());
+        addTestCase("the IR tier prints the output of the AST", \testIrTier());
+        addTestCase("qcc executables print the output of the AST", \testCompiled());
+        set_return_value(main());
+    }
+
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(dir + "/top-level-local-cleared-in-call.expected");
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected(), ExecModeHarness::run(sprintf("%s -b --enable-debug --exec-mode=%s %s",
+                quote(qore_bin), mode, quote(worker))), mode);
+        }
+    }
+
+    testIrTier() {
+        assertEq(expected(), ExecModeHarness::run_ir_tier(sprintf("%s -b --enable-debug --exec-mode=tiered %s",
+            quote(qore_bin), quote(worker))));
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("toplevellocalcleared");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/worker-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s -O%s -o %s %s 2>&1", quote(qcc_bin), opt, quote(exe), quote(worker)),
+                \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (rc || !is_file(exe)) {
+                continue;
+            }
+            # -b must be the first argument of a compiled program
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s -b", quote(exe)));
+            assertEq(0, res.rc, sprintf("-O%s: exit status (output: %y)", opt, res.out));
+            assertEq(expected(), res.stdout, sprintf("-O%s", opt));
+            assertEq("", res.stderr, sprintf("-O%s: stderr", opt));
+        }
+    }
+}

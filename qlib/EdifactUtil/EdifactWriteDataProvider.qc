@@ -27,6 +27,9 @@
 public namespace EdifactUtil {
     #! EDIFACT write data provider
     /** Provides a data provider interface for writing EDIFACT messages.
+
+        File options are checked at construction. The first record or finishCreate() opens the destination
+        and reports any open error. Discarding an unused provider leaves existing contents intact.
     */
     public class EdifactWriteDataProvider inherits DataProvider::AbstractDataProvider {
         public {
@@ -104,23 +107,43 @@ public namespace EdifactUtil {
 
             #! File path
             *string m_path;
+
+        }
+
+        private:internal {
+            #! The checked output destination
+            ProviderOutputStream output;
+
+            #! The writer of the output; if a derived class has replaced the inherited one, an unused output is not opened
+            EdifactAbstractWriter output_writer;
         }
 
         #! Creates the data provider
         constructor(string path, *hash<auto> opts) {
-            m_opts = opts;
-            m_path = path;
-            m_writer = new EdifactFileWriter(path, opts);
+            initOutput(path, opts);
         }
 
         #! Creates the data provider from a hash
         constructor(*hash<auto> opts) {
-            m_opts = opts;
-            if (opts.path) {
-                m_path = opts.path;
-                m_writer = new EdifactFileWriter(opts.path, opts);
-            } else {
+            if (!opts.path) {
                 throw "EDIFACT-WRITE-ERROR", "'path' must be provided";
+            }
+            initOutput(opts.path, opts);
+        }
+
+        private:internal initOutput(string path, *hash<auto> opts) {
+            check_creator_file_access("the path of an EDIFACT file writer");
+            m_opts = opts;
+            m_path = path;
+            output = new ProviderOutputStream(path, opts.file_flags ?? (O_CREAT | O_WRONLY | O_TRUNC), 0644);
+            m_writer = output_writer = new EdifactWriter(output, opts);
+            output.start();
+        }
+
+        private auto finishCreateImpl() {
+            if (m_writer == output_writer || output.isOpened()) {
+                # more records can follow
+                output.finish(True);
             }
         }
 

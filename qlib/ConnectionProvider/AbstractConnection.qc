@@ -2063,7 +2063,9 @@ conn.checkSandboxAccess(True);
             if (!AbstractConnection::chargeRedactionWork(\budget, \work, raw.size() + 1)) {
                 return RedactedValue;
             }
-            raw = parse_to_qore_value(raw);
+            # literal values only: showing an option reads no file or URL of a placeholder and runs no %EVAL=; a text
+            # with one raises LITERAL-VALUE-ERROR, and the option is redacted as a whole, as for any error (qore#9695)
+            raw = parse_to_qore_literal_value(raw);
         }
         if (raw.typeCode() != NT_HASH) {
             return RedactedValue;

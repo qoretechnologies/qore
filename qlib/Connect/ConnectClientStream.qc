@@ -60,6 +60,19 @@ stream.write({"chunk": "data2"});
 stream.writesDone();
 hash<ConnectCallResult> result = stream.finish();
     @endcode
+
+    If not all messages can be sent, for example because their source fails, call @ref cancel(): @ref finish() ends the
+    client's messages, so that the server takes those sent until then as the complete request
+    @code{.py}
+ConnectClientStream stream = client.clientStream("Upload", "Send");
+{
+    on_error {
+        stream.cancel();
+    }
+    map stream.write($1), source;
+}
+hash<ConnectCallResult> result = stream.finish();
+    @endcode
 */
 public class ConnectClientStream {
     private {
@@ -79,6 +92,10 @@ public class ConnectClientStream {
         *hash<auto> m_trailing_metadata;
         #! Error from EndStreamResponse
         *hash<ConnectErrorInfo> m_error;
+        #! The error of the last write(), if its message was not sent although the stream had not ended
+        *hash<ConnectErrorInfo> m_write_error;
+        #! Whether cancel() has been called before the call finished
+        bool m_cancelled = False;
         #! Last response body decoded
         *auto m_last_body;
         #! Maximum message size in bytes (0 = no limit)
@@ -121,11 +138,15 @@ public class ConnectClientStream {
         @ref ConnectErrorInfo)
     */
     *auto read(*timeout timeout_ms) {
+        return readIntern(timeout_ms ? timeout_ms : 30s);
+    }
+
+    #! Reads the next message; see @ref read()
+    /** @param timeout_ms the read timeout; 0 reads only what has arrived already
+    */
+    private *auto readIntern(timeout timeout_ms) {
         if (m_reads_done) {
             return NOTHING;
-        }
-        if (!timeout_ms) {
-            timeout_ms = 30s;
         }
 
         while (True) {
@@ -203,19 +224,37 @@ public class ConnectClientStream {
     /** @param message the message to send
 
         @throw CONNECT-STREAM-ERROR if the stream is not writable
+
+        @note a message is not sent if it cannot be encoded, or if the server does not take the data in time (this
+        method raises \c HTTP2-FLOW-CONTROL or \c HTTP3-FLOW-CONTROL then); after another error on a stream that has
+        not ended, for example if the thread is cancelled, it is not known whether the message was sent.  In all these
+        cases, unless another message is sent or @ref writesDone() is called after that, @ref finish() cancels the call
+        instead of ending the client's messages
     */
     write(auto message) {
         if (m_writes_done) {
             throw "CONNECT-STREAM-ERROR", "writes already done";
         }
-        binary encoded = m_codec.serialize(message);
-        int flags = 0;
-        if (m_send_encoding) {
-            encoded = ConnectCompression::compress(encoded, m_send_encoding);
-            flags = CONNECT_FLAG_COMPRESSED;
+        try {
+            binary encoded = m_codec.serialize(message);
+            int flags = 0;
+            if (m_send_encoding) {
+                encoded = ConnectCompression::compress(encoded, m_send_encoding);
+                flags = CONNECT_FLAG_COMPRESSED;
+            }
+            binary framed = ConnectHelper::frameMessage(encoded, flags);
+            m_stream.sendData(framed, False);
+        } catch (hash<ExceptionInfo> ex) {
+            # the answer or the error of the server tells why a stream has ended
+            if (!HttpClientIo::HttpClientStreamHandle::isStreamEndError(ex.err)) {
+                m_write_error = <ConnectErrorInfo>{
+                    "code": CONNECT_ERROR_INTERNAL,
+                    "message": sprintf("%s: %s", ex.err, ex.desc),
+                };
+            }
+            rethrow;
         }
-        binary framed = ConnectHelper::frameMessage(encoded, flags);
-        m_stream.sendData(framed, False);
+        remove m_write_error;
     }
 
     #! Signal that no more messages will be written
@@ -238,15 +277,60 @@ public class ConnectClientStream {
         Reads any remaining messages and extracts the result from the
         EndStreamResponse.
 
-        @return a ConnectCallResult with response body, metadata, and error info
+        The server takes the messages sent until then as the complete request: call @ref cancel() instead of or before
+        this method if not all messages were sent.  If a @ref write() failed although the stream had not ended, this
+        method cancels the call and returns the error of that write, unless a later message was sent or
+        @ref writesDone() was called after it.  If the server had finished the call already, its answer is returned
+        instead.
+
+        @return a ConnectCallResult with response body, metadata, and error info; the error is
+        @ref CONNECT_ERROR_CANCELED for a call cancelled with @ref cancel() before it finished
     */
     hash<ConnectCallResult> finish() {
-        writesDone();
+        if (m_write_error && !m_writes_done) {
+            # the request is not complete, and must not look so to the server (qoretechnologies/qore#9738), also if
+            # this thread is cancelled
+            on_exit {
+                m_writes_done = True;
+                cancel();
+            }
+            # an answer of the server that has arrived tells more than the error of the write
+            readAll(True);
+            if (!m_reads_done) {
+                m_error = m_error ?? m_write_error;
+            }
+        }
+        # nothing may end the messages of a cancelled call
+        if (!m_cancelled) {
+            writesDone();
+        }
 
         # Drain remaining messages
+        readAll();
+
+        if (m_cancelled && !m_error) {
+            m_error = <ConnectErrorInfo>{
+                "code": CONNECT_ERROR_CANCELED,
+                "message": "stream cancelled by client",
+            };
+        }
+
+        return <ConnectCallResult>{
+            "body": m_last_body,
+            "trailing_metadata": m_trailing_metadata,
+            "error": m_error,
+        };
+    }
+
+    #! Reads the remaining messages of the server; an error is reported by finish()
+    /** @param arrived read only what has arrived already
+    */
+    private readAll(bool arrived = False) {
         try {
             while (!m_reads_done) {
-                read();
+                if (!exists readIntern(arrived ? 0s : 30s) && arrived) {
+                    break;
+                }
             }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
@@ -260,12 +344,6 @@ public class ConnectClientStream {
                 };
             }
         }
-
-        return <ConnectCallResult>{
-            "body": m_last_body,
-            "trailing_metadata": m_trailing_metadata,
-            "error": m_error,
-        };
     }
 
     #! Returns True if the stream has received all server messages
@@ -277,8 +355,14 @@ public class ConnectClientStream {
 
     #! Cancel the stream
     /** Sends RST_STREAM to abort. Any unread messages are discarded.
+
+        The server does not take the messages sent until then as the complete request.  If the call had not finished,
+        @ref finish() returns the error @ref CONNECT_ERROR_CANCELED after that.
     */
     cancel() {
+        if (!m_reads_done) {
+            m_cancelled = True;
+        }
         m_reads_done = True;
         m_stream.cancel();
     }

@@ -19140,6 +19140,27 @@ public:
         runCase(c, false);
         drainedCancelCase(c);
         drainedRestrictedOwnerCancelCase(c);
+        drainedKeyCancelCase(c, true);
+        drainedKeyCancelCase(c, false);
+        execStartFailedCase(c, false);
+        execStartFailedCase(c, true);
+        execStartFailedCase(c, true, true);
+        execGivenUpCase(c, false, true);
+        execGivenUpCase(c, true, false);
+        execGivenUpCase(c, true, true);
+        // the operation is on another thread than the first one: the socket selects the thread, so each attempt has a
+        // socket of its own
+        for (bool stopping : {false, true}) {
+            ExceptionSink xsink;
+            ReferenceHolder<QoreListNode> sockets(new QoreListNode(autoTypeInfo), &xsink);
+            int idx = 0;
+            for (int i = 0; i < 64 && !idx; ++i) {
+                idx = execGivenUpCase(c, stopping, true, 4, *sockets);
+            }
+            UT_ASSERT(c, idx > 0, "exec() has given up an operation on another I/O thread than the first one");
+            sockets = nullptr;
+            xsink.clear();
+        }
         quitBatchSubmitCase(c);
         selfSubmitCase(c);
         heldActionTimeoutCase(c);
@@ -19663,9 +19684,9 @@ private:
     };
 
     //! starts a controller with one I/O thread; returns nullptr on failure
-    static Ctrl* startCtrl(UnitTestCounters& c, ExceptionSink& xsink) {
+    static Ctrl* startCtrl(UnitTestCounters& c, ExceptionSink& xsink, int threads = 1) {
         Ctrl* ctrl = new Ctrl(false, &xsink);
-        ctrl->setMaxIoThreads(1, &xsink);
+        ctrl->setMaxIoThreads(threads, &xsink);
         ctrl->start(&xsink);
         bool ready = !xsink && ctrl->waitReady(5000, &xsink);
         UT_ASSERT(c, ready && !xsink, "preserved-submit controller starts its I/O thread");
@@ -19682,9 +19703,11 @@ private:
                 AutoLocker al(ctrl->m);
                 ctrl->dbg_fail_io_thread_start = false;
                 ctrl->dbg_cancel_by_program_queued = std::function<void()>();
+                ctrl->dbg_sync_exec_exit_wait = std::function<void()>();
                 for (auto& tp : ctrl->io_threads) {
                     tp->dbg_hold_before_drain = false;
                     tp->dbg_hold_after_drain = false;
+                    tp->dbg_hold_exit_cancel = false;
                     tp->dbg_cond.broadcast();
                 }
             }
@@ -19800,7 +19823,7 @@ private:
                 break;
             }
             case CancelBy::KeyOnAllThreads:
-                UT_ASSERT(c, ctrl->cancelByKeyOnAllThreads(key, &xsink, nullptr, AioAppRestriction()),
+                UT_ASSERT(c, ctrl->cancelByKeyOnAllThreads(key, &xsink, AioAppRestriction()),
                     ("the cancellation finds the submission: " + what).c_str());
                 break;
             case CancelBy::Owner: {
@@ -19957,6 +19980,262 @@ private:
             "the kept submission of the canceling application is refused");
         xsink.clear();
         UT_ASSERT_EQ(c, 1, ctrl->getCacheSize(), "the kept submission of the other application is admitted");
+    }
+
+    //! a cancel of one operation queued to the stopping thread before its last drain, after the operation's submission
+    /** With \a by_object the cancel is that of the caller of an interrupted exec(), which must not return before the
+        operation is canceled, as it can then destroy the socket (qore#9678); without, that of cancelByKey()
+    */
+    static void drainedKeyCancelCase(UnitTestCounters& c, bool by_object) {
+        const std::string what = by_object ? " (exec())" : " (cancelByKey())";
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreObject> queue_obj(&xsink);
+        ReferenceHolder<QoreObject> other_sock(&xsink);
+        ReferenceHolder<QoreObject> other_queue(&xsink);
+        holdStopping(*ctrl, true, true);
+        // another submission, which the cancel does not concern: the drain keeps it for the next run
+        int other_idx = submitRunning(*ctrl, other_sock, other_queue, xsink);
+        UT_ASSERT(c, other_idx == 0 && !xsink, ("another operation is submitted before the last drain" + what).c_str());
+        if (other_idx != 0 || xsink) {
+            return;
+        }
+        int idx = submitRunning(*ctrl, sock_obj, queue_obj, xsink);
+        UT_ASSERT(c, idx == 0 && !xsink, ("an operation is submitted before the last drain" + what).c_str());
+        if (idx != 0 || xsink) {
+            return;
+        }
+        WaitSnapshot snap(*ctrl);
+        Ctrl::AsyncOpCompletion* completion = new Ctrl::AsyncOpCompletion(1);
+        {
+            AutoLocker al(ctrl->m);
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+            // the submissions are taken from the queue to read the key and the object of the last one, and queued again
+            // before the cancel
+            std::vector<Ctrl::Command> cmds;
+            t.cmdq.drain(cmds);
+            Ctrl::Command cmd;
+            cmd.cmd = Ctrl::IoCommand::Cancel;
+            for (Ctrl::Command& i : cmds) {
+                if (i.cmd == Ctrl::IoCommand::SubmitOp) {
+                    cmd.key = i.key;
+                    if (by_object) {
+                        cmd.cancel_spop_obj = i.submit_spop_obj;
+                    }
+                }
+                t.cmdq.push(std::move(i));
+            }
+            UT_ASSERT(c, !cmd.key.empty(), ("the submission is queued" + what).c_str());
+            completion->ROreference();
+            cmd.completion = completion;
+            ++ctrl->submit_seq;
+            ++t.submit_seq;
+            t.cmdq.push(std::move(cmd));
+            t.dbg_hold_before_drain = false;
+            t.dbg_cond.broadcast();
+            waitHeldLocked(*ctrl, t, t.dbg_held);
+            UT_ASSERT(c, t.preserved_submits.size() == 1, ("only the canceled submission is not kept" + what).c_str());
+            // the operation is canceled after the drain
+            UT_ASSERT_EQ(c, !by_object, completion->done,
+                ("only the caller of exec() waits for the end of the operation" + what).c_str());
+            t.dbg_hold_after_drain = false;
+            t.dbg_cond.broadcast();
+            completion->waitForCompletion(ctrl->m);
+        }
+        UT_ASSERT_EQ(c, 1, completion->cancel_count.load(), ("the operation is counted as canceled" + what).c_str());
+        completion->deref();
+        ctrl->start(&xsink);
+        bool processed = !xsink && ctrl->waitForProcessing(5000, &xsink);
+        UT_ASSERT(c, processed && !xsink, ("the thread processes its commands after its start" + what).c_str());
+        xsink.clear();
+        UT_ASSERT(c, canceledResult(*queue_obj, xsink), ("the submission has a canceled result" + what).c_str());
+        xsink.clear();
+        UT_ASSERT_EQ(c, 1, ctrl->getCacheSize(), ("only the other submission is admitted" + what).c_str());
+        // a cancellation on request is not work that the stopped run abandoned
+        bool all_processed = false;
+        bool decided = snap.waitDecided(all_processed, 30000);
+        UT_ASSERT(c, decided && all_processed, ("the wait for both submissions reports them processed" + what).c_str());
+    }
+
+    //! exec() queues its operation to a thread that has stopped and cannot be started again (qore#9678)
+    /** The operation must not stay in the submissions that the thread keeps when exec() returns with an error: the
+        next start would run it, for a socket that the caller can have destroyed
+
+        @param throws the submission throws a C++ exception after it was queued, as when memory cannot be allocated
+    */
+    static void execStartFailedCase(UnitTestCounters& c, bool throws, bool replaced = false) {
+        const std::string what = replaced ? " (threads replaced)" : throws ? " (C++ exception)" : " (start failed)";
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return;
+        }
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreHashNode> info(&xsink);
+        if (AsyncIoStoppingThreadTest::prepareAccept("exec-start-failed", sock_obj, info, xsink)) {
+            UT_ASSERT(c, false, "the operation for exec() is created");
+            return;
+        }
+        QoreObject* op = info->getKeyValue("spop").get<QoreObject>();
+        op->ref();
+        ReferenceHolder<QoreObject> op_obj(op, &xsink);
+        holdStopping(*ctrl, false, true);
+        bool kept = false;
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_fail_io_thread_start = true;
+            // the submitter sees the thread running before it queues the operation, and not after that
+            ctrl->io_threads[0]->running.store(true, std::memory_order_release);
+            ctrl->dbg_submit_queued = [ctrl, &kept, throws, replaced]() {
+                {
+                    AutoLocker al(ctrl->m);
+                    Ctrl::IoThreadContext& t = *ctrl->io_threads[0];
+                    kept = t.preserved_submits.size() == 1;
+                    t.running.store(false, std::memory_order_release);
+                    t.dbg_hold_after_drain = false;
+                    t.dbg_cond.broadcast();
+                }
+                if (replaced) {
+                    // as by another thread, before the operation is given up
+                    ExceptionSink replace_xsink;
+                    ctrl->waitStop(&replace_xsink);
+                    ctrl->setMaxIoThreads(2, &replace_xsink);
+                    replace_xsink.clear();
+                }
+                if (throws) {
+                    throw std::bad_alloc();
+                }
+            };
+        }
+        ReferenceHolder<QoreHashNode> result(&xsink);
+        bool thrown = false;
+        try {
+            result = ctrl->exec(nullptr, info.release(), false, &xsink);
+        } catch (const std::bad_alloc&) {
+            thrown = true;
+        }
+        UT_ASSERT(c, kept, ("the operation of exec() is kept by the stopping thread" + what).c_str());
+        UT_ASSERT_EQ(c, replaced ? 2 : 1, (int)ctrl->io_threads.size(), ("the number of I/O threads" + what).c_str());
+        UT_ASSERT(c, op_obj->is_unique(), ("nothing holds the operation of a failed exec()" + what).c_str());
+        UT_ASSERT(c, !result && (throws ? thrown : (!thrown && xsink)), ("exec() ends with an error" + what).c_str());
+        xsink.clear();
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_submit_queued = std::function<void()>();
+            UT_ASSERT(c, ctrl->io_threads[0]->preserved_submits.empty(),
+                ("the operation of a failed exec() is not kept for the next start of the thread" + what).c_str());
+            ctrl->dbg_fail_io_thread_start = false;
+        }
+        ctrl->start(&xsink);
+        bool processed = !xsink && ctrl->waitForProcessing(5000, &xsink);
+        UT_ASSERT(c, processed && !xsink, ("the thread starts after a failed exec()" + what).c_str());
+        xsink.clear();
+        UT_ASSERT_EQ(c, 0, ctrl->getCacheSize(), ("the operation of a failed exec() is not admitted" + what).c_str());
+    }
+
+    //! exec() gives up an operation that the I/O thread has (qore#9678)
+    /** When exec() returns, no I/O thread may use the operation: the caller can destroy the socket then
+
+        @param stopping the I/O thread stops: it is past its last command drain, and has not canceled the operations
+        that it held yet, when exec() gives its operation up
+        @param no_memory the command of a cancel cannot be allocated any more at that time
+        @param threads the number of I/O threads
+        @param sockets if not nullptr, keeps the socket, so that another call gets another one
+
+        @return the index of the I/O thread of the operation
+    */
+    static int execGivenUpCase(UnitTestCounters& c, bool stopping, bool no_memory, int threads = 1,
+            QoreListNode* sockets = nullptr) {
+        const std::string what = std::string(stopping ? " (stopping thread" : " (running thread")
+            + (no_memory ? ", no memory" : "") + ", " + std::to_string(threads) + " I/O threads)";
+        ExceptionSink xsink;
+        Ctrl* ctrl = startCtrl(c, xsink, threads);
+        CtrlStop cs{ctrl, xsink};
+        if (xsink) {
+            return 0;
+        }
+        ReferenceHolder<QoreObject> sock_obj(&xsink);
+        ReferenceHolder<QoreHashNode> info(&xsink);
+        if (AsyncIoStoppingThreadTest::prepareAccept("exec-given-up", sock_obj, info, xsink)) {
+            UT_ASSERT(c, false, "the operation for exec() is created");
+            return 0;
+        }
+        if (sockets) {
+            sockets->push(sock_obj->objectRefSelf(), &xsink);
+        }
+        int admitted = 0;
+        int waits = 0;
+        // the thread of the operation
+        int idx = 0;
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_submit_queued = [&]() {
+                ExceptionSink wait_xsink;
+                {
+                    // the hook runs before submit() wakes the thread
+                    AutoLocker al(ctrl->m);
+                    for (auto& tp : ctrl->io_threads) {
+                        tp->notifier->notify();
+                    }
+                }
+                if (ctrl->waitForProcessing(30000, &wait_xsink)) {
+                    admitted = ctrl->getCacheSize();
+                }
+                while (idx + 1 < threads && !ctrl->io_threads[idx]->cache_size.load(std::memory_order_relaxed)) {
+                    ++idx;
+                }
+                wait_xsink.clear();
+                if (stopping) {
+                    AutoLocker al(ctrl->m);
+                    Ctrl::IoThreadContext& t = *ctrl->io_threads[idx];
+                    t.dbg_hold_exit_cancel = true;
+                    Ctrl::Command cmd;
+                    cmd.cmd = Ctrl::IoCommand::Quit;
+                    t.cmdq.push(std::move(cmd));
+                    t.notifier->notify();
+                    waitHeldLocked(*ctrl, t, t.dbg_held_exit_cancel);
+                }
+                Ctrl::AsyncOpCompletion::dbg_fail_alloc = no_memory;
+                throw std::bad_alloc();
+            };
+            ctrl->dbg_sync_exec_exit_wait = [&]() {
+                ++waits;
+                Ctrl::IoThreadContext& t = *ctrl->io_threads[idx];
+                t.dbg_hold_exit_cancel = false;
+                t.dbg_cond.broadcast();
+            };
+        }
+        ReferenceHolder<QoreHashNode> result(&xsink);
+        bool thrown = false;
+        try {
+            result = ctrl->exec(nullptr, info.release(), false, &xsink);
+        } catch (const std::bad_alloc&) {
+            thrown = true;
+        }
+        Ctrl::AsyncOpCompletion::dbg_fail_alloc = false;
+        UT_ASSERT_EQ(c, 1, admitted, ("the I/O thread has the operation of exec()" + what).c_str());
+        UT_ASSERT(c, !result && thrown, ("exec() ends without a result" + what).c_str());
+        xsink.clear();
+        {
+            AutoLocker al(ctrl->m);
+            ctrl->dbg_submit_queued = std::function<void()>();
+            Ctrl::IoThreadContext& t = *ctrl->io_threads[idx];
+            if (stopping) {
+                UT_ASSERT(c, waits > 0, ("exec() waits for the stopping thread" + what).c_str());
+                UT_ASSERT(c, !t.tid || t.exit_cancel_done,
+                    ("the stopping thread has canceled the operation when exec() returns" + what).c_str());
+            } else {
+                UT_ASSERT_EQ(c, 0, waits, ("exec() waits for no stopping thread" + what).c_str());
+            }
+        }
+        UT_ASSERT_EQ(c, 0, ctrl->getCacheSize(), ("the operation is gone when exec() returns" + what).c_str());
+        return idx;
     }
 
     //! a restricted cancel by owner (of sandboxed code, for its application) made while the I/O thread is past its
@@ -35854,6 +36133,144 @@ static QoreValue f_dbg_event_loop_unmatched_kernel_events(const QoreListNode* pa
     return QoreEventLoop::dbgUnmatchedKernelEvents();
 }
 
+static Counter* get_counter_arg(const QoreListNode* params, size_t i, ExceptionSink* xsink);
+
+//! Debug-only: makes a blocking call of the C++ QoreSocket class and destroys the socket when the call returns
+/** Tests use this to check that the operation of a call that was interrupted does not use the QoreSocket when it is
+    released after the caller has destroyed it (qore#9678): the Qore classes do not use these operations.  The memory of
+    the destroyed QoreSocket is overwritten, so that a use of it fails also without valgrind.
+
+    @param call the call to make: \c "connect", \c "send", \c "recv", \c "read-header", \c "read-chunked",
+    \c "read-sse", \c "ssl-upgrade", \c "send-stream" or \c "recv-stream"
+    @param port the port on \c 127.0.0.1 of a listener that sends and reads nothing, so that the call waits
+    @param connected decremented when the socket is ready for the call
+    @param go the call is made when this reaches zero
+
+    @return the error code of the exception that ended the call, or @ref nothing if it raised none
+
+    @throw DBG-ARGUMENT-ERROR unknown call
+    @throw DBG-SETUP-ERROR the socket could not be connected, or no pipe could be opened
+*/
+static QoreValue f_dbg_qoresocket_call_and_destroy(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringNodeValueHelper call(get_param_value(params, 0));
+    int port = static_cast<int>(get_param_value(params, 1).getAsBigInt());
+    ReferenceHolder<Counter> connected(get_counter_arg(params, 2, xsink), xsink);
+    ReferenceHolder<Counter> go(get_counter_arg(params, 3, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    static const char* const calls[] = {"connect", "send", "recv", "read-header", "read-chunked", "read-sse",
+        "ssl-upgrade", "send-stream", "recv-stream"};
+    const std::string name(call->c_str());
+    if (std::find(std::begin(calls), std::end(calls), name) == std::end(calls)) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_qoresocket_call_and_destroy(): unknown call '%s'",
+            name.c_str());
+        return QoreValue();
+    }
+
+    struct Pipe {
+        int fd[2] = {-1, -1};
+
+        ~Pipe() {
+            for (int i : fd) {
+                if (i >= 0) {
+                    ::close(i);
+                }
+            }
+        }
+    } p;
+    if (pipe(p.fd)) {
+        xsink->raiseErrnoException("DBG-SETUP-ERROR", errno, "pipe() failed");
+        return QoreValue();
+    }
+
+    // the socket is made in memory that stays allocated after its destruction
+    struct SocketMemory {
+        alignas(QoreSocket) unsigned char mem[sizeof(QoreSocket)];
+        QoreSocket* sock = nullptr;
+
+        void destroy() {
+            if (sock) {
+                sock->~QoreSocket();
+                sock = nullptr;
+                memset(mem, 0xdd, sizeof(mem));
+            }
+        }
+
+        ~SocketMemory() {
+            destroy();
+        }
+    };
+    // never freed: a late use of the socket must not read the memory of something else
+    static QoreNeverDestroyed<std::mutex> memory_lock;
+    static QoreNeverDestroyed<std::vector<std::unique_ptr<SocketMemory>>> memory;
+    SocketMemory* m;
+    {
+        std::lock_guard<std::mutex> l(memory_lock.value);
+        memory.value.push_back(std::make_unique<SocketMemory>());
+        m = memory.value.back().get();
+    }
+    m->sock = new (m->mem) QoreSocket;
+    struct Destroyer {
+        SocketMemory* m;
+
+        ~Destroyer() {
+            m->destroy();
+        }
+    } destroyer{m};
+
+    if (name != "connect" && m->sock->connectINET("127.0.0.1", port, 30000, xsink)) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-SETUP-ERROR", "cannot connect to port %d", port);
+        }
+        return QoreValue();
+    }
+    connected->dec(xsink);
+    // a hang guard only: the test releases the call
+    go->waitForZero(xsink, 60000);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    constexpr int timeout_ms = 60000;
+    ExceptionSink call_xsink;
+    ValueHolder rv(&call_xsink);
+    if (name == "connect") {
+        // with a TLS handshake that the peer never answers: the connection alone could be made before the interruption
+        const std::string target = "127.0.0.1:" + std::to_string(port);
+        m->sock->connectSSL(&call_xsink, target.c_str(), timeout_ms);
+    } else if (name == "send") {
+        // more than the buffers of the connection hold
+        const std::string data(64 * 1024 * 1024, 'x');
+        m->sock->send(data.data(), data.size(), timeout_ms, &call_xsink);
+    } else if (name == "recv") {
+        rv = m->sock->recv(10, timeout_ms, &call_xsink);
+    } else if (name == "read-header") {
+        rv = m->sock->readHTTPHeader(&call_xsink, nullptr, timeout_ms);
+    } else if (name == "read-chunked") {
+        rv = m->sock->readHTTPChunkedBodyBinary(timeout_ms, &call_xsink);
+    } else if (name == "read-sse") {
+        rv = m->sock->readServerSentEvent(&call_xsink, nullptr, timeout_ms);
+    } else if (name == "ssl-upgrade") {
+        m->sock->upgradeClientToSSL(&call_xsink, timeout_ms);
+    } else if (name == "send-stream") {
+        // nothing is written to the pipe
+        m->sock->send(p.fd[0], 10, timeout_ms, &call_xsink);
+    } else {
+        assert(name == "recv-stream");
+        m->sock->recv(p.fd[1], 10, timeout_ms, &call_xsink);
+    }
+    QoreValue err;
+    if (call_xsink) {
+        QoreStringDataHelper estr(call_xsink.getExceptionErr());
+        err = new QoreStringNode(estr.c_str());
+        call_xsink.clear();
+    }
+    return err;
+}
+
 //! Debug-only: returns the sets of references of synchronous operations that their callers took and refused
 /** @return a hash with keys \c taken and \c refused; see AsyncIoSyncRelease
 */
@@ -41678,6 +42095,34 @@ static void ut_parse_find_variant_no_args_type_param_inst(UnitTestCounters& c) {
     pgm->waitForTerminationAndDeref(&xsink);
 }
 
+//! An ambiguous child method must not yield a parent's return type in the search without diagnostics (qore#9774).
+static void ut_parse_find_variant_ambiguous_child(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    QoreProgram* pgm = new QoreProgram(PO_NO_CHILD_PO_RESTRICTIONS);
+    pgm->parse("%modern\n"
+        "class Parent { *string m(string v, ...) { return \"parent\"; } }\n"
+        "class Child inherits Parent {\n"
+        "    string m(softfloat v) { return \"child\"; }\n"
+        "    string m(softint v) { return \"integer\"; }\n"
+        "}\n", "ambiguous-child-test", &xsink, nullptr, 0);
+    UT_ASSERT(c, !xsink, "the program with competing child variants parses");
+    const QoreClass* cls = xsink ? nullptr : pgm->findClass("Child", &xsink);
+    const QoreMethod* method = cls ? cls->findLocalMethod("m") : nullptr;
+    UT_ASSERT(c, method, "the child method is found");
+    if (method) {
+        QoreProgramContextHelper pch(pgm);
+        bool runtime_possible = false;
+        const QoreFunction* func = qore_method_private::get(*method)->getFunction();
+        const AbstractQoreFunctionVariant* variant = func->parseFindVariantNoDiagnostics(
+            type_vec_t{stringTypeInfo}, nullptr, nullptr, nullptr, nullptr, &runtime_possible);
+        UT_ASSERT(c, !variant, "the exact parent match is not selected");
+        UT_ASSERT(c, runtime_possible, "the call can be resolved at run time");
+    }
+    xsink.handleExceptions();
+    xsink.clear();
+    pgm->waitForTerminationAndDeref(&xsink);
+}
+
 // --- qore#8278: a synchronous pool hit waits for a connection that is still connecting ---
 
 //! A pooled connection with no I/O that is connecting until a test makes it ready or closes it; it has room for
@@ -43247,6 +43692,7 @@ static QoreValue f_dbg_run_variant_search_tests(const QoreListNode* params, Runt
         ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_parse_find_variant_no_args_type_param_inst(c);
+    ut_parse_find_variant_ambiguous_child(c);
     return make_unit_test_result(c, xsink);
 }
 
@@ -49461,6 +49907,39 @@ static QoreValue f_dbg_run_in_foreign_thread(const QoreListNode* params, Runtime
     return new QoreStringNode(err);
 }
 
+//! runs the code given to dbg_start_foreign_code_thread() in its thread
+static void dbg_foreign_code_thread(ExceptionSink* xsink, void* arg) {
+    ReferenceHolder<ResolvedCallReferenceNode> code(static_cast<ResolvedCallReferenceNode*>(arg), xsink);
+    ValueHolder rv(code->invoke(nullptr, xsink), xsink);
+}
+
+//! starts a thread that runs the given code, as code does that the given Program compiled, but that runs in another one
+/** The thread runs with the options of such code (QoreCallParseOptionsOverride::code_pgm), without access to the file
+    system, and holds the given Program until its end.  Closures enter the Program that compiled them, so a test cannot
+    start such a thread with Qore code (qore#9699)
+*/
+static QoreValue f_dbg_start_foreign_code_thread(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    ReferenceHolder<ResolvedCallReferenceNode> code(
+        get_param_value(params, 1).get<const ResolvedCallReferenceNode>()->refRefSelf(), xsink);
+    QoreCallParseOptionsOverride o;
+    o.mask = QoreParseOptions(PO_NO_FILESYSTEM);
+    o.value = o.mask;
+    o.code_pgm = *pgm;
+    RuntimeParseOptionsOverrideHelper foreign_po(o);
+    if (q_start_thread(xsink, dbg_foreign_code_thread, *code) >= 0) {
+        // the thread has the reference
+        code.release();
+    }
+    return QoreValue();
+}
+
 //! arms a hold of the next thread that calls the code of a class of the given Program from another Program
 /** @throw DBG-ARGUMENT-ERROR a hold is already armed
 */
@@ -50324,28 +50803,10 @@ static QoreValue f_dbg_decl_owner_info(const QoreListNode* params, RuntimeConfig
     return xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown kind '%s'", kind->c_str());
 }
 
-//! the path of a namespace without the leading "::" and whether it is exported (each namespace up to the root is
-//! root, builtin, public or imported)
-static QoreHashNode* dbg_ns_path_info(const qore_ns_private& n, ExceptionSink* xsink) {
-    std::string path;
-    n.getPath(path);
-    bool visible = true;
-    for (const qore_ns_private* i = &n; i; i = i->parent) {
-        if (!i->root && !i->builtin && !i->pub && !i->imported) {
-            visible = false;
-            break;
-        }
-    }
-    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
-    rv->setKeyValue("path", new QoreStringNode(path), xsink);
-    rv->setKeyValue("visible", visible, xsink);
-    return rv.release();
-}
-
-//! returns the path of the namespace of a declaration and whether it is exported, read from its namespace (qore#8155
-//! keeps no path: NOTHING once the namespace is destroyed); see dbg_ns_path_info()
+//! returns the path of the namespace of a declaration and whether it is exported, read from its live namespace or
+//! from the stored values kept after the namespace is destroyed (qore#8784)
 /** @param kind "class", "hashdecl", "enum" or "object" (then \a pgm is an object and \a path is ignored), as for
-    dbg_decl_owner_info(); the namespace is read under the lock of the declaration (withNamespaceLocked())
+    dbg_decl_owner_info()
 */
 static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringValueHelper kind(get_param_value(params, 0));
@@ -50385,18 +50846,23 @@ static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& r
             return xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown kind '%s'", kind->c_str());
         }
     }
-    ReferenceHolder<QoreHashNode> rv(xsink);
-    auto info = [&rv, xsink](const qore_ns_private& n) {
-        rv = dbg_ns_path_info(n, xsink);
-    };
+    std::string ns_path;
+    bool visible = false;
+    bool has_info = false;
     if (qc) {
-        qore_class_private::get(*qc)->withNamespaceLocked(info);
+        has_info = qore_class_private::get(*qc)->getNamespaceInfo(ns_path, visible);
     } else if (hdp) {
-        hdp->withNamespaceLocked(info);
+        has_info = hdp->getNamespaceInfo(ns_path, visible);
     } else {
         assert(edp);
-        edp->withNamespaceLocked(info);
+        has_info = edp->getNamespaceInfo(ns_path, visible);
     }
+    if (!has_info) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("path", new QoreStringNode(ns_path), xsink);
+    rv->setKeyValue("visible", visible, xsink);
     return rv.release();
 }
 
@@ -58170,6 +58636,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925);
     \c "timer-after-claim": a callback worker claimed a dispatched timer work item (claimDispatchedTimer() returned
     true) and is about to invoke its callback (worker thread, no lock held; qore#8925);
+    \c "h3-queue-object-stored": the registration of a stream queue with an HTTP/3 server poll operation stored the
+    queue's object in the operation and has not registered the queue yet (the registering thread, with no lock held;
+    armed for the operation; qore#9678);
     \c "h3-fast-read": a read pass of an HTTP/3 client poll operation sent its pending packets and is about to read
     once more before it waits for its socket (the thread that drives the operation; after the release, it waits until
     the socket is readable, as the test releases it once the peer sent a datagram); \c "h3-pre-flush": the read
@@ -58316,6 +58785,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3FastRead);
     } else if (!strcmp(name->c_str(), "h3-drain-close")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3DrainClose);
+    } else if (!strcmp(name->c_str(), "h3-queue-object-stored")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3QueueObjectStored);
     } else if (!strcmp(name->c_str(), "h3-pre-flush")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3PreFlush);
     } else if (!strcmp(name->c_str(), "on-complete-before-call")) {
@@ -64516,6 +64987,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_event_loop_unmatched_kernel_events", f_dbg_event_loop_unmatched_kernel_events,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_qoresocket_call_and_destroy", f_dbg_qoresocket_call_and_destroy,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 4,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "call",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "port",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "connected",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "go");
     qns.addBuiltinVariant("dbg_async_io_sync_release_counts", f_dbg_async_io_sync_release_counts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
@@ -64864,6 +65341,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_run_in_foreign_thread", f_dbg_run_in_foreign_thread, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         stringOrNothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_start_foreign_code_thread", f_dbg_start_foreign_code_thread, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_hold_child_program_create", f_dbg_hold_child_program_create, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "reached",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");

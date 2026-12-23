@@ -1,0 +1,218 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationSqlTest
+
+#! the ColumnarResult objects of the columnar selects and fetches (also those of AbstractDatasource and
+#! AbstractSQLStatement, made from the results of their subclasses) and of the ColumnarResult methods, and the
+#! SQLStatement of a result set that a driver returns (Datasource::getSQLStatementObjectForResultSet()), are the
+#! caller's (qore#9565); so are the datasources, pools and statements that Datasource and DatasourcePool objects make
+/** The "dbitest" mock driver needs no server; its "dbitest-result-set" command returns a result set.  The tenants'
+    datasources are made from a datasource of the test, as a tenant may not choose a target of its own.
+*/
+class CallerCreationSqlTest inherits CallerCreationTest {
+    public {
+        const Source = "
+#! the columnar methods of the abstract classes make their results from those of the subclass
+class TestDatasource inherits AbstractDatasource {
+    nothing commit() {}
+    nothing rollback() {}
+    auto exec(string sql, ...) {}
+    auto vexec(string sql, *softlist<auto> arguments) {}
+    auto execRaw(string sql) {}
+    auto select(string sql, ...) {}
+    auto selectTyped(string sql, ...) {}
+    auto selectRow(string sql, ...) {}
+    auto selectRows(string sql, ...) {}
+    auto selectRowsTyped(string sql, ...) {}
+    auto vselect(string sql, *softlist<auto> arguments) { return {\"a\": (1, 2)}; }
+    auto vselectTyped(string sql, *softlist<auto> arguments) {}
+    auto vselectRow(string sql, *softlist<auto> arguments) {}
+    auto vselectRows(string sql, *softlist<auto> arguments) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> arguments) {}
+    nothing beginTransaction() {}
+    *string getUserName() {}
+    *string getPassword() {}
+    *string getDBName() {}
+    *string getDBEncoding() {}
+    *string getOSEncoding() {}
+    *string getHostName() {}
+    *int getPort() {}
+    string getDriverName() { return \"test\"; }
+    auto getServerVersion() {}
+    auto getClientVersion() {}
+    bool inTransaction() { return False; }
+    hash<auto> getConfigHash() { return {}; }
+    string getConfigString() { return \"test\"; }
+}
+class TestStatement inherits AbstractSQLStatement {
+    nothing prepare(string sql, ...) {}
+    nothing prepareRaw(string sql) {}
+    nothing bind(...) {}
+    nothing bindArgs(softlist<auto> arguments) {}
+    nothing bindPlaceholders(...) {}
+    nothing bindPlaceholdersArgs(softlist<auto> arguments) {}
+    nothing bindValues(...) {}
+    nothing bindValuesArgs(softlist<auto> arguments) {}
+    nothing exec(...) {}
+    nothing execArgs(softlist<auto> arguments) {}
+    int affectedRows() { return 0; }
+    hash<auto> getOutput() { return {}; }
+    hash<auto> getOutputRows() { return {}; }
+    nothing define() {}
+    nothing close() {}
+    nothing commit() {}
+    nothing rollback() {}
+    nothing beginTransaction() {}
+    bool next() { return False; }
+    bool valid() { return False; }
+    *hash<auto> fetchRow() {}
+    *hash<auto> getValue() {}
+    list<auto> fetchRows(softint rows = -1) { return (); }
+    hash<auto> fetchColumns(softint rows = -1) { return {\"a\": (1, 2)}; }
+    hash<auto> describe() { return {}; }
+    *string getSQL() {}
+    bool active() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    auto memberGate(string key) {}
+}
+
+TestDatasource sub own_test_ds(hash<auto> ctx) {
+    return new TestDatasource();
+}
+
+TestStatement sub own_test_statement(hash<auto> ctx) {
+    return new TestStatement();
+}
+
+#! the statements whose transactions are open
+list<auto> open_statements;
+
+#! a statement of a datasource that has run its select
+SQLStatement sub own_statement(hash<auto> ctx) {
+    SQLStatement s(own_ds(ctx));
+    s.prepare(\"select\");
+    s.exec();
+    open_statements += s;
+    return s;
+}
+
+#! ends the transactions of the statements
+sub end_statements() {
+    foreach SQLStatement s in (open_statements) {
+        s.rollback();
+    }
+    open_statements = ();
+}
+
+object sub fetch_columnar(AbstractSQLStatement s, hash<auto> ctx) {
+    return s.fetchColumnar();
+}
+
+object sub filter(ColumnarResult r, hash<auto> ctx) {
+    return r.filter((True, False));
+}
+
+object sub slice(ColumnarResult r, hash<auto> ctx) {
+    return r.slice(0, 1);
+}
+
+#! closes the statement (unless a check deleted it) and ends the transaction that it holds
+Datasource sub own_ds(hash<auto> ctx) {
+    return ctx.ds.newDatasource();
+}
+
+DatasourcePool sub own_pool(hash<auto> ctx) {
+    return ctx.ds.newPool(1, 1);
+}
+
+ColumnarResult sub own_columnar(hash<auto> ctx) {
+    return own_ds(ctx).selectColumnar(\"select\");
+}
+
+object sub select_columnar(AbstractDatasource d, hash<auto> ctx) {
+    return d.selectColumnar(\"select\");
+}
+
+object sub vselect_columnar(AbstractDatasource d, hash<auto> ctx) {
+    return d.vselectColumnar(\"select\");
+}
+
+object sub new_ds(AbstractDatasource d, hash<auto> ctx) {
+    return d.newDatasource();
+}
+
+object sub new_pool(AbstractDatasource d, hash<auto> ctx) {
+    return d.newPool(1, 1);
+}
+
+object sub get_statement(AbstractDatasource d, hash<auto> ctx) {
+    return d.getSQLStatement();
+}
+
+object sub take(ColumnarResult r, hash<auto> ctx) {
+    return r.take((0,));
+}
+
+#! the datasources whose result sets are open, which must not be destroyed while their transaction is
+list<auto> open_ds;
+
+object sub result_set(AbstractDatasource d, hash<auto> ctx) {
+    object rv = d.exec(\"dbitest-result-set\");
+    open_ds += d;
+    return rv;
+}
+
+#! closes a result set (unless a check deleted it) and ends the transaction that it holds
+sub end_result_set(*SQLStatement s) {
+    if (s) {
+        s.close();
+    }
+    foreach AbstractDatasource d in (open_ds) {
+        d.rollback();
+    }
+    open_ds = ();
+}
+";
+    }
+
+    constructor() : CallerCreationTest("CallerCreationSqlTest", Source) {
+        addTestCase("SQL", \sqlTest());
+        set_return_value(main());
+    }
+
+    sqlTest() {
+        check({
+            "Datasource::selectColumnar()": ("own_ds", "select_columnar", {"undeletable": True}),
+            "DatasourcePool::selectColumnar()": ("own_pool", "select_columnar", {"undeletable": True}),
+            "Datasource::vselectColumnar()": ("own_ds", "vselect_columnar", {"undeletable": True}),
+            "DatasourcePool::vselectColumnar()": ("own_pool", "vselect_columnar", {"undeletable": True}),
+            "Datasource::newDatasource()": ("own_ds", "new_ds"),
+            "Datasource::newPool()": ("own_ds", "new_pool"),
+            "DatasourcePool::newDatasource()": ("own_pool", "new_ds"),
+            "DatasourcePool::newPool()": ("own_pool", "new_pool"),
+            "Datasource::getSQLStatement()": ("own_ds", "get_statement"),
+            "DatasourcePool::getSQLStatement()": ("own_pool", "get_statement"),
+            "ColumnarResult::take()": ("own_columnar", "take", {"undeletable": True}),
+            "Datasource: a result set": ("own_ds", "result_set", {"finish": "end_result_set"}),
+            "DatasourcePool: a result set": ("own_pool", "result_set", {"finish": "end_result_set"}),
+            "ColumnarResult::filter()": ("own_columnar", "filter", {"undeletable": True}),
+            "ColumnarResult::slice()": ("own_columnar", "slice", {"undeletable": True}),
+            "SQLStatement::fetchColumnar()": ("own_statement", "fetch_columnar",
+                {"undeletable": True, "owner_finish": "end_statements"}),
+            "AbstractDatasource::selectColumnar()": ("own_test_ds", "select_columnar", {"undeletable": True}),
+            "AbstractSQLStatement::fetchColumnar()": ("own_test_statement", "fetch_columnar", {"undeletable": True}),
+        }, {"ds": new Datasource("dbitest:u/p@db")});
+    }
+}

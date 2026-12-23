@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.12
+%requires SqlUtil >= 3.25
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module MssqlSqlUtilBase {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for working with MS SQL databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -189,6 +189,11 @@ hash<auto> desc = {
     columns of either; one that references a unique index is described with its referenced columns, and a unique
     index that a foreign constraint references is dropped or recreated after the foreign constraint is dropped in a
     schema alignment.
+
+    @subsection MssqlSqlUtilBasev14 MssqlSqlUtilBase v1.4
+    - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
+      @ref where_clauses_lists
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
 
     @subsection MssqlSqlUtilBasev13 MssqlSqlUtilBase v1.3
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
@@ -2715,13 +2720,18 @@ public class MssqlTable inherits SqlUtil::AbstractTable {
         const MssqlOpMap = DefaultOpMap + {
             OP_SUBSTR: {
                 "code": string sub (reference<hash<QueryInfo>> info, string cn, softlist arg) {
-                    info.args += arg[0]; # start
                     if (!exists arg[1]) {
-                        info.args += arg[2]; # text
+                        info.args += (
+                            arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                            arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                        );
                         return sprintf("substring(%s,%v,32767) = %v", cn); # NOTE: length arg is required
                     }
-                    info.args += arg[1]; # count
-                    info.args += arg[2]; # text
+                    info.args += (
+                        arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                        arg[1] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[1]) : arg[1], # count
+                        arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                    );
                     return sprintf("substring(%s,%v,%v) = %v", cn);
                 },
             },

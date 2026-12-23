@@ -177,6 +177,22 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("a duplicate registration by code that only parse options restrict keeps the failure retained "
             "for the action, and one by sandboxed code is refused",
             \noWorkerRestrictedDuplicateTest());
+        addTestCase("without a worker, a failed output type is retried only by trusted readers, and by a worker that "
+            "becomes available", \noWorkerRetryTest());
+        addTestCase("once the workers are stopped, a reader gets the retained failure of an output type",
+            \stoppedWorkerRetryTest());
+        addTestCase("a reader gets the retained failure of an output type when a worker cannot start for its retry",
+            \workerStartFailureRetryTest());
+        addTestCase("a reader gets the retained failure of an output type when the workers are stopped while its retry "
+            "is queued", \queuedStopRetryTest());
+        addTestCase("a reader whose retry is queued gets the interrupt of its sandbox", \queuedInterruptRetryTest());
+        addTestCase("a reader whose retry no worker can make gets an error for an action registered again meanwhile",
+            \reregisteredRetryTest());
+        addTestCase("a reader whose retry would close a cycle of waits gets SHARED-INIT-CYCLE", \cycleRetryTest());
+        addTestCase("a reader that is loading a module gets the retained failure of an output type when its retry is "
+            "due, and is refused for one never attempted", \moduleLoadRetryTest());
+        addTestCase("a reader that holds the lock of a schema object gets the retained failure of an output type when "
+            "its retry is due, and is refused for one never attempted", \schemaLockRetryTest());
         addTestCase("a change that restricted code makes is delivered by a worker", \restrictedChangeDeliveryTest());
         addTestCase("a change that code restricted with PO_NO_DATABASE makes is delivered by a worker",
             \otherDomainChangeDeliveryTest());
@@ -1379,6 +1395,15 @@ printf(\"first reader: %y\\n\", result.get());
     noWorkerCallbacksTest() {
         hash<auto> r = runChild("no-worker-callbacks", "
 %requires reflection
+%ifdef QoreDebug
+# the catalog's retry clock is moved past the longest retry time before each read of a retained failure: without
+# a catalog worker, the reader keeps getting the retained failure, however long ago the callback failed (qore#9692)
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+%else
+code advance = sub () {};
+%endif
 # the process has no worker, as when the module was loaded first by code that may not create its capability
 StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
 starter.setValue();
@@ -1419,6 +1444,7 @@ hash<DataProviderActionInfo> bad_action = <DataProviderActionInfo>{\"app\": app,
 DataProviderActionCatalog::registerAction(bad_action);
 hash<DataProviderActionInfo> bad = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"bad\")[0];
 # a reader that may not build them gets the failure of the callback, not an error for the missing worker (qore#8804)
+advance();
 printf(\"reader bad: %s\\n\", reader.callFunction(\"read_error\", app, \"bad\"));
 string err;
 try {
@@ -1432,6 +1458,7 @@ printf(\"bad: %y %y %y %y\\n\", exists bad.output_type, exists bad.get_output_ty
 int revision = DataProviderActionCatalog::getCatalogRevision();
 DataProviderActionCatalog::registerAction(bad_action);
 printf(\"bad again: %y\\n\", DataProviderActionCatalog::getCatalogRevision() - revision);
+advance();
 printf(\"reader bad again: %s\\n\", reader.callFunction(\"read_error\", app, \"bad\"));
 # callbacks that failed and complete the same registration made again: what they built is published, and their
 # retained failures are gone; registering it once more is a duplicate registration
@@ -1453,6 +1480,7 @@ hash<DataProviderActionInfo> flaky_action = <DataProviderActionInfo>{\"app\": ap
     },
 };
 DataProviderActionCatalog::registerAction(flaky_action);
+advance();
 printf(\"reader flaky: %s\\n\", reader.callFunction(\"read_error\", app, \"flaky\"));
 printf(\"flaky failures: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
     $1.action == \"flaky\"));
@@ -1496,6 +1524,7 @@ printf(\"gov duplicate: %y %y\\n\", DataProviderActionCatalog::getCatalogRevisio
 printf(\"gov failures: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
     $1.action == \"govflaky\"));
 # the action has no dynamic options for checkAppActionOptions() to build: the reader resolves its output type
+advance();
 printf(\"reader gov: %s\\n\", reader.callFunction(\"read_type_error\", app, \"govflaky\"));
 # an action whose only callback fails: the reader gets the failure of its dynamic options
 DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"badopts\",
@@ -1531,6 +1560,15 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
     noWorkerRestrictedDuplicateTest() {
         hash<auto> r = runChild("no-worker-restricted-duplicate", "
 %requires reflection
+%ifdef QoreDebug
+# the catalog's retry clock is moved past the longest retry time before each read of a retained failure: without
+# a catalog worker, the reader keeps getting the retained failure, however long ago the callback failed (qore#9692)
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+%else
+code advance = sub () {};
+%endif
 StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
 auto start = starter.getValue();
 string app = register_lazy(\"NoWorkerRestrictedDuplicate\");
@@ -1565,6 +1603,7 @@ tenant.parse(\"%requires DataProvider\\n\"
     \"return 'no error'; }\\n\", \"restricted-tenant\");
 printf(\"failing: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
     $1.action == \"failing\"));
+advance();
 printf(\"failing reader: %s\\n\", tenant.callFunction(\"read_type_error\", app, \"failing\"));
 printf(\"partial reader: %s\\n\", tenant.callFunction(\"read_error\", app, \"partial\"));
 # code that may not publish what it builds registers the same actions again, and their callbacks fail again, in
@@ -1577,6 +1616,7 @@ tenant.callFunction(\"reg\", partial);
 printf(\"duplicates: %y\\n\", DataProviderActionCatalog::getCatalogRevision() - revision);
 printf(\"failing after: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
     $1.action == \"failing\"));
+advance();
 printf(\"failing reader after: %s\\n\", tenant.callFunction(\"read_type_error\", app, \"failing\"));
 printf(\"partial reader after: %s\\n\", tenant.callFunction(\"read_error\", app, \"partial\"));
 # a tenant that a sandbox governs is refused, and the failures retained for the action stay (negative; qore#8245)
@@ -1603,6 +1643,708 @@ starter.setValue(start);
             "partial reader after: TRUSTED-OPTIONS null",
             "sandboxed duplicate: DATA-PROVIDER-REGISTRATION-DENIED",
             "failing after sandbox: [\"TRUSTED-TYPE\"]"), r.output);
+    }
+
+    # without a catalog worker, a reader that may not build an output type gets the retained failure of its callback
+    # also once its retry is due, as no worker can attempt it; a trusted reader attempts it again; once a worker is
+    # available, the retry is made for the reader (qore#9692)
+    noWorkerRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("no-worker-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetryWorker_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+int calls = 0;
+bool fail = True;
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        ++calls;
+        if (fail) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act = 'typed') { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"retry-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+auto start = starter.getValue();
+starter.setValue();
+# without a worker, the callback runs when the action is registered, and its failure is retained
+DataProviderActionCatalog::registerAction(action);
+printf(\"registered: %d\\n\", calls);
+advance();
+printf(\"no worker: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+advance();
+printf(\"no worker again: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+printf(\"trusted: %s, calls: %d\\n\", trusted_read(app), calls);
+# a worker becomes available: the retry that is due is made
+starter.setValue(start);
+fail = False;
+advance();
+printf(\"worker: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("registered: 1", "no worker: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+            "no worker again: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+            "trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 2", "worker: no error, calls: 3"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
+    }
+
+    # once the exit hook has stopped the catalog workers, a reader that may not build an output type gets the retained
+    # failure of its callback when its retry is due; a worker that runs again makes the retry (qore#9692)
+    stoppedWorkerRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("stopped-worker-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetryWorker_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+int calls = 0;
+bool fail = True;
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        ++calls;
+        if (fail) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act = 'typed') { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"retry-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+StaticMember shutdown = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_shutdown\");
+DataProviderActionCatalog::registerAction(action);
+# an action whose output type has not been attempted: the reader needs a worker for it
+hash<DataProviderActionInfo> fresh = action;
+fresh.action = \"fresh\";
+fresh.path = \"/fresh\";
+DataProviderActionCatalog::registerAction(fresh);
+printf(\"trusted: %s, calls: %d\\n\", trusted_read(app), calls);
+printf(\"before the retry: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+shutdown.setValue(True);
+advance();
+printf(\"stopped: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+printf(\"stopped, not attempted: %s, calls: %d\\n\", reader.callFunction(\"read\", app, \"fresh\"), calls);
+shutdown.setValue(False);
+printf(\"running again: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
+            "before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+            "stopped: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+            "stopped, not attempted: DATA-PROVIDER-LAZY-INIT-ERROR null, calls: 1",
+            "running again: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
+    }
+
+    # a reader that may not build an output type gets the retained failure of its callback when its retry is due and
+    # the worker that would make it cannot start; the next reader makes the retry (qore#9692)
+    workerStartFailureRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("worker-start-failure-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetryWorker_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+int calls = 0;
+bool fail = True;
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        ++calls;
+        if (fail) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act = 'typed') { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"retry-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+DataProviderActionCatalog::registerAction(action);
+printf(\"trusted: %s, calls: %d\\n\", trusted_read(app), calls);
+advance();
+{
+    # the next thread start fails: the one of the worker that the reader's retry needs
+    dbg_fail_next_system_thread_starts(1);
+    on_exit dbg_fail_next_system_thread_starts(0);
+    printf(\"no start: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+}
+printf(\"started: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
+            "no start: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+            "started: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock and thread start hook, which only debug builds have");
+%endif
+    }
+
+    # the action is registered again, with a callback that was never attempted, after the reader read its key as a
+    # retry and before the start of the worker that the retry needs failed: the reader gets the error of the worker
+    # start, as for a key never attempted, not the action without its output type (qore#9692)
+    reregisteredRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("reregistered-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+string app = \"RetryAgain_\" + get_random_string(8);
+hash<DataProviderAppInfo> app_info = <DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True};
+hash<DataProviderActionInfo> sub typed(code get_output_type) {
+    return <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\", \"path\": \"/typed\",
+        \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\", \"action_code\": DPAT_API,
+        \"get_output_type\": get_output_type};
+}
+int calls = 0;
+DataProviderActionCatalog::registerApp(app_info);
+DataProviderActionCatalog::registerAction(typed(AbstractDataProviderType sub () {
+    ++calls;
+    throw \"RETRY-TYPE\", \"type\";
+}));
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app) { try { hash<auto> a = DataProviderActionCatalog::getAppActionEx(app, 'typed'); \"
+    \"return sprintf('no error, output type: %y', exists a.output_type); } \"
+    \"catch (hash<ExceptionInfo> ex) { return ex.err; } }\\n\", \"retry-reader\");
+try {
+    DataProviderActionCatalog::getAppAction(app, \"typed\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"trusted: %s, calls: %d\\n\", ex.err, calls);
+}
+# past the longest time between two retries of a failed output-type callback
+clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1;
+# another thread registers the action again, with a callback that was never attempted, before the worker start fails
+Queue go();
+Counter replaced(1);
+background sub () {
+    on_exit replaced.dec();
+    go.get();
+    DataProviderActionCatalog::deregisterDynamicApp(app);
+    DataProviderActionCatalog::registerApp(app_info);
+    DataProviderActionCatalog::registerAction(typed(AbstractDataProviderType sub () {
+        return new HashDataType(\"good\");
+    }));
+}();
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+auto start = starter.getValue();
+bool raced;
+starter.setValue(sub () {
+    if (!raced) {
+        raced = True;
+        go.push(True);
+        replaced.waitForZero();
+    }
+    throw \"THREAD-CREATION-FAILURE\", \"injected worker start failure\";
+});
+printf(\"no start: %s\\n\", reader.callFunction(\"read\", app));
+starter.setValue(start);
+printf(\"started: %s\\n\", reader.callFunction(\"read\", app));
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
+            "no start: DATA-PROVIDER-LAZY-INIT-ERROR",
+            "started: no error, output type: True"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
+    }
+
+    # the workers are stopped while the retry of a reader that may not build an output type is queued: the reader gets
+    # the retained failure of the callback (qore#9692)
+    queuedStopRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("queued-stop-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetryWorker_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+int calls = 0;
+bool fail = True;
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        ++calls;
+        if (fail) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act = 'typed') { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"retry-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+StaticMember shutdown = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_shutdown\");
+StaticMember submitted = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_jobs_submitted\");
+# one worker, which an action whose callback blocks keeps busy while the retry is queued
+DataProviderActionCatalog::setMaxLazyWorkers(1);
+Queue entered();
+Counter gate(1);
+on_exit if (gate.getCount()) {
+    gate.dec();
+}
+hash<DataProviderActionInfo> block = action;
+block.action = \"block\";
+block.path = \"/block\";
+block.get_output_type = AbstractDataProviderType sub () {
+    entered.push(True);
+    gate.waitForZero();
+    return new HashDataType();
+};
+DataProviderActionCatalog::registerAction(action);
+DataProviderActionCatalog::registerAction(block);
+printf(\"before the retry: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+Queue blocked();
+background blocked.push(reader.callFunction(\"read\", app, \"block\"));
+entered.get();
+advance();
+int n = submitted.getValue();
+Queue retried();
+background retried.push(reader.callFunction(\"read\", app));
+DataProviderActionCatalog::waitForLazyInitsQueued(n + 1, 60s);
+shutdown.setValue(True);
+gate.dec();
+printf(\"blocked: %s\\n\", blocked.get(60s));
+printf(\"stopped while queued: %s, calls: %d\\n\", retried.get(60s), calls);
+shutdown.setValue(False);
+printf(\"running again: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1", "blocked: no error",
+            "stopped while queued: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+            "running again: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
+    }
+
+    # the sandbox of a reader whose retry is queued is interrupted: the reader gets the interrupt, not the retained
+    # failure, which it gets only when no worker can attempt the retry (qore#9692)
+    queuedInterruptRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("queued-interrupt-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetryWorker_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+int calls = 0;
+bool fail = True;
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        ++calls;
+        if (fail) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act = 'typed') { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"retry-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+StaticMember submitted = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_jobs_submitted\");
+# one worker, which an action whose callback blocks keeps busy while the retry is queued
+DataProviderActionCatalog::setMaxLazyWorkers(1);
+Queue entered();
+Counter gate(1);
+on_exit if (gate.getCount()) {
+    gate.dec();
+}
+hash<DataProviderActionInfo> block = action;
+block.action = \"block\";
+block.path = \"/block\";
+block.get_output_type = AbstractDataProviderType sub () {
+    entered.push(True);
+    gate.waitForZero();
+    return new HashDataType();
+};
+DataProviderActionCatalog::registerAction(action);
+DataProviderActionCatalog::registerAction(block);
+printf(\"before the retry: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+Queue blocked();
+background blocked.push(reader.callFunction(\"read\", app, \"block\"));
+entered.get();
+advance();
+int n = submitted.getValue();
+Queue retried();
+SandboxManager sm();
+Program ireader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+ireader.setSandboxManager(sm);
+ireader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app) { try { DataProviderActionCatalog::getAppAction(app, 'typed'); } \"
+    \"catch (hash<ExceptionInfo> ex) { return ex.err; } return 'no error'; }\\n\", \"interrupted-reader\");
+background retried.push(ireader.callFunction(\"read\", app));
+DataProviderActionCatalog::waitForLazyInitsQueued(n + 1, 60s);
+sm.requestInterrupt();
+printf(\"interrupted while queued: %s\\n\", retried.get(60s));
+sm.clearInterrupt();
+gate.dec();
+printf(\"blocked: %s\\n\", blocked.get(60s));
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1",
+            "interrupted while queued: PROGRAM-INTERRUPTED", "blocked: no error"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
+    }
+
+    # a reader whose retry would wait for a worker that waits for the reader's thread gets SHARED-INIT-CYCLE, not the
+    # retained failure, which it gets only when no worker can attempt the retry (qore#9692)
+    cycleRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("cycle-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetryWorker_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+int calls = 0;
+bool fail = True;
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        ++calls;
+        if (fail) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act = 'typed') { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"retry-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+# one worker, which waits for the initialization of an application that the reader's thread runs
+DataProviderActionCatalog::setMaxLazyWorkers(1);
+string lazy_app = \"RetryCycle_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": lazy_app, \"display_name\": lazy_app,
+    \"short_desc\": lazy_app, \"desc\": lazy_app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+Queue started();
+Counter go(1);
+on_exit if (go.getCount()) {
+    go.dec();
+}
+Queue in_cycle();
+DataProviderActionCatalog::registerLazyAppActions(lazy_app, sub () {
+    started.push(True);
+    go.waitForZero();
+    in_cycle.push(reader.callFunction(\"read\", app));
+    register_action(lazy_app, \"lazy\");
+});
+Queue worker_tid();
+hash<DataProviderActionInfo> block = action;
+block.action = \"block\";
+block.path = \"/block\";
+block.get_output_type = AbstractDataProviderType sub () {
+    worker_tid.push(gettid());
+    DataProviderActionCatalog::getActions(lazy_app, False);
+    return new HashDataType();
+};
+DataProviderActionCatalog::registerAction(action);
+DataProviderActionCatalog::registerAction(block);
+printf(\"before the retry: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+# a trusted thread initializes the application
+Counter init_done(1);
+background sub () {
+    on_exit init_done.dec();
+    DataProviderActionCatalog::getActions(lazy_app, False);
+}();
+started.get();
+# the worker waits for that initialization
+Queue blocked();
+background blocked.push(reader.callFunction(\"read\", app, \"block\"));
+int wtid = worker_tid.get();
+printf(\"worker waits: %y\\n\", DataProviderActionCatalog::waitForInitWait(wtid, lazy_app, 60s));
+advance();
+go.dec();
+printf(\"in the cycle: %s\\n\", in_cycle.get(60s));
+init_done.waitForZero();
+printf(\"blocked: %s\\n\", blocked.get(60s));
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 1", "worker waits: True",
+            "in the cycle: SHARED-INIT-CYCLE null", "blocked: no error"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
+    }
+
+    # a reader that may not build an output type and that is loading a module cannot wait for the worker: it gets the
+    # retained failure of a callback whose retry is due, which needs no wait, and is refused for an output type that
+    # was never attempted (qore#9692)
+    moduleLoadRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("module-load-retry", "
+%requires reflection
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetryWorker_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+int calls = 0;
+bool fail = True;
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        ++calls;
+        if (fail) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act = 'typed') { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"retry-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+DataProviderActionCatalog::registerAction(action);
+hash<DataProviderActionInfo> fresh = action;
+fresh.action = \"fresh\";
+fresh.path = \"/fresh\";
+DataProviderActionCatalog::registerAction(fresh);
+printf(\"trusted: %s, calls: %d\\n\", trusted_read(app), calls);
+# a sandboxed Program loads a module by path, whose initialization reads the action
+code load = string sub (string name, string act) {
+    string mod = get_script_dir() + \"/\" + name + \".qm\";
+    File f();
+    f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC);
+    f.write(\"%requires DataProvider\\nmodule \" + name + \" {\\n version = '1.0'; desc = 't'; author = 't';\"
+        + \" url = 't'; license = 'MIT';\\n init = sub () { try { DataProviderActionCatalog::getAppAction('\" + app
+        + \"', '\" + act + \"'); \" + name + \"::result = 'no error'; } catch (hash<ExceptionInfo> ex) { \" + name
+        + \"::result = ex.err; } };\\n}\\npublic namespace \" + name + \" { public our string result; }\\n\");
+    f.close();
+    Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(True);
+    p.setSandboxManager(sm);
+    p.parse(\"%requires \" + mod + \"\\nstring sub get() { return \" + name + \"::result; }\\n\", name + \"-loader\");
+    return p.callFunction(\"get\");
+};
+printf(\"loading, before the retry: %s, calls: %d\\n\", load(\"RetryLoadBefore\", \"typed\"), calls);
+advance();
+printf(\"loading, retry due: %s, calls: %d\\n\", load(\"RetryLoadDue\", \"typed\"), calls);
+printf(\"loading, not attempted: %s, calls: %d\\n\", load(\"RetryLoadFresh\", \"fresh\"), calls);
+printf(\"not loading: %s, calls: %d\\n\", reader.callFunction(\"read\", app), calls);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
+            "loading, before the retry: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
+            "loading, retry due: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
+            "loading, not attempted: DATA-PROVIDER-LAZY-INIT-ERROR, calls: 1",
+            "not loading: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
+    }
+
+    # a reader that holds the lock of a schema object (in a type build of a REST schema) cannot wait for the catalog
+    # worker, which can need that lock (qore#6947): when only the retry of a retained failure is left, it gets that
+    # failure; an output type that was never attempted still gives DATA-PROVIDER-LAZY-INIT-ERROR (qore#9692)
+    schemaLockRetryTest() {
+%ifdef QoreDebug
+        hash<auto> r = runChild("schema-lock-retry", "
+# a host class of a schema module: records the lock of a schema object for the code that it runs
+class SchemaLockHolder inherits PublishedSchemaObject {
+    auto hold(code c) {
+        return PublishedSchemaObject::runWithSchemaLock(c);
+    }
+}
+int clock_us = clock_get_monotonic_us();
+DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+# past the longest time between two retries of a failed output-type callback
+code advance = sub () { clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1; };
+string app = \"RetrySchemaLock_\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+int calls = 0;
+bool fail = True;
+hash<DataProviderActionInfo> action = <DataProviderActionInfo>{\"app\": app, \"action\": \"typed\",
+    \"path\": \"/typed\", \"display_name\": \"typed\", \"short_desc\": \"typed\", \"desc\": \"typed\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        ++calls;
+        if (fail) {
+            throw \"RETRY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.setSandboxManager(new SandboxManager());
+reader.parse(\"%requires DataProvider\\n\"
+    \"string sub read(string app, string act) { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return ex.err + (ex.err == 'ACTION-OUTPUT-TYPE-ERROR' && ex.arg \"
+    \"? sprintf(' %y', ex.arg[0].error) : ''); } return 'no error'; }\\n\", \"schema-lock-reader\");
+string sub trusted_read(string app) {
+    try {
+        DataProviderActionCatalog::getAppAction(app, \"typed\");
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return \"no error\";
+}
+DataProviderActionCatalog::registerAction(action);
+hash<DataProviderActionInfo> fresh = action;
+fresh.action = \"fresh\";
+fresh.path = \"/fresh\";
+DataProviderActionCatalog::registerAction(fresh);
+printf(\"trusted: %s, calls: %d\\n\", trusted_read(app), calls);
+SchemaLockHolder holder();
+# the sandboxed reader runs in the thread that holds the lock
+code locked_read = string sub (string act) {
+    return holder.hold(string sub () {
+        return sprintf(\"%s, lock held: %y\", reader.callFunction(\"read\", app, act), DataProvider::holdsSchemaLock());
+    });
+};
+printf(\"locked, before the retry: %s, calls: %d\\n\", locked_read(\"typed\"), calls);
+advance();
+printf(\"locked, retry due: %s, calls: %d\\n\", locked_read(\"typed\"), calls);
+printf(\"locked, not attempted: %s, calls: %d\\n\", locked_read(\"fresh\"), calls);
+printf(\"lock released: %y\\n\", DataProvider::holdsSchemaLock());
+# without the lock, the reader has the worker make the retry
+printf(\"not locked: %s, calls: %d\\n\", reader.callFunction(\"read\", app, \"typed\"), calls);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("trusted: ACTION-OUTPUT-TYPE-ERROR, calls: 1",
+            "locked, before the retry: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", lock held: True, calls: 1",
+            "locked, retry due: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", lock held: True, calls: 1",
+            "locked, not attempted: DATA-PROVIDER-LAZY-INIT-ERROR, lock held: True, calls: 1",
+            "lock released: False",
+            "not locked: ACTION-OUTPUT-TYPE-ERROR \"RETRY-TYPE\", calls: 2"), r.output);
+%else
+        testSkip("the test needs the catalog's retry clock, which only debug builds have");
+%endif
     }
 
     # an action whose callbacks ran when it was registered, as no worker could run them later, is the same action as

@@ -89,6 +89,11 @@ auto sub readHashPseudo(hash<auto> value) {
     return value.size();
 }
 
+# the code that the hash holds under the name of the built-in method, which value.size() does not call (qore#9710)
+auto sub callHashElement(hash<auto> value) {
+    return value{\"size\"}();
+}
+
 int sub freshListSize() {
     return readListSize((1, 2, 3, 4));
 }
@@ -141,9 +146,10 @@ string sub phiEffects() {
         mutateSelected(False, left, right), left[0], right[0]);
 }
 
-printf(\"%s:%s:%s:%d:%d:%s:%s\\n\", aliasing(), unassignedHash(), removedString(),
+printf(\"%s:%s:%s:%d:%d:%s:%s:%s\\n\", aliasing(), unassignedHash(), removedString(),
     freshListSize(), readListPseudos((4, 3, 2, 1)),
     readHashPseudo({\"size\": string sub () { return \"callref-size\"; }}),
+    callHashElement({\"size\": string sub () { return \"callref-size\"; }}),
     phiEffects());
 ";
 
@@ -171,7 +177,7 @@ string sub compile(string out, string env) {
 }
 
 string expected =
-    "62:1:abcdefabc:1:1:rejected:rejected:4:10:callref-size:2:9:1:2\n";
+    "62:1:abcdefabc:1:1:rejected:rejected:4:10:1:callref-size:2:9:1:2\n";
 foreach string mode in (("ast", "ir", "tiered", "jit")) {
     string actual = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
         libqore_dir, qore_bin, mode, src));

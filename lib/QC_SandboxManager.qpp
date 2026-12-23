@@ -2301,7 +2301,8 @@ SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
 */
 SandboxNetworkLease SandboxManager::leaseNetworkFixture(hash<SandboxNetworkFixture> fixture, timeout timeout)
         [flags=NAMED_ARGS] {
-    return qore_sandbox_grant_network_lease(sm, fixture, timeout, xsink);
+    // the lease object is created for the code that calls this method (qore#9565)
+    return qore_sandbox_grant_network_lease(self, sm, fixture, timeout, xsink);
 }
 
 //! Revokes every network fixture lease that was granted on this manager
@@ -2685,6 +2686,9 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
     of restricted code (a trusted, governed, sandbox does not count; see @ref sandbox_manager_classes)
     @note Register capabilities during trusted initialization, before loading or invoking tenant code. An ordinary
     callWithSystemPolicy() barrier does not remove object or callback provenance.
+    @note Objects, closures and call references that @p call makes keep the sandbox of the caller for their whole life,
+    also when the host stores them and uses them for others; to make objects that serve every caller, use
+    createTrustedBuildCall(); see @ref sandbox_which_capability
     @note The argument expressions of a call to the returned capability are evaluated by the caller, under the caller's
     own sandbox, before the capability runs; the caller's local variables, including those captured by its closures,
     can be passed to it
@@ -2845,7 +2849,10 @@ static code SandboxManager::createSystemPolicyCall(code call, int domains) [dom=
     - a build that fails (an exception, a caller's time budget that expires) must not leave partial state that later
       callers use: build into local variables and publish the result only when it is complete
     - unlike createSystemPolicyCall(), which masks only the policy of the caller for a fixed operation, this capability
-      also detaches what the operation creates from the caller's interrupts and limits
+      also detaches what the operation creates from the caller's interrupts and limits; see
+      @ref sandbox_which_capability
+    - a thread that the build starts belongs to the isolation domain of the caller for as long as it runs, so it cannot
+      serve callers of other domains (\c SANDBOX-ISOLATION-ERROR): start such threads during trusted startup
 
     @par Example:
     @code{.py}
@@ -2860,7 +2867,7 @@ class MapperContainers {
     # for whichever caller needs a container first
     static Program get(string name) {
         AutoLock al(lck);
-        return containers{name} ?? (containers{name} = build(name));
+        return containers{name} ?? (containers{name} = MapperContainers::build(name));
     }
 
     # builds the container from the system's own metadata: the name is only looked up there

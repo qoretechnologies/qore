@@ -1,0 +1,80 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires reflection
+
+#! a library module whose code reports the application that it runs for (qore#8682)
+module RsaB {
+    version = "1.0";
+    desc = "a library module called through the helper Programs of RsaM";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RsaB {
+#! the ID of the application Program that the code runs for (dbg_caller_app_id()), or -2 without a debug library
+public int sub app() {
+    # debug-builtin-guard: the test skips without library debugging, and this returns -2 then
+    return Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_caller_app_id") : -2;
+}
+
+#! returns a call reference to app()
+public code sub mkref() {
+    return \app();
+}
+
+#! starts a background thread in module code and returns the application that it reports
+public auto sub thr() {
+    Queue q();
+    background sub () {
+        try {
+            q.push(app());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get(60000);
+}
+
+#! returns the recorded CallContext::applicationId() inside RsaB, or NOTHING
+public *int sub appCtxId() {
+    return get_call_context().applicationId();
+}
+
+#! returns a Function reflection object for RsaB::app bound to RsaB's module Program
+public Reflection::Function sub appFunc() {
+    return Reflection::Function::forName("RsaB::app");
+}
+
+#! returns a Function reflection object for RsaB::appCtxId bound to RsaB's module Program
+public Reflection::Function sub appCtxFunc() {
+    return Reflection::Function::forName("RsaB::appCtxId");
+}
+
+#! returns a Function reflection object for dbg_caller_app_id bound to RsaB's module Program, or NOTHING without library debugging
+public *Reflection::Function sub dbgFunc() {
+    # debug-builtin-guard: guarded by Option::HAVE_LIBRARY_DEBUGGING
+    return Option::HAVE_LIBRARY_DEBUGGING ? Reflection::Function::forName("dbg_caller_app_id") : NOTHING;
+}
+
+public class C {
+    public {
+        #! the application that the constructor ran for
+        int made;
+    }
+
+    constructor() {
+        made = app();
+    }
+
+    static int s() {
+        return app();
+    }
+
+    int instApp() {
+        return app();
+    }
+}
+}

@@ -241,27 +241,33 @@ auto sub untyped_at(auto l, int i) { return l.at(i); }", "no-negative-offsets");
         assertEq(5, ac.get("timeout", 5));
     }
 
-    #! a closure or call reference at the key of the method's name is called instead of the method (documented)
+    #! built-in <hash>::at() and <hash>::get() take precedence over code stored under "at" or "get" (qore#9710)
     closureKeys() {
         hash<auto> h = {
             "at": string sub (string k) { return "closure at " + k; },
             "get": string sub (string k, auto v) { return sprintf("closure get %s %y", k, v); },
             "x": 1,
         };
-        assertEq("closure at x", h.at("x"));
-        assertEq("closure get x 2", h.get("x", 2));
+        assertEq(1, h.at("x"));
+        assertEq(1, h.get("x", 2));
+        assertEq(2, h.get("missing", 2));
+        assertEq("closure at x", h{"at"}("x"));
+        assertEq("closure get x 2", h{"get"}("x", 2));
         # hasKey() and the [] / {} operators read the keys
         assertTrue(h.hasKey("x"));
         assertEq(1, h{"x"});
         assertEq(1, h."x");
 
         auto a = h;
-        assertEq("closure at y", a.at("y"));
-        assertEq("closure get y 3", a.get("y", 3));
+        checkException("HASH-KEY-ERROR", "key 'y' is not in the hash", sub () { a.at("y"); });
+        assertEq(3, a.get("y", 3));
+        assertEq("closure at y", a{"at"}("y"));
+        assertEq("closure get y 3", a{"get"}("y", 3));
 
         # a call reference
         hash<auto> r = {"at": \strlen(), "abc": 1};
-        assertEq(3, r.at("abc"));
+        assertEq(1, r.at("abc"));
+        assertEq(3, r{"at"}("abc"));
 
         # a key of the method's name that holds another value does not change the method
         hash<auto> v = {"at": 5, "get": "value"};

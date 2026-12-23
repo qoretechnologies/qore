@@ -1,0 +1,2903 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Mime
+%requires DataProvider
+%requires reflection
+%requires ../../TestInterpreter.qm
+
+%exec-class CatalogCallbackErrorsTest
+
+class Opaque {
+    #! for a call reference to a method of a deleted object
+    touch() {
+    }
+}
+
+#! a catalog change listener of the host that fails with the values given
+class FailingListener inherits DataProviderCatalogChangeListener {
+    private {
+        auto arg;
+    }
+
+    constructor(auto arg) {
+        self.arg = arg;
+    }
+
+    catalogChanged(int revision) {
+        throw "LISTENER-ERROR", "listener failure", arg;
+    }
+}
+
+#! a catalog change listener of the host whose error has a chained error that holds an object of the host
+class ChainedListener inherits DataProviderCatalogChangeListener {
+    catalogChanged(int revision) {
+        on_exit throw "CHAINED-LISTENER-ERROR", "chained failure", {"o": new Opaque()};
+        throw "LISTENER-ERROR", "listener failure", {"o": new Opaque()};
+    }
+}
+
+#! an object whose destructor raises an exception
+class Thrower {
+    destructor() {
+        throw "DESTRUCTOR-ERROR", "the destructor of a value of the error";
+    }
+}
+
+#! an object whose destructor raises an exception whose argument holds the last reference to another such object,
+#! to the depth given, and then to a Thrower
+class NestedThrower {
+    public {
+        #! False at the end of the test, which releases what the catalog kept unreleased
+        static bool raising = True;
+    }
+
+    private {
+        int depth;
+    }
+
+    constructor(int depth) {
+        self.depth = depth;
+    }
+
+    destructor() {
+        if (raising) {
+            throw "DESTRUCTOR-ERROR", "the destructor of a nested value of the error",
+                {"t": depth ? new NestedThrower(depth - 1) : new Thrower()};
+        }
+    }
+}
+
+#! a type whose destructor raises an exception
+class ThrowerType inherits HashDataType {
+    destructor() {
+        throw "DESTRUCTOR-ERROR", "the destructor of a type that a callback built";
+    }
+}
+
+#! a catalog change listener of the host that fails with an error whose argument holds the last reference to a
+#! Thrower, or that counts its calls
+class ThrowerListener inherits DataProviderCatalogChangeListener {
+    public {
+        int calls = 0;
+    }
+
+    private {
+        bool fail;
+    }
+
+    constructor(bool fail) {
+        self.fail = fail;
+    }
+
+    catalogChanged(int revision) {
+        ++calls;
+        if (fail) {
+            throw "THROWER-LISTENER-ERROR", "listener failure", CatalogCallbackErrorsTest::raisingArg();
+        }
+    }
+}
+
+#! Waits in the thread that it is armed for, once, until the test cancels the thread; the cancellation request stays
+#! pending after the wait raised it
+class CancelPoint {
+    private {
+        #! the thread that waits, until it waits
+        int tid;
+        #! the thread that the test cancels
+        int target;
+        Queue ready();
+        Queue gate();
+    }
+
+    arm(int tid) {
+        self.tid = target = tid;
+    }
+
+    #! the first thread that calls wait() waits (a catalog worker, whose TID the test does not know)
+    armAny() {
+        tid = -1;
+    }
+
+    #! returns True if the thread was cancelled here
+    bool wait() {
+        if (!tid || (tid > 0 && gettid() != tid)) {
+            return False;
+        }
+        target = gettid();
+        tid = 0;
+        ready.push(True);
+        try {
+            # nothing is pushed: the wait ends with the cancellation of the thread
+            gate.get();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "THREAD-CANCELLED") {
+                rethrow;
+            }
+        }
+        return True;
+    }
+
+    #! called by the test: waits until the thread waits, and cancels it
+    cancel(int timeout_ms) {
+        ready.get(timeout_ms);
+        cancel_thread(target);
+    }
+}
+
+#! a catalog change listener of the host whose thread is cancelled while it runs, once; it then fails or returns
+class StopListener inherits DataProviderCatalogChangeListener {
+    public {
+        CancelPoint point();
+        int calls = 0;
+    }
+
+    private {
+        bool fail;
+    }
+
+    constructor(bool fail) {
+        self.fail = fail;
+    }
+
+    catalogChanged(int revision) {
+        ++calls;
+        if (point.wait() && fail) {
+            # a list, whose copy is a cancellation point (a foreach loop)
+            throw "LISTENER-STOP-ERROR", "listener failure", (1, 2, 3);
+        }
+    }
+}
+
+#! The thread whose delivery of catalog changes deliveryMarkStopTest() stops: the hook gives the thread to the test,
+#! which cancels it (a thread cannot cancel itself), and waits until it did
+class DeliveryStopState {
+    public {
+        static int target = -1;
+        static int stops = 0;
+        static Queue entered();
+        static Queue cancelled();
+    }
+}
+
+#! The state of the initialization of pendingGovernedStopTest(), in static members: the initialization that governed
+#! code registers is accepted only if it holds no value of a caller (see registerPendingApp())
+class GovernedStopState {
+    public {
+        static int runs = 0;
+        static list<bool> sandboxed = ();
+        static SandboxManager gov();
+    }
+}
+
+#! The source of the governed registrant and of the restricted reader of pendingGovernedStopTest()
+const GovernedRegistrantSource = "%requires DataProvider
+hash<auto> sub callCode(code c) {
+    try {
+        return {\"v\": c()};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+hash<auto> sub readApp(string app) {
+    try {
+        return {\"v\": DataProviderActionCatalog::getApp(app).name ?? \"<none>\"};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err};
+    }
+}
+";
+
+#! The errors that the code of the host raises in the catalog's callbacks reach sandboxed callers as plain data
+#! (qore#9682)
+public class CatalogCallbackErrorsTest inherits QUnit::Test {
+    private {
+        int seq = 0;
+        #! the calls of the host's closure
+        int ran = 0;
+        #! a host object that the errors hold
+        Opaque o();
+        #! a host lock that the errors hold
+        Mutex m();
+        #! the host's closure that the errors hold
+        code cb;
+        #! the sandboxed reader
+        Program sb;
+        #! True once the module of the lazy values is loaded
+        bool lazy_module_loaded;
+
+        #! the plain data that a sandboxed caller gets for arg()
+        const PlainArg = {
+            "obj": "<object of class Opaque>",
+            "cb": "<code>",
+            "m": "<object of class Mutex>",
+            "l": ("<object of class Opaque>", "<code>", 1),
+            "h": {"x": "<object of class Opaque>", "s": "str"},
+        };
+
+        #! the code of the sandboxed reader: every function returns what the caller got, with the paths of the code and
+        #! objects in it (none: the error holds plain data only)
+        const ReaderSource = "%requires DataProvider
+list<string> sub live(auto v, string path, int depth = 0) {
+    if (depth > 1024) {
+        return ();
+    }
+    switch (type(v)) {
+        case Type::Object:
+        case Type::Closure:
+        case Type::CallReference:
+            return (path,);
+        case Type::Hash: {
+            list<string> rv = ();
+            foreach string k in (keys v) {
+                rv += live(v{k}, path + \".\" + k, depth + 1);
+            }
+            return rv;
+        }
+        case Type::List: {
+            list<string> rv = ();
+            foreach auto e in (v) {
+                rv += live(e, sprintf(\"%s[%d]\", path, $#), depth + 1);
+            }
+            return rv;
+        }
+    }
+    return ();
+}
+hash<auto> sub report(auto v) {
+    # a hash of any values: a literal would be narrowed to the type of its values
+    hash<auto> rv;
+    rv.live = live(v, \"v\");
+    return rv;
+}
+hash<auto> sub caught(hash<ExceptionInfo> ex) {
+    hash<auto> rv = report(ex);
+    rv.err = type(ex.err) == Type::String ? ex.err : \"<live>\";
+    rv.desc = type(ex.desc) == Type::String ? ex.desc : \"<live>\";
+    rv.arg = rv.live ? NOTHING : ex.arg;
+    return rv;
+}
+hash<auto> sub readOptions(string app, string action) {
+    try {
+        DataProviderActionCatalog::checkAppActionOptions(app, action);
+    } catch (hash<ExceptionInfo> ex) {
+        return caught(ex);
+    }
+    return {\"live\": ()};
+}
+hash<auto> sub readOutputType(string app, string action) {
+    try {
+        return {\"type\": type(DataProviderActionCatalog::getAppActionEx(app, action).output_type), \"live\": ()};
+    } catch (hash<ExceptionInfo> ex) {
+        return caught(ex);
+    }
+}
+hash<auto> sub readActions(string app) {
+    try {
+        DataProviderActionCatalog::getActions(app, False);
+    } catch (hash<ExceptionInfo> ex) {
+        return caught(ex);
+    }
+    return {\"live\": ()};
+}
+hash<auto> sub readApp(string app) {
+    try {
+        DataProviderActionCatalog::getApp(app);
+    } catch (hash<ExceptionInfo> ex) {
+        return caught(ex);
+    }
+    return {\"live\": ()};
+}
+hash<auto> sub readInitFailures(string app) {
+    list<auto> l = DataProviderActionCatalog::getInitializationFailures((app,));
+    hash<auto> rv = report(l);
+    rv.failures = rv.live ? NOTHING : l;
+    return rv;
+}
+hash<auto> sub callCode(code c) {
+    try {
+        c();
+    } catch (hash<ExceptionInfo> ex) {
+        return caught(ex);
+    }
+    return {\"live\": ()};
+}
+hash<auto> sub readListenerFailures(int id) {
+    list<auto> l = DataProviderActionCatalog::getCatalogChangeListenerFailures(id);
+    hash<auto> rv = report(l);
+    rv.failures = rv.live ? NOTHING : l;
+    return rv;
+}
+";
+    }
+
+    constructor() : Test("CatalogCallbackErrors", "1.0") {
+        cb = string sub () { ++ran; return "host code"; };
+        sb = new Program(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        sb.setSandboxManager(new SandboxManager());
+        sb.parse(ReaderSource, "callback-error-reader");
+
+        addTestCase("dynamic options: a sandboxed reader first, then again", \optionsSandboxFirstTest());
+        addTestCase("dynamic options: an error and a description that are not strings",
+            \optionsNonStringTest());
+        addTestCase("dynamic options: allowed values in the error", \optionsAllowedValuesTest());
+        addTestCase("dynamic options: the host reader first gets its own error", \optionsHostFirstTest());
+        addTestCase("output type: a sandboxed reader first, then again", \outputTypeSandboxFirstTest());
+        addTestCase("output types resolved together: a sandboxed reader first", \outputTypeBatchTest());
+        addTestCase("output type: the host reader first", \outputTypeHostFirstTest());
+        addTestCase("a deferred registration: a sandboxed reader first", \deferredRegistrationTest());
+        addTestCase("a reported initialization failure", \reportedFailureTest());
+        addTestCase("a catalog change listener's failure", \listenerFailureTest());
+        addTestCase("without a catalog worker: the failures of the callbacks run at registration",
+            \noWorkerRegistrationTest());
+        addTestCase("a deferred registration that fails with an error that is a list", \listErrorCodeTest());
+        addTestCase("a lazy registration that fails with an error that is a list", \listErrorCodeLazyTest());
+        addTestCase("the bounds of the copy: depth and values", \boundsTest());
+        addTestCase("the bounds of the copy: the values visited, strings and binaries", \visitBoundsTest());
+        addTestCase("deleted objects: dynamic options, a sandboxed reader three times, then the host",
+            \deadOptionsTest());
+        addTestCase("deleted objects: an output type, a sandboxed reader three times, then the host",
+            \deadOutputTypeTest());
+        addTestCase("deleted objects: a deferred registration", \deadDeferredRegistrationTest());
+        addTestCase("deleted objects: a reported failure, also as its error and description", \deadReportedTest());
+        addTestCase("deleted objects: a catalog change listener's failure", \deadListenerTest());
+        addTestCase("deleted objects: without a catalog worker, the callbacks run at registration",
+            \deadNoWorkerTest());
+        addTestCase("deleted objects: the failure of a discovery inventory provider", \deadInventoryTest());
+        addTestCase("deleted objects: a reported discovery failure", \deadDiscoveryFailureTest());
+        addTestCase("a listener that cancels its thread and fails ends its call, and can be removed",
+            \listenerStopFailTest());
+        addTestCase("a listener that cancels its thread ends its call, and can be removed", \listenerStopTest());
+        addTestCase("dynamic options: the host gets its own error when its thread is cancelled in the callback",
+            \optionsStopTest());
+        addReleaseCases("dynamic options", \releaseOptionsTest());
+        addReleaseCases("an output type", \releaseOutputTypeTest());
+        addReleaseCases("a deferred registration", \releasePendingTest());
+        addReleaseCases("a lazy registration", \releaseLazyTest());
+        addReleaseCases("a catalog change listener", \releaseListenerTest());
+        addReleaseCases("the callbacks run at registration without a worker", \releaseNoWorkerTest());
+        addReleaseCases("a discovery inventory provider", \releaseInventoryTest());
+        addTestCase("the release of a raising error: a lazy value", \releaseLazyValueTest());
+        addTestCase("a lazy value's failure reaches sandboxed code that reads it only as plain data",
+            \lazyValuePlainTest());
+        addTestCase("a registration by code that a trusted sandbox governs fails with plain data",
+            \governedRegistrationTest());
+        addTestCase("a reader of a job whose worker thread the host cancels gets a result", \cancelledWorkerTest());
+        addTestCase("a worker whose thread the host cancels ends without an unhandled exception",
+            \cancelledWorkerChildTest());
+        addTestCase("a pending registration that fails on a thread that is cancelled is retained: host reader",
+            \pendingStopHostTest());
+        addTestCase("a pending registration that fails on a thread that is cancelled is retained: catalog worker",
+            \pendingStopWorkerTest());
+        addTestCase("a stop that ends a round of output-type callbacks keeps the failures of the round",
+            \roundStopTest());
+        addTestCase("a stop that ends a delivery: the listeners not called are called by the next delivery",
+            \deliveryStopTest());
+        addTestCase("a listener's failure keeps no chained exception", \chainedListenerTest());
+        addTestCase("the plain records keep the error, the description and the location", \recordFieldsTest());
+        addReleaseCases("a cleanup of a publication batch", \releaseCleanupTest());
+        addReleaseCases("the values that a failed callback deferred", \releaseDeferredValuesTest());
+        addReleaseCases("the scheme lookup callback", \releaseSchemeLookupTest());
+        addReleaseCases("a registration that the catalog worker hands to a host thread", \releaseHandoffTest());
+        addTestCase("a stack limit at the record of a failure: the host gets its own error, a listener's failure is "
+            "recorded", \stackLimitTest());
+        addTestCase("a stop that ends a lazy registration restores it and the registration queued behind it",
+            \lazyStopTest());
+        addTestCase("a lazy registration that fails with a stop pending is retained once, and the one queued behind it "
+            "is restored", \lazyStopFailTest());
+        addTestCase("a stop that ends a dynamic-options callback is not retained", \optionsRealStopTest());
+        addTestCase("a reader of a job of a dynamic-options callback whose worker the host cancels",
+            \optionsWorkerStopTest());
+        addTestCase("the cleanups of a publication batch run with a stop pending", \cleanupStopTest());
+        addTestCase("the copy of a failure is bounded in bytes: references to one string", \bytesBoundTest());
+        addTestCase("the copy of a failure is bounded in bytes: a small bound, keys and texts", \smallBytesBoundTest());
+        addTestCase("dynamic options: a callback's own error with the name of a stop, on the catalog worker",
+            \optionsStopNameWorkerTest());
+        addTestCase("dynamic options: an error with the name of a stop that a host caller gets",
+            \optionsStopNameHostTest());
+        addTestCase("the cleanups of a publication batch: all of many run", \cleanupCountTest());
+        addTestCase("a pending registration that a stop ends runs again: host reader", \pendingRealStopHostTest());
+        addTestCase("a pending registration that a stop ends runs again: catalog worker",
+            \pendingRealStopWorkerTest());
+        addTestCase("a registration that runs at once for governed code and that its sandbox interrupts runs once",
+            \pendingGovernedStopTest());
+        addTestCase("a lazy value whose build a stop ends leaves no frame on the thread", \lazyValueStopFrameTest());
+        addTestCase("the initialization of the loaded apps raises the error of a stopped worker",
+            \initLoadedAppsStopTest());
+        addTestCase("the copy of a failure: strings of characters of more than one byte, and keys that a cut makes "
+            "equal", \multiByteCutTest());
+        addTestCase("a stop of a delivery after it marked its revision as delivered and before it called a listener",
+            \deliveryMarkStopTest());
+        addTestCase("the copy of a failure: a long string and a long key with an invalid character",
+            \invalidEncodingCutTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        # the copies call no code of the values that they copy
+        assertEq(0, ran, "the host's closure was never called");
+        # what the catalog kept unreleased is released while this Program exists, with no exception
+        NestedThrower::raising = False;
+        Class::forName("DataProviderActionCatalog").getStaticMember("unreleased").setValue(());
+    }
+
+    private string newApp() {
+        string app = sprintf("CatalogCallbackErrors%d", ++seq);
+        DataProviderActionCatalog::registerApp(appInfo(app));
+        return app;
+    }
+
+    private static hash<DataProviderAppInfo> appInfo(string app) {
+        return <DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "callback error test",
+            "desc": "callback error test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        };
+    }
+
+    private static hash<DataProviderActionInfo> action(string app, string name, hash<auto> extra) {
+        return cast<hash<DataProviderActionInfo>>({
+            "app": app,
+            "action": name,
+            "path": "/" + name,
+            "display_name": name,
+            "short_desc": "callback error test",
+            "desc": "callback error test",
+            "action_code": DPAT_API,
+        } + extra);
+    }
+
+    #! the argument of the errors: the host's object, closure and lock, also nested
+    private hash<auto> arg() {
+        return {
+            "obj": o,
+            "cb": cb,
+            "m": m,
+            "l": (o, cb, 1),
+            "h": {"x": o, "s": "str"},
+        };
+    }
+
+    #! returns an argument of the form of arg() with new objects
+    private static hash<auto> newArg() {
+        Opaque o();
+        code cb = string sub () { return "code"; };
+        return {
+            "obj": o,
+            "cb": cb,
+            "m": new Mutex(),
+            "l": (o, cb, 1),
+            "h": {"x": o, "s": "str"},
+        };
+    }
+
+    #! raises an error whose argument is arg(), with a chained error that holds the host's object
+    private raiseError(string err, string desc) {
+        on_exit throw "CHAINED-ERROR", "chained failure", {"obj": o, "cb": cb};
+        throw err, desc, arg();
+    }
+
+    #! the most time that a call that must return takes, in ms: it returns at once, the bound only ends a test whose
+    #! call does not return
+    const StopWait = 60000;
+
+    #! the plain data of deadArg()
+    const DeadPlain = {
+        "d": "<deleted object>",
+        "n": {"l": ("<deleted object>", 1)},
+        "w": "<deleted object>",
+        "r": "<code>",
+    };
+
+    #! an argument that holds deleted objects (qore#9682): directly, nested, through a weak reference, and the object
+    #! of a call reference
+    private static hash<auto> deadArg() {
+        Opaque d();
+        Opaque n();
+        Opaque w();
+        Opaque r();
+        hash<auto> h = {"d": d, "n": {"l": (n, 1)}, "r": \r.touch()};
+        h.w := w;
+        delete d;
+        delete n;
+        delete w;
+        delete r;
+        return h;
+    }
+
+    #! a deleted object, as the error or the description of an exception
+    private static auto deadObject() {
+        Opaque d();
+        auto rv = d;
+        delete d;
+        return rv;
+    }
+
+    #! asserts that a sandboxed caller got plain data only
+    private checkPlain(hash<auto> r, string what) {
+        assertEq((), r.live, what + ": the error holds plain data only");
+    }
+
+    optionsSandboxFirstTest() {
+        string app = newApp();
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                raiseError("OPTIONS-ERROR", "options failure");
+            },
+        }));
+        # the first reader is sandboxed: the catalog worker calls the callback for it
+        hash<auto> first = sb.callFunction("readOptions", app, "opts");
+        checkPlain(first, "first reader");
+        assertEq("OPTIONS-ERROR", first.err);
+        assertEq("options failure", first.desc);
+        assertEq(PlainArg, first.arg);
+        # a later reader gets the failure that the catalog retained
+        hash<auto> second = sb.callFunction("readOptions", app, "opts");
+        checkPlain(second, "second reader");
+        assertEq("OPTIONS-ERROR", second.err);
+        assertEq(PlainArg, second.arg);
+        # the host calls the callback itself: it gets its own error as it was raised
+        try {
+            DataProviderActionCatalog::checkAppActionOptions(app, "opts");
+            fail("the options must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OPTIONS-ERROR", ex.err);
+            assertTrue(ex.arg.obj == o, "the host gets its own object");
+        }
+    }
+
+    optionsNonStringTest() {
+        string app = newApp();
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                throw o, cb, m;
+            },
+        }));
+        foreach string what in (("first reader", "second reader")) {
+            hash<auto> r = sb.callFunction("readOptions", app, "opts");
+            checkPlain(r, what);
+            assertEq("<object of class Opaque>", r.err, what);
+            assertEq("<code>", r.desc, what);
+            assertEq("<object of class Mutex>", r.arg, what);
+        }
+    }
+
+    optionsAllowedValuesTest() {
+        string app = newApp();
+        list<hash<AllowedValueInfo>> allowed = (
+            <AllowedValueInfo>{"value": "a", "desc": "a", "metadata": {"c": cb, "o": o}},
+        );
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                throw "ALLOWED-VALUES-ERROR", "the allowed values cannot be built", {"allowed_values": allowed};
+            },
+        }));
+        foreach string what in (("first reader", "second reader")) {
+            hash<auto> r = sb.callFunction("readOptions", app, "opts");
+            checkPlain(r, what);
+            assertEq("ALLOWED-VALUES-ERROR", r.err, what);
+            assertEq({"allowed_values": ({"value": "a", "desc": "a", "metadata": {"c": "<code>",
+                "o": "<object of class Opaque>"}},)}, r.arg, what);
+        }
+    }
+
+    optionsHostFirstTest() {
+        string app = newApp();
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                raiseError("OPTIONS-ERROR", "options failure");
+            },
+        }));
+        # the host calls the callback itself: it gets its own error as it was raised
+        try {
+            DataProviderActionCatalog::checkAppActionOptions(app, "opts");
+            fail("the options must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OPTIONS-ERROR", ex.err);
+            assertTrue(ex.arg.obj == o, "the host gets its own object");
+            assertTrue(ex.arg.m == m, "the host gets its own lock");
+            assertTrue(ex.arg.cb == cb, "the host gets its own closure");
+            assertEq("CHAINED-ERROR", ex.next.err);
+            assertTrue(ex.next.arg.obj == o, "the host gets its own chained error");
+        }
+        # a sandboxed reader after it gets the retained failure
+        hash<auto> r = sb.callFunction("readOptions", app, "opts");
+        checkPlain(r, "sandboxed reader after the host");
+        assertEq("OPTIONS-ERROR", r.err);
+        assertEq(PlainArg, r.arg);
+    }
+
+    #! asserts that the error of an output type that a sandboxed caller got gives the callback's error as plain data
+    private checkOutputTypeError(hash<auto> r, string what, list<string> actions) {
+        checkPlain(r, what);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
+        assertEq(actions, sort(map $1.action, r.arg), what);
+        foreach hash<auto> failure in (r.arg) {
+            assertEq("OUTPUT-TYPE-ERROR", failure.error, what);
+            assertEq(PlainArg, failure.argument, what);
+        }
+    }
+
+    outputTypeSandboxFirstTest() {
+        string app = newApp();
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                raiseError("OUTPUT-TYPE-ERROR", "output type failure");
+            },
+        }));
+        foreach string what in (("first reader", "second reader")) {
+            checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what, ("out",));
+        }
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(1, f.failures.size());
+        assertEq(PlainArg, f.failures[0].argument);
+    }
+
+    outputTypeBatchTest() {
+        string app = newApp();
+        foreach string name in (("a", "b", "c")) {
+            DataProviderActionCatalog::registerAction(action(app, name, {
+                "get_output_type": AbstractDataProviderType sub () {
+                    raiseError("OUTPUT-TYPE-ERROR", "output type failure");
+                },
+            }));
+        }
+        # the reader's resolution calls the callbacks of the app together
+        foreach string what in (("first reader", "second reader")) {
+            checkOutputTypeError(sb.callFunction("readActions", app), what, ("a", "b", "c"));
+        }
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(3, f.failures.size());
+        map assertEq(PlainArg, $1.argument), f.failures;
+    }
+
+    outputTypeHostFirstTest() {
+        string app = newApp();
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                raiseError("OUTPUT-TYPE-ERROR", "output type failure");
+            },
+        }));
+        # the catalog reports an output type that cannot be built with the failure that it retains for every caller
+        try {
+            auto t = DataProviderActionCatalog::getAppActionEx(app, "out").output_type;
+            fail(sprintf("the output type must fail: %y", t));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err);
+            assertEq(PlainArg, ex.arg[0].argument);
+        }
+        checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), "sandboxed reader after the host",
+            ("out",));
+    }
+
+    deferredRegistrationTest() {
+        string app = sprintf("CatalogCallbackErrors%d", ++seq);
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            raiseError("INIT-ERROR", "deferred registration failure");
+        });
+        # the first reader is sandboxed: the catalog worker runs the registration for it
+        foreach string what in (("first reader", "second reader")) {
+            hash<auto> r = sb.callFunction("readApp", app);
+            checkPlain(r, what);
+            # the reader gets no app: the registration's failure is retained
+            assertNothing(r.err, what);
+        }
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(1, f.failures.size());
+        assertEq("INIT-ERROR", f.failures[0].error);
+        assertEq(PlainArg, f.failures[0].argument);
+    }
+
+    reportedFailureTest() {
+        string app = newApp();
+        try {
+            raiseError("REPORTED-ERROR", "reported failure");
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(1, f.failures.size());
+        assertEq("REPORTED-ERROR", f.failures[0].error);
+        assertEq(PlainArg, f.failures[0].argument);
+    }
+
+    listenerFailureTest() {
+        # the catalog holds a listener weakly
+        FailingListener l(arg());
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        # a change of the catalog calls the listener
+        newApp();
+        hash<auto> f = sb.callFunction("readListenerFailures", id);
+        checkPlain(f, "the listener's failures");
+        assertTrue(f.failures.size() > 0);
+        foreach hash<auto> failure in (f.failures) {
+            assertEq("LISTENER-ERROR", failure.error.err);
+            assertEq(PlainArg, failure.error.arg);
+        }
+    }
+
+    #! Without a catalog worker, the callbacks of an action run when the action is registered, and their failures are
+    #! retained with it (copied before the catalog lock is taken)
+    noWorkerRegistrationTest() {
+        # the process has no worker, as when the module was loaded first by code that may not create its capability
+        StaticMember starter = Class::forName("DataProviderActionCatalog").getStaticMember("lazy_worker_start");
+        auto start = starter.getValue();
+        starter.setValue();
+        on_exit starter.setValue(start);
+%ifdef QoreDebug
+        # the catalog's retry clock is moved past the longest retry time before each read: without a catalog worker,
+        # the reader keeps getting the retained failure (qore#9692)
+        int clock_us = clock_get_monotonic_us();
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
+        string app = newApp();
+        # the options and the output type of two actions, so that the reader of the options gets their failure
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                raiseError("OUTPUT-TYPE-ERROR", "output type failure");
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                raiseError("OPTIONS-ERROR", "options failure");
+            },
+        }));
+        foreach string what in (("first reader", "second reader")) {
+            hash<auto> r = sb.callFunction("readOptions", app, "opts");
+            checkPlain(r, what + ": options");
+            assertEq("OPTIONS-ERROR", r.err, what);
+            assertEq(PlainArg, r.arg, what);
+%ifdef QoreDebug
+            clock_us += DataProviderActionCatalog::OutputTypeRetryMaxUs + 1;
+%endif
+            checkOutputTypeError(sb.callFunction("readOutputType", app, "out"), what + ": output type", ("out",));
+        }
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(1, f.failures.size());
+        assertEq(PlainArg, f.failures[0].argument);
+    }
+
+    #! An error code that is not a string is recorded as the failure of a deferred registration, which is not run
+    #! again for each reader
+    listErrorCodeTest() {
+        string app = sprintf("CatalogCallbackErrors%d", ++seq);
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++runs;
+            throw ("a", "b"), "the error code is a list", {"obj": o};
+        });
+        foreach string what in (("first reader", "second reader", "third reader")) {
+            hash<auto> r = sb.callFunction("readApp", app);
+            checkPlain(r, what);
+            assertNothing(r.err, what);
+        }
+        assertEq(1, runs, "the registration ran once");
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(1, f.failures.size());
+        assertEq("[\"a\", \"b\"]", f.failures[0].error);
+        assertEq({"obj": "<object of class Opaque>"}, f.failures[0].argument);
+    }
+
+    #! An error code that is not a string is recorded as the failure of a lazy registration, which is not run again
+    #! for each reader
+    listErrorCodeLazyTest() {
+        string app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++runs;
+            throw ("a", "b"), "the error code is a list", {"obj": o};
+        });
+        foreach string what in (("first reader", "second reader", "third reader")) {
+            hash<auto> r = sb.callFunction("readActions", app);
+            checkPlain(r, what);
+            # the reader gets the actions registered: the registration's failure is retained
+            assertNothing(r.err, what);
+        }
+        assertEq(1, runs, "the registration ran once");
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(1, f.failures.size());
+        assertEq("[\"a\", \"b\"]", f.failures[0].error);
+        assertEq({"obj": "<object of class Opaque>"}, f.failures[0].argument);
+    }
+
+    #! The copy stops at PlainDataMaxDepth and after PlainDataMaxValues values, also for objects past the bounds
+    boundsTest() {
+        # DataProviderSandboxState::PlainDataMaxDepth and PlainDataMaxValues (the class is not public)
+        int depth = 256;
+        int values = 100000;
+        # an object nested deeper than the bound
+        auto deep = o;
+        for (int i = 0; i < depth + 10; ++i) {
+            deep = (deep,);
+        }
+        # more values than the bound, with objects past it; the list itself is the first value copied
+        list<auto> many = ();
+        for (int i = 0; i < values + 10; ++i) {
+            push many, i < values - 10 ? 1 : o;
+        }
+        # objects whose texts pass the bound of the bytes before the bound of the values (qore#9682): the texts that
+        # replace values count in the bytes
+        list<auto> texts = ();
+        for (int i = 0; i < values; ++i) {
+            push texts, o;
+        }
+        string app = newApp();
+        list<hash<auto>> errors = ({"name": "deep", "arg": deep}, {"name": "many", "arg": many},
+            {"name": "texts", "arg": texts});
+        foreach hash<auto> i in (errors) {
+            try {
+                throw "BOUNDS-ERROR", i.name, i.arg;
+            } catch (hash<ExceptionInfo> ex) {
+                DataProviderActionCatalog::reportInitializationFailure("action", app, i.name, ex);
+            }
+        }
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        hash<string, auto> by_name = map {$1.action: $1.argument}, f.failures;
+        # the copy of the deep value: depth lists, then the mark
+        auto v = by_name.deep;
+        int n = 0;
+        while (type(v) == Type::List) {
+            assertEq(1, v.size());
+            v = v[0];
+            ++n;
+        }
+        assertEq(depth, n, "the copy holds lists down to the bound");
+        assertEq("<recursive>", v);
+        # the bound is on the values visited, for the error, the description and the argument together (the error
+        # and the description are the first two): the list ends with one mark at the bound, and the elements after
+        # it are not visited
+        list<auto> l = by_name.many;
+        assertEq(values - 2, l.size(), "the copy ends at the bound");
+        assertEq("<object of class Opaque>", l[values - 4], "the last value within the bound");
+        assertEq("<truncated>", l[values - 3], "one mark at the bound");
+        assertEq(1, (select l, $1 == "<truncated>").size());
+        # the texts of the objects end the copy at the bound of the bytes (DataProviderSandboxState::PlainDataMaxBytes)
+        l = by_name.texts;
+        assertEq("<truncated>", l.last(), "the list ends with the mark");
+        assertLt(values - 2, l.size(), "the list ends before the bound of the values");
+        int bytes = foldl $1 + $2, (map $1.size(), l);
+        assertLe(1048576 + "<truncated>".size(), bytes, "the texts are bounded by the bytes");
+    }
+
+    #! The work of the copy is bounded by the values that it visits, whatever the size of the value: a long list, and
+    #! a hash that holds itself through a weak reference at each key, which the copy reaches by many paths; and the
+    #! strings and binaries are bounded too (time-independent: the size of the copy is checked, which is the number of
+    #! values visited)
+    visitBoundsTest() {
+        # DataProviderSandboxState::PlainDataMaxValues, PlainDataMaxDepth and PlainDataMaxString
+        int values = 100000;
+        int depth = 256;
+        int max_string = 65536;
+        list<int> long_list = ();
+        for (int i = 0; i < 1000000; ++i) {
+            push long_list, i;
+        }
+        # each entry is the hash itself, so that a few entries reach the bound; each call with it copies its entries
+        hash<auto> self_ref = {};
+        for (int i = 0; i < 1000; ++i) {
+            self_ref{"k" + i} = i;
+        }
+        foreach string k in (keys self_ref) {
+            self_ref{k} := self_ref;
+        }
+        string long_string = strmul("x", max_string * 4);
+        binary long_binary = binary(long_string);
+        string app = newApp();
+        list<hash<auto>> errors = (
+            {"name": "list", "arg": long_list},
+            {"name": "self", "arg": self_ref},
+            {"name": "string", "arg": long_string},
+            {"name": "binary", "arg": long_binary},
+            {"name": "desc", "arg": NOTHING, "desc": long_string},
+        );
+        foreach hash<auto> i in (errors) {
+            try {
+                throw "BOUNDS-ERROR", i.desc ?? i.name, i.arg;
+            } catch (hash<ExceptionInfo> ex) {
+                DataProviderActionCatalog::reportInitializationFailure("action", app, i.name, ex);
+            }
+        }
+        hash<string, hash<auto>> by_name = map {$1.action: $1}, DataProviderActionCatalog::getInitializationFailures(
+            (app,));
+        int list_nodes = CatalogCallbackErrorsTest::countNodes(by_name.list.argument);
+        assertTrue(list_nodes <= values, sprintf("the copy of a long list visits no more than the bound: %d",
+            list_nodes));
+        assertEq("<truncated>", by_name.list.argument.last(), "the copy of the list ends with the mark");
+        int self_nodes = CatalogCallbackErrorsTest::countNodes(by_name.self.argument);
+        # the values visited, and one mark for each open list or hash at the bound
+        assertTrue(self_nodes <= values + depth + 1, sprintf("the copy of a hash that holds itself visits no more "
+            "than the bound: %d", self_nodes));
+        assertEq(max_string + "<truncated>".size(), by_name.string.argument.size(), "a long string is cut");
+        assertEq(strmul("x", max_string) + "<truncated>", by_name.string.argument);
+        assertEq(sprintf("<binary of %d bytes>", long_binary.size()), by_name.binary.argument);
+        assertEq(strmul("x", max_string) + "<truncated>", by_name.desc.description, "a long description is cut");
+
+        # the bound is shared by the error, the description and the argument: an error code that is a list longer
+        # than the bound leaves the mark in place of the description and of the argument
+        string app2 = newApp();
+        try {
+            throw long_list, "the description", (1, 2, 3);
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("action", app2, "shared", ex);
+        }
+        hash<auto> shared = DataProviderActionCatalog::getInitializationFailures((app2,))[0];
+        assertEq("<truncated>", shared.description, "the description past the bound");
+        assertEq("<truncated>", shared.argument, "the argument past the bound");
+    }
+
+    #! the number of values in a value (lists and hashes, and their elements), with no limit
+    private static int countNodes(auto v) {
+        int n = 1;
+        switch (type(v)) {
+            case Type::Hash:
+                foreach auto e in (v.iterator()) {
+                    n += CatalogCallbackErrorsTest::countNodes(e);
+                }
+                break;
+            case Type::List:
+                foreach auto e in (v) {
+                    n += CatalogCallbackErrorsTest::countNodes(e);
+                }
+                break;
+        }
+        return n;
+    }
+
+    # the plain-data copy of a failure raises nothing for a deleted object, so that the failure is retained and the
+    # callback is not run again for each reader (qore#9682)
+    #! the kinds of values whose release raises, for the release tests: a Thrower, a lock that the thread that
+    #! created it still holds (LOCK-ERROR), a NestedThrower (an error of a destructor that holds another value whose
+    #! release raises) and a chain of them that is longer than the catalog releases (16 levels, see
+    #! DataProviderActionCatalog::MaxReleaseDepth), whose last error the catalog keeps unreleased
+    const ReleaseKinds = ("thrower", "lock", "nested", "deep");
+
+    public {
+        #! the kind of value whose release raises, in the release test that runs
+        static string release_kind = "thrower";
+        #! the reader of releaseHandoffTest()
+        static *code handoff_reader;
+    }
+
+    #! the argument of an error whose release raises (see @ref ReleaseKinds)
+    static hash<auto> raisingArg() {
+        switch (release_kind) {
+            case "lock": {
+                Mutex mx();
+                mx.lock();
+                return {"t": mx};
+            }
+            case "nested":
+                return {"t": new NestedThrower(1)};
+            case "deep":
+                return {"t": new NestedThrower(20)};
+        }
+        return {"t": new Thrower()};
+    }
+
+    #! the plain data of raisingArg()
+    static hash<auto> raisingPlain() {
+        switch (release_kind) {
+            case "lock":
+                return {"t": "<object of class Mutex>"};
+            case "nested":
+            case "deep":
+                return {"t": "<object of class NestedThrower>"};
+        }
+        return {"t": "<object of class Thrower>"};
+    }
+
+    #! the number of exceptions that the catalog keeps unreleased (see @ref ReleaseKinds)
+    private static int unreleased() {
+        return Class::forName("DataProviderActionCatalog").getStaticMember("unreleased").getValue().size();
+    }
+
+    #! runs a release test with each kind of value whose release raises
+    private addReleaseCases(string name, code test) {
+        foreach string kind in (ReleaseKinds) {
+            addReleaseCase(name, kind, test);
+        }
+    }
+
+    #! runs a release test with a kind of value whose release raises (a function of its own: a closure of the loop
+    #! above would see the last value of its variable)
+    private addReleaseCase(string name, string kind, code test) {
+        addTestCase(sprintf("the release of a raising error (%s): %s", kind, name), sub () {
+            release_kind = kind;
+            on_exit release_kind = "thrower";
+            int kept = CatalogCallbackErrorsTest::unreleased();
+            test();
+            if (kind == "deep") {
+                assertGt(kept, CatalogCallbackErrorsTest::unreleased(), name + ": the last error of the chain is kept "
+                    "unreleased");
+            } else {
+                assertEq(kept, CatalogCallbackErrorsTest::unreleased(), name + ": nothing is kept unreleased");
+            }
+        });
+    }
+
+    #! Runs the code with the module's diagnostics recorded, and returns them
+    private list<string> diagnostics(code c) {
+        StaticMember sink = Class::forName("DataProviderActionCatalog").getStaticMember("module_diagnostic_sink");
+        auto saved = sink.getValue();
+        list<string> rv = ();
+        Mutex lck();
+        sink.setValue(sub (auto level, string fmt, softlist<auto> args) {
+            AutoLock al(lck);
+            rv += vsprintf(fmt, args);
+        });
+        on_exit sink.setValue(saved);
+        c();
+        return rv;
+    }
+
+    #! asserts that the release of the error was reported (and not raised)
+    private assertReleaseReported(list<string> diag, string what) {
+        string err = release_kind == "lock" ? "LOCK-ERROR" : "DESTRUCTOR-ERROR";
+        assertTrue((select diag, regex($1, err)).size() > 0, what + ": the release error is reported");
+    }
+
+    #! Waits for the thread to decrement the counter; returns 0 if it did, or cancels the thread, so that the test
+    #! ends, and returns non-zero
+    private static int boundedWait(Counter c, int tid) {
+        int rc = c.waitForZero(StopWait);
+        if (rc) {
+            cancel_thread(tid);
+            c.waitForZero();
+        }
+        return rc;
+    }
+
+    #! The host's own call of a dynamic-options callback; its error is released when the frame ends (in every
+    #! execution mode)
+    private static hostOptions(string app, reference<string> err) {
+        try {
+            DataProviderActionCatalog::checkAppActionOptions(app, "opts");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+    }
+
+    #! The registration that governed code makes: closures that are bound to no object and capture no object, which
+    #! governed code may register; the callbacks raise an error with objects that they create (as arg())
+    private static code governedRegistration(string app, bool output) {
+        return sub () {
+            DataProviderActionCatalog::registerAction(SandboxManager::callDetached(
+                hash<DataProviderActionInfo> sub () {
+                    if (output) {
+                        return CatalogCallbackErrorsTest::action(app, "g", {"get_output_type":
+                            AbstractDataProviderType sub () {
+                                throw "GOVERNED-ERROR", "governed failure",
+                                    CatalogCallbackErrorsTest::newArg();
+                            }});
+                    }
+                    return CatalogCallbackErrorsTest::action(app, "g", {"get_dynamic_options":
+                        sub (reference<hash<DataProviderActionInfo>> info) {
+                            throw "GOVERNED-ERROR", "governed failure", CatalogCallbackErrorsTest::newArg();
+                        }});
+                }));
+        };
+    }
+
+%ifdef QoreDebug
+    #! the number of catalog workers (getLazyWorkers() exists only in debug builds)
+    private static int workers() {
+        return DataProviderActionCatalog::getLazyWorkers().size();
+    }
+%endif
+
+    #! The error of a dynamic-options callback holds the last reference to an object whose destructor raises: the
+    #! failure is retained, the callback runs once for the sandboxed readers, the worker lives on, and the host gets
+    #! its own error (the destructor's error at the end of the host's own catch block is the host's)
+    releaseOptionsTest() {
+        string app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                ++runs;
+                throw "THROWER-OPTIONS-ERROR", "options failure", CatalogCallbackErrorsTest::raisingArg();
+            },
+        }));
+        list<string> diag = diagnostics(sub () {
+            foreach string what in (("first reader", "second reader", "third reader")) {
+                hash<auto> r = sb.callFunction("readOptions", app, "opts");
+                checkPlain(r, what);
+                assertEq("THROWER-OPTIONS-ERROR", r.err, what);
+                assertEq(CatalogCallbackErrorsTest::raisingPlain(), r.arg, what);
+            }
+        });
+        assertEq(1, runs, "the callback ran once for the sandboxed readers");
+        assertReleaseReported(diag, "dynamic options");
+%ifdef QoreDebug
+        assertTrue(workers() > 0, "the worker did not end");
+%endif
+        # the next job of the worker, the options of another app, is served
+        string other = newApp();
+        DataProviderActionCatalog::registerAction(action(other, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                info.desc = "built";
+            },
+        }));
+        hash<auto> r = sb.callFunction("readOptions", other, "opts");
+        assertNothing(r.err, "the options of another app are built by the worker");
+        # the host's own error, whose release at the end of the host's own catch block is the host's: only for a value
+        # whose release raises one exception (a nested one would raise again in this test's catch block)
+        if (release_kind == "thrower" || release_kind == "lock") {
+            string host_err;
+            *string release_err;
+            try {
+                CatalogCallbackErrorsTest::hostOptions(app, \host_err);
+            } catch (hash<ExceptionInfo> ex) {
+                release_err = ex.err;
+            }
+            assertEq("THROWER-OPTIONS-ERROR", host_err, "the host gets its own error");
+            assertEq(release_kind == "lock" ? "LOCK-ERROR" : "DESTRUCTOR-ERROR", release_err,
+                "the host releases its own error");
+        }
+    }
+
+    releaseOutputTypeTest() {
+%ifdef QoreDebug
+        int clock_us = clock_get_monotonic_us();
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
+        string app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                ++runs;
+                throw "THROWER-TYPE-ERROR", "output type failure", CatalogCallbackErrorsTest::raisingArg();
+            },
+        }));
+        list<string> diag = diagnostics(sub () {
+            foreach string what in (("first reader", "second reader", "third reader")) {
+                hash<auto> r = sb.callFunction("readOutputType", app, "out");
+                checkPlain(r, what);
+                assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
+                assertEq(("THROWER-TYPE-ERROR",), map $1.error, r.arg, what);
+                assertEq((CatalogCallbackErrorsTest::raisingPlain(),), map $1.argument, r.arg, what);
+            }
+        });
+%ifdef QoreDebug
+        assertEq(1, runs, "the callback ran once for the sandboxed readers");
+%endif
+        assertReleaseReported(diag, "output type");
+%ifdef QoreDebug
+        assertTrue(workers() > 0, "the worker did not end");
+%endif
+        assertEq(("THROWER-TYPE-ERROR",), map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+            "the failure is retained");
+        # the host reader runs the callback itself, and gets the failure with its error; the original, which this
+        # attempt raised, is released as the readers' was
+        diag = diagnostics(sub () {
+            assertThrows("ACTION-OUTPUT-TYPE-ERROR", "THROWER-TYPE-ERROR",
+                \DataProviderActionCatalog::getAppActionEx(), (app, "out"));
+        });
+%ifdef QoreDebug
+        assertEq(2, runs, "the host reader ran the callback");
+%endif
+        assertReleaseReported(diag, "output type: the host reader");
+    }
+
+    releasePendingTest() {
+        string app = sprintf("CatalogCallbackErrorsPending%d", ++seq);
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++runs;
+            throw "THROWER-PENDING-ERROR", "pending failure", CatalogCallbackErrorsTest::raisingArg();
+        });
+        list<string> diag = diagnostics(sub () {
+            for (int i = 0; i < 3; ++i) {
+                # the host reader gets no error: the failure is retained
+                DataProviderActionCatalog::getApp(app);
+            }
+        });
+        assertEq(1, runs, "the registration ran once");
+        assertReleaseReported(diag, "a deferred registration");
+        list<auto> f = DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(("THROWER-PENDING-ERROR",), map $1.error, f);
+        assertEq((CatalogCallbackErrorsTest::raisingPlain(),), map $1.argument, f);
+    }
+
+    releaseLazyTest() {
+        string app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++runs;
+            throw "THROWER-LAZY-ERROR", "lazy failure", CatalogCallbackErrorsTest::raisingArg();
+        });
+        list<string> diag = diagnostics(sub () {
+            foreach string what in (("first reader", "second reader", "third reader")) {
+                hash<auto> r = sb.callFunction("readActions", app);
+                checkPlain(r, what);
+                assertNeq("DESTRUCTOR-ERROR", r.err, what);
+            }
+        });
+        assertEq(1, runs, "the registration ran once");
+        assertReleaseReported(diag, "a lazy registration");
+        list<auto> f = DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(("THROWER-LAZY-ERROR",), map $1.error, f);
+        assertEq((CatalogCallbackErrorsTest::raisingPlain(),), map $1.argument, f);
+    }
+
+    releaseListenerTest() {
+        ThrowerListener bad(True);
+        ThrowerListener good(False);
+        int bad_id = DataProviderActionCatalog::addCatalogChangeListener(bad);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(bad_id);
+        int good_id = DataProviderActionCatalog::addCatalogChangeListener(good);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(good_id);
+        list<string> diag = diagnostics(sub () {
+            # the change raises nothing
+            newApp();
+        });
+        assertEq(1, bad.calls, "the failing listener was called");
+        assertEq(1, good.calls, "the next listener was called");
+        assertReleaseReported(diag, "a listener");
+        list<auto> f = DataProviderActionCatalog::getCatalogChangeListenerFailures(bad_id);
+        assertEq(("THROWER-LISTENER-ERROR",), map $1.error.err, f);
+        assertEq((CatalogCallbackErrorsTest::raisingPlain(),), map $1.error.arg, f);
+    }
+
+    releaseNoWorkerTest() {
+        StaticMember starter = Class::forName("DataProviderActionCatalog").getStaticMember("lazy_worker_start");
+        auto start = starter.getValue();
+        starter.setValue();
+        on_exit starter.setValue(start);
+        string app = newApp();
+        list<string> diag = diagnostics(sub () {
+            # the registrations raise nothing: the failures are retained
+            DataProviderActionCatalog::registerAction(action(app, "out", {
+                "get_output_type": AbstractDataProviderType sub () {
+                    throw "THROWER-TYPE-ERROR", "output type failure", CatalogCallbackErrorsTest::raisingArg();
+                },
+            }));
+            DataProviderActionCatalog::registerAction(action(app, "opts", {
+                "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                    # what the callback builds before it fails is released too
+                    info.output_type = new ThrowerType();
+                    throw "THROWER-OPTIONS-ERROR", "options failure", CatalogCallbackErrorsTest::raisingArg();
+                },
+            }));
+        });
+        assertReleaseReported(diag, "the callbacks run at registration");
+        assertEq(("THROWER-TYPE-ERROR",), map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)));
+        hash<auto> r = sb.callFunction("readOptions", app, "opts");
+        checkPlain(r, "options");
+        assertEq("THROWER-OPTIONS-ERROR", r.err);
+        assertEq(CatalogCallbackErrorsTest::raisingPlain(), r.arg);
+    }
+
+    releaseInventoryTest() {
+        string provider = "test-thrower-inventory-" + get_random_string(8);
+        int runs = 0;
+        DataProviderActionCatalog::registerDiscoveryInventoryProvider(provider,
+            list<hash<DataProviderDiscoveryExpectedIdentityInfo>> sub () {
+                ++runs;
+                throw "THROWER-INVENTORY-ERROR", "inventory failure", CatalogCallbackErrorsTest::raisingArg();
+            });
+        on_exit DataProviderActionCatalog::deregisterDiscoveryInventoryProvider(provider);
+        list<hash<DataProviderDiscoveryFailureInfo>> failures;
+        list<string> diag = diagnostics(sub () {
+            failures = map $1, DataProviderActionCatalog::getDiscoveryInventoryFailures(), $1.identity == provider;
+        });
+        assertEq(1, runs, "the provider ran once");
+        assertReleaseReported(diag, "an inventory provider");
+        assertEq(("THROWER-INVENTORY-ERROR",), map $1.error, failures);
+        assertEq((CatalogCallbackErrorsTest::raisingPlain(),), map $1.argument, failures);
+    }
+
+    #! the source of a module whose lazy values fail; read with readLazy()
+    const LazyModuleSource = "%modern
+%requires DataProvider
+module CceLazyValue {
+    version = \"1.0\";
+    desc = \"lazy values whose builds fail\";
+    author = \"Qore Technologies\";
+    license = \"MIT\";
+}
+public namespace CceLazyValue {
+class Thrower {
+    destructor() {
+        throw \"DESTRUCTOR-ERROR\", \"the destructor of a value of the error\";
+    }
+}
+public class HostObj {
+}
+public class Values {
+    public {
+        static int runs = 0;
+        static int thrower_id = DataProviderActionCatalog::registerLazyValue(\\Values::buildThrower());
+        static int host_id = DataProviderActionCatalog::registerLazyValue(\\Values::buildHost());
+    }
+    static int getRuns() {
+        return runs;
+    }
+    static auto read(bool thrower) {
+        return DataProviderActionCatalog::getLazyValue(thrower ? thrower_id : host_id);
+    }
+    static auto buildThrower() {
+        ++runs;
+        throw \"THROWER-VALUE-ERROR\", \"value failure\", {\"t\": new Thrower()};
+    }
+    static auto buildHost() {
+        throw \"HOST-VALUE-ERROR\", \"value failure\", {\"o\": new HostObj()};
+    }
+}
+public class StopValue {
+    public {
+        static int runs = 0;
+        static int id = DataProviderActionCatalog::registerLazyValue(\\StopValue::build());
+    }
+    static auto read() {
+        return DataProviderActionCatalog::getLazyValue(id);
+    }
+    #! the first build is ended by a real stop of its thread, which another thread requests
+    static auto build() {
+        if (++runs == 1) {
+            Counter c(1);
+            int me = gettid();
+            background sub () {
+                on_exit c.dec();
+                cancel_thread(me);
+            }();
+            try {
+                c.waitForZero();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            while (True) {
+            }
+        }
+        return 42;
+    }
+}
+}
+";
+
+    #! loads the module of the lazy values once
+    private loadLazyModule() {
+        if (lazy_module_loaded) {
+            return;
+        }
+        string dir = make_tmp_dir("cce-lazy-");
+        on_exit remove_tree(dir);
+        string path = dir + DirSep + "CceLazyValue.qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(LazyModuleSource);
+        f.close();
+        load_module(path);
+        lazy_module_loaded = True;
+    }
+
+    #! A lazy value whose build fails, read by the module's code that sandboxed code calls: the reader gets the
+    #! failure as plain data, and the release of the original does not replace it
+    releaseLazyValueTest() {
+        loadLazyModule();
+        hash<auto> r;
+        list<string> diag = diagnostics(sub () {
+            r = sb.callFunction("callCode", sub () { call_static_method("CceLazyValue::Values", "read", True); });
+        });
+        checkPlain(r, "the lazy value");
+        assertEq("THROWER-VALUE-ERROR", r.err);
+        assertEq({"t": "<object of class Thrower>"}, r.arg);
+        assertEq(1, call_static_method("CceLazyValue::Values", "getRuns"));
+        assertReleaseReported(diag, "a lazy value");
+    }
+
+    #! A lazy value whose build fails with an object: sandboxed code that reads it through the module's code gets plain
+    #! data, the host gets its own error
+    lazyValuePlainTest() {
+        loadLazyModule();
+        hash<auto> r = sb.callFunction("callCode", sub () {
+            call_static_method("CceLazyValue::Values", "read", False);
+        });
+        checkPlain(r, "the lazy value");
+        assertEq("HOST-VALUE-ERROR", r.err);
+        assertEq({"o": "<object of class HostObj>"}, r.arg);
+        try {
+            call_static_method("CceLazyValue::Values", "read", False);
+            fail("the build must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HOST-VALUE-ERROR", ex.err);
+            assertEq(Type::Object, type(ex.arg.o), "the host gets its own error");
+        }
+    }
+
+    #! Code that a trusted sandbox governs registers an action whose callback fails with a host object: the
+    #! registration fails with the same error, as plain data
+    governedRegistrationTest() {
+        SandboxManager g();
+        g.setUncontrolledApiPolicy(True);
+        Program gp(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        gp.setSandboxManager(g);
+        gp.parse(ReaderSource, "governed-reader");
+        foreach bool output in ((True, False)) {
+            string app = newApp();
+            hash<auto> r = gp.callFunction("callCode", CatalogCallbackErrorsTest::governedRegistration(app, output));
+            string what = output ? "an output type" : "dynamic options";
+            checkPlain(r, what);
+            assertEq("GOVERNED-ERROR", r.err, sprintf("%s: %y", what, r));
+            assertEq("governed failure", r.desc, what);
+            assertEq(PlainArg, r.arg, what);
+            assertEq((), map $1.action, DataProviderActionCatalog::getActionsNoInit(app), what + ": not registered");
+        }
+    }
+
+    #! The host cancels a worker thread while a callback of a job runs on it: the reader of the job gets the job's
+    #! error, the worker ends, and the next reader is served by another worker
+    cancelledWorkerTest() {
+%ifdef QoreDebug
+        # the retry of the callback is not due for the next reader
+        int clock_us = clock_get_monotonic_us();
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
+        string app = newApp();
+        CancelPoint point();
+        int runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                ++runs;
+                # the worker is cancelled while it waits here, the first time
+                point.wait();
+                throw "CANCELLED-JOB-ERROR", "job failure";
+            },
+        }));
+        # the worker that runs the job waits in the callback
+        point.armAny();
+        Counter done(1);
+        hash<auto> res;
+        int rtid = background sub () {
+            on_exit done.dec();
+            res = sb.callFunction("readOutputType", app, "out");
+        }();
+        point.cancel(StopWait);
+        assertEq(0, boundedWait(done, rtid), "the reader of the cancelled worker's job gets a result");
+        # not the worker's stop: the reader was not stopped
+        assertEq("DATA-PROVIDER-LAZY-WORKER-STOPPED", res.err, "the reader gets the error of a stopped worker");
+        # the next reader is served
+        Counter done2(1);
+        hash<auto> res2;
+        rtid = background sub () {
+            on_exit done2.dec();
+            res2 = sb.callFunction("readOutputType", app, "out");
+        }();
+        assertEq(0, boundedWait(done2, rtid), "the next reader gets a result");
+        # the failure of the callback is recorded, although the stop ended the round of the worker (qore#9682): the
+        # next reader, on another worker, gets it, and the callback is not run again before its retry
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", res2.err);
+        assertEq(("CANCELLED-JOB-ERROR",), map $1.error, res2.arg);
+%ifdef QoreDebug
+        assertEq(1, runs);
+%endif
+    }
+
+    #! The host cancels a worker thread while a callback of a job runs on it, in a child process: the worker ends
+    #! without an unhandled exception (the stop that ends it is the end of the worker, not an error)
+    cancelledWorkerChildTest() {
+        string dir = make_tmp_dir("cce-child-");
+        on_exit remove_tree(dir);
+        string script = dir + DirSep + "cancelled-worker.q";
+        string output = dir + DirSep + "output.txt";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(CancelledWorkerChild);
+        f.close();
+        string command = sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' > '%s' 2>&1",
+            get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), script, output);
+        int rc = system(command);
+        string out = ReadOnlyFile::readTextFile(output);
+        assertEq(0, rc, "the child ends normally: " + out);
+        assertTrue(out =~ /reader: DATA-PROVIDER-LAZY-WORKER-STOPPED/, "the reader gets the error of a stopped "
+            "worker: " + out);
+        assertTrue(out =~ /next: ACTION-OUTPUT-TYPE-ERROR/, "the next reader is served: " + out);
+        assertFalse(out =~ /unhandled/, "no unhandled exception: " + out);
+    }
+
+    #! the child of cancelledWorkerChildTest()
+    const CancelledWorkerChild = "%modern
+%requires DataProvider
+%requires Mime
+Queue ready();
+Queue gate();
+string app = \"CceChild\" + get_random_string(8);
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{\"name\": app, \"display_name\": app,
+    \"short_desc\": app, \"desc\": app, \"groups\": (AppGroup::DataTransformation,), \"logo\": \"data\",
+    \"logo_mime_type\": MimeTypeSvg, \"logo_file_name\": \"test.svg\", \"dynamic\": True});
+bool first = True;
+DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"out\",
+    \"path\": \"/out\", \"display_name\": \"out\", \"short_desc\": \"out\", \"desc\": \"out\",
+    \"action_code\": DPAT_API, \"get_output_type\": AbstractDataProviderType sub () {
+        if (first) {
+            first = False;
+            ready.push(gettid());
+            try {
+                gate.get();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        throw \"CANCELLED-JOB-ERROR\", \"job failure\";
+    }});
+Program sb(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+sb.setSandboxManager(new SandboxManager());
+sb.parse(\"%requires DataProvider
+string sub read(string app) {
+    try {
+        DataProviderActionCatalog::getAppActionEx(app, \\\"out\\\");
+        return \\\"none\\\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}\", \"reader\");
+string res;
+Counter done(1);
+background sub () {
+    on_exit done.dec();
+    res = sb.callFunction(\"read\", app);
+}();
+cancel_thread(ready.get(60000));
+done.waitForZero(60000);
+printf(\"reader: %s\\n\", res);
+printf(\"next: %s\\n\", sb.callFunction(\"read\", app));
+";
+
+    #! A pending registration that fails on a thread that is cancelled (the request is made while it runs, and stays
+    #! pending): the failure is retained, and the app is not left neither pending nor failed
+    private pendingStop(bool worker) {
+        string app = sprintf("CatalogCallbackErrorsPendingStop%d", ++seq);
+        CancelPoint point();
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++runs;
+            point.wait();
+            throw "PENDING-STOP-ERROR", "pending failure", (1, 2, 3);
+        });
+        point.armAny();
+        Counter done(1);
+        hash<auto> res;
+        int rtid = background sub () {
+            on_exit done.dec();
+            if (worker) {
+                # the catalog worker runs the registration for a sandboxed reader, and is cancelled
+                res = sb.callFunction("readApp", app);
+                return;
+            }
+            try {
+                DataProviderActionCatalog::getApp(app);
+                res.err = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                res.err = ex.err;
+            }
+            res.pending = thread_cancelled();
+            clear_thread_cancel();
+        }();
+        point.cancel(StopWait);
+        assertEq(0, boundedWait(done, rtid), "the reader returns");
+        if (!worker) {
+            assertTrue(res.err == "THREAD-CANCELLED" || res.pending, sprintf("the stop is not dropped: %y", res));
+        }
+        list<auto> f = DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(("PENDING-STOP-ERROR",), map $1.error, f, "the failure is retained");
+        assertEq(("pending failure",), map $1.description, f);
+        # a later reader neither runs the registration again nor fails
+        DataProviderActionCatalog::getApp(app);
+        assertEq(1, runs, "the registration ran once");
+    }
+
+    pendingStopHostTest() {
+        pendingStop(False);
+    }
+
+    pendingStopWorkerTest() {
+        pendingStop(True);
+    }
+
+    #! The thread of a host reader that resolves the output types of an app is cancelled in the second callback: the
+    #! failure of the first callback, which ended before, is retained, and the second callback stays pending
+    roundStopTest() {
+        string app = newApp();
+        CancelPoint point();
+        DataProviderActionCatalog::registerAction(action(app, "a", {
+            "get_output_type": AbstractDataProviderType sub () {
+                throw "ROUND-ERROR", "the first callback of the round";
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(app, "b", {
+            "get_output_type": AbstractDataProviderType sub () {
+                point.wait();
+                return new HashDataType("CatalogCallbackErrorsRound");
+            },
+        }));
+        point.armAny();
+        Counter done(1);
+        hash<auto> res;
+        int rtid = background sub () {
+            on_exit done.dec();
+            try {
+                DataProviderActionCatalog::getActions(app);
+                res.err = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                res.err = ex.err;
+            }
+            res.pending = thread_cancelled();
+            clear_thread_cancel();
+        }();
+        point.cancel(StopWait);
+        assertEq(0, boundedWait(done, rtid), "the reader returns");
+        assertTrue(res.err == "THREAD-CANCELLED" || res.pending, sprintf("the stop is not dropped: %y", res));
+        list<auto> f = DataProviderActionCatalog::getInitializationFailures((app,));
+        # the callback that the stop ended is not retained as failed (its failure is the stop)
+        assertEq(("a",), map $1.action, f, sprintf("the failure of the callback that ended is retained: %y", f));
+        assertEq(("ROUND-ERROR",), map $1.error, f);
+        assertEq(True, exists DataProviderActionCatalog::getAppActionEx(app, "b", False).get_output_type,
+            "the output type that was built and not stored stays pending");
+    }
+
+    #! The thread of a delivery is cancelled in the first listener: the second listener is not called by that
+    #! delivery, and is called by the next one, at the end of a section of the catalog in another thread, once; the
+    #! first listener is not called again for that revision
+    deliveryStopTest() {
+        StopListener first(False);
+        ThrowerListener second(False);
+        int first_id = DataProviderActionCatalog::addCatalogChangeListener(first);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(first_id);
+        int second_id = DataProviderActionCatalog::addCatalogChangeListener(second);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(second_id);
+        first.point.armAny();
+        Counter done(1);
+        hash<auto> res;
+        int rtid = background sub () {
+            on_exit done.dec();
+            try {
+                newApp();
+                res.err = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                res.err = ex.err;
+            }
+            res.pending = thread_cancelled();
+            clear_thread_cancel();
+        }();
+        first.point.cancel(StopWait);
+        assertEq(0, boundedWait(done, rtid), "the change returns");
+        assertEq("THREAD-CANCELLED", res.err, "the stop ends the delivery");
+        assertEq(1, first.calls, "the first listener was called");
+        assertEq(0, second.calls, "the premise: the stop ended the delivery before the second listener");
+        # the end of a section of the catalog in this thread delivers
+        DataProviderActionCatalog::getCatalogRevision();
+        assertEq(1, second.calls, "the next delivery calls the second listener");
+        assertEq(1, first.calls, "the first listener is not called again for the revision");
+        DataProviderActionCatalog::getCatalogRevision();
+        assertEq(1, second.calls, "a listener is called once for a revision");
+    }
+
+    #! The error of a listener has a chained error that holds an object: the failure keeps no chained exception
+    chainedListenerTest() {
+        ChainedListener l();
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        newApp();
+        hash<auto> f = sb.callFunction("readListenerFailures", id);
+        checkPlain(f, "the listener's failures");
+        assertTrue(f.failures.size() > 0);
+        foreach hash<auto> failure in (f.failures) {
+            assertEq("LISTENER-ERROR", failure.error.err);
+            assertNothing(failure.error.next, "no chained exception");
+            assertEq({"o": "<object of class Opaque>"}, failure.error.arg);
+        }
+        foreach hash<auto> failure in (DataProviderActionCatalog::getCatalogChangeListenerFailures(id)) {
+            assertNothing(failure.error.next, "no chained exception for the host either");
+        }
+    }
+
+    #! The plain records keep the error code, the description and, where they keep it (a listener's failure), the
+    #! location and the call stack; for every reader, the host included
+    recordFieldsTest() {
+        Opaque o();
+        # an output type
+        string app = newApp();
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                throw "FIELDS-OUTPUT-ERROR", "the output type failure", {"o": o};
+            },
+        }));
+        try {
+            DataProviderActionCatalog::getAppActionEx(app, "out");
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        list<auto> f = DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(("FIELDS-OUTPUT-ERROR",), map $1.error, f, "output type: the error code");
+        assertEq(("the output type failure",), map $1.description, f, "output type: the description");
+        assertEq(({"o": "<object of class Opaque>"},), map $1.argument, f, "output type: the argument is text");
+        # an initialization failure
+        string app2 = newApp();
+        try {
+            throw "FIELDS-INIT-ERROR", "the initialization failure", {"o": o};
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app2, NOTHING, ex);
+        }
+        f = DataProviderActionCatalog::getInitializationFailures((app2,));
+        assertEq(("FIELDS-INIT-ERROR",), map $1.error, f, "initialization: the error code");
+        assertEq(("the initialization failure",), map $1.description, f, "initialization: the description");
+        # a listener
+        FailingListener l({"o": o});
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        newApp();
+        list<auto> lf = DataProviderActionCatalog::getCatalogChangeListenerFailures(id);
+        assertTrue(lf.size() > 0, "listener: a failure");
+        hash<ExceptionInfo> e = lf[0].error;
+        assertEq("LISTENER-ERROR", e.err, "listener: the error code");
+        assertEq("listener failure", e.desc, "listener: the description");
+        assertTrue(e.file =~ /CatalogCallbackErrors\.qtest$/, sprintf("listener: the file: %y", e.file));
+        assertTrue(e.line > 0, "listener: the line");
+        assertEq(Type::List, type(e.callstack), "listener: the call stack");
+        assertTrue((select e.callstack, $1.function =~ /catalogChanged/).size() > 0,
+            "listener: the call stack has the listener's frame");
+        # a discovery failure: an inventory provider
+        string provider = "test-fields-inventory-" + get_random_string(8);
+        DataProviderActionCatalog::registerDiscoveryInventoryProvider(provider,
+            list<hash<DataProviderDiscoveryExpectedIdentityInfo>> sub () {
+                throw "FIELDS-INVENTORY-ERROR", "the inventory failure", {"o": new Opaque()};
+            });
+        on_exit DataProviderActionCatalog::deregisterDiscoveryInventoryProvider(provider);
+        list<hash<DataProviderDiscoveryFailureInfo>> df = map $1,
+            DataProviderActionCatalog::getDiscoveryInventoryFailures(), $1.identity == provider;
+        assertEq(("FIELDS-INVENTORY-ERROR",), map $1.error, df, "discovery: the error code");
+        assertEq(("the inventory failure",), map $1.description, df, "discovery: the description");
+    }
+
+    #! A cleanup of a publication batch fails with an error whose release raises: the output type is published, and
+    #! the error is reported
+    releaseCleanupTest() {
+        string app = newApp();
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                DataProvider::registerPublicationBatchCleanup(sub () {
+                    throw "CLEANUP-ERROR", "cleanup failure", CatalogCallbackErrorsTest::raisingArg();
+                });
+                return new HashDataType("CatalogCallbackErrorsCleanup");
+            },
+        }));
+        list<string> diag = diagnostics(sub () {
+            assertEq("CatalogCallbackErrorsCleanup", DataProviderActionCatalog::getAppActionEx(app, "out")
+                .output_type.getName(), "the output type is published");
+        });
+        assertTrue((select diag, $1 =~ /CLEANUP-ERROR/).size() > 0, "the cleanup's error is reported");
+        assertReleaseReported(diag, "a cleanup");
+    }
+
+    #! An output-type callback that deferred a value to its publication batch fails: the value is released, its
+    #! destructor's exception is reported, and the next callback of the round and the failure are not lost
+    releaseDeferredValuesTest() {
+        string app = newApp();
+        foreach string name in (("a", "b")) {
+            DataProviderActionCatalog::registerAction(action(app, name, {
+                "get_output_type": AbstractDataProviderType sub () {
+                    DataProvider::deferPublishedObject(CatalogCallbackErrorsTest::raisingArg(), sub () {});
+                    throw "DEFERRED-ERROR", "the callback failed after it deferred a value";
+                },
+            }));
+        }
+        list<string> diag = diagnostics(sub () {
+            assertThrows("ACTION-OUTPUT-TYPE-ERROR", \DataProviderActionCatalog::getActions(), (app,));
+        });
+        assertReleaseReported(diag, "the deferred values");
+        assertEq(("a", "b"), sort(map $1.action, DataProviderActionCatalog::getInitializationFailures((app,))),
+            "the failures of both callbacks are retained");
+    }
+
+    #! The scheme lookup callback fails with an error whose release raises: the registration of the app succeeds
+    releaseSchemeLookupTest() {
+        StaticMember lookup = Class::forName("DataProviderActionCatalog").getStaticMember("cb_lookup_scheme");
+        auto saved = lookup.getValue();
+        lookup.setValue(*hash<auto> sub (string scheme) {
+            throw "LOOKUP-ERROR", "scheme lookup failure", CatalogCallbackErrorsTest::raisingArg();
+        });
+        on_exit lookup.setValue(saved);
+        string app = sprintf("CatalogCallbackErrorsScheme%d", ++seq);
+        hash<DataProviderAppInfo> info = appInfo(app);
+        info.scheme = "cce-scheme";
+        list<string> diag = diagnostics(sub () {
+            DataProviderActionCatalog::registerApp(info);
+        });
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "the app is registered");
+        assertReleaseReported(diag, "the scheme lookup");
+    }
+
+    #! A lazy registration that the catalog worker runs for code that a sandbox governs is handed to a host thread
+    #! (qore#6947); it fails with an error whose release raises: the failure is retained, the release is reported
+    releaseHandoffTest() {
+        string outer_app = newApp();
+        string inner_app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerLazyAppActions(inner_app, sub () {
+            ++runs;
+            throw "HANDOFF-ERROR", "the registration on the host thread failed",
+                CatalogCallbackErrorsTest::raisingArg();
+        });
+        Program hp(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        hp.setSandboxManager(new SandboxManager());
+        hp.parse("%requires DataProvider
+auto sub read_app(string a) {
+    return DataProviderActionCatalog::getActions(a, False);
+}
+code sub make_inner_reader(string a) {
+    return auto sub () { return DataProviderActionCatalog::getActions(a, False); };
+}
+", "cce-handoff");
+        # held by a static member: a closure of the host that captured it would record the sandbox's provenance
+        CatalogCallbackErrorsTest::handoff_reader = hp.callFunction("make_inner_reader", inner_app);
+        on_exit remove CatalogCallbackErrorsTest::handoff_reader;
+        DataProviderActionCatalog::registerLazyAppActions(outer_app, sub () {
+            CatalogCallbackErrorsTest::handoff_reader();
+        });
+        list<string> diag = diagnostics(sub () {
+            hp.callFunction("read_app", outer_app);
+        });
+        assertEq(1, runs, "the registration ran once");
+        list<auto> f = DataProviderActionCatalog::getInitializationFailures((inner_app,));
+        assertEq(("HANDOFF-ERROR",), map $1.error, f, "the failure is retained");
+        assertEq((CatalogCallbackErrorsTest::raisingPlain(),), map $1.argument, f);
+        assertReleaseReported(diag, "the handoff");
+    }
+
+    #! The host calls a dynamic-options callback, and a catalog change listener fails, at each depth near the stack
+    #! limit of the thread: where the callback ran, the host gets its own error, and where the listener ran, its
+    #! failure is recorded (time-independent: every depth of the range is tried)
+    stackLimitTest() {
+        string app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                ++runs;
+                throw "HOST-OPTIONS-ERROR", "options failure", (1, 2, 3);
+            },
+        }));
+        ThrowerListener counter(False);
+        FailingListener l(("a", "b"));
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        int cid = DataProviderActionCatalog::addCatalogChangeListener(counter);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(cid);
+        int limit = CatalogCallbackErrorsTest::stackDepth(0);
+        assertTrue(limit > 100, sprintf("the premise: the stack limit is reached at depth %d", limit));
+        int host_checked = 0;
+        int listener_checked = 0;
+        for (int k = 1; k <= 400 && k < limit; ++k) {
+            int before = runs;
+            *string err = CatalogCallbackErrorsTest::atDepth(limit - k, sub () {
+                DataProviderActionCatalog::checkAppActionOptions(app, "opts");
+            });
+            if (runs > before) {
+                ++host_checked;
+                assertEq("HOST-OPTIONS-ERROR", err, sprintf("depth %d: the host gets its own error", limit - k));
+            }
+            int failures = DataProviderActionCatalog::getCatalogChangeListenerFailures(id).size();
+            int calls = counter.calls;
+            CatalogCallbackErrorsTest::atDepth(limit - k, sub () {
+                DataProviderActionCatalog::registerApp(CatalogCallbackErrorsTest::appInfo(
+                    sprintf("CatalogCallbackErrorsStack%d", ++seq)));
+            });
+            # the listener that fails is called before the counter (it was added first)
+            if (counter.calls > calls) {
+                ++listener_checked;
+                assertTrue(DataProviderActionCatalog::getCatalogChangeListenerFailures(id).size() > failures
+                    || failures == MaxListenerFailures, sprintf("depth %d: the listener's failure is recorded",
+                    limit - k));
+            }
+        }
+        assertTrue(host_checked > 0, "the premise: the callback ran at some depth");
+        assertTrue(listener_checked > 0, "the premise: the listeners ran at some depth");
+    }
+
+    #! DataProviderActionCatalog::MaxListenerFailures
+    const MaxListenerFailures = 100;
+
+    #! returns the depth of the calls of this function at which the stack limit of the thread is reached
+    private static int stackDepth(int n) {
+        try {
+            return CatalogCallbackErrorsTest::stackDepth(n + 1);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                rethrow;
+            }
+        }
+        return n;
+    }
+
+    #! runs the code at the depth given (counted as stackDepth() counts), and returns the error that it raised
+    private static *string atDepth(int n, code c) {
+        if (n > 0) {
+            return CatalogCallbackErrorsTest::atDepth(n - 1, c);
+        }
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    listenerStopFailTest() {
+        listenerStop(True);
+    }
+
+    listenerStopTest() {
+        listenerStop(False);
+    }
+
+    #! The thread that calls a listener is cancelled while the listener runs (deterministic: the request is made
+    #! before the copy of its failure and before the end of its call is recorded, and stays pending); the call is
+    #! recorded as ended, so that the listener can be removed, and the request is not dropped
+    private listenerStop(bool fail) {
+        StopListener l(fail);
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        Counter done(1);
+        hash<auto> res;
+        l.point.arm(background sub () {
+            try {
+                newApp();
+                res.err = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                res.err = ex.err;
+            }
+            # the request is still pending if no cancellation point raised it
+            res.pending = thread_cancelled();
+            clear_thread_cancel();
+            done.dec();
+        }());
+        l.point.cancel(StopWait);
+        assertEq(0, done.waitForZero(StopWait), "the catalog change returns");
+        assertTrue(res.err == "THREAD-CANCELLED" || res.pending, sprintf("the stop is not dropped: %y", res));
+        # the failure is retained, also when the stop interrupts its copy: the copy of the argument, a list, is stopped
+        # at its loop, and made again with the cancellation of the thread deferred and a small bound, so that the
+        # argument is complete; the stop stays pending, and is raised after the end of the call is recorded
+        list<auto> failures = DataProviderActionCatalog::getCatalogChangeListenerFailures(id);
+        assertEq(fail ? ("LISTENER-STOP-ERROR",) : (), (map $1.error.err, failures) ?? (),
+            "the failure is retained, also when the thread is cancelled");
+        assertEq(fail ? ("listener failure",) : (), (map $1.error.desc, failures) ?? ());
+        assertEq(fail ? ((1, 2, 3),) : (), (map $1.error.arg, failures) ?? (),
+            "the copy that the stop interrupted is made again");
+        # the removal waits for the active calls of the listener: the call must have been recorded as ended
+        Counter removed(1);
+        int rtid = background sub () {
+            try {
+                DataProviderActionCatalog::removeCatalogChangeListener(id);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            removed.dec();
+        }();
+        int rc = removed.waitForZero(StopWait);
+        if (rc) {
+            # ends the wait of the removal, so that the test ends
+            cancel_thread(rtid);
+            removed.waitForZero();
+        }
+        assertEq(0, rc, "the listener's removal returns");
+    }
+
+    #! The host calls a dynamic-options callback, whose thread is cancelled before it fails: the host gets its own
+    #! error, the request stays pending, and the failure is retained
+    optionsStopTest() {
+        string app = newApp();
+        CancelPoint point();
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                point.wait();
+                throw "STOP-OPTIONS-ERROR", "options failure", (1, 2, 3);
+            },
+        }));
+        Counter done(1);
+        hash<auto> res;
+        point.arm(background sub () {
+            try {
+                DataProviderActionCatalog::checkAppActionOptions(app, "opts");
+                res.err = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                res.err = ex.err;
+            }
+            res.pending = thread_cancelled();
+            clear_thread_cancel();
+            done.dec();
+        }());
+        point.cancel(StopWait);
+        assertEq(0, done.waitForZero(StopWait), "the call returns");
+        assertEq("STOP-OPTIONS-ERROR", res.err, "the host gets its own error");
+        assertTrue(res.pending, "the request is not dropped");
+        # the failure is retained, with the record made with the cancellation of the thread deferred; the stop
+        # interrupted the copy of its argument (a list, whose loop is a cancellation point), which was made again
+        # with the cancellation deferred
+        hash<auto> r = sb.callFunction("readOptions", app, "opts");
+        assertEq("STOP-OPTIONS-ERROR", r.err, "a sandboxed reader gets the failure retained");
+        assertEq("options failure", r.desc);
+        assertEq((1, 2, 3), r.arg, "the argument is complete");
+    }
+
+    #! Cancels the current thread, with the request left pending (as another thread of the host cancels it)
+    private static cancelSelf() {
+        Counter c(1);
+        int me = gettid();
+        background sub () {
+            on_exit c.dec();
+            cancel_thread(me);
+        }();
+        try {
+            c.waitForZero();
+        } catch (hash<ExceptionInfo> ex) {
+            # the wait is a cancellation point: the request stays pending
+        }
+    }
+
+    #! Runs code in a thread that ends with its cancellation request cleared; returns the error that ended the code,
+    #! or "none"
+    private static string runStopped(code c) {
+        Counter done(1);
+        string err = "none";
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+        }();
+        CatalogCallbackErrorsTest::boundedWait(done, tid);
+        return err;
+    }
+
+    #! A real stop of the thread (a cancellation, raised at a loop of a lazy
+    #! registration) ends the registration: it is restored with the registration queued behind it, and the next
+    #! reader runs both; the restore runs with the stop pending
+    lazyStopTest() {
+        string app = newApp();
+        int first = 0;
+        int second = 0;
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            if (++first == 1) {
+                CatalogCallbackErrorsTest::cancelSelf();
+                while (True) {
+                }
+            }
+        });
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++second;
+        });
+        assertEq("THREAD-CANCELLED", runStopped(sub () { DataProviderActionCatalog::getActions(app); }),
+            "the stop ends the reader");
+        assertEq(1, first, "the premise: the first registration ran");
+        assertEq(0, second, "the registration behind it did not run");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)), "no failure is retained");
+        assertTrue(DataProviderActionCatalog::hasLazyAppActions(app), "the registrations are pending again");
+        DataProviderActionCatalog::getActions(app);
+        assertEq(2, first, "the next reader runs the registration that the stop ended");
+        assertEq(1, second, "the next reader runs the registration queued behind it");
+        assertFalse(DataProviderActionCatalog::hasLazyAppActions(app), "nothing is pending");
+    }
+
+    #! A lazy registration fails with its own error while a stop of its thread is pending: the failure
+    #! is retained, the registration is not run again, the actions that it registered are forgotten as for an
+    #! ended registration, and the registration queued behind it is restored
+    lazyStopFailTest() {
+        string app = newApp();
+        int first = 0;
+        int second = 0;
+        bool tracked;
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            if (++first == 1) {
+                DataProviderActionCatalog::registerAction(CatalogCallbackErrorsTest::action(app, "lz1", {}));
+                tracked = exists Class::forName("DataProviderActionCatalog").getStaticMember("lazy_action_regs")
+                    .getValue(){app};
+                CatalogCallbackErrorsTest::cancelSelf();
+                throw "LAZY-STOP-ERROR", "the registration fails with a stop pending";
+            }
+        });
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++second;
+        });
+        assertEq("THREAD-CANCELLED", runStopped(sub () { DataProviderActionCatalog::getActions(app); }),
+            "the stop is raised to the reader after the failure is recorded");
+        assertTrue(tracked, "the premise: the registration's action is tracked while it runs");
+        assertEq(1, first);
+        assertEq(0, second);
+        assertEq(("LAZY-STOP-ERROR",), map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+            "the failure is retained");
+        assertFalse(exists Class::forName("DataProviderActionCatalog").getStaticMember("lazy_action_regs")
+            .getValue(){app}, "the actions of the ended registration are forgotten");
+        assertTrue(DataProviderActionCatalog::hasLazyAppActions(app), "the registration behind it is pending again");
+        try {
+            DataProviderActionCatalog::getActions(app);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertEq(1, first, "the failed registration is not run again");
+        assertEq(1, second, "the registration behind it runs");
+    }
+
+    #! A stop of the thread that ends a dynamic-options callback is not retained as
+    #! its failure: the next reader calls the callback again
+    optionsRealStopTest() {
+        string app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                if (++runs == 1) {
+                    CatalogCallbackErrorsTest::cancelSelf();
+                    while (True) {
+                    }
+                }
+            },
+        }));
+        assertEq("THREAD-CANCELLED", runStopped(sub () {
+            DataProviderActionCatalog::checkAppActionOptions(app, "opts");
+        }), "the stop ends the reader");
+        assertEq(1, runs, "the premise");
+        # a sandboxed reader gets a retained failure, and has the callback called again by a catalog worker otherwise
+        hash<auto> r = sb.callFunction("readOptions", app, "opts");
+        assertEq(NOTHING, r.err, sprintf("the next reader gets the options, not the stop: %y", r));
+        assertEq(2, runs, "the next reader has the callback called again");
+    }
+
+    #! The host cancels the catalog worker while a dynamic-options callback of a
+    #! job runs on it: the reader, which nobody stopped, gets DATA-PROVIDER-LAZY-WORKER-STOPPED, not the worker's
+    #! THREAD-CANCELLED, and the next reader is served (the stop was not retained)
+    optionsWorkerStopTest() {
+        string app = newApp();
+        CancelPoint point();
+        int runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                if (++runs == 1) {
+                    point.wait();
+                    while (True) {
+                    }
+                }
+            },
+        }));
+        point.armAny();
+        Counter done(1);
+        hash<auto> res;
+        int rtid = background sub () {
+            on_exit done.dec();
+            res = sb.callFunction("readOptions", app, "opts");
+        }();
+        point.cancel(StopWait);
+        assertEq(0, boundedWait(done, rtid), "the reader gets a result");
+        assertEq("DATA-PROVIDER-LAZY-WORKER-STOPPED", res.err, "the reader gets the error of a stopped worker");
+        hash<auto> r = sb.callFunction("readOptions", app, "opts");
+        assertEq(NOTHING, r.err, sprintf("the next reader gets the options: %y", r));
+        assertEq(2, runs, "the callback is called again");
+    }
+
+    #! The cleanups of a publication batch run although a stop of the thread is pending when they run
+    cleanupStopTest() {
+        string app = newApp();
+        list<string> ran = ();
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                DataProvider::registerPublicationBatchCleanup(sub () { push ran, "a"; });
+                DataProvider::registerPublicationBatchCleanup(sub () { push ran, "b"; });
+                CatalogCallbackErrorsTest::cancelSelf();
+                return new HashDataType("CatalogCallbackErrorsCleanupStop");
+            },
+        }));
+        runStopped(sub () { DataProviderActionCatalog::getAppActionEx(app, "out"); });
+        assertEq(("a", "b"), ran, "both cleanups ran");
+    }
+
+    #! An argument that refers to one string many times is copied
+    #! within one bound of bytes for the failure (DataProviderSandboxState::PlainDataMaxBytes, 1 MiB), not once for
+    #! each reference
+    bytesBoundTest() {
+        string app = newApp();
+        string big = strmul("x", 100000);
+        list<string> l = map big, xrange(30000);
+        try {
+            throw "BYTES-ERROR", "references to one string", l;
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        remove l;
+        list<hash<DataProviderInitializationFailureInfo>> f = DataProviderActionCatalog::getInitializationFailures(
+            (app,));
+        assertEq(1, f.size());
+        list<auto> arg = f[0].argument;
+        int bytes = f[0].error.size() + f[0].description.size();
+        map bytes += $1.size(), arg;
+        assertLt(20, arg.size(), "the list ends at the bound");
+        assertEq("<truncated>", arg.last(), "the list ends with the mark");
+        assertEq(strmul("x", 65536) + "<truncated>", arg[0], "each string is cut");
+        # the bound, and the marks of the last string and of the end of the list
+        assertLe(1048576 + 22, bytes, "the strings kept are bounded together");
+        # a key is cut as a string is
+        hash<auto> kh = {};
+        kh{strmul("k", 100000)} = 1;
+        try {
+            throw "KEY-ERROR", "a long key", kh;
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        f = DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq((strmul("k", 65536) + "<truncated>",), keys f[0].argument, "the key is cut");
+        # the text of an error code that is not a string is cut
+        try {
+            list<string> err = map big, xrange(3);
+            throw err, "an error code that is a list";
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        f = DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(65536 + 11, f[0].error.size(), "the text of the error code is cut");
+        assertTrue(f[0].error =~ /<truncated>$/, "the text ends with the mark");
+    }
+
+    #! On the catalog worker, a callback's own error with the name of a
+    #! stop is retained, as any other error: every sandboxed reader gets it, the first one included, and the
+    #! callback runs once
+    optionsStopNameWorkerTest() {
+        foreach string err in (("STACK-LIMIT-EXCEEDED", "SANDBOX-ERROR", "INVALID-FUNCTION-ACCESS",
+                "SHARED-INIT-CYCLE", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "OTHER-OPTIONS-ERROR")) {
+            string app = newApp();
+            int runs = 0;
+            string code_name = err;
+            DataProviderActionCatalog::registerAction(action(app, "opts", {
+                "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                    ++runs;
+                    throw code_name, "the callback fails";
+                },
+            }));
+            for (int i = 0; i < 5; ++i) {
+                assertEq(err, sb.callFunction("readOptions", app, "opts").err,
+                    sprintf("%s: reader %d gets the callback's error", err, i));
+            }
+            assertEq(1, runs, err + ": the callback ran once");
+        }
+    }
+
+    #! An error with the name of a stop that a caller other than the catalog worker gets is not retained, as such a
+    #! caller calls the callback again anyway, and its own stop is not given to others: the host calls the callback
+    #! each time; the catalog worker retains its own error for the sandboxed readers.  A made-up code, and a real
+    #! stack limit
+    optionsStopNameHostTest() {
+        foreach bool real in ((False, True)) {
+            string app = newApp();
+            int runs = 0;
+            code recurse;
+            recurse = int sub (int n) {
+                return recurse(n + 1) + 1;
+            };
+            bool real_limit = real;
+            DataProviderActionCatalog::registerAction(action(app, "opts", {
+                "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                    ++runs;
+                    if (real_limit) {
+                        recurse(0);
+                    }
+                    throw "STACK-LIMIT-EXCEEDED", "a made-up stack limit";
+                },
+            }));
+            string what = real ? "a real stack limit" : "a made-up stack limit";
+            for (int i = 0; i < 2; ++i) {
+                try {
+                    DataProviderActionCatalog::checkAppActionOptions(app, "opts");
+                    fail(what + ": the callback must fail");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("STACK-LIMIT-EXCEEDED", ex.err, what);
+                }
+            }
+            assertEq(2, runs, what + ": the host's error is not kept for others");
+            # the worker's own error is retained for the readers that may not call the callback
+            for (int i = 0; i < 3; ++i) {
+                assertEq("STACK-LIMIT-EXCEEDED", sb.callFunction("readOptions", app, "opts").err,
+                    sprintf("%s: sandboxed reader %d", what, i));
+            }
+            assertEq(3, runs, what + ": the worker's error is retained");
+        }
+    }
+
+    #! Every cleanup of a publication batch runs, also when there are many
+    cleanupCountTest() {
+        # more than the stack had room for when each cleanup took a call of its own
+        int count = 5000;
+        string app = newApp();
+        int ran = 0;
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                for (int i = 0; i < count; ++i) {
+                    DataProvider::registerPublicationBatchCleanup(sub () { ++ran; });
+                }
+                return new HashDataType("CatalogCallbackErrorsCleanupCount");
+            },
+        }));
+        DataProviderActionCatalog::getAppActionEx(app, "out");
+        assertEq(count, ran, "every cleanup ran");
+    }
+
+    #! A pending registration that a real stop of the reader's thread ends
+    #! is not its failure: it is restored, and the next reader runs it
+    pendingRealStopHostTest() {
+        string app = sprintf("CatalogCallbackErrorsPendingRealStop%d", ++seq);
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            if (++runs == 1) {
+                CatalogCallbackErrorsTest::cancelSelf();
+                # the loop raises the stop
+                while (True) {
+                }
+            }
+            DataProviderActionCatalog::registerApp(CatalogCallbackErrorsTest::appInfo(app));
+        });
+        assertEq("THREAD-CANCELLED", runStopped(sub () { DataProviderActionCatalog::getApp(app); }),
+            "the reader gets its stop");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)), "no failure is retained");
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "the next reader runs the registration");
+        assertEq(2, runs);
+
+        # the registration registers the app before the stop ends it: it is not restored, and the stop is not
+        # recorded as its failure
+        app = sprintf("CatalogCallbackErrorsPendingRealStop%d", ++seq);
+        runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++runs;
+            DataProviderActionCatalog::registerApp(CatalogCallbackErrorsTest::appInfo(app));
+            CatalogCallbackErrorsTest::cancelSelf();
+            while (True) {
+            }
+        });
+        assertEq("THREAD-CANCELLED", runStopped(sub () { DataProviderActionCatalog::getApp(app); }),
+            "the reader gets its stop");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)),
+            "no failure is retained for an app that the registration registered");
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "the app is registered");
+        assertEq(1, runs, "the registration is not run again");
+    }
+
+    #! Code that a trusted sandbox governs registers a pending app, whose initialization runs at once, on its thread,
+    #! under its sandbox; the sandbox's interrupt ends it: the registrant gets the stop, and the initialization is not
+    #! restored, so it does not run again on another thread, where the sandbox would not govern it
+    pendingGovernedStopTest() {
+        string app = sprintf("CatalogCallbackErrorsGovernedStop%d", ++seq);
+        GovernedStopState::runs = 0;
+        GovernedStopState::sandboxed = ();
+        GovernedStopState::gov.setUncontrolledApiPolicy(True);
+        Program gp(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        gp.setSandboxManager(GovernedStopState::gov);
+        gp.parse(GovernedRegistrantSource, "governed-registrant");
+        Program rp(PO_NEW_STYLE);
+        rp.setSandboxManager(new SandboxManager());
+        rp.parse(GovernedRegistrantSource, "restricted-reader");
+
+        code init = CatalogCallbackErrorsTest::governedInit(app);
+        hash<auto> r = gp.callFunction("callCode", sub () {
+            DataProviderActionCatalog::registerPendingApp(app, init);
+        });
+        GovernedStopState::gov.clearInterrupt();
+        assertEq("PROGRAM-INTERRUPTED", r.err, "the registrant gets the stop of its sandbox: " + (r.desc ?? ""));
+        assertEq((True,), GovernedStopState::sandboxed, "the initialization ran under the sandbox");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)), "the stop is not a failure");
+        assertEq({"v": "<none>"}, rp.callFunction("readApp", app), "the app is neither registered nor pending");
+        assertEq(1, GovernedStopState::runs, "the initialization ran once");
+    }
+
+    #! The initialization of pendingGovernedStopTest(), made by a static method: a closure of a method would hold the
+    #! test object, which the catalog refuses in an initialization that governed code registers
+    private static code governedInit(string app) {
+        return sub () {
+            push GovernedStopState::sandboxed, SandboxManager::isSandboxed();
+            if (++GovernedStopState::runs == 1) {
+                GovernedStopState::gov.requestInterrupt();
+                while (True) {
+                }
+            }
+            DataProviderActionCatalog::registerApp(CatalogCallbackErrorsTest::appInfo(app));
+        };
+    }
+
+    #! The catalog worker that runs a pending registration for a sandboxed
+    #! reader is cancelled in it: the reader gets the error of a stopped worker, and the next reader has the
+    #! registration run again
+    pendingRealStopWorkerTest() {
+        string app = sprintf("CatalogCallbackErrorsPendingRealStop%d", ++seq);
+        CancelPoint point();
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            if (++runs == 1) {
+                point.wait();
+                while (True) {
+                }
+            }
+            DataProviderActionCatalog::registerApp(CatalogCallbackErrorsTest::appInfo(app));
+        });
+        point.armAny();
+        Counter done(1);
+        hash<auto> res;
+        int rtid = background sub () {
+            on_exit done.dec();
+            res = sb.callFunction("readApp", app);
+        }();
+        point.cancel(StopWait);
+        assertEq(0, boundedWait(done, rtid), "the reader gets a result");
+        assertEq("DATA-PROVIDER-LAZY-WORKER-STOPPED", res.err, "the reader gets the error of a stopped worker");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app,)), "no failure is retained");
+        hash<auto> r = sb.callFunction("readApp", app);
+        assertEq(NOTHING, r.err, sprintf("the next reader gets the app: %y", r));
+        assertEq(2, runs, "the registration ran again");
+    }
+
+    #! A real stop of the thread that ends the build of a lazy value leaves
+    #! no frame of the value on the thread: after the thread clears its stop, a lazy registration that reads the value
+    #! does not raise SHARED-INIT-CYCLE on it
+    lazyValueStopFrameTest() {
+        loadLazyModule();
+        string app = newApp();
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            call_static_method("CceLazyValue::StopValue", "read");
+        });
+        Counter done(1);
+        string first;
+        list<string> later = ();
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                call_static_method("CceLazyValue::StopValue", "read");
+                first = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                first = ex.err;
+            }
+            clear_thread_cancel();
+            for (int i = 0; i < 3; ++i) {
+                try {
+                    DataProviderActionCatalog::getActions(app);
+                    push later, "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    push later, ex.err;
+                }
+            }
+        }();
+        assertEq(0, boundedWait(done, tid), "the reader returns");
+        assertEq("THREAD-CANCELLED", first, "the build is ended by the stop");
+        assertEq(("ok", "ok", "ok"), later, "the reads on the same thread raise nothing");
+    }
+
+    #! The initialization of the apps of a loaded module, for a sandboxed
+    #! reader whose catalog worker the host cancels, raises the error of the stopped worker, which the reader's check
+    #! of the module would otherwise take for a passing initialization of an app without its declarations
+    initLoadedAppsStopTest() {
+        string app = sprintf("CatalogCallbackErrorsLoadedStop%d", ++seq);
+        CancelPoint point();
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            if (++runs == 1) {
+                point.wait();
+                while (True) {
+                }
+            }
+            DataProviderActionCatalog::registerApp(CatalogCallbackErrorsTest::appInfo(app));
+        });
+        point.armAny();
+        Counter done(1);
+        hash<auto> res;
+        code init = sub () {
+            DataProviderActionCatalog::initLoadedApps((app,));
+        };
+        int rtid = background sub () {
+            on_exit done.dec();
+            res = sb.callFunction("callCode", init);
+        }();
+        point.cancel(StopWait);
+        assertEq(0, boundedWait(done, rtid), "the reader gets a result");
+        assertEq("DATA-PROVIDER-LAZY-WORKER-STOPPED", res.err, "the error of the stopped worker is raised");
+        # the next reader has the registration run
+        hash<auto> r = sb.callFunction("callCode", init);
+        assertEq(NOTHING, r.err, sprintf("the next reader initializes the app: %y", r));
+        assertEq(2, runs);
+    }
+
+    #! A string is cut by its bytes (at a character, not inside
+    #! one), only a string that is cut is marked, and two keys that the cut makes equal leave a mark in the hash
+    multiByteCutTest() {
+        # DataProviderSandboxState::PlainDataMaxString (the class is not public)
+        int max_string = 65536;
+        string four = binary_to_string(<f09f9880>, "UTF-8");
+        assertEq(4, four.size(), "a character of four bytes");
+        string app = newApp();
+        # more bytes than the bound, and fewer characters than it has bytes
+        string long_text = strmul(four, 20000);
+        # as many bytes as the bound, in fewer characters: kept whole
+        string fits = strmul(four, max_string / 4);
+        string key_prefix = strmul("k", max_string);
+        hash<auto> arg = {
+            "long": long_text,
+            "fits": fits,
+            key_prefix + "a": 1,
+            key_prefix + "b": 2,
+            # the first key's value is NOTHING: the key exists all the same
+            "nothing": {
+                key_prefix + "a": NOTHING,
+                key_prefix + "b": 2,
+            },
+        };
+        try {
+            throw "MULTI-BYTE-ERROR", "multi-byte strings", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        hash<auto> a = DataProviderActionCatalog::getInitializationFailures((app,))[0].argument;
+        string cut = a.long;
+        assertTrue(cut =~ /<truncated>$/, "the long string is cut and marked");
+        # the bound is a multiple of 4: the cut keeps as many bytes as the bound
+        assertEq(max_string + "<truncated>".size(), cut.size(), "the cut is bounded by its bytes");
+        assertEq(max_string / 4, cut.length() - "<truncated>".size(), "the cut ends at a character");
+        assertEq(fits, a.fits, "a string within the bound of the bytes is kept whole, without the mark");
+        # the two keys are cut to the same text: the value of the second is not kept, and the hash is marked
+        assertEq(1, a{key_prefix + "<truncated>"}, "the first key that the cut makes equal keeps its value");
+        assertEq("<truncated>", a{"<truncated>"}, "the hash is marked for the value that the cut lost");
+        assertTrue(a.nothing.hasKey(key_prefix + "<truncated>"), "the first key with no value is kept");
+        assertEq(NOTHING, a.nothing{key_prefix + "<truncated>"}, "the first key keeps its value of NOTHING");
+        assertEq("<truncated>", a.nothing{"<truncated>"}, "the hash is marked also when the first value is NOTHING");
+    }
+
+    #! The thread of a delivery is stopped after the delivery marked its revision as delivered and before it read the
+    #! listeners to call (debug builds only): the next delivery, at the end of a section of the catalog that changes
+    #! nothing, in another thread, calls the listener for the revision
+    deliveryMarkStopTest() {
+%ifdef QoreDebug
+        ThrowerListener l(False);
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        DataProviderActionCatalog::dbgSetDeliveryMarkHook(\CatalogCallbackErrorsTest::stopDeliveryTarget());
+        on_exit DataProviderActionCatalog::dbgSetDeliveryMarkHook();
+        DeliveryStopState::stops = 0;
+        DeliveryStopState::entered = new Queue();
+        DeliveryStopState::cancelled = new Queue();
+        Counter go(1);
+        Counter done(1);
+        hash<auto> res;
+        int rtid = background sub () {
+            on_exit done.dec();
+            try {
+                go.waitForZero();
+                newApp();
+                res.err = "none";
+            } catch (hash<ExceptionInfo> ex) {
+                res.err = ex.err;
+            }
+            res.pending = thread_cancelled();
+            clear_thread_cancel();
+        }();
+        DeliveryStopState::target = rtid;
+        on_exit DeliveryStopState::target = -1;
+        go.dec();
+        # the delivery of the change marked its revision as delivered: its thread is cancelled
+        assertEq(rtid, DeliveryStopState::entered.get(StopWait), "the delivery of the change runs the hook");
+        assertTrue(cancel_thread(rtid), "the thread of the delivery is cancelled");
+        DeliveryStopState::cancelled.push(True);
+        assertEq(0, boundedWait(done, rtid), "the change returns");
+        assertEq(1, DeliveryStopState::stops, "the premise: the hook stopped the delivery of the change");
+        assertEq("THREAD-CANCELLED", res.err, "the stop ends the delivery");
+        assertEq(0, l.calls, "the premise: the stop ended the delivery before the listener was called");
+        int revision = DataProviderActionCatalog::getCatalogRevision();
+        assertEq(1, l.calls, "the next delivery calls the listener");
+        assertEq(revision, DataProviderActionCatalog::getCatalogRevision(), "the delivery changed nothing");
+        assertEq(1, l.calls, "a listener is called once for a revision");
+%else
+        testSkip("needs a debug build");
+%endif
+    }
+
+    #! The test hook of deliveryMarkStopTest(): the thread of the delivery that the test stops waits until the test
+    #! cancelled it; the hook runs with the cancellation deferred, so the stop is raised after it
+    private static stopDeliveryTarget() {
+        if (gettid() == DeliveryStopState::target) {
+            ++DeliveryStopState::stops;
+            DeliveryStopState::entered.push(gettid());
+            DeliveryStopState::cancelled.get(StopWait);
+        }
+    }
+
+    #! A string longer than the bound with an invalid character in the part that would be kept cannot be cut at a
+    #! character: it is replaced, and so is such a key, and the rest of the argument is kept
+    invalidEncodingCutTest() {
+        string bad = force_encoding(binary_to_string(<ff>), "UTF-8");
+        string long_bad = bad + strmul("a", 70000);
+        string app = newApp();
+        try {
+            throw "ENCODING-ERROR", "invalid strings", {"id": 5, "s": long_bad, long_bad: 1, "short": bad};
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        hash<DataProviderInitializationFailureInfo> f = DataProviderActionCatalog::getInitializationFailures((app,))[0];
+        assertEq("ENCODING-ERROR", f.error, "the failure is kept");
+        hash<auto> a = f.argument;
+        assertEq(5, a.id, "the rest of the argument is kept");
+        assertEq("<string of 70001 bytes>", a.s, "the string is replaced");
+        assertEq(1, a{"<string of 70001 bytes>"}, "the key is replaced, and keeps its value");
+        assertEq(bad.size(), a.short.size(), "a short string with an invalid character is kept whole");
+    }
+
+    #! A small bound (debug builds only): references to one string, hash keys and the text of an error code count in
+    #! one bound for the error, the description and the argument
+    smallBytesBoundTest() {
+%ifdef QoreDebug
+        DataProviderActionCatalog::setPlainDataMaxBytes(4096);
+        on_exit DataProviderActionCatalog::setPlainDataMaxBytes();
+        string app = newApp();
+        string s = strmul("x", 1000);
+        try {
+            list<string> arg = map s, xrange(100);
+            throw "BYTES-ERROR", strmul("d", 500), arg;
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        hash<DataProviderInitializationFailureInfo> f = DataProviderActionCatalog::getInitializationFailures((app,))[0];
+        # 11 + 500 bytes of the error and the description, then three strings whole (3511), the fourth cut to the
+        # 585 bytes left, and the mark
+        assertEq((s, s, s, strmul("x", 585) + "<truncated>", "<truncated>"), f.argument,
+            "the error, the description and the argument share the bound");
+        # keys count in the bound
+        hash<auto> h = map {sprintf("%0100d", $1): 1}, xrange(100);
+        try {
+            throw "KEYS-ERROR", "keys", h;
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        f = DataProviderActionCatalog::getInitializationFailures((app,))[0];
+        assertLt(50, f.argument.size(), "the hash ends at the bound");
+        assertEq("<truncated>", f.argument{"<truncated>"}, "the hash ends with the mark");
+        # the text of an error code that is not a string
+        try {
+            list<string> err = map s, xrange(10);
+            throw err, "an error code that is a list";
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        f = DataProviderActionCatalog::getInitializationFailures((app,))[0];
+        assertEq(4096 + 11, f.error.size(), "the text of the error code is cut to the bound");
+        assertEq("<truncated>", f.description, "nothing is left for the description");
+%endif
+    }
+
+    deadOptionsTest() {
+        string app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                ++runs;
+                throw "DEAD-OPTIONS-ERROR", "options failure", CatalogCallbackErrorsTest::deadArg();
+            },
+        }));
+        # the catalog worker calls the callback for the first sandboxed reader; the later ones get the failure that it
+        # retained
+        foreach string what in (("first reader", "second reader", "third reader")) {
+            hash<auto> r = sb.callFunction("readOptions", app, "opts");
+            checkPlain(r, what);
+            assertEq("DEAD-OPTIONS-ERROR", r.err, what);
+            assertEq(DeadPlain, r.arg, what);
+        }
+        assertEq(1, runs, "the callback ran once for the sandboxed readers");
+        # the host calls the callback itself, and gets its own error
+        try {
+            DataProviderActionCatalog::checkAppActionOptions(app, "opts");
+            fail("the options must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DEAD-OPTIONS-ERROR", ex.err);
+            assertEq("options failure", ex.desc);
+        }
+        assertEq(2, runs, "the host ran the callback itself");
+    }
+
+    deadOutputTypeTest() {
+%ifdef QoreDebug
+        # the retry clock stands still: the retry of the failure is never due, so that the readers get it
+        int clock_us = clock_get_monotonic_us();
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
+        string app = newApp();
+        int runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                ++runs;
+                throw "DEAD-TYPE-ERROR", "output type failure", CatalogCallbackErrorsTest::deadArg();
+            },
+        }));
+        foreach string what in (("first reader", "second reader", "third reader")) {
+            hash<auto> r = sb.callFunction("readOutputType", app, "out");
+            checkPlain(r, what);
+            assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
+            assertEq(("DEAD-TYPE-ERROR",), map $1.error, r.arg, what);
+            assertEq((DeadPlain,), map $1.argument, r.arg, what);
+        }
+%ifdef QoreDebug
+        assertEq(1, runs, "the callback ran once for the sandboxed readers");
+%endif
+        # a trusted reader attempts the callback again itself (qore#9692), and gets the failure that it retains
+        try {
+            auto t = DataProviderActionCatalog::getAppActionEx(app, "out").output_type;
+            fail(sprintf("the output type must fail: %y", t));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err, "the host reader");
+            assertEq(("DEAD-TYPE-ERROR",), map $1.error, ex.arg, "the host reader");
+            assertEq((DeadPlain,), map $1.argument, ex.arg, "the host reader");
+        }
+%ifdef QoreDebug
+        assertEq(2, runs, "the host reader ran the callback again");
+%endif
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(("DEAD-TYPE-ERROR",), map $1.error, f.failures);
+        assertEq((DeadPlain,), map $1.argument, f.failures);
+    }
+
+    deadDeferredRegistrationTest() {
+        string app = sprintf("CatalogCallbackErrors%d", ++seq);
+        int runs = 0;
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            ++runs;
+            throw "DEAD-INIT-ERROR", "deferred registration failure", CatalogCallbackErrorsTest::deadArg();
+        });
+        foreach string what in (("first reader", "second reader", "third reader")) {
+            hash<auto> r = sb.callFunction("readApp", app);
+            checkPlain(r, what);
+            assertNothing(r.err, what);
+        }
+        assertEq(1, runs, "the registration ran once");
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(("DEAD-INIT-ERROR",), map $1.error, f.failures);
+        assertEq((DeadPlain,), map $1.argument, f.failures);
+    }
+
+    deadReportedTest() {
+        string app = newApp();
+        try {
+            throw CatalogCallbackErrorsTest::deadObject(), CatalogCallbackErrorsTest::deadObject(),
+                CatalogCallbackErrorsTest::deadArg();
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("app", app, NOTHING, ex);
+        }
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq(1, f.failures.size());
+        assertEq("<deleted object>", f.failures[0].error);
+        assertEq("<deleted object>", f.failures[0].description);
+        assertEq(DeadPlain, f.failures[0].argument);
+        assertEq(1, DataProviderActionCatalog::getInitializationFailures((app,)).size(), "the host reader");
+    }
+
+    deadListenerTest() {
+        FailingListener l(CatalogCallbackErrorsTest::deadArg());
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        newApp();
+        hash<auto> f = sb.callFunction("readListenerFailures", id);
+        checkPlain(f, "the listener's failures");
+        assertTrue(f.failures.size() > 0, "the failure is recorded");
+        foreach hash<auto> failure in (f.failures) {
+            assertEq("LISTENER-ERROR", failure.error.err);
+            assertEq(DeadPlain, failure.error.arg);
+        }
+        assertEq(f.failures.size(), DataProviderActionCatalog::getCatalogChangeListenerFailures(id).size(),
+            "the host reader");
+    }
+
+    deadNoWorkerTest() {
+        StaticMember starter = Class::forName("DataProviderActionCatalog").getStaticMember("lazy_worker_start");
+        auto start = starter.getValue();
+        starter.setValue();
+        on_exit starter.setValue(start);
+%ifdef QoreDebug
+        int clock_us = clock_get_monotonic_us();
+        DataProviderActionCatalog::setOutputTypeRetryClock(int sub () { return clock_us; });
+        on_exit DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
+        string app = newApp();
+        int type_runs = 0;
+        int options_runs = 0;
+        DataProviderActionCatalog::registerAction(action(app, "out", {
+            "get_output_type": AbstractDataProviderType sub () {
+                ++type_runs;
+                throw "DEAD-TYPE-ERROR", "output type failure", CatalogCallbackErrorsTest::deadArg();
+            },
+        }));
+        DataProviderActionCatalog::registerAction(action(app, "opts", {
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                ++options_runs;
+                throw "DEAD-OPTIONS-ERROR", "options failure", CatalogCallbackErrorsTest::deadArg();
+            },
+        }));
+        assertEq(1, type_runs, "the output-type callback ran at registration");
+        assertEq(1, options_runs, "the options callback ran at registration");
+        foreach string what in (("first reader", "second reader", "third reader")) {
+            hash<auto> r = sb.callFunction("readOptions", app, "opts");
+            checkPlain(r, what + ": options");
+            assertEq("DEAD-OPTIONS-ERROR", r.err, what);
+            assertEq(DeadPlain, r.arg, what);
+            r = sb.callFunction("readOutputType", app, "out");
+            checkPlain(r, what + ": output type");
+            assertEq("ACTION-OUTPUT-TYPE-ERROR", r.err, what);
+            assertEq((DeadPlain,), map $1.argument, r.arg, what);
+        }
+        assertEq(1, type_runs, "the output-type callback is not run again for the sandboxed readers");
+        assertEq(1, options_runs, "the options callback is not run again for the sandboxed readers");
+        hash<auto> f = sb.callFunction("readInitFailures", app);
+        checkPlain(f, "the failure records");
+        assertEq((DeadPlain,), map $1.argument, f.failures);
+    }
+
+    deadInventoryTest() {
+        string provider = "test-dead-inventory-" + get_random_string(8);
+        int runs = 0;
+        DataProviderActionCatalog::registerDiscoveryInventoryProvider(provider,
+            list<hash<DataProviderDiscoveryExpectedIdentityInfo>> sub () {
+                ++runs;
+                throw "DEAD-INVENTORY-ERROR", "inventory failure", CatalogCallbackErrorsTest::deadArg();
+            });
+        on_exit DataProviderActionCatalog::deregisterDiscoveryInventoryProvider(provider);
+        list<hash<DataProviderDiscoveryFailureInfo>> failures = map $1,
+            DataProviderActionCatalog::getDiscoveryInventoryFailures(), $1.identity == provider;
+        assertEq(1, runs, "the provider ran once");
+        assertEq(("DEAD-INVENTORY-ERROR",), map $1.error, failures);
+        assertEq((DeadPlain,), map $1.argument, failures);
+    }
+
+    deadDiscoveryFailureTest() {
+        DataProviderDiscoverySession session = DataProviderActionCatalog::beginDiscovery();
+        DataProviderActionCatalog::reportDiscoveryFailure(session, "source", "load-environment", "dead-source",
+            "DEAD-SOURCE-ERROR", "source failure", CatalogCallbackErrorsTest::deadArg());
+        try {
+            DataProviderActionCatalog::sealDiscovery(session);
+            fail("a source failure must reject qualification");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATA-PROVIDER-DISCOVERY-ERROR", ex.err);
+            list<hash<auto>> failures = map $1, ex.arg.failures, $1.identity == "dead-source";
+            assertEq(("DEAD-SOURCE-ERROR",), map $1.error, failures);
+            assertEq((DeadPlain,), map $1.argument, failures);
+        }
+    }
+}

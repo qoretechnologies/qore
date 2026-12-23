@@ -343,14 +343,12 @@ class QdpCmd {
         DataProviderContextHelper pctx;
         # first extract any data provider options
         string name = shift ARGV;
-        # get expression in curly brackets, if any, respecting balanced brackets
-        *string dp_opts = (name =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
-        if (dp_opts) {
-            name = replace(name, dp_opts, "");
-        } else {
-            # remove empty options; the above regex does not catch them :(
-            name =~ s/{}//;
-        }
+        string spec = name;
+        checkNoStrayBracket(spec);
+        # the option string, if any, with its brackets; a "{" after the first "/" starts a path parameter
+        hash<auto> split = splitOptionString(spec);
+        name = split.name;
+        *string dp_opts = split.opts;
         if (name =~ /^@/) {
             splice name, 0, 1;
             # ignore any trailing "/"
@@ -1390,7 +1388,8 @@ class QdpCmd {
         try {
             output_provider = resolveProvider(output_spec);
         } catch (hash<ExceptionInfo> ex) {
-            error("cannot resolve output provider %y: %s: %s", output_spec, ex.err, ex.desc);
+            # the name only: the spec can hold an option string with credentials (qore#9695)
+            error("cannot resolve output provider%s: %s: %s", shownSpecName(output_spec), ex.err, ex.desc);
         }
 
         # Pre-flight validation
@@ -2391,16 +2390,95 @@ class QdpCmd {
         error("no connection or datasource connection %y exists in any known data provider", name);
     }
 
+    #! Returns the name of a provider spec for an error: the text before a leading "{" (qore#9695)
+    /** @return \c " \"name\"" with a space before it, or an empty string if a \c "}" comes first, as the text before
+        it can be the rest of options that were not opened
+    */
+    static string shownSpecName(string spec) {
+        *string before = (spec =~ x/^([^{}]*)\{/)[0];
+        if (exists before) {
+            return sprintf(" %y", before);
+        }
+        return spec =~ /}/ ? "" : sprintf(" %y", spec);
+    }
+
+    #! Returns the offset of the "/" that ends the name of a provider spec, or -1 if there is none (qore#9695)
+    /** the name is the text before the first "/", or before the second one in an app action spec ("@app/action"),
+        whose option string follows the action
+    */
+    static int nameEnd(string spec) {
+        int slash = spec.find("/");
+        if (slash >= 0 && spec =~ /^@/) {
+            slash = spec.find("/", slash + 1);
+        }
+        return slash;
+    }
+
+    #! Exits with an error if the curly brackets of a provider spec are not one option string (qore#9695)
+    /** a spec holds no option string, or one in balanced curly brackets that starts at the first "{", if it comes
+        before the end of the name (the first "/", or the second one in an app action spec: "@app/action{...}"), and
+        is followed by nothing or a "/" path; the only curly brackets of the path, with or
+        without an option string, are those of path parameters such as "{id}" or "{name}.json" (as DataProvider's
+        factory strings and DPQL provider specs);
+        any other bracket belongs to an option string that is not closed, that a "}" in a quoted value ends early, or
+        to a second one, whose text the errors that give the name would show; the error names the text before a
+        leading "{" only
+    */
+    static checkNoStrayBracket(string spec) {
+        int brace = spec.find("{");
+        string prefix = brace < 0 ? spec : spec.substr(0, brace);
+        bool bad = prefix =~ /}/;
+        if (!bad && brace >= 0) {
+            *string path;
+            int slash = nameEnd(spec);
+            if (slash >= 0 && slash < brace) {
+                # no option string: every bracket is in the path
+                path = spec.substr(slash);
+            } else {
+                *list<auto> m = spec.substr(brace) =~ x/^({(?:(?>[^{}]*)|(?1))*})(.*)$/s;
+                bad = !m || (m[1].val() && m[1] !~ /^\//);
+                path = m[1];
+            }
+            if (!bad) {
+                # the path parameters of the path are removed before it is checked for other brackets
+                path =~ s/\{[A-Za-z0-9_.\-]+\}//g;
+                bad = path =~ /[{}]/;
+            }
+        }
+        if (bad) {
+            error("the option string of the data provider spec%s cannot be parsed: it must be one option string in "
+                "balanced curly brackets after the name, followed by nothing or a \"/\" path whose only curly "
+                "brackets are path parameters such as \"{id}\" (ex: \"swagger{schema=pets.json}/pets/{id}/get\")",
+                shownSpecName(spec));
+        }
+    }
+
+    #! Splits a provider spec that checkNoStrayBracket() accepted (qore#9695)
+    /** @return "name": the spec without its option string, and "opts": the option string with its brackets, if any;
+        the option string starts at the first "{" only if it comes before the end of the name (see nameEnd()): a "{"
+        in the path starts a path parameter
+    */
+    static hash<auto> splitOptionString(string spec) {
+        int brace = spec.find("{");
+        int slash = nameEnd(spec);
+        if (brace < 0 || (slash >= 0 && slash < brace)) {
+            return {"name": spec};
+        }
+        *list<auto> m = spec.substr(brace) =~ x/^({(?:(?>[^{}]*)|(?1))*})(.*)$/s;
+        if (!m) {
+            # not reached for a spec that checkNoStrayBracket() accepted
+            error("the option string of the data provider spec cannot be parsed");
+        }
+        return {"name": spec.substr(0, brace) + m[1], "opts": m[0]};
+    }
+
     #! Resolve a data provider from a CLI spec string (factory or connection)
     static AbstractDataProvider resolveProvider(string spec) {
-        # Extract factory options in balanced braces (same regex as constructor line 292)
-        *string dp_opts = (spec =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
-        string name = spec;
-        if (dp_opts) {
-            name = replace(name, dp_opts, "");
-        } else {
-            name =~ s/{}//;
-        }
+        checkNoStrayBracket(spec);
+        # the option string, if any, with its brackets; a "{" after the first "/" starts a path parameter
+        hash<auto> split = splitOptionString(spec);
+        string name = split.name;
+        *string dp_opts = split.opts;
 
         list<string> path = name.split("/");
         string root = shift path;
@@ -2417,7 +2495,8 @@ class QdpCmd {
             *AbstractDataProvider dp = DataProvider::tryLoadProviderForConnectionFromEnv(
                 root, opts.subtype, plogger);
             if (!dp) {
-                error("cannot resolve provider from %y; no matching connection or factory found", spec);
+                # the name only: the spec can hold an option string with credentials (qore#9695)
+                error("cannot resolve provider from %y; no matching connection or factory found", root);
             }
             provider = dp;
         }

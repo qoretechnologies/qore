@@ -3448,6 +3448,11 @@ nothing PollPipeline::abort() {
 
 //! Returns the output from the most recent step
 /** @return any output data from the last completed step
+
+    @note an object in the output (the @ref Qore::Socket "Socket" of a delegate accept operation) is created in a step
+    of the pipeline, which can run on another thread, and kept by the pipeline: it has the sandbox provenance and the
+    owner of the code that created the pipeline, not of the code that calls this method (see
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()")
 */
 auto PollPipeline::getOutput() [flags=RET_VALUE_ONLY] {
     return priv->getOutput();

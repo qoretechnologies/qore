@@ -1,0 +1,961 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** When the source of a streamed request fails, the caller gets the source's exception, and the server never gets the
+    data sent until then as a complete upload (qore#9738)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires yaml
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataStreamUtil
+%requires HttpClientIo
+%requires DataStreamClientIo
+%requires ../../TestCertificates.qm
+%requires ../../TestConnectionCount.qm
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class DataStreamClientIoFailedSourceTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! The timeout of the clients: longer than the guard, so that no timeout ends a wait of the test
+const ClientTimeout = 10m;
+
+#! the body of an answer with an error status
+const ErrorBody = "err: SERVER-ERROR\ndesc: refused\n";
+
+#! An HTTP/1.1 server that reports each request: its connection, its path, and its body or "incomplete"
+class RawServer {
+    public {
+        int port;
+        Queue events();
+        #! an entry for each body that has started
+        Queue started();
+        #! the content type of the answers
+        string content_type;
+        int status;
+        #! if set, the answer is an error status without any header field, whose body ends with the connection
+        bool bare = False;
+    }
+
+    private {
+        Socket listener();
+        Mutex m();
+        list<Socket> socks = ();
+        bool stop = False;
+        Counter running();
+    }
+
+    constructor(string content_type, int status = 200) {
+        self.content_type = content_type;
+        self.status = status;
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    shutdown() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection of its own wakes the accept call up
+        Socket wake();
+        wake.connect("127.0.0.1:" + port, Guard);
+        wake.close();
+        list<Socket> open;
+        {
+            AutoLock al(m);
+            open = socks;
+        }
+        map $1.close(), open;
+        if (running.waitForZero(Guard)) {
+            throw "TEST-ERROR", "the server did not stop";
+        }
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        int id = 0;
+        try {
+            while (True) {
+                Socket s = listener.accept();
+                {
+                    # checked first: the connection of shutdown() can be closed already
+                    AutoLock al(m);
+                    if (stop) {
+                        break;
+                    }
+                }
+                if (TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
+                AutoLock al(m);
+                if (stop) {
+                    break;
+                }
+                socks += s;
+                running.inc();
+                ++id;
+                background serve(s, id);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the listener was closed
+        }
+    }
+
+    private serve(Socket s, int id) {
+        on_exit {
+            s.close();
+            running.dec();
+        }
+        try {
+            while (True) {
+                hash<auto> req = s.readHTTPHeader();
+                *string body = readBody(s);
+                events.push(sprintf("%d %s: %s", id, req.path, body ?? "incomplete"));
+                if (!exists body) {
+                    return;
+                }
+                if (bare) {
+                    s.send("HTTP/1.1 500 Error\r\n\r\n" + ErrorBody);
+                    return;
+                }
+                s.sendHTTPResponse(status, "Answer", "1.1", {"Content-Type": content_type, "Connection": "keep-alive"},
+                    content_type =~ /connect/ ? connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM) : "ok");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection has ended between two requests
+        }
+    }
+
+    #! returns the body, or nothing if the connection ended before the last chunk
+    private *string readBody(Socket s) {
+        binary raw;
+        while (raw.size() < 5 || raw.substr(-5) != binary("0\r\n\r\n")) {
+            try {
+                binary data = s.recvBinary(0);
+                if (!data) {
+                    return;
+                }
+                if (!raw) {
+                    started.push(True);
+                }
+                raw += data;
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+        }
+        return DataStreamClientIoFailedSourceTest::describe(raw);
+    }
+}
+
+#! Reports how the body of each streamed HTTP/3 request ended, and its connection
+class QuicHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue events();
+        Queue started();
+        string content_type;
+        #! if set, a body is read only when this is at zero, so that the client gets no credit until then
+        *Counter gate;
+        #! if set, the answer is an error status without any header field
+        bool bare = False;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        Socket sock = cx."header-info".sock;
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        binary data;
+        string end = "ended";
+        if (gate && gate.waitForZero(Guard)) {
+            end = "not read";
+        }
+        try {
+            while (*binary part = sock.readQuicStreamDataBlock(session_id, stream_id, Guard)) {
+                if (!data) {
+                    started.push(True);
+                }
+                data += part;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            end = ex.err;
+        }
+        events.push(sprintf("%d %s: %s, %s", cx."peer-info".port, cx.raw_path,
+            DataStreamClientIoFailedSourceTest::describe(data), end));
+        if (end == "ended" && bare) {
+            sock.submitQuicResponse(session_id, stream_id, 500, {}, ErrorBody);
+        } else if (end == "ended") {
+            sock.submitQuicResponse(session_id, stream_id, 200, {"content-type": content_type},
+                content_type =~ /connect/ ? connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM) : "ok");
+        }
+        return <HttpResponseInfo>{"reply_sent": True};
+    }
+}
+
+public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
+    private {
+        #! what keeps the body from being completed, and the error that the caller gets
+        const Failures = {
+            "source": "SOURCE-ERROR",
+            "data that cannot be serialized": "YAML-EMITTER-ERROR",
+            "thread cancelled": "THREAD-CANCELLED",
+        };
+
+        const Methods = ("sendDataStream", "sendRecvDataStream");
+
+        #! what a server can answer before it has the whole request, and the error that the caller gets
+        const Answers = {
+            "an error": "SERVER-ERROR",
+            "an error without its end": "SERVER-ERROR",
+            "the start of a good answer": "HTTP2-FLOW-CONTROL",
+            # without a header field, a body or an end
+            "only an error status": "STATUS",
+        };
+
+        #! the error of a protocol for an error status without a body that tells more
+        const StatusErrors = {
+            "datastream": "DATASTREAM-CLIENT-RECEIVE-ERROR",
+            "connect": "CONNECT-HTTP-ERROR",
+        };
+
+        #! the credit of an HTTP/2 stream and connection if the server grants none (RFC 9113 section 6.9.2)
+        const InitialWindow = 65535;
+
+        #! a time after which a send that waits for the server fails
+        const SendLimit = 3s;
+        const Yaml = "text/yaml";
+        const ConnectType = "application/connect+yaml";
+    }
+
+    constructor() : Test("DataStreamClientIoFailedSourceTest", "1.0", \ARGV) {
+        addTestCase("DataStream v1 over HTTP/1.1", sub () { http1Test("datastream"); });
+        addTestCase("DataStream v1 over HTTP/2", sub () { http2Test("datastream"); });
+        addTestCase("DataStream v1 over HTTP/3", sub () { http3Test("datastream"); });
+        addTestCase("Connect over HTTP/1.1", sub () { http1Test("connect"); });
+        addTestCase("Connect over HTTP/2", sub () { http2Test("connect"); });
+        addTestCase("Connect over HTTP/3", sub () { http3Test("connect"); });
+        addTestCase("raw stream over HTTP/1.1", sub () { http1Test("raw"); });
+        addTestCase("raw stream over HTTP/2", sub () { http2Test("raw"); });
+        addTestCase("raw stream over HTTP/3", sub () { http3Test("raw"); });
+        addTestCase("a failed source is no rejection of Connect", \noRetryTest());
+        addTestCase("the caller does not wait for an answer", \noAnswerTest());
+        foreach string protocol in ("datastream", "connect") {
+            foreach string http in ("2.0", "3.0") {
+                string label = sprintf("%s over HTTP/%s: ", protocol, http[0]);
+                addTestCase(label + "the server does not take the data in time", \stallTest(), (protocol, http, False));
+                addTestCase(label + "the thread is cancelled in a send", \stallTest(), (protocol, http, True));
+            }
+            map addTestCase(protocol + ": " + $1 + " arrived before the send failed", \earlyAnswerTest(),
+                (protocol, $1)), keys Answers;
+            addTestCase(protocol + ": an error arrived before the thread was cancelled in a send", \earlyAnswerTest(),
+                (protocol, "an error", True));
+            addTestCase(protocol + ": only an error status arrived before the stream was reset", \statusResetTest(),
+                protocol);
+        }
+        foreach string protocol in ("datastream", "connect") {
+            map addTestCase(sprintf("%s over HTTP/%s: an error status without a header field", protocol, $1),
+                \bareErrorTest(), (protocol, $1)), ("1.1", "2.0", "3.0");
+        }
+        addTestCase("the errors of a send on a stream that has ended", \streamEndErrorTest());
+        set_return_value(main());
+    }
+
+    #! returns what a body holds: the parts of the uploads and an error record
+    static string describe(binary data) {
+        string str = data.toString("ISO-8859-1");
+        list<string> l = ();
+        foreach string part in ("first", "second") {
+            if (str.find(part) >= 0) {
+                l += part;
+            }
+        }
+        if (*string err = (str =~ x/"message": *"([A-Z-]+)/)[0]) {
+            l += "error " + err;
+        }
+        return l.join(" ");
+    }
+
+    private static DataStreamClientIo getClient(string url, string protocol, *string http,
+            timeout to = ClientTimeout) {
+        hash<auto> opts = {
+            "url": url,
+            "timeout": to,
+            "connect_timeout": ClientTimeout,
+            "accept_all_certs": True,
+        };
+        if (protocol != "raw") {
+            opts.protocol = protocol;
+        }
+        if (http) {
+            opts.http_version = http;
+        }
+        return new DataStreamClientIo(opts);
+    }
+
+    private static send(DataStreamClientIo client, string method, code source, string path, timeout to = ClientTimeout) {
+        switch (method) {
+            case "sendDataStream":
+                client.sendDataStream(source, "POST", path, to);
+                break;
+            case "sendRecvDataStream":
+                client.sendRecvDataStream(source, sub (auto data) {}, sub (*string err) {}, "POST", path, to);
+                break;
+            default:
+                client.sendRawStream(source, "POST", path, to);
+        }
+    }
+
+    #! an upload whose source fails after its first part
+    /** @param before run before the failure
+        @return the error that the caller gets
+    */
+    private static *string failUpload(DataStreamClientIo client, string method, string how, code before,
+            string path = "/failed") {
+        int calls = 0;
+        code source = auto sub () {
+            if (!calls++) {
+                return "first";
+            }
+            before();
+            switch (how) {
+                case "data that cannot be serialized":
+                    # an object is neither YAML data nor a part of a raw body
+                    return new Mutex();
+                case "thread cancelled":
+                    {
+                        # a thread cannot cancel itself; the wait ends when the other thread has cancelled this one
+                        int tid = gettid();
+                        background cancel_thread(tid, "test");
+                        new Counter(1).waitForZero(Guard);
+                    }
+                    break;
+            }
+            throw "SOURCE-ERROR", "the source failed";
+        };
+        try {
+            DataStreamClientIoFailedSourceTest::send(client, method, source, path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (how == "thread cancelled") {
+                clear_thread_cancel();
+            }
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    #! an upload that is completed; the server's answer does not matter
+    private static good(DataStreamClientIo client, string method) {
+        list<string> parts = ("first", "second");
+        try {
+            DataStreamClientIoFailedSourceTest::send(client, method, *string sub () { return shift parts; }, "/good");
+        } catch (hash<ExceptionInfo> ex) {
+            # the body "ok" is no DataStream message
+        }
+    }
+
+    private static list<string> getMethods(string protocol) {
+        return protocol == "raw" ? ("sendRawStream",) : Methods;
+    }
+
+    #! returns a pattern for the error record that a server can get before the request is aborted
+    private static string getRecord(string protocol, string how) {
+        return protocol == "connect" && how != "thread cancelled" ? "( error " + Failures{how} + ")?" : "";
+    }
+
+    #! returns the error that the caller gets
+    private static string getError(string protocol, string how) {
+        # a raw stream sends an object as it is
+        return protocol == "raw" && how =~ /serialized/ ? "RUNTIME-OVERLOAD-ERROR" : Failures{how};
+    }
+
+    http1Test(string protocol) {
+        foreach string method in (getMethods(protocol)) {
+            foreach string how in (keys Failures) {
+                string label = method + ", " + how;
+                RawServer server(protocol == "connect" ? ConnectType : Yaml);
+                on_exit server.shutdown();
+                DataStreamClientIo client = getClient(server.getUrl(), protocol);
+                on_exit delete client;
+                assertUploads(client, protocol, method, how, server.events, server.started, "1", label, "incomplete");
+                # the connection of an aborted request is not used again
+                assertEq("2 /good: first second", server.events.get(Guard), label);
+            }
+        }
+    }
+
+    #! a failed upload, as the server and the caller see it, and then one that is completed
+    private assertUploads(DataStreamClientIo client, string protocol, string method, string how, Queue events,
+            Queue started, string connection, string label, string aborted) {
+        *string err = failUpload(client, method, how, sub () { started.get(Guard); });
+        string error = getError(protocol, how);
+        assertEq(error, err, label);
+        assertEq(sprintf("%s /failed: %s", connection, aborted), events.get(Guard), label);
+        good(client, method);
+        started.get(Guard);
+    }
+
+    #! an HTTP/2 server that reports how each stream of its only connection ended
+    private static serveStreams(RawHttp2TestServer::RawHttp2Listener listener, Queue events, Queue started,
+            bool connect) {
+        hash<string, binary> bodies;
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                string id = string(f.stream_id);
+                switch (f.type) {
+                    case RawHttp2TestServer::FrameHeaders:
+                        break;
+                    case RawHttp2TestServer::FrameData:
+                        if (!bodies{id} && f.payload) {
+                            started.push(True);
+                        }
+                        bodies{id} = (bodies{id} ?? binary()) + f.payload;
+                        break;
+                    case RawHttp2TestServer::FrameRstStream:
+                        events.push(sprintf("%d: %s, reset", f.stream_id,
+                            DataStreamClientIoFailedSourceTest::describe(bodies{id} ?? binary())));
+                        continue;
+                    default:
+                        continue;
+                }
+                if (f.flags & RawHttp2TestServer::FlagEndStream) {
+                    events.push(sprintf("%d: %s, ended", f.stream_id,
+                        DataStreamClientIoFailedSourceTest::describe(bodies{id} ?? binary())));
+                    if (connect) {
+                        conn.respondHeaders(f.stream_id, ConnectType);
+                        conn.sendFrame(RawHttp2TestServer::FrameData, RawHttp2TestServer::FlagEndStream, f.stream_id,
+                            connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM));
+                    } else {
+                        conn.respond(f.stream_id, "ok", Yaml);
+                    }
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            events.push("closed");
+        }
+    }
+
+    http2Test(string protocol) {
+        foreach string method in (getMethods(protocol)) {
+            foreach string how in (keys Failures) {
+                string label = method + ", " + how;
+                RawHttp2TestServer::RawHttp2Listener listener();
+                on_exit listener.close();
+                Queue events();
+                Queue started();
+                background serveStreams(listener, events, started, protocol == "connect");
+                DataStreamClientIo client = getClient(listener.getUrl(), protocol, "2.0");
+                on_exit delete client;
+                *string err = failUpload(client, method, how, sub () { started.get(Guard); });
+                string error = getError(protocol, how);
+                assertEq(error, err, label);
+                assertRegex("^1: first" + getRecord(protocol, how) + ", reset$", events.get(Guard), label);
+                # the connection is used again
+                good(client, method);
+                assertEq("3: first second, ended", events.get(Guard), label);
+            }
+        }
+    }
+
+    http3Test(string protocol) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        QuicHandler handler();
+        handler.content_type = protocol == "connect" ? ConnectType : Yaml;
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_exit server.stop();
+        server.setDefaultHandler("upload", handler);
+        int port = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        foreach string method in (getMethods(protocol)) {
+            foreach string how in (keys Failures) {
+                string label = method + ", " + how;
+                DataStreamClientIo client = getClient("https://127.0.0.1:" + port, protocol, "3.0");
+                on_exit delete client;
+                *string err = failUpload(client, method, how, sub () { handler.started.get(Guard); });
+                string error = getError(protocol, how);
+                assertEq(error, err, label);
+                string event = handler.events.get(Guard);
+                string connection = event.split(" ")[0];
+                assertRegex("^[0-9]+ /failed: first" + getRecord(protocol, how) + ", HTTP-BODY-INCOMPLETE$", event, label);
+                # the connection is used again
+                good(client, method);
+                handler.started.get(Guard);
+                assertEq(connection + " /good: first second, ended", handler.events.get(Guard), label);
+            }
+        }
+    }
+
+    #! gives a small part, then one that is larger than the client's buffer (1 MiB), so that the third one waits
+    /** @param tids gets the ID of the sending thread before the third part
+    */
+    private static code getLargeSource(Queue tids) {
+        int calls = 0;
+        return auto sub () {
+            if (!calls++) {
+                return "first";
+            }
+            if (calls == 3) {
+                tids.push(gettid());
+            }
+            # an end, so that a client that does not wait for the server does not send forever
+            return calls > 16 ? NOTHING : strmul("x", 2 * 1024 * 1024);
+        };
+    }
+
+    #! the server gets no regular end of a request whose data could not be sent, although its stream is open
+    stallTest(string protocol, string http, bool cancelled) {
+        if (cancelled && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        bool h3 = http == "3.0";
+        if (h3 && !Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        foreach string method in (Methods) {
+            Queue events();
+            string url;
+            *HttpServer server;
+            *RawHttp2TestServer::RawHttp2Listener listener;
+            Counter gate(1);
+            bool open = False;
+            on_exit {
+                if (!open) {
+                    gate.dec();
+                }
+                if (server) {
+                    server.stop();
+                }
+                if (listener) {
+                    listener.close();
+                }
+            }
+            if (h3) {
+                QuicHandler handler();
+                handler.content_type = Yaml;
+                handler.gate = gate;
+                events = handler.events;
+                server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+                server.setDefaultHandler("upload", handler);
+                url = "https://127.0.0.1:" + server.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+                server.waitForAsyncIo();
+            } else {
+                # this server grants no credit
+                listener = new RawHttp2TestServer::RawHttp2Listener();
+                url = listener.getUrl();
+                background serveStreams(listener, events, new Queue(), False);
+            }
+            DataStreamClientIo client = getClient(url, protocol, http, cancelled ? ClientTimeout : SendLimit);
+            on_exit delete client;
+            Queue tids();
+            Queue results();
+            background sub () {
+                string err = "no error";
+                try {
+                    DataStreamClientIoFailedSourceTest::send(client, method, getLargeSource(tids), "/failed");
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                results.push(err);
+            }();
+            int tid = tids.get(Guard);
+%ifdef QoreDebug
+            if (cancelled) {
+                assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test", Guard.durationMilliseconds()),
+                    method);
+            }
+%endif
+            assertEq(cancelled ? "THREAD-CANCELLED" : (h3 ? "HTTP3-FLOW-CONTROL" : "HTTP2-FLOW-CONTROL"),
+                results.get(Guard * 2), method);
+            # the client has given the request up: now the server reads it
+            gate.dec();
+            open = True;
+            string event = events.get(Guard);
+            if (h3) {
+                assertRegex("^[0-9]+ /failed: .*, HTTP-BODY-INCOMPLETE$", event, method);
+            } else {
+                assertEq("1: first, reset", event, method);
+            }
+        }
+    }
+
+    #! answers a request whose sender gets no more credit, and reports how the request ended
+    private static answerStalled(RawHttp2TestServer::RawHttp2Listener listener, Queue events, Queue tids,
+            string answer, string content_type, Counter answered) {
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            int size = 0;
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                if (f.type == RawHttp2TestServer::FrameRstStream) {
+                    events.push("reset");
+                    continue;
+                }
+                if (f.type != RawHttp2TestServer::FrameData) {
+                    continue;
+                }
+                if (f.flags & RawHttp2TestServer::FlagEndStream) {
+                    events.push("ended");
+                    continue;
+                }
+                size += f.payload.size();
+                if (size != InitialWindow) {
+                    continue;
+                }
+                # the credit is used up, and the sender does not look for an answer before its third part, which cannot
+                # be sent
+                tids.get(Guard);
+                if (answer == "the start of a good answer") {
+                    conn.respondHeaders(f.stream_id, content_type);
+                } else {
+                    # ":status: 500" is entry 14 of the HPACK static table
+                    conn.sendFrame(RawHttp2TestServer::FrameHeaders, RawHttp2TestServer::FlagEndHeaders, f.stream_id,
+                        <8e>);
+                    if (answer != "only an error status") {
+                        conn.sendFrame(RawHttp2TestServer::FrameData,
+                            answer == "an error" ? RawHttp2TestServer::FlagEndStream : 0, f.stream_id,
+                            binary(make_yaml({"err": "SERVER-ERROR", "desc": "refused"})));
+                    }
+                }
+                # the client has read the answer when it acknowledges the first PING frame, and has handed it to the
+                # stream when it acknowledges the second one
+                for (int i = 0; i < 2; ++i) {
+                    conn.sendFrame(RawHttp2TestServer::FramePing, 0, 0, binary("answered"));
+                    do {
+                        f = conn.readFrame(Guard);
+                    } while (f.type != RawHttp2TestServer::FramePing);
+                }
+                answered.dec();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            events.push("closed");
+        }
+    }
+
+    #! an answer that has arrived tells more than the error of the send, and the request is given up all the same
+    /** @param cancelled the send does not fail: its thread is cancelled when the answer has arrived, and the caller
+        gets that and not the answer
+    */
+    earlyAnswerTest(string protocol, string answer, bool cancelled = False) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        foreach string method in (Methods) {
+            RawHttp2TestServer::RawHttp2Listener listener();
+            on_exit listener.close();
+            Queue events();
+            Queue tids();
+            Counter answered(1);
+            background answerStalled(listener, events, tids, answer, protocol == "connect" ? ConnectType : Yaml,
+                answered);
+            # DataStream v1 looks for an answer before each part: the read after the failed send waits for the answer
+            int reads = protocol == "connect" ? 0 : 3;
+%ifdef QoreDebug
+            HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook(sub () {
+                if (!reads--) {
+                    answered.waitForZero(Guard);
+                }
+            });
+            on_exit HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook();
+%endif
+            DataStreamClientIo client = getClient(listener.getUrl(), protocol, "2.0",
+                cancelled ? ClientTimeout : SendLimit);
+            on_exit delete client;
+            Queue sender();
+            Queue results();
+            background sub () {
+                sender.push(gettid());
+                hash<auto!> result = {"err": "no error"};
+                try {
+                    DataStreamClientIoFailedSourceTest::send(client, method, getLargeSource(tids), "/failed");
+                } catch (hash<ExceptionInfo> ex) {
+                    result = {"err": ex.err, "desc": ex.desc};
+                }
+                results.push(result);
+            }();
+            int tid = sender.get(Guard);
+            if (cancelled) {
+                assertEq(0, answered.waitForZero(Guard), method);
+                assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test", Guard.durationMilliseconds()),
+                    method);
+            }
+            hash<auto> result = results.get(Guard * 2);
+            string expected = cancelled ? "THREAD-CANCELLED" : Answers{answer};
+            if (expected == "STATUS") {
+                expected = StatusErrors{protocol};
+                assertRegex("status code 500", result.desc, method);
+            }
+            assertEq(expected, result.err, method);
+            assertEq(0, answered.getCount(), method);
+            assertEq("reset", events.get(Guard), method);
+        }
+    }
+
+    #! the status of an answer that has nothing else tells more than the reset of its stream
+    statusResetTest(string protocol) {
+        foreach string method in (Methods) {
+            RawHttp2TestServer::RawHttp2Listener listener();
+            on_exit listener.close();
+            Queue events();
+            background sub () {
+                try {
+                    RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+                    hash<auto> f;
+                    do {
+                        f = conn.readFrame(Guard);
+                    } while (f.type != RawHttp2TestServer::FrameData
+                        || !(f.flags & RawHttp2TestServer::FlagEndStream));
+                    # ":status: 500" is entry 14 of the HPACK static table
+                    conn.sendFrame(RawHttp2TestServer::FrameHeaders, RawHttp2TestServer::FlagEndHeaders, f.stream_id,
+                        <8e>);
+                    conn.rstStream(f.stream_id, RawHttp2TestServer::Cancel);
+                    events.push("answered");
+                    while (True) {
+                        conn.readFrame(Guard);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    events.push("closed");
+                }
+            }();
+            DataStreamClientIo client = getClient(listener.getUrl(), protocol, "2.0");
+            on_exit delete client;
+            list<string> parts = ("first", "second");
+            hash<auto!> result = {"err": "no error"};
+            try {
+                DataStreamClientIoFailedSourceTest::send(client, method, *string sub () { return shift parts; },
+                    "/status");
+            } catch (hash<ExceptionInfo> ex) {
+                result = {"err": ex.err, "desc": ex.desc};
+            }
+            assertEq("answered", events.get(Guard), method);
+            assertEq(StatusErrors{protocol}, result.err, method);
+            assertRegex("status code 500", result.desc, method);
+        }
+    }
+
+    #! answers a complete request with an error status that has no header field
+    private static serveBareError(RawHttp2TestServer::RawHttp2Listener listener, Queue events) {
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            hash<auto> f;
+            binary data;
+            do {
+                f = conn.readFrame(Guard);
+                if (f.type == RawHttp2TestServer::FrameData) {
+                    data += f.payload;
+                }
+            } while (f.type != RawHttp2TestServer::FrameData || !(f.flags & RawHttp2TestServer::FlagEndStream));
+            events.push(DataStreamClientIoFailedSourceTest::describe(data));
+            # ":status: 500" is entry 14 of the HPACK static table
+            conn.sendFrame(RawHttp2TestServer::FrameHeaders, RawHttp2TestServer::FlagEndHeaders, f.stream_id, <8e>);
+            conn.sendFrame(RawHttp2TestServer::FrameData, RawHttp2TestServer::FlagEndStream, f.stream_id,
+                binary(ErrorBody));
+            while (True) {
+                conn.readFrame(Guard);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            events.push("closed");
+        }
+    }
+
+    #! the server's error for a complete request, when its answer has a status and a body, but no header field
+    bareErrorTest(string protocol, string http) {
+        if (http == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        foreach string method in (Methods) {
+            *RawServer h1;
+            *RawHttp2TestServer::RawHttp2Listener h2;
+            *HttpServer h3;
+            on_exit {
+                if (h1) {
+                    h1.shutdown();
+                }
+                if (h2) {
+                    h2.close();
+                }
+                if (h3) {
+                    h3.stop();
+                }
+            }
+            Queue events;
+            string url;
+            switch (http) {
+                case "1.1":
+                    h1 = new RawServer(Yaml);
+                    h1.bare = True;
+                    events = h1.events;
+                    url = h1.getUrl();
+                    break;
+                case "2.0":
+                    h2 = new RawHttp2TestServer::RawHttp2Listener();
+                    events = new Queue();
+                    url = h2.getUrl();
+                    background serveBareError(h2, events);
+                    break;
+                case "3.0": {
+                    QuicHandler handler();
+                    handler.bare = True;
+                    events = handler.events;
+                    h3 = new HttpServer(<HttpServerOptionInfo>{
+                        "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+                    });
+                    h3.setDefaultHandler("upload", handler);
+                    url = "https://127.0.0.1:" + h3.addQuicListener(<HttpListenerOptionInfo>{
+                        "node": "127.0.0.1",
+                        "service": 0,
+                        "cert": new SSLCertificate(TestCertificates::CertPem),
+                        "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                    }).port;
+                    h3.waitForAsyncIo();
+                    break;
+                }
+            }
+            DataStreamClientIo client = getClient(url, protocol, http);
+            on_exit delete client;
+            list<string> parts = ("first", "second");
+            code source = *string sub () { return shift parts; };
+            hash<auto> info;
+            string err = "no error";
+            try {
+                if (method == "sendDataStream") {
+                    client.sendDataStream(source, "POST", "/bare", ClientTimeout, \info);
+                } else {
+                    client.sendRecvDataStream(source, sub (auto data) {}, sub (*string err) {}, "POST", "/bare",
+                        ClientTimeout, \info);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            # the request was complete
+            assertRegex("first second", events.get(Guard), method);
+            assertEq("SERVER-ERROR", err, method);
+            if (method == "sendRecvDataStream") {
+                # sendDataStream() gives no information about the response with an exception
+                assertEq(500, info."response-code", method);
+                # control: the answer had no header field
+                assertEq("", (keys (info."response-headers" - ("status_code", "http_version"))).join(" "), method);
+            }
+        }
+    }
+
+    streamEndErrorTest() {
+        # the end of a stream or of its connection
+        map assertTrue(HttpClientIo::HttpClientStreamHandle::isStreamEndError($1), $1),
+            ("HTTPCLIENT-STREAM-CLOSED", "HTTPCLIENT-STATE-ERROR", "HTTP1-STATE-ERROR", "HTTP2-STREAM-RESET",
+            "HTTP2-STREAM-REFUSED", "QUIC-STREAM-RESET");
+        # the stream is open
+        map assertFalse(HttpClientIo::HttpClientStreamHandle::isStreamEndError($1), $1),
+            ("HTTP2-FLOW-CONTROL", "HTTP3-FLOW-CONTROL", "THREAD-CANCELLED", "");
+    }
+
+    #! the exception of a source that is itself a client can look like a rejection of the Connect protocol
+    noRetryTest() {
+        foreach string method in (Methods) {
+            RawServer server(ConnectType);
+            on_exit server.shutdown();
+            DataStreamClientIo client = getClient(server.getUrl(), "auto");
+            on_exit delete client;
+            int calls = 0;
+            code source = auto sub () {
+                if (!calls++) {
+                    return "first";
+                }
+                server.started.get(Guard);
+                throw "SOURCE-ERROR", "not acceptable", {"status_code": 406};
+            };
+            assertThrows("SOURCE-ERROR", sub () {
+                DataStreamClientIoFailedSourceTest::send(client, method, source, "/failed");
+            }, (), method);
+            assertEq(2, calls, method);
+            assertEq("1 /failed: incomplete", server.events.get(Guard), method);
+            assertEq(0, server.events.size(), method);
+            assertNothing(client.getDetectedProtocol(), method);
+
+            # control: a rejection by the server is followed by a request with DataStream v1
+            server.status = 415;
+            server.content_type = "text/plain";
+            good(client, method);
+            assertEq("2 /good: first second", server.events.get(Guard), method);
+            assertRegex(" /good: ", server.events.get(Guard), method);
+        }
+    }
+
+    #! the caller gets the source's exception at once, with a server that never answers and no timeout for the call
+    noAnswerTest() {
+        foreach string protocol in ("datastream", "connect", "raw") {
+            RawHttp2TestServer::RawHttp2Listener listener();
+            on_exit listener.close();
+            Queue events();
+            background sub () {
+                try {
+                    RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+                    while (True) {
+                        hash<auto> f = conn.readFrame(Guard);
+                        if (f.type == RawHttp2TestServer::FrameRstStream) {
+                            events.push("reset");
+                        } else if (f.flags & RawHttp2TestServer::FlagEndStream
+                                && (f.type == RawHttp2TestServer::FrameData
+                                    || f.type == RawHttp2TestServer::FrameHeaders)) {
+                            events.push("ended");
+                        } else if (f.type == RawHttp2TestServer::FrameData) {
+                            events.push("data");
+                        }
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    events.push("closed");
+                }
+            }();
+            DataStreamClientIo client = getClient(listener.getUrl(), protocol, "2.0");
+            on_exit delete client;
+            int calls = 0;
+            assertThrows("SOURCE-ERROR", sub () {
+                DataStreamClientIoFailedSourceTest::send(client, getMethods(protocol)[0], auto sub () {
+                    if (!calls++) {
+                        return "first";
+                    }
+                    assertEq("data", events.get(Guard), protocol);
+                    throw "SOURCE-ERROR", "the source failed";
+                }, "/failed", 0);
+            }, (), protocol);
+            string event = events.get(Guard);
+            if (protocol == "connect" && event == "data") {
+                # the error record
+                event = events.get(Guard);
+            }
+            assertEq("reset", event, protocol);
+        }
+    }
+}

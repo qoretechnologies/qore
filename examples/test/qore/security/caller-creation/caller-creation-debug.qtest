@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationDebugTest
+
+#! the ProgramControl and Breakpoint objects of the methods of the debugging API are the caller's (qore#9565)
+/** The methods are in the DEBUGGER functional domain: the Programs of the test allow the debugger
+    (@ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER")
+*/
+class CallerCreationDebugTest inherits CallerCreationTest {
+    public {
+        const Source = "
+class TestDebugProgram inherits DebugProgram {
+    onAttach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+    onDetach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+    onStep(ProgramControl program, int block_statement_id, *int statement_id, *int breakpoint_id, reference flow,
+            reference run_state, reference run_to_statement_id) {}
+    onException(ProgramControl program, int statement_id, hash exception, reference dismiss, reference run_state,
+            reference run_to_statement_id) {}
+    onExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+            reference run_to_statement_id) {}
+    onFunctionEnter(ProgramControl program, int statement_id, reference run_state, reference run_to_statement_id) {}
+    onFunctionExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+            reference run_to_statement_id) {}
+}
+
+#! the objects that the receivers need
+list<auto> keep;
+
+Program sub own_program(hash<auto> ctx) {
+    Program p(PO_NEW_STYLE);
+    p.parse(\"sub f() {}\", \"debugged\");
+    return p;
+}
+
+ProgramControl sub own_program_control(hash<auto> ctx) {
+    Program p = own_program(ctx);
+    keep += p;
+    return p.getProgram();
+}
+
+#! a ProgramControl whose Program has a breakpoint
+ProgramControl sub own_program_control_with_breakpoint(hash<auto> ctx) {
+    ProgramControl pc = own_program_control(ctx);
+    Breakpoint b();
+    b.assignProgram(pc);
+    keep += b;
+    return pc;
+}
+
+#! a ProgramControl whose Program has a breakpoint at a statement
+/** The owner of the Program assigns the statement: sandboxed code cannot change a Program that no sandbox governs
+    through the debugging API
+*/
+ProgramControl sub own_program_control_with_statement_breakpoint(hash<auto> ctx) {
+    ProgramControl pc = own_program_control_with_breakpoint(ctx);
+    pc.getBreakpoints()[0].assignStatement(pc.findStatementId(\"debugged\", 1));
+    return pc;
+}
+
+#! a breakpoint assigned to a Program
+Breakpoint sub own_breakpoint(hash<auto> ctx) {
+    Breakpoint b();
+    b.assignProgram(own_program_control(ctx));
+    return b;
+}
+
+#! a debugger of a Program
+DebugProgram sub own_debug_program(hash<auto> ctx) {
+    TestDebugProgram dp();
+    Program p = own_program(ctx);
+    keep += p;
+    dp.addProgram(p.getProgram());
+    return dp;
+}
+
+object sub get_program(Program p, hash<auto> ctx) {
+    return p.getProgram();
+}
+
+object sub create_eval_program(ProgramControl pc, hash<auto> ctx) {
+    return pc.createEvalProgram();
+}
+
+object sub time_zone(ProgramControl pc, hash<auto> ctx) {
+    return pc.getTimeZone();
+}
+
+object sub breakpoints(ProgramControl pc, hash<auto> ctx) {
+    return pc.getBreakpoints()[0];
+}
+
+object sub statement_breakpoints(ProgramControl pc, hash<auto> ctx) {
+    return pc.getStatementIdInfo(pc.findStatementId(\"debugged\", 1), True).breakpoints[0];
+}
+
+object sub breakpoint_program(Breakpoint b, hash<auto> ctx) {
+    return b.getProgram();
+}
+
+object sub all_programs(DebugProgram dp, hash<auto> ctx) {
+    return dp.getAllPrograms()[0];
+}
+";
+    }
+
+    constructor() : CallerCreationTest("CallerCreationDebugTest", Source, PO_ALLOW_DEBUGGER) {
+        addTestCase("debugging API", \debugTest());
+        set_return_value(main());
+    }
+
+    debugTest() {
+        check({
+            "Program::getProgram()": ("own_program", "get_program"),
+            "ProgramControl::createEvalProgram()": ("own_program_control", "create_eval_program"),
+            "ProgramControl::getTimeZone()": ("own_program_control", "time_zone", {"undeletable": True}),
+            "ProgramControl::getBreakpoints()": ("own_program_control_with_breakpoint", "breakpoints"),
+            "ProgramControl::getStatementIdInfo()": (
+                "own_program_control_with_statement_breakpoint", "statement_breakpoints"),
+            "Breakpoint::getProgram()": ("own_breakpoint", "breakpoint_program"),
+            "DebugProgram::getAllPrograms()": ("own_debug_program", "all_programs"),
+        });
+    }
+}

@@ -54,6 +54,7 @@
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <sys/stat.h>
 
@@ -514,7 +515,7 @@ hashdecl ProgramThreadEvent {
     //! the number of exceptions that ended the thread's code (\c "FINISHED")
     *int exception_count;
 
-    //! the first exception raised when the thread released its resources after its code ended, for example by a destructor (\c "FINISHED"); it does not change the \c outcome
+    //! the first exception raised when the thread released its resources after its code ended, for example by a destructor (\c "FINISHED"); it does not change the \c outcome; an exception raised by the destructor of a value of another exception of the thread is only reported as an unhandled exception
     *hash<ExceptionInfo> cleanup_error;
 
     //! the reason given with the cancellation request, if any (\c "CANCEL_REQUESTED")
@@ -3311,7 +3312,7 @@ ParseOptions Program::getFullParseOptions()
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-    QoreObject* obj = new QoreObject(QC_PARSEOPTIONS, getProgram());
+    QoreObject* obj = qore_new_caller_object(self, QC_PARSEOPTIONS, getProgram());
     obj->setPrivate(CID_PARSEOPTIONS, new QoreParseOptionsData(p->getParseOptions()));
     return obj;
 }
@@ -3781,7 +3782,11 @@ TimeZone Program::getTimeZone() [flags=CONSTANT; dom_exempt=EMBEDDED_LOGIC: retu
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   return new QoreObject(QC_TIMEZONE, 0, new TimeZoneData(p->currentTZ()));
+   ReferenceHolder<TimeZoneData> tz(new TimeZoneData(p->currentTZ()), xsink);
+   QoreObject* rv = qore_new_caller_object(self, QC_TIMEZONE, nullptr, *tz);
+   // the object's now
+   tz.release();
+   return rv;
 }
 
 //! Deserializes data produced with @ref Qore::Serializable::serialize() "Serializable::serialize()" into this %Program for trusted code
@@ -4233,12 +4238,16 @@ if (sm) {
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   QoreSandboxManager* sm = qore_program_private::get(*p)->getOwnSandboxManagerRef();
+   // the manager is returned with a reference, which the new object takes over
+   ReferenceHolder<QoreSandboxManager> sm(qore_program_private::get(*p)->getOwnSandboxManagerRef(), xsink);
    if (!sm) {
        return QoreValue();
    }
-   // getSandboxManagerRef() already acquired a ref for us; pass it to the new object
-   return new QoreObject(QC_SANDBOXMANAGER, 0, sm);
+   // a new object for the manager is created for the code that calls this method (qore#9565)
+   QoreObject* rv = qore_new_caller_object(self, QC_SANDBOXMANAGER, nullptr, *sm);
+   // the object's now
+   sm.release();
+   return rv;
 }
 
 //! Sets the execution mode for the Program object
@@ -5922,7 +5931,12 @@ ProgramControl Program::getProgram() [flags=RET_VALUE_ONLY; dom=DEBUGGER] {
         return QoreValue();
     }
    // the Program object holds a reference to the Program
-   QoreObject* o = qore_program_private::getProgramControl(p);
+   QoreObject* o;
+   {
+      // the object is created for the code that calls this method (qore#9565); the lookup runs no Qore code
+      QoreReceiverCallerCreationScope creation_scope(self);
+      o = qore_program_private::getProgramControl(p);
+   }
    assert(o);
    return o;
 }
@@ -6048,7 +6062,8 @@ code Program::getCallReference(string identifier) [flags=RET_VALUE_ONLY,NAMED_AR
         QoreProgramContextHelper pch(p);
         // the identifier is resolved in the Program, not as a method of the Program object, which is the stack object
         // of this method (issue #5863)
-        rv = get_call_reference_intern(nullptr, identifier, xsink);
+        // (it makes no reference to a method of an object, so there is no object of the calling code to record)
+        rv = get_call_reference_intern(nullptr, identifier, nullptr, xsink);
     }
     // the calls of a reference that the Program object gives are recorded as its methods' calls are (qore#7678)
     qore_call_reference_set_lent_program(rv);
@@ -6082,7 +6097,12 @@ Expression Program::getExpression(string source, string label) [flags=NAMED_ARGS
     }
     ReferenceHolder<QoreExpression> exp(new QoreExpression(*p, *source, *label, xsink), xsink);
     if (!*xsink) {
-        return new QoreObject(QC_EXPRESSION, p, exp.release());
+        // the object has the Program of the expression, not that of the calling code
+        QoreReceiverCallerCreationScope creation_scope(self);
+        QoreObject* rv = new QoreObject(QC_EXPRESSION, p, *exp);
+        // the object's now
+        exp.release();
+        return rv;
     }
     return QoreValue();
 }

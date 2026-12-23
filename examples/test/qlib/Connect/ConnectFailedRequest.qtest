@@ -1,0 +1,599 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** When not all messages of a streaming request can be sent, the caller gets an error, and the server never gets the
+    messages sent until then as a complete request (qore#9738)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires Connect
+%requires ConnectDataProvider
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class ConnectFailedRequestTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! What ends the body of a request without its end
+const Incomplete = "incomplete";
+
+#! A Connect server; each call of a handler is recorded with the messages that it gets
+class ConnectServer {
+    public {
+        string url;
+    }
+
+    private {
+        HttpServer server;
+        Mutex m();
+        list<string> calls = ();
+    }
+
+    constructor() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        Connect::ConnectHandler handler();
+        handler.registerClientStream("Test", "clientStream",
+            auto sub (Connect::ConnectServerStream stream, hash<auto> metadata) {
+                return {"names": receive(stream)};
+            });
+        handler.registerBidiStream("Test", "bidiStream",
+            sub (Connect::ConnectServerStream stream, hash<auto> metadata) {
+                stream.write({"names": receive(stream)});
+            });
+        handler.registerServerStream("Test", "serverStream",
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                stream.write({"names": request.name});
+                throw "HANDLER-ERROR", "failed";
+            });
+        server.setHandler("connect", "", NOTHING, handler);
+        server.setDefaultHandler("connect", handler);
+        server.waitForAsyncIo();
+        url = "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": Option::HAVE_HTTP3,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    private string receive(Connect::ConnectServerStream stream) {
+        list<string> names = ();
+        while (*auto msg = stream.read()) {
+            names += msg.name;
+        }
+        string rv = names.join(" ");
+        AutoLock al(m);
+        calls += rv;
+        return rv;
+    }
+
+    #! stops the server, which waits for the handlers that run, and returns all calls
+    list<string> stop() {
+        server.stop();
+        AutoLock al(m);
+        return calls;
+    }
+}
+
+#! Reports how the body of each HTTP/3 request ended; it answers nothing
+class QuicHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue started();
+        Queue ends();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        Socket sock = cx."header-info".sock;
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        string end = "ended";
+        try {
+            while (sock.readQuicStreamDataBlock(session_id, stream_id, Guard)) {
+                started.push(True);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            end = ex.err == "HTTP-BODY-INCOMPLETE" ? Incomplete : ex.err;
+        }
+        ends.push(end);
+        if (end == "ended") {
+            sock.submitQuicResponse(session_id, stream_id, 200, {"content-type": "application/connect+yaml"},
+                ConnectHelper::frameEndStream());
+        }
+        return <HttpResponseInfo>{"reply_sent": True};
+    }
+}
+
+#! A server that reports the end of each request's body, over HTTP/2 or HTTP/3
+class RawServer {
+    public {
+        string url;
+        #! an entry for each part of a body
+        Queue started();
+        #! how the bodies ended
+        Queue ends();
+    }
+
+    private {
+        *HttpServer server;
+        *RawHttp2TestServer::RawHttp2Listener listener;
+    }
+
+    constructor(string protocol) {
+        if (protocol == "h2") {
+            listener = new RawHttp2TestServer::RawHttp2Listener();
+            url = listener.getUrl();
+            background readFrames();
+            return;
+        }
+        QuicHandler handler();
+        started = handler.started;
+        ends = handler.ends;
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        server.setDefaultHandler("request", handler);
+        url = "https://127.0.0.1:" + server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    stop() {
+        if (server) {
+            server.stop();
+        }
+        if (listener) {
+            listener.close();
+        }
+    }
+
+    private readFrames() {
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                if (f.type == RawHttp2TestServer::FrameRstStream) {
+                    ends.push(Incomplete);
+                } else if (f.type == RawHttp2TestServer::FrameData || f.type == RawHttp2TestServer::FrameHeaders) {
+                    if (f.flags & RawHttp2TestServer::FlagEndStream) {
+                        ends.push("ended");
+                    } else if (f.type == RawHttp2TestServer::FrameData) {
+                        started.push(True);
+                    }
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            ends.push("closed");
+        }
+    }
+}
+
+#! Gives a message and fails when the server has received it
+class FailingSource inherits AbstractIterator {
+    private {
+        Queue started;
+        int pos = 0;
+    }
+
+    constructor(Queue started) {
+        self.started = started;
+    }
+
+    bool next() {
+        if (!pos++) {
+            return True;
+        }
+        started.get(Guard);
+        throw "SOURCE-ERROR", "the source failed";
+    }
+
+    auto getValue() {
+        return {"name": "first"};
+    }
+
+    bool valid() {
+        return pos == 1;
+    }
+}
+
+public class ConnectFailedRequestTest inherits QUnit::Test {
+    private {
+        const RpcTypes = {
+            "clientStream": Connect::CONNECT_RPC_CLIENT_STREAM,
+            "bidiStream": Connect::CONNECT_RPC_BIDI,
+            "serverStream": Connect::CONNECT_RPC_SERVER_STREAM,
+        };
+    }
+
+    constructor() : Test("ConnectFailedRequestTest", "1.0", \ARGV) {
+        foreach string protocol in ("h2", "h3") {
+            foreach string method in ("clientStream", "bidiStream") {
+                string label = protocol + " " + method + ": ";
+                addTestCase(label + "complete requests", \completeTest(), (protocol, method));
+                addTestCase(label + "finish() after a message that cannot be encoded", \encodeTest(), (protocol, method));
+                addTestCase(label + "cancel() and then finish()", \cancelTest(), (protocol, method));
+                addTestCase(label + "a failed message is replaced or left out", \recoverTest(), (protocol, method));
+                addTestCase(label + "data provider", \providerTest(), (protocol, method));
+                addTestCase(label + "the server sees the abort", \abortTest(), (protocol, method));
+                addTestCase(label + "finish() after a message that the server did not take in time", \stallTest(),
+                    (protocol, method, False));
+                # with HTTP/3 the error of a write() in a cancelled thread depends on where the thread is cancelled
+                # (qore#9738)
+                if (protocol == "h2") {
+                    addTestCase(label + "finish() after a write() in a cancelled thread", \stallTest(),
+                        (protocol, method, True));
+                }
+            }
+            addTestCase(protocol + " serverStream: data provider", \serverStreamTest(), (protocol,));
+        }
+        addTestCase("a response that cannot be read", \badResponseTest(), ("serverStream",));
+        addTestCase("a bidirectional response that cannot be read", \badResponseTest(), ("bidiStream",));
+        addTestCase("an answer that arrived before the write() failed", \earlyAnswerTest());
+        set_return_value(main());
+    }
+
+    private checkProtocol(string protocol) {
+        if (protocol == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+    }
+
+    private static Connect::ConnectClient getClient(string url, string protocol) {
+        return new Connect::ConnectClient(url, NOTHING, <Connect::ConnectClientOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+        });
+    }
+
+    private static ConnectDataProvider::ConnectMethodDataProvider getProvider(string url, string protocol,
+            string method) {
+        return new ConnectDataProvider::ConnectMethodDataProvider("Test", method, <ConnectDataProviderOptions>{
+            "url": url,
+            "protocol": protocol,
+            "accept_all_certs": True,
+        }, {
+            "rpc_type": RpcTypes{method},
+        });
+    }
+
+    #! starts a call and sends its first message
+    private static Connect::ConnectClientStream open(Connect::ConnectClient client, string method) {
+        Connect::ConnectClientStream stream = method == "bidiStream"
+            ? client.bidiStream("Test", method)
+            : client.clientStream("Test", method);
+        stream.write({"name": "first"});
+        return stream;
+    }
+
+    completeTest(string protocol, string method) {
+        checkProtocol(protocol);
+        ConnectServer server();
+        on_exit server.stop();
+        Connect::ConnectClient client = getClient(server.url, protocol);
+        on_exit client.shutdown();
+        Connect::ConnectClientStream stream = open(client, method);
+        stream.write({"name": "second"});
+        hash<Connect::ConnectCallResult> result = stream.finish();
+        assertNothing(result.error);
+        assertEq("first second", result.body.names);
+        # a call that has finished cannot be cancelled
+        stream.cancel();
+        assertNothing(stream.finish().error);
+
+        ConnectDataProvider::ConnectMethodDataProvider provider = getProvider(server.url, protocol, method);
+        on_exit delete provider;
+        auto response = provider.doRequest({"messages": ({"name": "third"}, {"name": "fourth"})});
+        assertEq("third fourth", method == "bidiStream" ? response[0].names : response.names);
+        assertEq(("first second", "third fourth"), server.stop());
+    }
+
+    encodeTest(string protocol, string method) {
+        checkProtocol(protocol);
+        ConnectServer server();
+        on_exit server.stop();
+        Connect::ConnectClient client = getClient(server.url, protocol);
+        on_exit client.shutdown();
+        Connect::ConnectClientStream stream = open(client, method);
+        assertThrows("YAML-EMITTER-ERROR", \stream.write(), {"name": new Mutex()});
+        hash<Connect::ConnectCallResult> result = stream.finish();
+        assertEq(Connect::CONNECT_ERROR_INTERNAL, result.error.code);
+        assertRegex("^YAML-EMITTER-ERROR: ", result.error.message ?? "");
+        assertEq(result, stream.finish());
+        checkUsable(client, method);
+        assertEq(("after",), server.stop());
+    }
+
+    cancelTest(string protocol, string method) {
+        checkProtocol(protocol);
+        ConnectServer server();
+        on_exit server.stop();
+        Connect::ConnectClient client = getClient(server.url, protocol);
+        on_exit client.shutdown();
+        Connect::ConnectClientStream stream = open(client, method);
+        stream.cancel();
+        hash<Connect::ConnectCallResult> result = stream.finish();
+        assertEq(Connect::CONNECT_ERROR_CANCELED, result.error.code);
+        assertEq("stream cancelled by client", result.error.message);
+        assertEq(result, stream.finish());
+        checkUsable(client, method);
+        assertEq(("after",), server.stop());
+    }
+
+    #! a stream of a client whose sends wait for the server for a limited time only
+    private static Connect::ConnectClientStream openLimited(HttpClientIo::HttpClientConnectionManager mgr, string url,
+            string method, reference<HttpClientIo::HttpClientStreamHandle> handle) {
+        handle = mgr.acquireStream(url);
+        handle.startStreaming("POST", "/Test/" + method,
+            ConnectHelper::buildStreamRequestHeaders((new YamlConnectCodec()).name()), True);
+        Connect::ConnectClientStream stream(handle, new YamlConnectCodec());
+        stream.write({"name": "first"});
+        return stream;
+    }
+
+    private static HttpClientIo::HttpClientConnectionManager getManager(string protocol, timeout limit) {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": limit,
+            "connect_timeout": Guard,
+        });
+    }
+
+    #! holds the data of the stream back, as when the server grants no credit
+    private static hold(string protocol, HttpClientIo::HttpClientStreamHandle handle) {
+        if (protocol == "h2") {
+            call_function("dbg_http2_hold_stream_data", handle.getStreamId());
+        } else {
+            call_function("dbg_quic_hold_stream_data",
+                cast<HttpClientIo::Http3ClientConnection>(handle.getConnection()).getSessionId(),
+                handle.getStreamId());
+        }
+    }
+
+    private static release(string protocol) {
+        call_function(protocol == "h2" ? "dbg_http2_release_stream_data" : "dbg_quic_release_stream_data");
+    }
+
+    #! a message that was not sent while the stream stays open: the request must not look complete
+    stallTest(string protocol, string method, bool cancelled) {
+        checkProtocol(protocol);
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        ConnectServer server();
+        on_exit server.stop();
+        HttpClientIo::HttpClientConnectionManager mgr = getManager(protocol, cancelled ? Guard : 3s);
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle handle;
+        Connect::ConnectClientStream stream = openLimited(mgr, server.url, method, \handle);
+        hold(protocol, handle);
+        on_exit release(protocol);
+        # more than the client buffers, so that the next message waits
+        stream.write({"name": strmul("x", 2 * 1024 * 1024)});
+        Queue results();
+        int tid = background sub () {
+            hash<auto> rv;
+            try {
+                stream.write({"name": "last"});
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            release(protocol);
+            try {
+                rv.result = stream.finish();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.finish_err = ex.err;
+            }
+            results.push(rv);
+        }();
+        if (cancelled) {
+            # while the write() waits for the server
+            assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test", Guard.durationMilliseconds()));
+        }
+        hash<auto> rv = results.get(Guard * 2);
+        if (cancelled) {
+            # nothing can be returned in a cancelled thread; what counts is what the server gets
+            assertEq("THREAD-CANCELLED", rv.err);
+            assertEq("THREAD-CANCELLED", rv.finish_err);
+        } else {
+            string err = protocol == "h2" ? "HTTP2-FLOW-CONTROL" : "HTTP3-FLOW-CONTROL";
+            assertEq(err, rv.err);
+            assertNothing(rv.finish_err);
+            assertEq(Connect::CONNECT_ERROR_INTERNAL, rv.result.error.code);
+            assertRegex("^" + err + ": ", rv.result.error.message ?? "");
+        }
+        # the method of the server was not called with the messages sent until then
+        assertEq((), server.stop());
+    }
+
+    #! the answer of the server tells more than the error of the write
+    earlyAnswerTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Queue events();
+        background sub () {
+            try {
+                RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+                hash<auto> f;
+                do {
+                    f = conn.readFrame(Guard);
+                } while (f.type != RawHttp2TestServer::FrameData);
+                conn.respondHeaders(f.stream_id, "application/connect+yaml");
+                # one frame, so that the end has arrived when the message is read
+                conn.sendFrame(RawHttp2TestServer::FrameData, 0, f.stream_id,
+                    ConnectHelper::frameMessage(binary("name: answer"))
+                    + ConnectHelper::frameEndStream(NOTHING, <Connect::ConnectErrorInfo>{
+                        "code": Connect::CONNECT_ERROR_RESOURCE_EXHAUSTED,
+                        "message": "too much",
+                    }));
+                while (True) {
+                    f = conn.readFrame(Guard);
+                    if (f.type == RawHttp2TestServer::FrameRstStream) {
+                        events.push(Incomplete);
+                    } else if (f.type == RawHttp2TestServer::FrameData
+                        && (f.flags & RawHttp2TestServer::FlagEndStream)) {
+                        events.push("ended");
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                events.push(ex.err);
+            }
+        }();
+        HttpClientIo::HttpClientConnectionManager mgr = getManager("h2", 3s);
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle handle;
+        Connect::ConnectClientStream stream = openLimited(mgr, listener.getUrl(), "bidiStream", \handle);
+        assertEq("answer", stream.read(Guard).name);
+        hold("h2", handle);
+        on_exit release("h2");
+        stream.write({"name": strmul("x", 2 * 1024 * 1024)});
+        assertThrows("HTTP2-FLOW-CONTROL", \stream.write(), {"name": "last"});
+        hash<Connect::ConnectCallResult> result = stream.finish();
+        assertEq(Connect::CONNECT_ERROR_RESOURCE_EXHAUSTED, result.error.code);
+        assertEq("too much", result.error.message);
+        assertEq(Incomplete, events.get(Guard));
+    }
+
+    #! the client can make other calls
+    private checkUsable(Connect::ConnectClient client, string method) {
+        Connect::ConnectClientStream stream = method == "bidiStream"
+            ? client.bidiStream("Test", method)
+            : client.clientStream("Test", method);
+        stream.write({"name": "after"});
+        hash<Connect::ConnectCallResult> result = stream.finish();
+        assertNothing(result.error);
+        assertEq("after", result.body.names);
+    }
+
+    #! the caller decides that the request is complete
+    recoverTest(string protocol, string method) {
+        checkProtocol(protocol);
+        ConnectServer server();
+        on_exit server.stop();
+        Connect::ConnectClient client = getClient(server.url, protocol);
+        on_exit client.shutdown();
+        {
+            Connect::ConnectClientStream stream = open(client, method);
+            assertThrows("YAML-EMITTER-ERROR", \stream.write(), {"name": new Mutex()});
+            stream.write({"name": "other"});
+            assertNothing(stream.finish().error);
+        }
+        {
+            Connect::ConnectClientStream stream = open(client, method);
+            assertThrows("YAML-EMITTER-ERROR", \stream.write(), {"name": new Mutex()});
+            stream.writesDone();
+            assertNothing(stream.finish().error);
+        }
+        assertEq(("first other", "first"), server.stop());
+    }
+
+    providerTest(string protocol, string method) {
+        checkProtocol(protocol);
+        ConnectServer server();
+        on_exit server.stop();
+        ConnectDataProvider::ConnectMethodDataProvider provider = getProvider(server.url, protocol, method);
+        on_exit delete provider;
+        assertThrows("YAML-EMITTER-ERROR", sub () {
+            provider.doRequest({"messages": ({"name": "first"}, {"name": new Mutex()})});
+        });
+        # the provider can make other requests
+        auto response = provider.doRequest({"messages": ({"name": "after"},)});
+        assertEq("after", method == "bidiStream" ? response[0].names : response.names);
+        assertEq(("after",), server.stop());
+    }
+
+    #! the request is aborted while the connection stays open, so that the server does not wait for the rest of it
+    abortTest(string protocol, string method) {
+        checkProtocol(protocol);
+        RawServer server(protocol);
+        on_exit server.stop();
+        Connect::ConnectClient client = getClient(server.url, protocol);
+        on_exit client.shutdown();
+        {
+            Connect::ConnectClientStream stream = open(client, method);
+            server.started.get(Guard);
+            assertThrows("YAML-EMITTER-ERROR", \stream.write(), {"name": new Mutex()});
+            stream.finish();
+            assertEq(Incomplete, server.ends.get(Guard));
+        }
+        {
+            Connect::ConnectClientStream stream = open(client, method);
+            server.started.get(Guard);
+            stream.cancel();
+            stream.finish();
+            assertEq(Incomplete, server.ends.get(Guard));
+        }
+
+        RawServer provider_server(protocol);
+        on_exit provider_server.stop();
+        ConnectDataProvider::ConnectMethodDataProvider provider = getProvider(provider_server.url, protocol, method);
+        on_exit delete provider;
+        assertThrows("SOURCE-ERROR", sub () {
+            provider.doRequest({"messages": new FailingSource(provider_server.started)});
+        });
+        assertEq(Incomplete, provider_server.ends.get(Guard));
+    }
+
+    #! the error of the server is raised, and the provider can make other requests
+    serverStreamTest(string protocol) {
+        checkProtocol(protocol);
+        ConnectServer server();
+        on_exit server.stop();
+        ConnectDataProvider::ConnectMethodDataProvider provider = getProvider(server.url, protocol, "serverStream");
+        on_exit delete provider;
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("CONNECT-ERROR", "HANDLER-ERROR: failed", sub () {
+                provider.doRequest({"name": "x"});
+            });
+        }
+    }
+
+    #! the call is cancelled, and the caller does not wait for the rest of the response, which never comes
+    badResponseTest(string method) {
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Queue events();
+        background sub () {
+            try {
+                RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+                int id = conn.readRequest(Guard);
+                conn.respondHeaders(id, "application/connect+yaml");
+                conn.sendFrame(RawHttp2TestServer::FrameData, 0, id, ConnectHelper::frameMessage(binary("{[")));
+                while (True) {
+                    if (conn.readFrame(Guard).type == RawHttp2TestServer::FrameRstStream) {
+                        events.push("reset");
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                events.push(ex.err);
+            }
+        }();
+        ConnectDataProvider::ConnectMethodDataProvider provider = getProvider(listener.getUrl(), "h2", method);
+        on_exit delete provider;
+        assertThrows("YAML-PARSER-ERROR", sub () {
+            provider.doRequest(method == "bidiStream" ? {"messages": ({"name": "x"},)} : {"name": "x"});
+        });
+        assertEq("reset", events.get(Guard));
+    }
+}

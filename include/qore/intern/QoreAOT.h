@@ -1542,7 +1542,11 @@ DLLLOCAL const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
 //! Returns the name of an object method reference as an AOT image stores it, with the method resolved when parsing
 /** For a normal method of a parent class resolved for the receiver's declared class, which a reference to the method
     of an object of that class refers to, as a call does (qore#6680), the name is given with both classes, as
-    "\x02<declared class reference>\x01<method class reference>\x01<method name>"; otherwise it is the method name.
+    "\x02<declared class reference>\x01<method class reference>\x01<method name>"; for the target of a call
+    x{"name"}(...) (qore#9710, ParseObjectMethodReferenceNode::isBraceCall()), it is "\x03<method name>", and for a
+    reference \\x{"name"}() (ParseObjectMethodReferenceNode::isBraceReference()) "\x04<method name>", or
+    "\x05<method name>" for an expression of a declared hash type (isDeclaredHashBraceReference()), which only
+    qore_aot_make_object_method_ref() and the native code's function read; otherwise it is the method name.
     Native code passes it to qore_rt_create_object_method_ref_aot(), and the serialized expressions of an image (such
     as default argument values and member initializers) store it; qore_aot_decode_object_method_ref() reads it.
 */

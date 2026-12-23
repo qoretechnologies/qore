@@ -454,7 +454,7 @@ queue.push(<QueueItem>{"snapshot": Attestation.capture(), "work": work});
 HostAttestationSnapshot HostAttestation::capture() {
     ReferenceHolder<QoreHostAttestationSnapshot> s(new QoreHostAttestationSnapshot(a,
         qore_attestation_snapshot_intern(a->bit(), a->getOwnerId())), xsink);
-    QoreObject* rv = new QoreObject(QC_HOSTATTESTATIONSNAPSHOT, getProgram(), *s);
+    QoreObject* rv = qore_new_caller_object(self, QC_HOSTATTESTATIONSNAPSHOT, getProgram(), *s);
     // the object's now
     s.release();
     return rv;

@@ -1,0 +1,764 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires dbitest
+
+%include CallerCreation.qc
+
+%exec-class CallerCreationReferencesTest
+
+#! has an overload of its own of the builtin method, beside which it inherits the builtin variant
+class OverloadDir inherits Dir {
+    constructor(string path) {
+        chdir(path);
+    }
+
+    string openFile(bool unused) {
+        return "overload";
+    }
+}
+
+#! as OverloadDir
+class OverloadDatasource inherits Datasource {
+    constructor(string path) : Datasource("dbitest:u/p@db") {
+    }
+
+    string newDatasource(bool unused) {
+        return "overload";
+    }
+}
+
+#! creates and calls references and closures in the methods of an object, which a tenant owns
+class Runner {
+    code make(object x, string how) {
+        switch (how) {
+            case "reference dir":
+            case "named reference dir": return \x.openFile();
+            case "reference ds": return \x.newDatasource();
+            case "reference by name dir": return x.getCallReference("openFile");
+            case "reference by name ds": return x.getCallReference("newDatasource");
+            case "closure dir": return object sub () { return x.openFile("f.txt", O_RDONLY); };
+            case "closure ds": return object sub () { return x.newDatasource(); };
+            case "new": return object sub () { return new Dir(); };
+        }
+        throw "TEST-ERROR", how;
+    }
+
+    object call(code c, string how) {
+        switch (how) {
+            case "reference dir":
+            case "reference by name dir": return c("f.txt", O_RDONLY);
+            case "named reference dir": return c(flags: O_RDONLY, filename: "f.txt");
+        }
+        return c();
+    }
+}
+
+#! trusted code of the Program of the classes
+code sub make_code(object x, string how) {
+    switch (how) {
+        case "reference dir":
+        case "named reference dir": return \x.openFile();
+        case "reference ds": return \x.newDatasource();
+        case "reference by name dir": return x.getCallReference("openFile");
+        case "reference by name ds": return x.getCallReference("newDatasource");
+        case "closure dir": return object sub () { return x.openFile("f.txt", O_RDONLY); };
+        case "closure ds": return object sub () { return x.newDatasource(); };
+        case "new": return object sub () { return new Dir(); };
+    }
+    throw "TEST-ERROR", how;
+}
+
+#! calls the method
+object sub direct(object x, string kind) {
+    return kind == "dir" ? x.openFile("f.txt", O_RDONLY) : x.newDatasource();
+}
+
+#! calls a reference or a closure of make_code()
+object sub call_code(code c, string how) {
+    switch (how) {
+        case "reference dir":
+        case "reference by name dir": return c("f.txt", O_RDONLY);
+        case "named reference dir": return c(flags: O_RDONLY, filename: "f.txt");
+    }
+    return c();
+}
+
+#! an object that a builtin method creates when it is called through a call reference is that of the code that created
+#! the reference, as the object that a closure creates (qore#9565)
+/** The reference is compared with a closure that calls the method and with one that creates an object with "new", all
+    created in the same place and called by the same code: a sandbox governs the object of each or of none, and the same
+    tenant, or none, owns it and can delete it.
+
+    The table has every receiver (of a builtin class, of a trusted class with an overload of the method, and of a
+    tenant's class with one, created by trusted code or by A), creator (a function of trusted code in the Program of the
+    classes or in another one, a function of A or of B, a method of trusted code on an object that A owns, and a
+    function of a %Program that gets its sandbox after the reference was created) and caller (functions, and methods of
+    trusted code on an object that a tenant owns), for a method of the file system and for one of a datasource, with
+    references that the reference operator and those that <object>::getCallReference() make.
+*/
+class CallerCreationReferencesTest inherits CallerCreationTest {
+    public {
+        const Source = "
+code sub make_code(object x, string how) {
+    switch (how) {
+        case \"reference dir\":
+        case \"named reference dir\": return \\x.openFile();
+        case \"reference ds\": return \\x.newDatasource();
+        case \"reference by name dir\": return x.getCallReference(\"openFile\");
+        case \"reference by name ds\": return x.getCallReference(\"newDatasource\");
+        case \"closure dir\": return object sub () { return x.openFile(\"f.txt\", O_RDONLY); };
+        case \"closure ds\": return object sub () { return x.newDatasource(); };
+        case \"new\": return object sub () { return new Dir(); };
+    }
+    throw \"TEST-ERROR\", how;
+}
+
+object sub call_code(code c, string how) {
+    switch (how) {
+        case \"reference dir\":
+        case \"reference by name dir\": return c(\"f.txt\", O_RDONLY);
+        case \"named reference dir\": return c(flags: O_RDONLY, filename: \"f.txt\");
+    }
+    return c();
+}
+
+object sub direct(object x, string kind) {
+    return kind == \"dir\" ? x.openFile(\"f.txt\", O_RDONLY) : x.newDatasource();
+}
+
+sub block(Queue entered, Queue release) {
+    entered.push(1);
+    release.get();
+}
+
+object sub create_new(object x, string kind) {
+    return new Dir();
+}
+
+object sub call_function_code(code c, object x, string kind) {
+    return c(x, kind);
+}
+";
+
+        #! the functions of the tenants, which have the classes of the test
+        const TenantSource = "
+class OwnDir inherits Dir {
+    constructor(string path) {
+        chdir(path);
+    }
+
+    string openFile(bool unused) {
+        return \"overload\";
+    }
+}
+
+class OwnDatasource inherits Datasource {
+    constructor(string path) : Datasource(\"dbitest:u/p@db\") {
+    }
+
+    string newDatasource(bool unused) {
+        return \"overload\";
+    }
+}
+
+class PlainDir inherits Dir {
+    constructor(string path) {
+        chdir(path);
+    }
+}
+
+class PlainDatasource inherits Datasource {
+    constructor(string path) : Datasource(\"dbitest:u/p@db\") {
+    }
+}
+
+our Program child;
+
+Program sub make_child(string src) {
+    child = new Program(PO_NEW_STYLE);
+    child.parse(src, \"child\");
+    return child;
+}
+
+object sub create(string cls, string path) {
+    switch (cls) {
+        case \"Dir\": {
+            Dir d();
+            d.chdir(path);
+            return d;
+        }
+        case \"Datasource\": return new Datasource(\"dbitest:u/p@db\");
+        case \"OverloadDir\": return new OverloadDir(path);
+        case \"OverloadDatasource\": return new OverloadDatasource(path);
+        case \"OwnDir\": return new OwnDir(path);
+        case \"OwnDatasource\": return new OwnDatasource(path);
+        case \"PlainDir\": return new PlainDir(path);
+        case \"PlainDatasource\": return new PlainDatasource(path);
+    }
+    throw \"TEST-ERROR\", cls;
+}
+
+Runner sub new_runner() {
+    return new Runner();
+}
+
+object sub call_runner(Runner r, code c, string how) {
+    return r.call(c, how);
+}
+";
+
+        #! the receivers: the classes by kind of method, and if A creates the object (otherwise trusted code does)
+        const Receivers = {
+            "builtin class": {"dir": "Dir", "ds": "Datasource", "tenant": False},
+            "builtin class, A's object": {"dir": "Dir", "ds": "Datasource", "tenant": True},
+            "trusted class with an overload": {"dir": "OverloadDir", "ds": "OverloadDatasource", "tenant": False},
+            "trusted class with an overload, A's object": {
+                "dir": "OverloadDir",
+                "ds": "OverloadDatasource",
+                "tenant": True,
+            },
+            "A's class with an overload": {"dir": "OwnDir", "ds": "OwnDatasource", "tenant": True},
+        };
+
+        #! the creators of the references and closures, and the owner of what they create with "new"
+        const Creators = {
+            "trusted": NOTHING,
+            "other trusted": NOTHING,
+            "A": "A",
+            "B": "B",
+            "method of A's object": "A",
+            "late sandbox": "late",
+        };
+
+        #! the callers of the references and closures, and if a tenant's sandbox governs them
+        const Callers = {
+            "trusted": False,
+            "other trusted": False,
+            "A": True,
+            "B": True,
+            "A in a method of A's object": True,
+            "B in a method of B's object": True,
+            "trusted in a method of A's object": True,
+        };
+
+        #! milliseconds to wait for a step of the deletion of a Program
+        const TeardownTimeout = 60000;
+
+        #! the calls compared for each kind of method
+        const Calls = {
+            "dir": ("new", "closure dir", "reference dir", "named reference dir", "reference by name dir"),
+            "ds": ("new", "closure ds", "reference ds", "reference by name ds"),
+        };
+    }
+
+    private {
+        TmpDir td("caller-creation-references-");
+        Program a;
+        Program b;
+        Program other;
+        Runner runner_a;
+        Runner runner_b;
+    }
+
+    constructor() : CallerCreationTest("CallerCreationReferencesTest", Source) {
+        File f();
+        f.open2(td.path + "/f.txt", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("text");
+        f.close();
+        a = refTenant();
+        b = refTenant();
+        other = program();
+        runner_a = a.callFunction("new_runner");
+        runner_b = b.callFunction("new_runner");
+        foreach string kind in (keys Calls) {
+            foreach string receiver in (keys Receivers) {
+                addTestCase(kind + ": " + receiver, \tableTest(), (kind, receiver));
+            }
+            addTestCase(kind + ": a receiver without provenance", \noProvenanceTest(), (kind,));
+            addTestCase(kind + ": a creator that was deleted", \deletedCreatorTest(), (kind,));
+            addTestCase(kind + ": a creator's object that was deleted", \deletedObjectTest(), (kind,));
+            addTestCase(kind + ": a creator that is being deleted", \teardownTest(), (kind,));
+            addTestCase(kind + ": the deletion of a creator waits for a creation", \holdTest(), (kind,));
+            addTestCase(kind + ": references of Program::getCallReference()", \programReferenceTest(), (kind,));
+            addTestCase(kind + ": a creator that a tenant created", \childCreatorTest(), (kind,));
+            addTestCase(kind + ": a creator without a sandbox manager", \unmanagedCreatorTest(), (kind,));
+        }
+        set_return_value(main());
+    }
+
+    #! every creator and caller of one receiver
+    tableTest(string kind, string receiver) {
+        hash<auto> info = Receivers{receiver};
+        object x = info.tenant ? a.callFunction("create", info{kind}, td.path) : createTrusted(info{kind});
+        hash<string, string> expected;
+        hash<string, string> actual;
+        foreach hash<auto> creator in (Creators.pairIterator()) {
+            # the sandbox of the late Program is set once the references and closures exist
+            Program late = lateProgram();
+            hash<string, code> codes = map {$1: createCode(creator.key, late, x, $1)}, Calls{kind};
+            setSandbox(late);
+            foreach hash<auto> caller in (Callers.pairIterator()) {
+                foreach string how in (Calls{kind}) {
+                    string label = sprintf("%s: created by %s, called by %s", how, creator.key, caller.key);
+                    object o = callCode(caller.key, codes{how}, how);
+                    actual{label} = state(o, late);
+                    expected{label} = stateText(creator.value || caller.value, newOwner(creator.key, caller.key));
+                }
+            }
+        }
+        checkTable(kind + ": " + receiver, expected, actual);
+    }
+
+    #! a receiver that a tenant's Program created before it got its sandbox: no sandbox is recorded for it
+    /** The Program of the object, or of its class, is not that of the calling code, and does not count.
+    */
+    noProvenanceTest(string kind) {
+        hash<string, string> expected;
+        hash<string, string> actual;
+        Program late = refProgram();
+        hash<string, object> receivers = map {$1: late.callFunction("create", $1, td.path)},
+            kind == "dir" ? ("Dir", "PlainDir", "OverloadDir", "OwnDir")
+                : ("Datasource", "PlainDatasource", "OverloadDatasource", "OwnDatasource");
+        setSandbox(late);
+        hash<string, code> callers = {
+            "trusted": \direct(),
+            "other trusted": object sub (object x, string kind) { return other.callFunction("direct", x, kind); },
+            "A": object sub (object x, string kind) { return a.callFunction("direct", x, kind); },
+            "B": object sub (object x, string kind) { return b.callFunction("direct", x, kind); },
+        };
+        foreach hash<auto> receiver in (receivers.pairIterator()) {
+            foreach hash<auto> caller in (callers.pairIterator()) {
+                string label = receiver.key + ": direct call by " + caller.key;
+                actual{label} = state(caller.value(receiver.value, kind), late);
+                expected{label} = Callers{caller.key} ? stateText(True, caller.key) : stateText(False);
+            }
+            foreach string creator in ("trusted", "other trusted", "A", "B") {
+                foreach string caller in ("trusted", "other trusted", "A", "B") {
+                    foreach string how in (Calls{kind}) {
+                        string label = sprintf("%s: %s: created by %s, called by %s", receiver.key, how, creator,
+                            caller);
+                        actual{label} = state(callCode(caller, createCode(creator, late, receiver.value, how), how),
+                            late);
+                        expected{label} = stateText(Creators{creator} || Callers{caller}, Creators{creator});
+                    }
+                }
+            }
+        }
+        checkTable(kind + ": a receiver without provenance", expected, actual);
+    }
+
+    #! the Program that created the reference is deleted before the call
+    /** A closure cannot be called then, nor a reference to a method of a builtin class; a reference to a method of a
+        class with an overload runs in the Program of the class: no code owns the object, not the code that calls the
+        reference either, and a sandbox governs it if one governed the creator or governs the caller.  The object of a
+        creator that a sandbox governed has an owner that is not known, so that it cannot be transferred; none is
+        recorded if the reference was created before the sandbox was set and trusted code calls it, as the object has
+        no provenance then.
+    */
+    deletedCreatorTest(string kind) {
+        hash<string, string> expected;
+        hash<string, string> actual;
+        foreach string cls in (kind == "dir" ? ("Dir", "OverloadDir") : ("Datasource", "OverloadDatasource")) {
+            object x = createTrusted(cls);
+            foreach string creator in ("trusted", "tenant", "late sandbox") {
+                foreach string how in (Calls{kind}) {
+                    foreach string caller in ("other trusted", "A", "B") {
+                        Program p = lateProgram();
+                        if (creator == "tenant") {
+                            setSandbox(p);
+                        }
+                        code c = p.callFunction("make_code", x, how);
+                        if (creator == "late sandbox") {
+                            setSandbox(p);
+                        }
+                        delete p;
+                        string label = sprintf("%s: %s: created by deleted %s, called by %s", cls, how, creator,
+                            caller);
+                        try {
+                            object o = callCode(caller, c, how);
+                            string transfer = transferError(o);
+                            actual{label} = state(o) + transfer;
+                        } catch (hash<ExceptionInfo> ex) {
+                            actual{label} = ex.err;
+                        }
+                        if (cls =~ /^Overload/ && how =~ /reference/) {
+                            bool sandboxed = creator != "trusted";
+                            expected{label} = stateText(sandboxed || Callers{caller})
+                                + (creator == "tenant" || (sandboxed && Callers{caller}) ? ", owner recorded" : "");
+                        } else {
+                            expected{label} = "PROGRAM-ERROR";
+                        }
+                    }
+                }
+            }
+        }
+        checkTable(kind + ": a creator that was deleted", expected, actual);
+    }
+
+    #! the object whose method created the reference is deleted before the call: its owner owns what the call creates
+    deletedObjectTest(string kind) {
+        hash<string, string> expected;
+        hash<string, string> actual;
+        foreach string cls in (kind == "dir" ? ("Dir", "OverloadDir") : ("Datasource", "OverloadDatasource")) {
+            object x = createTrusted(cls);
+            foreach string caller in ("trusted", "other trusted", "A", "B") {
+                Runner runner = a.callFunction("new_runner");
+                hash<string, code> codes = map {$1: runner.make(x, $1)}, Calls{kind};
+                assertEq("ok", a.callFunction("del", runner));
+                foreach string how in (Calls{kind}) {
+                    string label = sprintf("%s: %s: called by %s", cls, how, caller);
+                    actual{label} = state(callCode(caller, codes{how}, how));
+                    expected{label} = stateText(True, newOwner("method of A's object", caller));
+                }
+            }
+        }
+        checkTable(kind + ": a creator's object that was deleted", expected, actual);
+    }
+
+    #! another thread deletes the Program that created the reference
+    /** Until its deletion refuses new calls, its code owns the object.  Then no code does, although the Program still
+        exists, as a thread runs in it.
+    */
+    teardownTest(string kind) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_hold_program_teardown())");
+        }
+        object x = createTrusted(kind == "dir" ? "OverloadDir" : "OverloadDatasource");
+        list<string> hows = select Calls{kind}, $1 =~ /reference/;
+        foreach bool sandboxed in (True, False) {
+            Program p = lateProgram();
+            hash<string, code> codes = map {$1: p.callFunction("make_code", x, $1)}, hows;
+            code owns = p.getCallReference("owns");
+            code block = p.getCallReference("block");
+            if (sandboxed) {
+                setSandbox(p);
+            }
+            call_function("dbg_hold_program_teardown", p);
+            Counter threads(1);
+            Queue entered();
+            Queue release();
+            background sub () {
+                on_exit threads.dec();
+                delete p;
+            }();
+            on_exit {
+                release.push(1);
+                threads.waitForZero();
+            }
+            {
+                # continues the deletion also if a check fails
+                on_error call_function("dbg_continue_program_teardown", TeardownTimeout);
+                assertTrue(call_function("dbg_wait_program_teardown_held", TeardownTimeout), "the deletion is held");
+                foreach string how in (hows) {
+                    object o = callCode("B", codes{how}, how);
+                    if (sandboxed) {
+                        assertTrue(owns(o), how + ": owned by the creator");
+                    }
+                    assertFalse(b.callFunction("owns", o), how + ": not owned by the caller");
+                }
+                threads.inc();
+                {
+                    on_error threads.dec();
+                    background sub () {
+                        on_exit threads.dec();
+                        try {
+                            block(entered, release);
+                        } catch (hash<ExceptionInfo> ex) {
+                            entered.push(ex);
+                        }
+                    }();
+                }
+                # the thread runs in the Program
+                auto running;
+                try {
+                    running = entered.get(TeardownTimeout);
+                } catch (hash<ExceptionInfo> ex) {
+                    running = ex;
+                }
+                assertEq(1, running, "a thread runs in the Program before its deletion refuses new calls");
+            }
+            assertTrue(call_function("dbg_continue_program_teardown", TeardownTimeout), "new calls are refused");
+            foreach string how in (hows) {
+                foreach string caller in ("other trusted", "A", "B") {
+                    string label = sprintf("%s: called by %s, creator sandboxed: %y", how, caller, sandboxed);
+                    assertEq(stateText(sandboxed || Callers{caller}), state(callCode(caller, codes{how}, how)), label);
+                }
+            }
+            assertEq(2, threads.getCount(), "the Program is still being deleted");
+        }
+    }
+
+    #! another thread deletes the Program that created the reference while an object is created for its code
+    holdTest(string kind) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_hold_program_entry())");
+        }
+        object x = createTrusted(kind == "dir" ? "OverloadDir" : "OverloadDatasource");
+        string how = "reference " + kind;
+        Program p = lateProgram();
+        code c = p.callFunction("make_code", x, how);
+        setSandbox(p);
+        Queue created();
+        Counter threads();
+        Counter deleted();
+        # resets the count of the waits
+        call_function("dbg_hold_batch_collection", "");
+        call_function("dbg_hold_program_entry", p);
+        on_exit {
+            # also if a check fails: a hold that no thread has reached is disarmed, and a held thread goes on
+            call_function("dbg_continue_program_entry", TeardownTimeout);
+            threads.waitForZero();
+        }
+        threads.inc();
+        {
+            on_error threads.dec();
+            background sub () {
+                on_exit threads.dec();
+                try {
+                    created.push(call_code(c, how));
+                } catch (hash<ExceptionInfo> ex) {
+                    created.push(ex);
+                }
+            }();
+        }
+        assertTrue(call_function("dbg_wait_program_entry_held", TeardownTimeout), "the creation is held");
+        threads.inc();
+        deleted.inc();
+        {
+            on_error threads.dec();
+            background sub () {
+                on_exit threads.dec();
+                on_exit deleted.dec();
+                delete p;
+            }();
+        }
+        # this returns as soon as the deletion waits; only a deletion that does not wait takes the whole time
+        bool waits = call_function("dbg_wait_teardown_compile_hold", TeardownTimeout);
+        int pending = deleted.getCount();
+        assertTrue(call_function("dbg_continue_program_entry", TeardownTimeout), "the creation goes on");
+        auto o = created.get();
+        deleted.waitForZero();
+        assertTrue(waits, "the deletion waits for the creation");
+        assertEq(1, pending, "the Program is not deleted while the object is created");
+        assertEq(Type::Object, o.type());
+        assertEq(stateText(True), state(o));
+    }
+
+    #! references to functions that Program::getCallReference() returns: the functions are the calling code
+    /** Trusted code gets the references from its own %Program objects, and from that of a %Program that A created and
+        owns.  Each is compared with one to a function that creates an object with "new".
+    */
+    programReferenceTest(string kind) {
+        hash<string, string> expected;
+        hash<string, string> actual;
+        hash<string, Program> programs = {"other trusted": other, "A": a, "B": b, "A's child": childProgram()};
+        foreach string cls in (kind == "dir" ? ("Dir", "OverloadDir") : ("Datasource", "OverloadDatasource")) {
+            object x = createTrusted(cls);
+            foreach hash<auto> i in (programs.pairIterator()) {
+                foreach string caller in ("other trusted", "A", "B") {
+                    code method = i.value.getCallReference("direct");
+                    code control = i.value.getCallReference("create_new");
+                    string label = sprintf("%s: function of %s, called by %s", cls, i.key, caller);
+                    actual{label} = state(callFunctionCode(caller, method, x, kind));
+                    expected{label} = state(callFunctionCode(caller, control, x, kind));
+                }
+            }
+        }
+        checkTable(kind + ": references of Program::getCallReference()", expected, actual);
+    }
+
+    #! the code of a %Program that a tenant's code created creates the references: compared with "new" in that code
+    childCreatorTest(string kind) {
+        hash<string, string> expected;
+        hash<string, string> actual;
+        Program child = childProgram();
+        foreach string cls in (kind == "dir" ? ("Dir", "OverloadDir") : ("Datasource", "OverloadDatasource")) {
+            object x = createTrusted(cls);
+            foreach string caller in ("trusted", "other trusted", "A", "B") {
+                string control = state(callCode(caller, child.callFunction("make_code", x, "new"), "new"));
+                foreach string how in (Calls{kind}) {
+                    string label = sprintf("%s: %s: called by %s", cls, how, caller);
+                    actual{label} = state(callCode(caller, child.callFunction("make_code", x, how), how));
+                    expected{label} = control;
+                }
+            }
+        }
+        checkTable(kind + ": a creator that a tenant created", expected, actual);
+    }
+
+    #! the Program that created the reference is sandboxed, but no manager governs it
+    unmanagedCreatorTest(string kind) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_make_program_flag_only())");
+        }
+        Program u = lateProgram();
+        call_function("dbg_make_program_flag_only", u);
+        hash<string, bool> expected;
+        hash<string, bool> actual;
+        foreach string cls in (kind == "dir" ? ("Dir", "OverloadDir") : ("Datasource", "OverloadDatasource")) {
+            object x = createTrusted(cls);
+            foreach string how in (Calls{kind}) {
+                string label = cls + ": " + how;
+                actual{label} = SandboxManager::isGovernedObject(call_code(u.callFunction("make_code", x, how), how));
+                expected{label} = True;
+            }
+        }
+        assertEq(expected, actual);
+    }
+
+    #! compares the results; the differences only, as the tables are long
+    private checkTable(string name, hash<string, string> expected, hash<string, string> actual) {
+        hash<string, string> diff = map {$1.key: sprintf("%s (expected: %s)", actual{$1.key}, $1.value)},
+            expected.pairIterator(), actual{$1.key} != $1.value;
+        assertGt(0, actual.size());
+        assertEq({}, diff, name);
+    }
+
+    #! returns a reference or a closure that the given creator makes
+    private code createCode(string creator, Program late, object x, string how) {
+        switch (creator) {
+            case "trusted": return make_code(x, how);
+            case "other trusted": return other.callFunction("make_code", x, how);
+            case "A": return a.callFunction("make_code", x, how);
+            case "B": return b.callFunction("make_code", x, how);
+            case "method of A's object": return runner_a.make(x, how);
+            case "late sandbox": return late.callFunction("make_code", x, how);
+        }
+        throw "TEST-ERROR", creator;
+    }
+
+    #! returns the object that a call of a reference or a closure by the given caller returns
+    private object callCode(string caller, code c, string how) {
+        switch (caller) {
+            case "trusted": return call_code(c, how);
+            case "other trusted": return other.callFunction("call_code", c, how);
+            case "A": return a.callFunction("call_code", c, how);
+            case "B": return b.callFunction("call_code", c, how);
+            case "A in a method of A's object": return a.callFunction("call_runner", runner_a, c, how);
+            case "B in a method of B's object": return b.callFunction("call_runner", runner_b, c, how);
+            case "trusted in a method of A's object": return runner_a.call(c, how);
+        }
+        throw "TEST-ERROR", caller;
+    }
+
+    #! calls a reference to a function of Source
+    private object callFunctionCode(string caller, code c, object x, string kind) {
+        Program p = {"other trusted": other, "A": a, "B": b}{caller};
+        return p.callFunction("call_function_code", c, x, kind);
+    }
+
+    #! returns ", owner recorded" if the object cannot be transferred because it has an owner, known or not
+    private string transferError(object o) {
+        try {
+            SandboxManager::transferObjectToCaller(o);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.desc =~ /owns already/ ? ", owner recorded" : "";
+        }
+        return ", transferred";
+    }
+
+    #! returns a %Program that A's code created, with the functions of the creators and callers
+    private Program childProgram() {
+        return a.callFunction("make_child", BaseSource + Source);
+    }
+
+    private object createTrusted(string cls) {
+        switch (cls) {
+            case "Dir": {
+                Dir d();
+                d.chdir(td.path);
+                return d;
+            }
+            case "Datasource": return new Datasource("dbitest:u/p@db");
+            case "OverloadDir": return new OverloadDir(td.path);
+            case "OverloadDatasource": return new OverloadDatasource(td.path);
+        }
+        throw "TEST-ERROR", cls;
+    }
+
+    #! returns if a sandbox governs the object, and the tenants that own it; checks that only they can delete it
+    private string state(object o, *Program late) {
+        hash<string, Program> tenants = {"A": a, "B": b};
+        if (late) {
+            tenants.late = late;
+        }
+        bool governed = SandboxManager::isGovernedObject(o);
+        *list<string> owners = map $1.key, tenants.pairIterator(), $1.value.callFunction("owns", o);
+        string rv = stateText(governed, owners ? (foldl $1 + "+" + $2, owners) : NOTHING);
+        # those that do not own the object first: a deletion by an owner succeeds
+        foreach hash<auto> i in (tenants.pairIterator()) {
+            if (!inlist(i.key, owners ?? ()) && i.value.callFunction("del", o) != Err) {
+                rv += ", deleted by " + i.key;
+            }
+        }
+        if (owners && tenants{owners[0]}.callFunction("del", o) != "ok") {
+            rv += ", not deleted by " + owners[0];
+        }
+        return rv;
+    }
+
+    #! returns the tenants that own what the creator's code creates with "new", or nothing if none does
+    /** An object that sandboxed code creates while a method of an object of another tenant is on the stack is that of
+        both.  One that a method of trusted code creates is that of the owner of the method's object, if no other
+        tenant's code called it.
+    */
+    private *string newOwner(string creator, string caller) {
+        *string owner = Creators{creator};
+        *string other = (caller =~ /in a method of B's object$/ || caller == "B") ? "B" : NOTHING;
+        if (caller =~ /in a method of A's object$/) {
+            other = "A";
+        }
+        if (!owner || !other || owner == other) {
+            return owner;
+        }
+        if (creator == "method of A's object") {
+            return NOTHING;
+        }
+        return caller =~ /in a method/ ? foldl $1 + "+" + $2, sort((owner, other)) : owner;
+    }
+
+    #! returns the text of a result
+    private string stateText(bool governed, *string owner) {
+        return sprintf("%s, owner %s", governed ? "governed" : "not governed", owner ?? "none");
+    }
+
+    #! a Program that is not sandboxed yet with the functions of the creators and callers
+    private Program lateProgram() {
+        return program();
+    }
+
+    #! a Program that is not sandboxed yet with the functions and classes of the tenants
+    private Program refProgram() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        importClasses(p);
+        p.parse(BaseSource + Source + TenantSource, "late tenant");
+        return p;
+    }
+
+    private Program refTenant() {
+        Program p = refProgram();
+        setSandbox(p);
+        return p;
+    }
+
+    private importClasses(Program p) {
+        map p.importClass($1), ("OverloadDir", "OverloadDatasource", "Runner");
+    }
+
+    private setSandbox(Program p) {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+    }
+}

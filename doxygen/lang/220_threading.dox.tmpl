@@ -349,7 +349,21 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     If the thread is exited or one of the thread resource cleanup functions is called while the thread resource is
     set, then the @ref Qore::Thread::AbstractThreadResource::cleanup() "AbstractThreadResource::cleanup()" method is
     called, which should cleanup the thread resource and normally throw a user-friendly exception describing the
-    error, the cleanup actions takenm and how to prevent it in the future.
+    error, the cleanup actions taken, and how to prevent it in the future.  At the end of a thread, the
+    exceptions of the thread's code and those raised by the cleanup are reported separately, not as one chained
+    exception.
+
+    Thread resources that the code run at the end of a thread sets (cleanup routines, destructors) are cleaned up as
+    well, in further rounds.  The number of rounds is limited: after 100 rounds,
+    @ref Qore::set_thread_resource() "set_thread_resource()",
+    @ref Qore::Thread::AbstractConnectionPool::acquire() "AbstractConnectionPool::acquire()" and the methods of
+    @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
+    @ref Qore::SQL::SQLStatement "SQLStatement" objects that use a database connection raise a \c THREAD-RESOURCE-ERROR
+    exception in the thread, unless it holds the resource or the connection already, and
+    @ref Qore::save_thread_data() "save_thread_data()" saves nothing.  Statements and connections can still be closed.
+    The resources that are set then are cleaned up like all others.  The same limit applies when the resources are
+    released after a task of a @ref Qore::Thread::ThreadPool "ThreadPool", after a signal handler, and when a
+    @ref Qore::Program "Program" object is deleted; the thread can set resources again after that.
 
     The thread-resource cleanup functions are:
     - @ref Qore::throw_thread_resource_exceptions() "throw_thread_resource_exceptions()": runs thread-resource cleanup
@@ -363,7 +377,8 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     A cleanup routine can use all the thread resource functions:
     - a resource that it removes is not cleaned up
     - a resource that it sets is cleaned up as well before the thread or the outermost cleanup function ends, also if
-      it sets its own resource again; a cleanup routine that always sets a resource therefore never ends
+      it sets its own resource again; a cleanup function that the program calls therefore never ends if a routine always
+      sets a resource, while the number of rounds is limited in all other cases (see @ref thread_resources)
     - a resource that is still set and not cleaned up yet is not set twice
     - a cleanup function that it calls cleans up the resources that are left; as the cleanup that runs the routine
       still uses the resources of its mark, that mark is not removed by the inner call, and

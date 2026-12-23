@@ -1,0 +1,409 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ClassQualifiedNonStaticCallTest
+
+#! Verifies that class-qualified non-static method calls (C::m(), \C::m(), old-style C::$.m() and \C::$.m())
+#! require the calling class to be C or inherit from C (qore#9344), while preserving valid base/own/static calls.
+class ClassQualifiedNonStaticCallTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ClassQualifiedNonStaticCallTest", "1.0", \ARGV) {
+        addTestCase("base class cannot call subclass non-static method via Sub::m()", \baseCallingSubclassTest());
+        addTestCase("base/sibling/unrelated class cannot take call ref \\Sub::m() to non-static method",
+            \callRefToNonBaseTest());
+        addTestCase("old-style Sub::$.m() and \\Sub::$.m() refused when target is not a base class",
+            \oldStyleNonBaseTest());
+        addTestCase("private:internal inheritance boundary for qualified self calls", \privateInternalInheritanceTest());
+        addTestCase("own-class qualified calls and refs on object reaching base via private:internal inheritance (N1)",
+            \privateInternalOwnClassCallsTest());
+        addTestCase("unresolved parent class keeps original 'cannot resolve call' diagnostic (S1)",
+            \unresolvedParentDiagnosticTest());
+        addTestCase("valid base/own/generic/static class-qualified calls still work", \validCallsTest());
+        set_return_value(main());
+    }
+
+    private static auto runNewStyle(string src, string label) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse(src, label);
+        return p.callFunction("run");
+    }
+
+    private static auto runOldStyle(string src, string label) {
+        Program p(0);
+        p.parse(src, label);
+        return p.callFunction("run");
+    }
+
+    baseCallingSubclassTest() {
+        # Exact #9344 repro: base class calling subclass non-static method
+        string repro = "
+class B {
+    string run() { return S::priv(); }
+}
+class S inherits B {
+    private:internal { bool locked = True; }
+    string priv() { if (locked) { throw \"DENIED\"; } return \"ran\"; }
+}
+string sub run() { return (new B()).run(); }
+";
+        assertThrows("PARSE-EXCEPTION", "cannot call non-static method 'S::priv\\(\\)' from class 'B': 'S' is not a base class of 'B'",
+            \runNewStyle(), (repro, "base-to-sub"));
+
+        # From a closure inside a base-class method
+        string closure_repro = "
+class B {
+    string run() { code f = string sub () { return S::priv(); }; return f(); }
+}
+class S inherits B {
+    string priv() { return \"ran\"; }
+}
+string sub run() { return (new B()).run(); }
+";
+        assertThrows("PARSE-EXCEPTION", "cannot call non-static method 'S::priv\\(\\)' from class 'B': 'S' is not a base class of 'B'",
+            \runNewStyle(), (closure_repro, "base-closure-to-sub"));
+
+        # Multi-level: Base calling GrandChild non-static method
+        string grandchild_repro = "
+class Base {
+    string run() { return GrandChild::priv(); }
+}
+class Child inherits Base {}
+class GrandChild inherits Child {
+    string priv() { return \"ran\"; }
+}
+string sub run() { return (new Base()).run(); }
+";
+        assertThrows("PARSE-EXCEPTION", "cannot call non-static method 'GrandChild::priv\\(\\)' from class 'Base': 'GrandChild' is not a base class of 'Base'",
+            \runNewStyle(), (grandchild_repro, "base-to-grandchild"));
+
+        # Namespace-qualified subclass call from base class
+        string ns_repro = "
+namespace Ns {
+    class B {
+        string run() { return Ns::S::priv(); }
+    }
+    class S inherits B {
+        string priv() { return \"ran\"; }
+    }
+}
+string sub run() { return (new Ns::B()).run(); }
+";
+        assertThrows("PARSE-EXCEPTION", "cannot call non-static method 'S::priv\\(\\)' from class 'B': 'S' is not a base class of 'B'",
+            \runNewStyle(), (ns_repro, "ns-base-to-sub"));
+    }
+
+    callRefToNonBaseTest() {
+        # Base class taking \Sub::priv()
+        string base_ref = "
+class B {
+    string run() { code c = \\S::priv(); return c(); }
+}
+class S inherits B {
+    private:internal { bool locked = True; }
+    string priv() { if (locked) { throw \"DENIED\"; } return \"ran\"; }
+}
+string sub run() { return (new B()).run(); }
+";
+        assertThrows("INVALID-METHOD", "cannot take a reference to non-static method 'S::priv\\(\\)' from class 'B': 'S' is not a base class of 'B'",
+            \runNewStyle(), (base_ref, "base-ref-to-sub"));
+
+        # Unrelated class taking \S::priv()
+        string unrelated_ref = "
+class U {
+    string run() { code c = \\S::priv(); return c(); }
+}
+class S {
+    string priv() { return \"ran\"; }
+}
+string sub run() { return (new U()).run(); }
+";
+        assertThrows("INVALID-METHOD", "cannot take a reference to non-static method 'S::priv\\(\\)' from class 'U': 'S' is not a base class of 'U'",
+            \runNewStyle(), (unrelated_ref, "unrelated-ref-to-s"));
+
+        # Sibling class taking \S2::priv()
+        string sibling_ref = "
+class Base {}
+class S1 inherits Base {
+    string run() { code c = \\S2::priv(); return c(); }
+}
+class S2 inherits Base {
+    string priv() { return \"ran\"; }
+}
+string sub run() { return (new S1()).run(); }
+";
+        assertThrows("INVALID-METHOD", "cannot take a reference to non-static method 'S2::priv\\(\\)' from class 'S1': 'S2' is not a base class of 'S1'",
+            \runNewStyle(), (sibling_ref, "sibling-ref-to-s2"));
+    }
+
+    oldStyleNonBaseTest() {
+        # Base class calling old-style S::$.priv()
+        string old_base = "
+class B {
+    string run() { return S::$.priv(); }
+}
+class S inherits B {
+    string priv() { return \"ran\"; }
+}
+string sub run() { return (new B()).run(); }
+";
+        assertThrows("PARSE-EXCEPTION", "'S' is not a base class of 'B'",
+            \runOldStyle(), (old_base, "old-base-to-sub"));
+
+        # Unrelated class calling old-style S::$.priv()
+        string old_unrelated = "
+class U {
+    string run() { return S::$.priv(); }
+}
+class S {
+    string priv() { return \"ran\"; }
+}
+string sub run() { return (new U()).run(); }
+";
+        assertThrows("PARSE-EXCEPTION", "'S' is not a base class of 'U'",
+            \runOldStyle(), (old_unrelated, "old-unrelated-to-s"));
+
+        # Base class taking old-style \S::$.priv()
+        string old_base_ref = "
+class B {
+    string run() { my code $c = \\S::$.priv(); return $c(); }
+}
+class S inherits B {
+    string priv() { return \"ran\"; }
+}
+string sub run() { return (new B()).run(); }
+";
+        assertThrows("PARSE-EXCEPTION", "'S' is not a base class of 'B'",
+            \runOldStyle(), (old_base_ref, "old-base-ref-to-sub"));
+    }
+
+    privateInternalInheritanceTest() {
+        # Direct private:internal base is accessible; indirect (2 hops) is refused
+        string direct_ok = "
+class A {
+    int m() { return 7; }
+}
+class Mid inherits private:internal A {
+    list<int> ok() {
+        code c = \\A::m();
+        return (A::m(), c());
+    }
+}
+list<int> sub run() { return (new Mid()).ok(); }
+";
+        assertEq((7, 7), runNewStyle(direct_ok, "direct-private-internal-ok"));
+
+        string indirect_call = "
+class A {
+    int m() { return 7; }
+}
+class Mid inherits private:internal A {}
+class Leaf inherits Mid {
+    int bad() { return A::m(); }
+}
+int sub run() { return (new Leaf()).bad(); }
+";
+        assertThrows("PARSE-EXCEPTION", "cannot call non-static method 'A::m\\(\\)' from class 'Leaf': 'A' is not a base class of 'Leaf'",
+            \runNewStyle(), (indirect_call, "indirect-private-internal-call"));
+
+        string indirect_ref = "
+class A {
+    int m() { return 7; }
+}
+class Mid inherits private:internal A {}
+class Leaf inherits Mid {
+    int bad() { code c = \\A::m(); return c(); }
+}
+int sub run() { return (new Leaf()).bad(); }
+";
+        assertThrows("INVALID-METHOD", "cannot take a reference to non-static method 'A::m\\(\\)' from class 'Leaf': 'A' is not a base class of 'Leaf'",
+            \runNewStyle(), (indirect_ref, "indirect-private-internal-ref"));
+
+        string indirect_old = "
+class A {
+    int m() { return 7; }
+}
+class Mid inherits private:internal A {}
+class Leaf inherits Mid {
+    int bad() { return A::$.m(); }
+}
+int sub run() { return (new Leaf()).bad(); }
+";
+        assertThrows("PARSE-EXCEPTION", "'A' is not a base class of 'Leaf'",
+            \runOldStyle(), (indirect_old, "indirect-private-internal-old"));
+    }
+
+    privateInternalOwnClassCallsTest() {
+        # Class A's own qualified calls and call references (A::m(), A::pub(), \A::m(), \A::pub()) must succeed
+        # on an object of LeafI reaching A via private:internal inheritance (membership, not access; qore#9344 N1)
+        string src = "
+class A {
+    private:internal string m() { return \"A::m\"; }
+    string pub() { return \"A::pub\"; }
+    string qual() { return A::m(); }
+    string ref() { code c = \\A::m(); return c(); }
+    string qualpub() { return A::pub(); }
+    string refpub() { code c = \\A::pub(); return c(); }
+}
+class MidI inherits private:internal A {
+    list<string> runAll() { return (qual(), ref(), qualpub(), refpub()); }
+}
+class LeafI inherits MidI {}
+hash<auto> sub run() {
+    MidI m();
+    LeafI l();
+    return {
+        \"mid\": m.runAll(),
+        \"leaf\": l.runAll(),
+    };
+}
+";
+        assertEq({
+            "mid": ("A::m", "A::m", "A::pub", "A::pub"),
+            "leaf": ("A::m", "A::m", "A::pub", "A::pub"),
+        }, runNewStyle(src, "private-internal-own-class-calls"));
+    }
+
+    unresolvedParentDiagnosticTest() {
+        # When the calling class has an unresolved parent class, do not falsely claim 'Other is not a base class of C'
+        string src = "
+class Other {
+    string inst() { return \"x\"; }
+}
+class Mid inherits UnknownParent {}
+class C inherits Mid {
+    string bad() { return Other::inst(); }
+}
+string sub run() { return (new C()).bad(); }
+";
+        try {
+            runNewStyle(src, "unresolved-parent-call");
+            fail("expected PARSE-EXCEPTION");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-EXCEPTION", ex.err);
+            assertFalse(ex.desc.regex("is not a base class of 'C'"),
+                sprintf("must not falsely claim 'is not a base class of C' with unresolved parent: %y", ex.desc));
+        }
+
+        string ref_src = "
+class Other {
+    string inst() { return \"x\"; }
+}
+class Mid inherits UnknownParent {}
+class C inherits Mid {
+    string bad() { code c = \\Other::inst(); return c(); }
+}
+string sub run() { return (new C()).bad(); }
+";
+        try {
+            runNewStyle(ref_src, "unresolved-parent-ref");
+            fail("expected parse exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertFalse(ex.desc.regex("is not a base class of 'C'"),
+                sprintf("must not falsely claim 'is not a base class of C' with unresolved parent: %y", ex.desc));
+        }
+    }
+
+    validCallsTest() {
+        # Base, own, multi-level, generic, and static-on-subclass calls all continue to work
+        string ok_src = "
+class Base {
+    public {
+        int v = 10;
+    }
+    private:internal static string secret() { return \"base-secret\"; }
+    int getBase() { return v; }
+    string callChildStatic() { return Sub::subStatic(); }
+    string callChildStaticRef() { code c = \\Sub::subStatic(); return c(); }
+    string callOwnSecretViaSub() { return Sub::secret(); }
+    int callOverloadedStatic() { return Sub::mixed(5); }
+}
+class Sub inherits Base {
+    int getBase() { return 99; }
+    int viaBase() { return Base::getBase(); }
+    int viaBaseRef() { code c = \\Base::getBase(); return c(); }
+    int viaOwn() { return Sub::getBase(); }
+    int viaOwnRef() { code c = \\Sub::getBase(); return c(); }
+    static string subStatic() { return \"sub-static\"; }
+    static int mixed(int x) { return x * 2; }
+    string mixed(string s) { return s; }
+}
+class GrandSub inherits Sub {
+    int viaGrandBase() { return Base::getBase(); }
+    int viaGrandBaseRef() { code c = \\Base::getBase(); return c(); }
+}
+class Box<T> {
+    int tag() { return 42; }
+}
+class IntBox inherits Box<int> {
+    list<int> viaBox() { code c = \\Box::tag(); return (Box::tag(), c()); }
+}
+hash<auto> sub run() {
+    Base b();
+    Sub s();
+    GrandSub gs();
+    IntBox ib();
+    return {
+        \"sub_static\": b.callChildStatic(),
+        \"sub_static_ref\": b.callChildStaticRef(),
+        \"own_secret\": b.callOwnSecretViaSub(),
+        \"overloaded_static\": b.callOverloadedStatic(),
+        \"via_base\": s.viaBase(),
+        \"via_base_ref\": s.viaBaseRef(),
+        \"via_own\": s.viaOwn(),
+        \"via_own_ref\": s.viaOwnRef(),
+        \"via_grand\": gs.viaGrandBase(),
+        \"via_grand_ref\": gs.viaGrandBaseRef(),
+        \"generic\": ib.viaBox(),
+    };
+}
+";
+        assertEq({
+            "sub_static": "sub-static",
+            "sub_static_ref": "sub-static",
+            "own_secret": "base-secret",
+            "overloaded_static": 10,
+            "via_base": 10,
+            "via_base_ref": 10,
+            "via_own": 99,
+            "via_own_ref": 99,
+            "via_grand": 10,
+            "via_grand_ref": 10,
+            "generic": (42, 42),
+        }, runNewStyle(ok_src, "valid-calls"));
+
+        # Base calling overloaded Sub::mixed(string) where only Sub::mixed(int) is static must fail
+        string overloaded_bad = "
+class Base {
+    string bad() { return Sub::mixed(\"x\"); }
+}
+class Sub inherits Base {
+    static int mixed(int x) { return x * 2; }
+    string mixed(string s) { return s; }
+}
+string sub run() { return (new Base()).bad(); }
+";
+        assertThrows("PARSE-TYPE-ERROR", "expects int, but call supplies string",
+            \runNewStyle(), (overloaded_bad, "overloaded-nonstatic-refused"));
+
+        # Old-style valid calls on own and base class
+        string old_ok = "
+class Base {
+    int getVal() { return 11; }
+}
+class Sub inherits Base {
+    int getVal() { return 22; }
+    list<int> test() {
+        return (Base::$.getVal(), Sub::$.getVal());
+    }
+}
+list<int> sub run() { return (new Sub()).test(); }
+";
+        assertEq((11, 22), runOldStyle(old_ok, "old-style-valid"));
+    }
+}

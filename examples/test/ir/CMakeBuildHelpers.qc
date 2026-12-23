@@ -2385,6 +2385,9 @@ if(ENABLE_AGGREGATES)
     list(APPEND ALL_QO_STAMPS ${A_LINK_STAMP} ${A_SCRIPT_STAMP})
 endif()
 
+if(PRUNE_TEST_HELPER)
+    set(QORE_QCC_PRUNE_HELPER \"${PRUNE_TEST_HELPER}\")
+endif()
 qore_qcc_finalize_managed_outputs(
     OUTPUT_ROOT \"${CMAKE_BINARY_DIR}/qo\"
     SCRIPT_ROOT \"${CMAKE_BINARY_DIR}/qo-scripts\")
@@ -2402,13 +2405,14 @@ endif()
         mkdir(build_dir + "/qo");
         mkdir(build_dir + "/qo/LEGACY_GROUP");
         write(build_dir + "/qo/LEGACY_GROUP/legacy.qo", "legacy\n");
-        write(build_dir + "/qo/LEGACY_GROUP/legacy.qo.tmp.12345", "interrupted qcc\n");
-        write(build_dir + "/qo/LEGACY_GROUP/legacy.qo.tmp.12345.p0.o",
-            "interrupted split codegen\n");
-        write(build_dir + "/qo/LEGACY_GROUP/legacy.qo.tmp.12345.loc.12345",
-            "interrupted ELF localization\n");
-        write(build_dir + "/qo/LEGACY_GROUP/legacy.qo.tmp.12345.globals.12345",
-            "interrupted Mach-O localization\n");
+        # backquote waits for the shell to exit. Never assume a fixed PID is unused.
+        string ended = trim(backquote("echo $$"));
+        assertEq(-1, kill(int(ended), 0), "the temporary writer has exited");
+        string legacy_tmp = build_dir + "/qo/LEGACY_GROUP/legacy.qo.tmp." + ended;
+        write(legacy_tmp, "interrupted qcc\n");
+        write(legacy_tmp + ".p0.o", "interrupted split codegen\n");
+        write(legacy_tmp + ".loc." + ended, "interrupted ELF localization\n");
+        write(legacy_tmp + ".globals." + ended, "interrupted Mach-O localization\n");
         mkdir(build_dir + "/qo-scripts");
         mkdir(build_dir + "/qo-scripts/LEGACY_GROUP");
         write(build_dir + "/qo-scripts/LEGACY_GROUP/qcc-single.sh", "#!/bin/sh\n");
@@ -2441,6 +2445,40 @@ endif()
         assertTrue(is_file(build_dir
                 + "/qo/GROUP_A/.qcc-scc/.qcc-incremental-plan.stamp"),
             "initial multi-source build publishes its incremental-plan barrier");
+
+        # qore#9844: an interrupted qcc leaves temporary files beside its managed outputs.
+        string reconfigure = sprintf("cmake -S %s -B %s%s", src_dir, build_dir, qore_arg);
+        string dep_tmp = initial_a[0] + ".d.tmp.";
+        string dead = dep_tmp + ended;
+        string sidecar = dirname(initial_a[0]) + "/." + basename(initial_a[0]) + ".idx.json.tmp.";
+        string batch_tmp = build_dir + "/qo/GROUP_A/.qcc-scc/.qcc-batch-bootstrap.stamp.d.tmp." + ended;
+        write(batch_tmp, "");
+        write(dead, "");
+        write(sidecar + ended + ".Ab4cD2", "partial");
+        foreach string protected_file in ((dep_tmp + getpid(), initial_a[0] + ".tmp." + getpid(),
+                sidecar + getpid() + ".Ab4cD2", dep_tmp + "0", dep_tmp + "4294967295",
+                dep_tmp + ended + ".bak", dirname(initial_a[0]) + "/unknown.qo.d.tmp." + ended,
+                dirname(initial_a[0]) + "/keep.txt")) {
+            write(protected_file, "keep");
+            string refusal = run(reconfigure);
+            assertTrue(refusal.find("refusing to prune unexpected files or directories") != -1,
+                "refuse " + protected_file + ": " + refusal);
+            assertEq("keep", read(protected_file), "preserve live or unrelated files");
+            assertTrue(is_file(dead), "validate the entire tree before removing anything");
+            unlink(protected_file);
+        }
+        string temp_link = initial_a[1] + ".d.tmp." + ended;
+        symlink(dead, temp_link);
+        string link_refusal = run(reconfigure);
+        assertTrue(link_refusal.find("refusing to prune unexpected files or directories") != -1,
+            "a temporary name cannot authorize a symbolic link: " + link_refusal);
+        assertTrue(hlstat(temp_link).type == "SYMBOLIC-LINK" && is_file(dead), "leave the link and its target alone");
+        unlink(temp_link);
+        string recovered = run(reconfigure);
+        assertTrue(recovered.find("Build files have been written") != -1,
+            "configure recovers after an interrupted compile: " + recovered);
+        assertFalse(is_file(dead) || is_file(batch_tmp) || is_file(sidecar + ended + ".Ab4cD2"),
+            "remove abandoned temporary files");
 
         date retained_mtime = mtime(initial_a[0]);
         string replace_configure = run(sprintf(
@@ -2489,9 +2527,29 @@ endif()
         assertTrue(is_file(replacement_a[0] + ".stamp"),
             "parallel build after source removal succeeds: " + single_build);
 
-        string remove_group = run(sprintf(
-            "cmake -S %s -B %s -DPRUNE_SOURCE_MODE=single -DENABLE_GROUP_B=OFF"
-                + " -DENABLE_AGGREGATES=OFF%s", src_dir, build_dir, qore_arg));
+        # A group dropped by this configure is known only to the previous manifest.
+        write(initial_b[0] + ".d.tmp." + ended, "");
+        string drop_group = sprintf("cmake -S %s -B %s -DPRUNE_SOURCE_MODE=single -DENABLE_GROUP_B=OFF"
+            + " -DENABLE_AGGREGATES=OFF%s", src_dir, build_dir, qore_arg);
+        # Publish a running writer's file just after validation. Inject the rename into a private
+        # copy so the test needs neither scheduling luck nor a test switch in the production tool.
+        string helper = tmp.path + "/prune-race";
+        string before_delete = "foreach string path in (sort(stale_files.keys()))";
+        write(helper, replace(read(get_script_dir() + "/../../../tools/qore-qo-prune"), before_delete,
+            "rename(ENV.PRUNE_PENDING, ENV.PRUNE_CURRENT);\n    " + before_delete));
+        string pending = tmp.path + "/pending";
+        string live = initial_b[0] + ".d.tmp." + getpid();
+        write(pending, "in progress");
+        string manifest = build_dir + "/.qore-qcc-managed-outputs.manifest";
+        string before_drop = read(manifest);
+        string raced = run(sprintf("PRUNE_PENDING=%s PRUNE_CURRENT=%s %s -DPRUNE_TEST_HELPER=%s",
+            shellQuote(pending), shellQuote(live), drop_group, shellQuote(helper)));
+        assertTrue(raced.find("cannot remove stale managed directory") != -1,
+            "a file created after validation prevents directory removal: " + raced);
+        assertEq("in progress", read(live), "leave the new writer's file alone");
+        assertEq(before_drop, read(manifest), "keep the previous manifest for a retry");
+        unlink(live);
+        string remove_group = run(drop_group + " -UPRUNE_TEST_HELPER");
         assertFalse(is_dir(build_dir + "/qo/GROUP_B"),
             generator + ": removed object group output directory is pruned: " + remove_group);
         assertFalse(is_dir(build_dir + "/qo-scripts/GROUP_B"),

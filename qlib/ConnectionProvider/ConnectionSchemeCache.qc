@@ -99,7 +99,13 @@ public class ConnectionSchemeCache {
     public {
         #! Map of known connection schemes to modules
         const hash<string, string> SchemeMap = {
+            "a2a": "A2aClient",
+            "a2as": "A2aClient",
+
             "aftership": "AftershipRestClient",
+
+            "agui": "AgUi",
+            "aguis": "AgUi",
 
             "anthropic": "AnthropicRestClient",
 
@@ -108,10 +114,13 @@ public class ConnectionSchemeCache {
             "awsrests": "AwsRestClient",
             "s3": "AwsRestClient",
             "s3compatible": "AwsRestClient",
+            "s3compatibles": "AwsRestClient",
 
             "aws-textract": "AwsTextractRestClient",
 
             "azure-documentintelligence": "AzureDocumentIntelligenceRestClient",
+
+            "azure-openai": "AzureOpenAiRestClient",
 
             "baselinkerrest": "BaseLinkerRestClient",
 
@@ -136,6 +145,9 @@ public class ConnectionSchemeCache {
             "chroma": "ChromaRestClient",
             "chromas": "ChromaRestClient",
 
+            "connect": "ConnectDataProvider",
+            "connects": "ConnectDataProvider",
+
             "cohere": "CohereRestClient",
 
             # provided by the amqp module
@@ -155,11 +167,13 @@ public class ConnectionSchemeCache {
             "cin7core": "Cin7CoreRestClient",
 
             "clickfunnelsrest": "ClickFunnelsRestClient",
-            "clickfunnelsrests": "ClickFunnelsRestClient",
 
             "closerest": "CloseRestClient",
 
             "db": "DbDataProvider",
+
+            "dsio": "DataStreamClientIo",
+            "dsios": "DataStreamClientIo",
 
             "deel": "DeelRestClient",
 
@@ -168,7 +182,6 @@ public class ConnectionSchemeCache {
             "deepseek": "DeepSeekRestClient",
 
             "discord": "DiscordRestClient",
-            "discordws": "DiscordWebSocketClient",
             "discordwss": "DiscordWebSocketClient",
 
             "dropbox": "DropboxRestClient",
@@ -218,8 +231,10 @@ public class ConnectionSchemeCache {
 
             "hue": "HueRestClient",
 
+            "imap": "ImapClient",
+            "imaps": "ImapClient",
+
             "insightlyrest": "InsightlyRestClient",
-            "insightlyrests": "InsightlyRestClient",
 
             "jina": "JinaRestClient",
 
@@ -228,8 +243,11 @@ public class ConnectionSchemeCache {
             # provided by the json module
             "fhir": "FhirRestClient",
             "fhirs": "FhirRestClient",
-            "jsonrpc": "JsonRpcClient",
-            "jsonrpcs": "JsonRpcClient",
+            "jsonrpcio": "JsonRpcClientIo",
+            "jsonrpcios": "JsonRpcClientIo",
+
+            "jsonrpc": "JsonRpcConnection",
+            "jsonrpcs": "JsonRpcConnection",
             "mcp": "McpClient",
             "mcps": "McpClient",
 
@@ -257,6 +275,7 @@ public class ConnectionSchemeCache {
             "mistral": "MistralRestClient",
             "mllp": "MllpUtil",
             "mllps": "MllpUtil",
+            "mongodb+srv": "MongoDbDataProvider",
             "mongodb": "MongoDbDataProvider",
 
             # provided by the jni module
@@ -273,6 +292,12 @@ public class ConnectionSchemeCache {
 
             "ollama": "OllamaRestClient",
             "ollamas": "OllamaRestClient",
+
+            "onerecord": "OneRecordClient",
+            "onerecords": "OneRecordClient",
+
+            "osrest": "OpenSearchDataProvider",
+            "osrests": "OpenSearchDataProvider",
 
             "openai": "OpenAiRestClient",
 
@@ -396,10 +421,12 @@ public class ConnectionSchemeCache {
             "xmlrpcs": "XmlRpcClient",
 
             # provided by the yaml module
+            "yamlrpcio": "YamlRpcClientIo",
+            "yamlrpcios": "YamlRpcClientIo",
+
             "yamlrpc": "YamlRpcClient",
             "yamlrpcs": "YamlRpcClient",
 
-            "zeyosrest": "ZeyosRestClient",
             "zeyosrests": "ZeyosRestClient",
 
             "unbouncerest": "UnbounceRestClient",
@@ -408,6 +435,8 @@ public class ConnectionSchemeCache {
 
             "unstructured": "UnstructuredRestClient",
             "unstructuredhttp": "UnstructuredRestClient",
+
+            "vertex-ai": "VertexAiRestClient",
 
             "voyage": "VoyageRestClient",
 

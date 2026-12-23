@@ -1056,9 +1056,18 @@ public:
     DLLEXPORT QoreHashNode* getEventQueueHash(Queue*& q, int event_code) const;
 
     //! returns an SQLStatement object representing a result set
-    /** @param stmt_private_data private data for the QoreSQLStatement object
+    /** @param stmt_private_data private data for the QoreSQLStatement object; the function takes it, also when it
+        throws: the statement closes it with the driver's statement close function, and if the statement or its
+        object cannot be created (an exception such as std::bad_alloc leaves the function), it is closed the same way
+        before the exception leaves the function, so the driver must not release it after the call; only if memory
+        runs out again while it is closed (the allocation of the temporary statement that carries it to the driver)
+        is it leaked
 
         @return an SQLStatement object representing a result set
+
+        @note call it only in an operation of a datasource, pool or statement object that returns the result set to
+        the code that calls the operation: the statement is created for the code that calls the method of the current
+        object, with its sandbox provenance and owner (qore#9565)
 
         @since %Qore 0.8.13
     */

@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class TokenSignerProtocolTest
+
+#! A signed token request uses the HTTP version of the client, and no cookies (qore#9741)
+
+const Header = "X-Sig";
+const Signature = "SIGNATURE-123456";
+
+const Creds = {
+    "oauth2_client_id": "id", "oauth2_client_secret": "secret-1", "oauth2_token_url": "/unused",
+    "token": "t0", "oauth2_refresh_token": "refresh-1", "oauth2_grant_type": "client_credentials",
+};
+
+#! Records the requests; the responses set a cookie with the signature
+class RecordHandler inherits AbstractHttpRequestHandler {
+    private {
+        list<hash<auto>> requests = ();
+        Mutex m();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push requests, {
+                # "1.0" and "1.1", or "HTTP/2" and "HTTP/3"
+                "version": hdr.http_version =~ x/([0-9.]+)$/[0],
+                "signed": hdr{Header.lwr()} == Signature,
+                "cookie": hdr.cookie,
+            };
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/json", "Set-Cookie": "sid=" + Signature + "; Path=/"},
+            "body": make_json({"access_token": "t1", "token_type": "bearer", "expires_in": 3600}),
+        };
+    }
+
+    #! Returns the requests since the last call
+    list<hash<auto>> take() {
+        AutoLock al(m);
+        return remove requests ?? ();
+    }
+}
+
+class TokenSignerProtocolTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordHandler handler();
+        #! Servers with and without TLS, and a second one of each
+        hash<string, string> urls;
+        hash<string, string> others;
+        #! the calls of the signer
+        int calls = 0;
+    }
+
+    constructor() : QUnit::Test("TokenSignerProtocolTest", "1.0", \ARGV) {
+        foreach bool poll in ((False, True)) {
+            string way = poll ? "polling" : "blocking";
+            addTestCase("HTTP version of the client, " + way, \versionTest(), poll);
+            addTestCase("proxy, " + way, \proxyTest(), poll);
+        }
+        addTestCase("token endpoint on another origin", \otherOriginTest());
+        addTestCase("cookies", \cookieTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("record", handler);
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        urls.http = "http://127.0.0.1:" + server.addListener(lopts).port;
+        others.http = "http://127.0.0.1:" + server.addListener(lopts).port;
+        lopts += <HttpListenerOptionInfo>{
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        };
+        urls.https = "https://127.0.0.1:" + server.addListener(lopts).port;
+        others.https = "https://127.0.0.1:" + server.addListener(lopts).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Makes a token request, and returns the HTTP version that the server got, or the error code
+    private string request(hash<auto> opts, bool io, bool poll, bool signed = True) {
+        handler.take();
+        calls = 0;
+        try {
+            hash<auto> all = Creds + {"oauth2_alt_token_url": "/token"} + opts
+                + (opts.url =~ /^https:/ ? {"ssl_verify_cert": False} : {});
+            object client = io ? new RestClientIo(all) : new RestClient(all, True);
+            if (signed) {
+                client.setAltTokenSigner(*string sub (hash<auto> req) { ++calls; return Signature; }, Header);
+            }
+            if (poll) {
+                AbstractPollOperation op = io
+                    ? client.startOAuth2PollRefreshToken().poll
+                    : client.startOAuth2PollSendRecv();
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 20s);
+                }
+            } else {
+                client.getNewToken();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq((), handler.take(), "no request reached the server");
+            return ex.err;
+        }
+        list<hash<auto>> l = handler.take();
+        assertEq((signed,), (map $1.signed, l), sprintf("%y", opts));
+        return l[0].version;
+    }
+
+    versionTest(bool poll) {
+        # the option of the client, the versions with TLS
+        list<list<auto>> cases = (
+            ({"http_version": "1.0"}, "1.1"),
+            ({"http_version": "1.1"}, "1.1"),
+            ({"http_version": "2.0"}, "2"),
+            ({"http_version": "3.0"}, "3"),
+            ({"protocol": "h1"}, "1.1"),
+            ({"protocol": "h2"}, "2"),
+            ({"protocol": "h3"}, "3"),
+            ({"enable_http3": False}, "2"),
+        );
+        foreach list<auto> c in (cases) {
+            assertEq(c[1], request(c[0] + {"url": urls.https}, True, False, False), sprintf("unsigned: %y", c[0]));
+            assertEq(c[1], request(c[0] + {"url": urls.https}, True, poll), sprintf("signed: %y", c[0]));
+        }
+        foreach string version in (("2.0", "3.0")) {
+            # the blocking request without a signer is refused as well
+            hash<auto> opts = {"url": urls.http, "http_version": version};
+            string err = request(opts, True, False, False);
+            assertRegex("^HTTP(CLIENT|2)-", err, "unsigned: " + version);
+            string signed_err = request(opts, True, poll);
+            if (version == "3.0") {
+                assertEq(err, signed_err);
+                assertEq(0, calls, "no signature is made for a request that cannot be sent");
+            } else {
+                # the server has no HTTP/2 without TLS: the clients report the failed connection with other errors
+                assertRegex("^HTTP(CLIENT|2)-", signed_err, "signed: " + version);
+            }
+        }
+        foreach string version in (("1.0", "1.1", "auto")) {
+            assertEq("1.1", request({"url": urls.http, "http_version": version}, True, poll), version);
+        }
+        # RestClient keeps its version
+        foreach hash<auto> i in ({"1.1": "1.1", "2.0": "2", "3.0": "3"}.pairIterator()) {
+            assertEq(i.value, request({"url": urls.https, "http_version": i.key}, False, poll), "RestClient: " + i.key);
+        }
+    }
+
+    proxyTest(bool poll) {
+        # HTTP/2 is not used with a proxy without TLS, and HTTP/3 cannot be used with a proxy
+        assertEq("1.1", request({"url": urls.http, "http_version": "2.0", "proxy": others.http}, True, poll));
+        foreach string scheme in (keys urls) {
+            hash<auto> opts = {"url": urls{scheme}, "http_version": "3.0", "proxy": others.http};
+            string err = request(opts, True, False, False);
+            assertRegex("PROXY-ERROR|URL-ERROR", err, scheme);
+            assertEq(err, request(opts, True, poll), scheme);
+            assertEq(0, calls, scheme + ": no signature is made for a request that cannot be sent");
+        }
+    }
+
+    otherOriginTest() {
+        hash<auto> opts = {"url": urls.http, "oauth2_alt_token_url": others.http + "/token"};
+        # as without a signer: the blocking request uses the version of the client, a polling one negotiates it
+        foreach string version in (("1.1", "2.0", "3.0")) {
+            hash<auto> o = opts + {"http_version": version};
+            foreach bool signed in ((False, True)) {
+                string label = sprintf("%s, signed: %y", version, signed);
+                string result = request(o, True, False, signed);
+                if (version == "1.1") {
+                    assertEq("1.1", result, label);
+                } else {
+                    assertRegex("^HTTP(CLIENT|2)-", result, label);
+                }
+                # with TLS options that apply only to the origin of the client, the blocking request negotiates it too
+                assertEq("1.1", request(o + {"ssl_verify_cert": False}, True, False, signed), label);
+            }
+            assertEq("1.1", request(o, True, True), version);
+        }
+    }
+
+    #! A signed request uses no cookies: the token endpoint can return the signature in one, and code that uses the
+    #! client can read its cookies
+    cookieTest() {
+        foreach bool signed in ((False, True)) {
+            foreach bool token_first in ((True, False)) {
+                string label = sprintf("signed: %y, token first: %y", signed, token_first);
+                handler.take();
+                RestClientIo client(Creds + {"url": urls.http, "oauth2_alt_token_url": "/token"});
+                if (signed) {
+                    client.setAltTokenSigner(*string sub (hash<auto> req) { return Signature; }, Header);
+                }
+                if (token_first) {
+                    client.getNewToken();
+                    # the cookies of the client, as its borrower can read them
+                    assertEq(signed ? NOTHING : "sid=" + Signature,
+                        client.getCookieJar().getCookieHeader("127.0.0.1", "/", False), label);
+                    client.restGet("/data");
+                } else {
+                    client.restGet("/data");
+                    client.getNewToken();
+                }
+                list<hash<auto>> l = handler.take();
+                assertEq(token_first ? (signed, False) : (False, signed), (map $1.signed, l), label);
+                assertEq((NOTHING, signed ? NOTHING : "sid=" + Signature), (map $1.cookie, l), label);
+            }
+        }
+    }
+}

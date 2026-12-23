@@ -708,8 +708,8 @@ void QoreNamespace::addInitialNamespace(QoreNamespace* ns) {
     priv->addNamespace(ns->priv);
 }
 
-qore_ns_private::qore_ns_private(const QoreProgramLocation* loc) : loc(loc), constant(this), pub(false),
-        builtin(false) {
+qore_ns_private::qore_ns_private(const QoreProgramLocation* loc) : loc(loc), pub(false), builtin(false),
+        constant(this) {
     new QoreNamespace(this);
     name = parse_pop_ns_name(path);
     setModuleName();
@@ -1695,14 +1695,28 @@ void qore_ns_private::addCommitNamespaceIntern(qore_ns_private* nns) {
 
     assert(nns->parent == this);
 
-    // the classes declared in the tree look up the Program that owns their namespace again, now that it is attached:
-    // one that looked it up before can have found that no Program owns it (qore#8155)
+    // the declarations in the tree refresh their owner/path/visibility now that the tree is attached (qore#8155,
+    // qore#8784)
     visit_namespace_tree(*nns, [](qore_ns_private& ns) {
         ClassListIterator cli(ns.classList);
         while (cli.next()) {
             qore_class_private* cp = qore_class_private::get(*cli.get());
             if (cp->getDeclaringNamespace() == &ns) {
                 cp->namespaceOwnerChanged();
+            }
+        }
+        HashDeclListIterator hli(ns.hashDeclList);
+        while (hli.next()) {
+            typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hli.get());
+            if (hdp->getNamespace() == &ns) {
+                hdp->refreshNamespaceInfo(&ns);
+            }
+        }
+        EnumListIterator eli(ns.enumList);
+        while (eli.next()) {
+            qore_enum_decl_private* edp = qore_enum_decl_private::get(*eli.get());
+            if (edp->getNamespace() == &ns) {
+                edp->refreshNamespaceInfo(&ns);
             }
         }
     });
@@ -1815,11 +1829,22 @@ int qore_ns_private::setLocation(const std::string& loc, std::string& err) const
 void qore_ns_private::updateDeclLocationPaths(const std::string& loc) const {
     ConstHashDeclListIterator hli(hashDeclList);
     while (hli.next()) {
-        typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(hli.get()))->setLocationPath(loc);
+        typed_hash_decl_private* hdp = typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(hli.get()));
+        hdp->setLocationPath(loc);
+        hdp->refreshNamespaceInfo(this);
     }
     ConstEnumListIterator eli(enumList);
     while (eli.next()) {
-        qore_enum_decl_private::get(*const_cast<QoreEnumDecl*>(eli.get()))->setLocationPath(loc);
+        qore_enum_decl_private* edp = qore_enum_decl_private::get(*const_cast<QoreEnumDecl*>(eli.get()));
+        edp->setLocationPath(loc);
+        edp->refreshNamespaceInfo(this);
+    }
+    ConstClassListIterator cli(classList);
+    while (cli.next()) {
+        qore_class_private* cp = qore_class_private::get(*const_cast<QoreClass*>(cli.get()));
+        if (cp->getDeclaringNamespace() == this) {
+            cp->namespaceOwnerChanged();
+        }
     }
 }
 

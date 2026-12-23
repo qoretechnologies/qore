@@ -18,6 +18,18 @@
 
 const Header = "X-Sig";
 
+#! What the server puts in its answer to a request without a signature
+const Chosen = "CHOSEN-1";
+
+#! Token responses with status 200 that cannot be used, by path; the body gets the signature or @ref Chosen
+const Unusable = {
+    "token/form": {"type": "application/x-www-form-urlencoded", "body": "%s"},
+    "token/form-key": {"type": "application/x-www-form-urlencoded", "body": "%s=1&scope=a"},
+    "token/json": {"type": "application/json", "body": "%s"},
+    "token/json-key": {"type": "application/json", "body": '{"%s": 1, "scope": "a"}'},
+    "token/json-string": {"type": "application/json", "body": '"%s"'},
+};
+
 #! Answers a token request with a token and notes the request
 class TokenHandler inherits AbstractHttpRequestHandler {
     private {
@@ -55,7 +67,15 @@ class TokenHandler inherits AbstractHttpRequestHandler {
             return <HttpHandlerResponseInfo>{
                 "code": 200,
                 "body": "bad",
-                "hdr": {"Content-Type": "text/" + hdr."x-sig"},
+                "hdr": {"Content-Type": "text/" + (hdr."x-sig" ?? Chosen)},
+            };
+        }
+        # answers that are no token response, with the signature as the body or as a key
+        if (*hash<string, string> answer = Unusable{hdr.path}) {
+            return <HttpHandlerResponseInfo>{
+                "code": 200,
+                "body": sprintf(answer.body, hdr."x-sig" ?? Chosen),
+                "hdr": {"Content-Type": answer.type},
             };
         }
         return <HttpHandlerResponseInfo>{
@@ -124,6 +144,24 @@ class TokenSignerUrlTest inherits QUnit::Test {
             addTestCase("RestClientIo ping, " + what, \pollEchoTest(), ("ping-io", alt));
             addTestCase("RestClient polling, " + what, \pollEchoTest(), ("request", alt));
         }
+        foreach string path in (keys Unusable) {
+            string alt = "/" + path;
+            addTestCase("RestClient, unusable response " + alt, \echoTest(), (False, alt));
+            addTestCase("RestClientIo, unusable response " + alt, \echoTest(), (True, alt));
+            foreach string how in (("ping", "ping-io", "request")) {
+                addTestCase(sprintf("%s, unusable response %s", how, alt), \pollEchoTest(), (how, alt));
+            }
+        }
+        # a request without a signer has no signature to hide: its errors name what the server sent
+        foreach string path in (("token/type",) + keys Unusable) {
+            string alt = "/" + path;
+            addTestCase("RestClient, unsigned, " + alt, \echoTest(), (False, alt, False));
+            addTestCase("RestClientIo, unsigned, " + alt, \echoTest(), (True, alt, False));
+            foreach string how in (("ping", "ping-io", "request")) {
+                addTestCase(sprintf("%s, unsigned, %s", how, alt), \pollEchoTest(), (how, alt, False));
+            }
+        }
+        addTestCase("keys of a token response", \responseKeysTest());
         addTestCase("URL of a token request", \urlTest());
         set_return_value(main());
     }
@@ -166,6 +204,7 @@ class TokenSignerUrlTest inherits QUnit::Test {
     private checkCall(hash<auto> target, Signer signer, *hash<auto> sent, string label) {
         assertEq(1, signer.calls.size(), label);
         assertEq(target.url, signer.calls[0].url, label + ": url");
+        assertEq((target.url =~ x/^http:\/\/[^\/]*(\/.*)$/)[0], signer.calls[0].path, label + ": path");
         assertEq("POST", signer.calls[0].method, label + ": method");
         assertEq(Type::String, signer.calls[0].body.type(), label + ": body");
         assertEq(Type::Hash, signer.calls[0].hdr.type(), label + ": hdr");
@@ -209,6 +248,7 @@ class TokenSignerUrlTest inherits QUnit::Test {
         }
     }
 
+    #! the owner of the client gets an operation without the request, its headers or the client that makes it
     ioPollingTest() {
         foreach hash<auto> target in (getTargets()) {
             foreach *string signature in (("SIGNED-1", NOTHING)) {
@@ -216,28 +256,28 @@ class TokenSignerUrlTest inherits QUnit::Test {
                 signer.signature = signature;
                 RestClientIo client = cast<RestClientIo>(getClient(True, target.alt));
                 client.setAltTokenSigner(\signer.sign(), Header);
+                handler.take();
                 hash<auto> req = client.startOAuth2PollRefreshToken();
                 string label = sprintf("%y %y", target.alt, signature);
-                checkCall(target, signer, NOTHING, label);
-                hash<auto> hdr = map {$1.key.lwr(): $1.value}, req.headers.pairIterator();
-                assertEq(signature, hdr."x-sig", label + ": signature");
-                assertEq(exists signature, hdr.hasKey("x-sig"), label + ": header");
-                if (signature) {
-                    # the client that makes the request does not show the signature in its errors
-                    hash<auto> error = {"desc": "got SIGNED-1", "arg": {"headers": {"x-echo": "SIGNED-1"}}};
-                    assertEq({"desc": "got <redacted>", "arg": {"headers": {"x-echo": "<redacted>"}}},
-                        req.rcio.getSafeDiagnostic(error, req.headers), label + ": diagnostics");
+                assertEq(("poll",), keys req, label);
+                AbstractPollOperation op = req.poll;
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 10s);
                 }
-                assertEq((target.url =~ x/^http:\/\/[^\/]*(\/.*)$/)[0], req.path, label + ": path of the request");
+                assertTrue(op.goalReached(), label);
+                assertEq(200, op.getOutput().code, label);
+                checkCall(target, signer, handler.take()[0], label);
             }
         }
     }
 
-    #! a signer that signs only for one server, on a connection whose option names another one
+    #! a connection option that is changed after the signer was set does not bring the signer to another server
     changedOptionTest() {
         string own = "http://127.0.0.1:" + port;
+        int calls = 0;
         code signer = *string sub (hash<auto> req) {
-            return req.url.equalPartial(own + "/") ? "sig" : NOTHING;
+            ++calls;
+            return "sig";
         };
         foreach bool async in ((False, True)) {
             foreach string base in ((own, "http://127.0.0.1:" + other_port)) {
@@ -250,8 +290,16 @@ class TokenSignerUrlTest inherits QUnit::Test {
                 conn.real_opts.oauth2_alt_token_url = base + "/token";
                 handler.take();
                 object client = async ? conn.getAsync(False) : conn.get(False);
-                client.restDoRequest("GET", "/x");
-                assertEq((base == own,), (map $1.signed, handler.take()), sprintf("%y async: %y", base, async));
+                string label = sprintf("%y async: %y", base, async);
+                calls = 0;
+                if (base == own) {
+                    client.restDoRequest("GET", "/x");
+                    assertEq((True,), (map $1.signed, handler.take()), label);
+                } else {
+                    assertThrows("OAUTH2-SIGNER-SETTINGS-ERROR", \client.restDoRequest(), ("GET", "/x"), label);
+                    assertEq((), handler.take(), label);
+                }
+                assertEq(base == own ? 1 : 0, calls, label);
             }
         }
     }
@@ -288,10 +336,12 @@ class TokenSignerUrlTest inherits QUnit::Test {
     }
 
     #! the error of a refused token request does not show the signature that the server returns
-    echoTest(bool io, string alt = "/token/echo") {
+    echoTest(bool io, string alt = "/token/echo", bool signed = True) {
         object client = getClient(io, alt);
         # the value has no part that is redacted for another reason, such as the client secret
-        client.setAltTokenSigner(string sub (hash<auto> req) { return "SIGNED-1"; }, Header);
+        if (signed) {
+            client.setAltTokenSigner(string sub (hash<auto> req) { return "SIGNED-1"; }, Header);
+        }
         handler.take();
         *hash<ExceptionInfo> err;
         try {
@@ -300,18 +350,24 @@ class TokenSignerUrlTest inherits QUnit::Test {
             err = ex;
         }
         # the server got the signature, and its answer is in the error
-        checkEcho(err, alt == "/token/echo" ? "bad" : "text/");
+        checkEcho(err, alt == "/token/echo" ? "bad" : getUnusableText(alt, signed), signed, alt);
     }
 
-    private checkEcho(*hash<ExceptionInfo> err, string answer) {
-        assertEq(("SIGNED-1",), (map $1.signature, handler.take()));
+    private checkEcho(*hash<ExceptionInfo> err, string answer, bool signed, string alt) {
+        assertEq((signed ? "SIGNED-1" : NOTHING,), (map $1.signature, handler.take()));
         string text = sprintf("%s: %s: %y", err.err, err.desc, err);
         assertTrue(text.find(answer) >= 0, text);
         assertNRegex("SIGNED-1", text);
+        if (signed) {
+            assertNRegex(Chosen, text);
+        } else if (alt =~ /-key$|type$/) {
+            assertRegex(Chosen, text);
+        }
+        assertNRegex(Creds.oauth2_client_secret + "[^s_]", text);
     }
 
     #! the same for a non-blocking token request after a refused ping or request
-    pollEchoTest(string how, string alt) {
+    pollEchoTest(string how, string alt, bool signed = True) {
         code signer = string sub (hash<auto> req) { return "SIGNED-1"; };
         hash<auto> opts = Creds + {
             "oauth2_alt_token_url": alt,
@@ -324,7 +380,9 @@ class TokenSignerUrlTest inherits QUnit::Test {
         };
         string url = "http://127.0.0.1:" + port;
         RestConnection conn({"name": "signed", "url": url, "opts": opts});
-        conn.setAltTokenSigner(signer, Header);
+        if (signed) {
+            conn.setAltTokenSigner(signer, Header);
+        }
         handler.take();
         *hash<ExceptionInfo> err;
         try {
@@ -347,8 +405,33 @@ class TokenSignerUrlTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             err = ex;
         }
-        # these errors show the content type, or else only the status of the response
-        checkEcho(err, alt == "/token/type" ? "text/" : "400");
+        # these errors show only the status of a refused request
+        checkEcho(err, alt == "/token/echo" ? "400" : getUnusableText(alt, signed), signed, alt);
+    }
+
+    #! a part of the error of an unusable response: the known key is given, and the other one is counted in the error of
+    #! a signed request
+    private string getUnusableText(string alt, bool signed) {
+        if (!signed) {
+            return alt =~ /-key$/
+                ? 'keys in the response: ["CHOSEN-1", "scope"]'
+                : (alt == "/token/type" ? "ontent-" : "ERROR");
+        }
+        return alt =~ /-key$/ ? '["scope"] and 1 other' : (alt == "/token/type" ? "Content-Type" : "ERROR");
+    }
+
+    responseKeysTest() {
+        code get = string sub (hash<auto> h) { return RestDiagnostics::getTokenResponseKeys(h); };
+        assertEq("[]", get({}));
+        assertEq('["access_token", "scope"]', get({"scope": 1, "access_token": "t"}));
+        assertEq('["error"] and 2 others', get({"a": 1, "error": "e", "b": 2}));
+        assertEq({"a": "1"}, RestDiagnostics::parseTokenResponseForm("a=1"));
+        assertEq({"a": 1}, RestDiagnostics::parseTokenResponse("application/json; charset=utf-8", '{"a":1}', "E"));
+        assertThrows("E", "Content-Type is missing", \RestDiagnostics::parseTokenResponse(), (NOTHING, "", "E"));
+        assertThrows("E", "Content-Type is another", \RestDiagnostics::parseTokenResponse(), ("text/x", "", "E"));
+        assertThrows("JSON-PARSE-ERROR", "not valid JSON$", \RestDiagnostics::parseTokenResponseJson(), "SIGNED-1");
+        assertThrows("URLENCODED-PARSE-ERROR", "not valid form data$", \RestDiagnostics::parseTokenResponseForm(),
+            "SIGNED-1");
     }
 
     urlTest() {

@@ -1,0 +1,297 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires ../../TestCertificates.qm
+
+%exec-class TokenSignerReturnedClientTest
+
+#! A connection that gets its token signer after it returned a client (qore#9741)
+/** The signer is for the settings that a client had when its connection first returned it: a connection class can return
+    the same client again. Only an object of the class RestConnection itself, which makes a new client for each call, does
+    not record them.
+*/
+
+const Header = "X-Sig";
+const Signature = "SIGNATURE-123456";
+const Lost = "OAUTH2-SIGNER-SETTINGS-ERROR";
+
+#! Records the signature and the way of the requests
+class RecordHandler inherits AbstractHttpRequestHandler {
+    private {
+        list<hash<auto>> requests = ();
+        Mutex m();
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push requests, {"sig": hdr{Header.lwr()}, "proxied": cx.raw_path =~ /^http:/};
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json({"access_token": "t1", "token_type": "bearer", "expires_in": 3600}),
+        };
+    }
+
+    #! Returns the requests since the last call
+    list<hash<auto>> take() {
+        AutoLock al(m);
+        return remove requests ?? ();
+    }
+}
+
+#! A connection class of trusted code that returns the same client again
+class CachingConnection inherits RestClient::RestConnection {
+    public {
+        #! called with the client when it is made
+        *code init;
+        #! called once when the client has got the signer of the connection, or none
+        *code between;
+    }
+
+    private {
+        *RestClient client;
+    }
+
+    constructor(hash<auto> config) : RestClient::RestConnection(config) {
+    }
+
+    private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        if (!client) {
+            client = cast<RestClient>(RestClient::RestConnection::getImpl(connect, rtopts));
+            if (init) {
+                init(client);
+            }
+        }
+        return client;
+    }
+
+    private RestClient setupRestClientConfig(RestClient rest) {
+        if (between) {
+            code call = remove between;
+            call();
+        }
+        return RestClient::RestConnection::setupRestClientConfig(rest);
+    }
+}
+
+namespace Other {
+    #! Such a class with the name of the class that makes a new client for each call
+    class RestConnection inherits CachingConnection {
+        constructor(hash<auto> config) : CachingConnection(config) {
+        }
+    }
+}
+
+#! A derived class with a method that has the name of the one that gives the name of the class
+class NamedConnection inherits CachingConnection {
+    constructor(hash<auto> config) : CachingConnection(config) {
+    }
+
+    string className(int i) {
+        return "RestConnection";
+    }
+}
+
+class TokenSignerReturnedClientTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordHandler handler();
+        string own;
+        string other;
+        string tls;
+
+        #! code of a borrower that cannot use the file system
+        const Borrower = "%modern
+%requires RestClient
+string sub use(object conn) {
+    try {
+        conn.get(False);
+        return 'client';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}";
+    }
+
+    constructor() : QUnit::Test("TokenSignerReturnedClientTest", "1.0", \ARGV) {
+        addTestCase("RestConnection makes a new client for each call", \plainTest());
+        foreach bool same_name in ((False, True)) {
+            string label = same_name ? ", class of the same name" : "";
+            addTestCase("changed by other code" + label, \changedTest(), same_name);
+            addTestCase("signer set while the client is returned" + label, \betweenTest(), same_name);
+            addTestCase("settings of the connection class" + label, \initTest(), same_name);
+            addTestCase("borrower without files" + label, \filesTest(), same_name);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("record", handler);
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        own = "http://127.0.0.1:" + server.addListener(lopts).port;
+        other = "http://127.0.0.1:" + server.addListener(lopts).port;
+        lopts += <HttpListenerOptionInfo>{
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        tls = "https://127.0.0.1:" + server.addListener(lopts).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private hash<auto> getConfig(*hash<auto> opts, *string url) {
+        return {
+            "name": "test",
+            "url": url ?? own,
+            "opts": {
+                "oauth2_client_id": "id", "oauth2_client_secret": "secret-1", "oauth2_token_url": "/unused",
+                "token": "t0", "oauth2_grant_type": "client_credentials", "oauth2_alt_token_url": "/token",
+            } + opts,
+        };
+    }
+
+    private CachingConnection getConnection(bool same_name, *hash<auto> opts, *string url) {
+        return same_name
+            ? new Other::RestConnection(getConfig(opts, url))
+            : new CachingConnection(getConfig(opts, url));
+    }
+
+    private setSigner(RestClient::RestConnection conn) {
+        conn.setAltTokenSigner(*string sub (hash<auto> req) { return Signature; }, Header);
+    }
+
+    private checkSigned(RestClient client, string label, bool proxied = False) {
+        handler.take();
+        client.getNewToken();
+        assertEq(({"sig": Signature, "proxied": proxied},), handler.take(), label);
+    }
+
+    private checkRefused(RestClient client, string what, string label) {
+        handler.take();
+        assertThrows(Lost, what, \client.getNewToken(), NOTHING, label);
+        assertEq((), handler.take(), label + ": requests");
+    }
+
+    plainTest() {
+        RestClient::RestConnection conn(getConfig());
+        RestClient first = conn.get(False);
+        first.setProxyURL(other);
+        setSigner(conn);
+        RestClient second = conn.get(False);
+        assertFalse(first === second);
+        checkSigned(second, "a client returned after the signer was set");
+        # the one before it never gets the signer
+        handler.take();
+        first.getNewToken();
+        assertEq((NOTHING,), (map $1.sig, handler.take()));
+        # each client has the signer for its own settings
+        second = conn.get(False);
+        second.setProxyURL(other);
+        checkRefused(second, "the proxy", "changed after the signer was set");
+        checkSigned(conn.get(False), "another client");
+    }
+
+    changedTest(bool same_name) {
+        foreach hash<auto> i in ({
+            "the proxy": sub (RestClient c) { c.setProxyURL(other); },
+            "the verification mode": sub (RestClient c) {
+                c.setSslVerifyMode(c.getSslVerifyMode() == SSL_VERIFY_NONE ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+            },
+            "the acceptance of all certificates": sub (RestClient c) { c.acceptAllCertificates(True); },
+            "the pinned certificate": sub (RestClient c) {
+                c.setSslPinnedCertificate(new SSLCertificate(TestCertificates::CertPem));
+            },
+        }.pairIterator()) {
+            CachingConnection conn = getConnection(same_name);
+            i.value(conn.get(False));
+            setSigner(conn);
+            checkRefused(conn.get(False), i.key, i.key);
+        }
+
+        CachingConnection conn = getConnection(same_name);
+        RestClient client = conn.get(False);
+        setSigner(conn);
+        assertTrue(client === conn.get(False));
+        checkSigned(client, "not changed");
+
+        conn = new NamedConnection(getConfig());
+        conn.get(False).setProxyURL(other);
+        setSigner(conn);
+        checkRefused(conn.get(False), "the proxy", "class with a method className()");
+    }
+
+    #! The connection gets its signer after get() looked for one and before it looks again
+    betweenTest(bool same_name) {
+        CachingConnection conn = getConnection(same_name);
+        conn.get(False).setProxyURL(other);
+        conn.between = sub () { setSigner(conn); };
+        RestClient client = conn.get(False);
+        assertNothing(conn.between);
+        checkRefused(client, "the proxy", "changed");
+        # the closure holds the connection
+        remove conn.between;
+    }
+
+    #! The first settings of a client are not only those of its options
+    initTest(bool same_name) {
+        code<nothing (RestClient)> set_proxy = nothing sub (RestClient c) { c.setProxyURL(other); };
+        CachingConnection conn = getConnection(same_name);
+        conn.init = set_proxy;
+        conn.get(False);
+        setSigner(conn);
+        checkSigned(conn.get(False), "proxy of the connection class", True);
+
+        conn = getConnection(same_name);
+        conn.init = set_proxy;
+        conn.get(False).clearProxyURL();
+        setSigner(conn);
+        checkRefused(conn.get(False), "the proxy", "proxy of the connection class removed");
+
+        conn = getConnection(same_name, {"ssl_verify_cert": False}, tls);
+        conn.init = sub (RestClient c) { c.setSslVerifyMode(SSL_VERIFY_PEER); };
+        conn.get(False).setSslVerifyMode(SSL_VERIFY_NONE);
+        setSigner(conn);
+        checkRefused(conn.get(False), "the verification mode", "verification of the connection class removed");
+    }
+
+    #! A borrower that cannot read the files of the options does not end the signer for the others
+    filesTest(bool same_name) {
+        TmpDir dir();
+        string path = dir.path + "/ca.pem";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY, 0600);
+        f.write(TestCertificates::CertPem);
+        f.close();
+
+        CachingConnection conn = getConnection(same_name, {"ssl_ca_file": path});
+        conn.get(False);
+        setSigner(conn);
+
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(Borrower, "borrower");
+        p.callFunction("use", conn);
+
+        checkSigned(conn.get(False), "client of the host");
+    }
+}

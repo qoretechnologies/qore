@@ -39,15 +39,12 @@ public class CircleDataProviderFactory inherits DataProvider::AbstractDataProvid
     }
 
     private {
-        #! Factory singleton
-        static CircleDataProviderFactory factory;
+        #! Factory singleton; created with the module, as every caller gets it (qore#9806)
+        static CircleDataProviderFactory factory();
     }
 
     #! Returns the singleton factory
     static CircleDataProviderFactory getFactory() {
-        if (!factory) {
-            factory = new CircleDataProviderFactory();
-        }
         return factory;
     }
 

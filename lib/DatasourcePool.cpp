@@ -35,6 +35,7 @@
 #include "qore/intern/QoreQueueIntern.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/qore_thread_intern.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -853,6 +854,12 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
         ++stats_hits;
         //printd(5, "DatasourcePool::getDSIntern() this: %p returning already allocated ds: %p\n", this, pool[i->second]);
         return pool[i->second];
+    }
+
+    // the cleanup of the pool as a thread resource rolls the transaction back, which runs the mutation observer (Qore
+    // code), and that can take a connection of another pool each time when the thread ends (qore#9699)
+    if (qore_check_set_thread_resource(xsink)) {
+        return nullptr;
     }
 
     // will be a new allocation, not already in a transaction

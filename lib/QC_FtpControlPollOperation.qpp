@@ -1263,6 +1263,10 @@ bool FtpPortAcceptPollOperation::goalReached() {
 
 //! Returns the accepted socket QoreObject
 /** @return the accepted Socket object, or NOTHING if not yet accepted
+
+    @note the @ref Qore::Socket "Socket" is created in a step of the operation, which can be on another thread, and
+    kept by the operation: it does not have the sandbox provenance and the owner of the code that calls this method
+    (see @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()")
 */
 *Socket FtpPortAcceptPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
     return priv->getOutput();

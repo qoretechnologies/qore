@@ -167,6 +167,17 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         int created = 0;
     }
 
+    private:internal {
+        #! Opens the location of the \c path option with the access of the code that created the provider
+        /** A provider that was deserialized has none, and it is not used if a derived class has changed the path:
+            the code that writes opens the location then
+        */
+        transient *code<OutputStreamWrapper()> opener;
+
+        #! The path that @ref opener opens
+        transient *string prepared_path;
+    }
+
     #! Creates the provider from typed options
     /** @param options provider options
 
@@ -178,6 +189,10 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
                 "provide one or the other, not both";
         }
         opts = options;
+        if (opts.path) {
+            opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path);
+            prepared_path = opts.path;
+        }
     }
 
     #! Creates the provider from untyped options
@@ -186,6 +201,10 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
         if (exists opts.path && exists opts.stream) {
             throw "YAML-WRITE-OPTION-ERROR", "options `path` and `stream` are mutually exclusive; "
                 "provide one or the other, not both";
+        }
+        if (opts.path) {
+            opener = FileLocationHandler::prepareOutputStreamForLocation(opts.path);
+            prepared_path = opts.path;
         }
     }
 
@@ -247,12 +266,8 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     commit() {
         binary data = getData();
         if (opts.path) {
-            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(opts.path);
-            on_exit {
-                os.close();
-                os.waitForIo();
-            }
-            os.write(data);
+            ProviderOutputStream::writeAll(prepared_path == opts.path ? opener()
+                : FileLocationHandler::getOutputStreamForLocation(opts.path), data);
         } else if (opts.stream) {
             opts.stream.write(data);
         }

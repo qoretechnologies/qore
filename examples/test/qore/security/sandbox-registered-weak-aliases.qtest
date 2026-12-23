@@ -143,7 +143,7 @@ code sub host_fn(string name) {
 
 #! returns the hash that the registered variable holds
 hash<auto> sub host_get() {
-    return fn.get();
+    return fn{"get"}();
 }
 
 #! returns the hash that the registered variable whose type needs no scan holds
@@ -468,7 +468,7 @@ string sub pair_own_object() {
     #! asserts a refusal and that the variable's hash is unchanged
     private assertRefused(string rv, string label, hash<auto> expected = {"a": 1, "sub": {"x": 1, "y": "s"}}) {
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", rv, label);
-        assertEq(expected, fn.get(), label + ": the hash is unchanged");
+        assertEq(expected, fn{"get"}(), label + ": the hash is unchanged");
     }
 
     capturedGovernedTest() {
@@ -493,10 +493,10 @@ string sub pair_own_object() {
         # a host write through its alias of the variable's hash makes its change on a copy of it (committed after its
         # graph is marked): the hash that the variable holds then is marked as before, an alias of it is refused
         fn.alias_write("hk", 1);
-        assertEq(1, fn.get().hk);
+        assertEq(1, fn{"get"}().hk);
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_get", "obj"),
             "getter object after a host write");
-        assertFalse(fn.get().hasKey("gI"), "the hash is unchanged by the tenant");
+        assertFalse(fn{"get"}().hasKey("gI"), "the hash is unchanged by the tenant");
     }
 
     capturedRestrictedTest() {
@@ -554,13 +554,13 @@ string sub pair_own_object() {
         # the host writes the nested hash through two aliases: the change reaches the variable, and is marked
         HostBox b();
         fn.nested_alias_write("k", b);
-        assertTrue(fn.get().sub.k == b);
+        assertTrue(fn{"get"}().sub.k == b);
         assertTrue(SandboxManager::isRegisteredObject(b));
         # the nested hash is pinned now: a tenant's alias of it from the getter is refused
         Program p = tenant();
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ref_alias_nested", "data"), "after");
-        assertTrue(fn.get().sub.k == b);
-        assertEq(3, fn.get().sub.size());
+        assertTrue(fn{"get"}().sub.k == b);
+        assertEq(3, fn{"get"}().sub.size());
     }
 
     pinnedBeforeRegistrationTest() {
@@ -602,11 +602,11 @@ string sub pair_own_object() {
         HostBox b();
         b.v = new HostBox();
         fn.alias_write("k", b);
-        assertTrue(fn.get().k == b);
+        assertTrue(fn{"get"}().k == b);
         assertTrue(SandboxManager::isRegisteredObject(b));
         assertTrue(SandboxManager::isRegisteredObject(b.v));
         # the alias that a tenant makes after the host's change sees it: the container kept its identity
-        assertTrue(fn.get().k == b);
+        assertTrue(fn{"get"}().k == b);
         HostBox c();
         fn.alias_push(c);
         assertEq(3, fn.lget().size());
@@ -615,10 +615,10 @@ string sub pair_own_object() {
         # a governed change that would drop the host's object is still refused through the variable
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_get", "data"),
             "governed after");
-        assertTrue(fn.get().k == b);
+        assertTrue(fn{"get"}().k == b);
         # host plain data
         fn.alias_write("n", 7);
-        assertEq(7, fn.get().n);
+        assertEq(7, fn{"get"}().n);
     }
 
     hostMarkFailureTest() {
@@ -631,12 +631,12 @@ string sub pair_own_object() {
         HostBox b();
         assertThrows("SANDBOX-REGISTRATION-ERROR", "itself",
             sub () { call_function("dbg_with_object_storage_locked", b, sub () { fn.alias_write("k", b); }); });
-        assertEq({"a": 1, "sub": {"x": 1, "y": "s"}}, fn.get(), "the hash is unchanged");
+        assertEq({"a": 1, "sub": {"x": 1, "y": "s"}}, fn{"get"}(), "the hash is unchanged");
         # the object found was marked before it was read (over-marking, as for a member write)
         assertTrue(SandboxManager::isRegisteredObject(b));
         # without the lock, the change is made and marked
         fn.alias_write("k", b);
-        assertTrue(fn.get().k == b);
+        assertTrue(fn{"get"}().k == b);
 
         # a member's container
         rec = new HostRec();
@@ -661,13 +661,13 @@ string sub pair_own_object() {
         # the alias is made first (through the variable's owner, whose own registered write would take the debug hooks
         # below), so that the hooks act on the commit of the write through the alias only
         fn.pin();
-        hash<auto> w := fn.get();
+        hash<auto> w := fn{"get"}();
         # the walk finds the lock of the object that the change adds held by another thread: it waits for it, and the
         # change is made
         HostBox b();
         call_function("dbg_registration_walk_busy");
         w.k = b;
-        assertTrue(fn.get().k == b);
+        assertTrue(fn{"get"}().k == b);
         assertTrue(SandboxManager::isRegisteredObject(b));
 
         # another change of the hash is committed through the same alias while it waits (the alias is a variable that a
@@ -678,26 +678,26 @@ string sub pair_own_object() {
         on_exit call_function("dbg_registered_write_wait_hook");
         call_function("dbg_registration_walk_busy");
         assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { w.k2 = b2; });
-        assertEq(1, fn.get().m, "the other change is kept");
-        assertFalse(fn.get().hasKey("k2"), "the change is not made");
+        assertEq(1, fn{"get"}().m, "the other change is kept");
+        assertFalse(fn{"get"}().hasKey("k2"), "the change is not made");
 
         # a weak reference held by a member of an object: the object's lock is released while the thread waits (the
         # other thread writes through the same member), and taken again
         HostBox holder_box();
-        holder_box.v := fn.get();
+        holder_box.v := fn{"get"}();
         HostBox b3();
         call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { holder_box.v.m2 = 2; }); });
         call_function("dbg_registration_walk_busy");
         assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { holder_box.v.k3 = b3; });
-        assertEq(2, fn.get().m2, "member: the other change is kept");
-        assertFalse(fn.get().hasKey("k3"), "member: the change is not made");
+        assertEq(2, fn{"get"}().m2, "member: the other change is kept");
+        assertFalse(fn{"get"}().hasKey("k3"), "member: the change is not made");
         # with no change meanwhile, the write waits and is made; the object's lock is held again after the wait
         call_function("dbg_registration_walk_busy");
         holder_box.v.k4 = b3;
-        assertTrue(fn.get().k4 == b3);
+        assertTrue(fn{"get"}().k4 == b3);
         assertTrue(SandboxManager::isRegisteredObject(b3));
         holder_box.v.k5 = 5;
-        assertEq(5, fn.get().k5);
+        assertEq(5, fn{"get"}().k5);
 
         # objects that another thread writes while the host stores them through the alias: every write is made
         int failures = 0;
@@ -722,7 +722,7 @@ string sub pair_own_object() {
             }
             stop = True;
             done.waitForZero();
-            assertTrue(fn.get(){"s" + i} == o);
+            assertTrue(fn{"get"}(){"s" + i} == o);
             assertTrue(SandboxManager::isRegisteredObject(o));
         }
         assertEq(0, failures);
@@ -852,15 +852,15 @@ string sub pair_own_object() {
         Program iso = tenant("q8936-weak-domain");
         foreach hash<auto> c in ({"label": "governed", "p": gov}, {"label": "isolation", "p": iso}) {
             assertEq("ok", c.p.callFunction("getter_alias", "host_get", "obj"), c.label);
-            auto v = fn.get().gI;
+            auto v = fn{"get"}().gI;
             assertEq("TBox", v.className(), c.label);
             assertFalse(SandboxManager::isRegisteredObject(v), c.label);
         }
         assertEq("ok", gov.callFunction("ref_alias", "give", "obj"));
-        assertEq("TBox", fn.get().k.className());
+        assertEq("TBox", fn{"get"}().k.className());
         HostBox b();
         fn.alias_write("h", b);
-        assertTrue(fn.get().h == b);
+        assertTrue(fn{"get"}().h == b);
         assertFalse(SandboxManager::isRegisteredObject(b));
 
         # an unregistered object of the host

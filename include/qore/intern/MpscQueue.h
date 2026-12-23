@@ -67,20 +67,33 @@ public:
         }
     }
 
+    //! An element of the queue
+    struct Node {
+        std::atomic<Node*> next{nullptr};
+        T data{};
+
+        Node() = default;
+        explicit Node(T&& d) : data(std::move(d)) {}
+    };
+
     // Non-copyable, non-movable
     MpscQueue(const MpscQueue&) = delete;
     MpscQueue& operator=(const MpscQueue&) = delete;
 
     //! Push an item by copy (wait-free, safe from any thread)
     void push(const T& item) {
-        Node* node = new Node(T(item));
-        Node* prev = tail.exchange(node, std::memory_order_acq_rel);
-        prev->next.store(node, std::memory_order_release);
+        pushNode(new Node(T(item)));
     }
 
     //! Push an item by move (wait-free, safe from any thread)
     void push(T&& item) {
-        Node* node = new Node(std::move(item));
+        pushNode(new Node(std::move(item)));
+    }
+
+    //! Push an element that the caller made before, and that the queue takes (wait-free, safe from any thread)
+    /** Allocates nothing, so it cannot fail: for a push that must not be lost when memory is short
+    */
+    void pushNode(Node* node) noexcept {
         // Atomically swap tail to point to new node; prev_tail->next will link to it
         Node* prev = tail.exchange(node, std::memory_order_acq_rel);
         // Link previous tail to new node — this makes the node visible to the consumer
@@ -138,14 +151,6 @@ public:
     }
 
 private:
-    struct Node {
-        std::atomic<Node*> next{nullptr};
-        T data{};
-
-        Node() = default;
-        explicit Node(T&& d) : data(std::move(d)) {}
-    };
-
     Node* head;                     //!< Consumer reads from here (single-threaded)
     std::atomic<Node*> tail;        //!< Producers CAS here (multi-threaded)
 };

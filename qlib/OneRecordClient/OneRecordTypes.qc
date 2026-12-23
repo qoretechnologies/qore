@@ -669,6 +669,33 @@ public hashdecl OneRecordClientOptions {
     #! Proxy URL for connecting through an HTTP/HTTPS proxy (qore#9722)
     *string proxy;
 
+    #! Extra default HTTP headers for all requests (qore#9749)
+    *hash<auto> headers;
+
+    #! Maximum response body size in bytes (qore#9749)
+    *int max_response_body_size;
+
+    #! Additional sensitive header names stripped on cross-origin redirects (qore#9749)
+    *list<string> sensitive_headers;
+
+    #! Maximum number of HTTP redirects to follow (qore#9749)
+    *int max_redirects;
+
+    #! If True, return redirect responses without following them (qore#9749)
+    auto redirect_passthru;
+
+    #! Character encoding assumed for text response bodies without an encoding declaration (qore#9749)
+    *string assume_encoding;
+
+    #! HTTP protocol version ("auto", "1.0", "1.1", "2.0", "3.0") (qore#9749)
+    *string http_version;
+
+    #! Username for HTTP Basic authentication (qore#9749)
+    *string username;
+
+    #! Password for HTTP Basic authentication (qore#9749)
+    *string password;
+
     /*  The TLS client options of the client (qore#9130), with the names and the values of
         @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions", checked with
         @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()" when the client is

@@ -45,12 +45,21 @@ class SealedOAuth2RestrictedTrustStoreTest inherits QUnit::Test {
             "unrestricted/token": "tok",
             "restricted-given-ca/token": "tok",
         };
+
+        #! the results of two tenants, the first of which makes the module read the shared CA certificates
+        const ExpectedTwoTenants = {
+            "first/token": "tok",
+            "second/token": "tok",
+            "second/first-interrupted": "tok",
+            "second/first-deleted": "tok",
+        };
     }
 
     constructor() : QUnit::Test("SealedOAuth2RestrictedTrustStoreTest", "1.0", \ARGV) {
         addTestCase("the endpoint's CA is trusted by default at the first restricted use only",
             \firstUseTrustedTest());
         addTestCase("no CA certificate is trusted by default at the first restricted use", \noneAtFirstUseTest());
+        addTestCase("the CA certificates read for one tenant serve another one", \twoTenantsTest());
         set_return_value(main());
     }
 
@@ -62,6 +71,13 @@ class SealedOAuth2RestrictedTrustStoreTest inherits QUnit::Test {
     noneAtFirstUseTest() {
         TmpDir dir("qore-9153-sealed-");
         assertEq(ExpectedNoneAtFirstUse, run("none-at-first-use", dir.path));
+    }
+
+    #! the certificates that the module keeps were read in a call of the first tenant, whose sandbox, interrupt and end
+    #! must not matter to the second one (qore#9806)
+    twoTenantsTest() {
+        TmpDir dir("qore-9806-sealed-");
+        assertEq(ExpectedTwoTenants, run("two-tenants", dir.path));
     }
 
     #! runs the worker with an empty default CA directory; the worker sets the default CA file

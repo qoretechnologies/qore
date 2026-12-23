@@ -108,6 +108,7 @@ class EpRunState {
         Condition cond();
         #! the number of extractions of the current batch in progress
         int pending = 0;
+        bool dropped = False;
         #! set by the close request
         bool closing = False;
     }
@@ -280,6 +281,7 @@ public class ExtractionPipeline {
         @throw EXTRACTION-ERROR if all retry attempts of an extraction fail; with \c batch_parallel > 1, the first
         error of a batch is raised once the batch's other extractions have ended, and no other batch is started
         @throw EXTRACTION-PIPELINE-CLOSED the pipeline was closed (close()) or the host asked it to close
+        @throw THREAD-ERROR the starter released the code of an extraction worker without running it
         @throw LOCK-ERROR (with Qorus; any exception of the host's registration) the host is closing and refuses the
         batch
     */
@@ -341,18 +343,7 @@ public class ExtractionPipeline {
                 }
                 code<nothing()> worker = ExtractionPipeline::makeWorker(self, run, state, batch_results, i, texts[i],
                     total, progress);
-                try {
-                    if (start_thread) {
-                        call_function(start_thread, worker);
-                    } else {
-                        background worker();
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    run.threadNotStarted();
-                    AutoLock al(state.m);
-                    --state.pending;
-                    rethrow;
-                }
+                run.startCountedThread(start_thread, worker, ExtractionPipeline::threadDone(state));
             }
             # the close request ends the wait
             {
@@ -362,6 +353,9 @@ public class ExtractionPipeline {
                 }
                 if (state.closing) {
                     ExtractionPipeline::throwClosed();
+                }
+                if (state.dropped) {
+                    throw "THREAD-ERROR", "an extraction thread did not run";
                 }
                 if (batch_results.error) {
                     hash<ExceptionInfo> ex = batch_results.error;
@@ -460,6 +454,18 @@ public class ExtractionPipeline {
         };
     }
 
+    #! Ends the wait for one worker, including a submission released without running it
+    private static code<nothing(bool)> threadDone(EpRunState state) {
+        return sub (bool ran) {
+            AutoLock al(state.m);
+            if (!ran) {
+                state.dropped = True;
+            }
+            --state.pending;
+            state.cond.broadcast();
+        };
+    }
+
     #! Returns the code of an extraction's thread
     /** The thread is a thread of the run; the extraction and its progress report are a callback of the run, which is
         not made once the run is closing; an error is recorded for the caller
@@ -467,14 +473,6 @@ public class ExtractionPipeline {
     private static code<nothing()> makeWorker(ExtractionPipeline pipeline, ProducerClose::ProducerCloseRun run,
             EpRunState state, EpBatchResults batch_results, int idx, string text, int total, *code progress) {
         return sub () {
-            # the thread's end is recorded last, after the batch's count, so that the run completes after it
-            on_exit run.threadEnded();
-            run.threadRunning();
-            on_exit {
-                AutoLock al(state.m);
-                --state.pending;
-                state.cond.broadcast();
-            }
             if (!run.enter()) {
                 return;
             }

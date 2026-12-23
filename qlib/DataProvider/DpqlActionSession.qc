@@ -960,20 +960,26 @@ public class DpqlActionSession {
 
     #! Parses a provider spec and returns a data provider
     private AbstractDataProvider getProviderFromSpec(string spec, *string subtype) {
-        string name = spec;
-        *string dp_opts = (name =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
-        if (dp_opts) {
-            name = replace(name, dp_opts, "");
-        } else {
-            name =~ s/{}//;
+        # the brackets are checked before anything is taken out of the spec: the errors below give the name, which
+        # must hold no text of the options (qore#9695)
+        if (exists (*string bad = dp_option_string_bracket_error(spec))) {
+            throw "CONTEXT-ERROR", sprintf("the option string of %s cannot be parsed: it must be one option string in "
+                "balanced curly brackets after the name, followed by nothing or a \"/\" path whose only curly "
+                "brackets are path parameters such as \"{id}\" (ex: \"swagger{schema=pets.json}/pets/{id}/get\")",
+                bad.val() ? sprintf("data provider %y", bad) : "a data provider");
         }
+        # the option string, if any, with its brackets; a "{" after the first "/" starts a path parameter
+        hash<auto> split = dp_split_option_string(spec);
+        string name = split.name;
+        *string dp_opts = split.opts;
 
         if (name =~ /^@/) {
             splice name, 0, 1;
             name =~ s/\/+$//;
             list<string> path = name.split("/");
             if (path.size() < 2) {
-                throw "CONTEXT-ERROR", sprintf("app action %y is incomplete; expecting @app/action", spec);
+                # the name without its options, which can hold a secret (qore#9695)
+                throw "CONTEXT-ERROR", sprintf("app action %y is incomplete; expecting @app/action", "@" + name);
             }
             return getProviderForAppAction(path[0], path[1], dp_opts);
         }
@@ -1013,11 +1019,22 @@ public class DpqlActionSession {
         }
         *hash<auto> options;
         if (opts) {
-            options = parse_to_qore_value(opts);
-            if (exists options && options.typeCode() != NT_HASH) {
-                throw "CONTEXT-ERROR", sprintf("option string for @%s/%s does not parse to type \"hash\"; got "
-                    "type %y instead", app_name, action_name, options.type());
+            # literal values and inline data only: an option string of DPQL text runs no %EVAL= and reads no file or
+            # URL of a placeholder; the error shows the fixed text of a LITERAL-VALUE-ERROR only, as any other error
+            # of the parser can quote the option string, which can hold a secret (qore#9695)
+            auto parsed;
+            try {
+                parsed = parse_to_qore_literal_value(opts);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "PARSE-ERROR", sprintf("the option string for @%s/%s cannot be parsed%s", app_name,
+                    action_name, ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
             }
+            # checked before the value is assigned to the hash
+            if (exists parsed && parsed.typeCode() != NT_HASH) {
+                throw "CONTEXT-ERROR", sprintf("option string for @%s/%s does not parse to type \"hash\"; got "
+                    "type %y instead", app_name, action_name, parsed.type());
+            }
+            options = parsed;
         }
         if (!options) {
             options = {};

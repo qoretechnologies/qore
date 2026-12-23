@@ -244,9 +244,6 @@ static std::string normalizeTypePaths(const std::string& sig);
 static const QoreMethod* findAOTStaticMethod(const QoreClass* qc, const char* method_name);
 static const QoreMethod* findAOTInstanceMethod(const QoreClass* qc, const char* method_name,
         const qore_class_private* class_ctx);
-static const AbstractQoreFunctionVariant* findAOTStaticMethodVariantByRef(
-        QoreProgram* pgm, const QoreMethod*& method, const QoreAOTStaticMethodRef& method_ref,
-        bool pseudo);
 static qore_class_private* getAOTVariantClassContext(const UserVariantBase* uvb);
 static std::string makeAOTQualifiedMethodName(const char* class_path, const char* method_name);
 
@@ -1641,9 +1638,28 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                 aot_slot_resolve_error() = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
                 return 0;
             }
-            const QoreMethod* m = findAOTStaticMethod(qc, method_name);
+            const QoreClass* self_cls = nullptr;
+            if (containing_signature) {
+                if (LocalVar* selfid = containing_signature->getSelfId()) {
+                    self_cls = QoreTypeInfo::getUniqueReturnClass(selfid->getTypeInfo());
+                }
+            }
+            const qore_class_private* call_class_ctx = self_cls
+                ? qore_class_private::get(*const_cast<QoreClass*>(self_cls)) : nullptr;
+            const QoreMethod* m = qore_aot_local_static_call(qc, method_ref);
             if (!m) {
-                m = findAOTInstanceMethod(qc, method_name, nullptr);
+                m = findAOTStaticMethod(qc, method_name);
+            }
+            if (!m) {
+                if (call_class_ctx && qore_class_private::runtimeCheckSelfClassAccess(*qc, call_class_ctx)) {
+                    m = findAOTInstanceMethod(qc, method_name, call_class_ctx);
+                } else if (findAOTInstanceMethod(qc, method_name, call_class_ctx)) {
+                    const char* caller_name = call_class_ctx ? call_class_ctx->name.c_str() : "<none>";
+                    aot_slot_resolve_error() = "cannot call non-static method '" + std::string(qc->getName())
+                        + "::" + method_name + "()' from class '" + caller_name + "': '"
+                        + qc->getName() + "' is not a base class of '" + caller_name + "'";
+                    return 0;
+                }
             }
             if (!m) {
                 if (const FunctionEntry* fe = qore_aot_resolve_function_entry_for_static_call_fallback(
@@ -1655,7 +1671,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
             }
             const AbstractQoreFunctionVariant* resolved_variant = nullptr;
             if (method_ref.sig_text) {
-                resolved_variant = findAOTStaticMethodVariantByRef(pgm, m, method_ref, false);
+                resolved_variant = qore_aot_resolve_static_method_variant(pgm, m, method_ref, false);
             }
             if (!m->isStatic()) {
                 std::string qualified_method_name = makeAOTQualifiedMethodName(ref1, method_name);
@@ -1756,7 +1772,7 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
             if (method_ref.abstract_self_call) {
                 // a call to an abstract method: looked up by name at run time, with no variant
             } else if (method_ref.sig_text) {
-                resolved_variant = findAOTStaticMethodVariantByRef(pgm, m, method_ref, false);
+                resolved_variant = qore_aot_resolve_static_method_variant(pgm, m, method_ref, false);
             } else if (method_ref.arg_type_sig && *method_ref.arg_type_sig) {
                 MethodFunctionBase* mfb = qore_method_private::get(*const_cast<QoreMethod*>(m))->getFunction();
                 std::string variant_error;
@@ -2735,6 +2751,12 @@ const QoreMethod* qore_aot_find_named_method(const QoreClass* qc, const char* me
 
 // documented in QoreAOT.h
 std::string qore_aot_object_method_ref_name(const ParseObjectMethodReferenceNode* omr) {
+    if (omr->isBraceCall()) {
+        return std::string(1, '\x03') + omr->getMethodName();
+    }
+    if (omr->isBraceReference()) {
+        return std::string(1, omr->isDeclaredHashBraceReference() ? '\x05' : '\x04') + omr->getMethodName();
+    }
     const QoreClass* qc = omr->getInheritedMethodClass();
     if (!qc) {
         return omr->getMethodName();
@@ -2791,6 +2813,12 @@ bool qore_aot_decode_object_method_ref(QoreProgram* pgm, const char* ref, const 
 // documented in QoreAOT.h
 ParseObjectMethodReferenceNode* qore_aot_make_object_method_ref(QoreProgram* pgm, QoreValue target,
         const char* ref) {
+    const bool brace_call = ref && ref[0] == '\x03';
+    const bool brace_ref_hash = ref && ref[0] == '\x05';
+    const bool brace_ref = brace_ref_hash || (ref && ref[0] == '\x04');
+    if (brace_call || brace_ref) {
+        ++ref;
+    }
     const char* method_name;
     const QoreClass* declared_class;
     const QoreMethod* method;
@@ -2802,6 +2830,11 @@ ParseObjectMethodReferenceNode* qore_aot_make_object_method_ref(QoreProgram* pgm
         strdup(method_name));
     if (method) {
         rv->setParseResolution(declared_class, method);
+    }
+    if (brace_call) {
+        rv->setBraceCall();
+    } else if (brace_ref) {
+        rv->setBraceReference(brace_ref_hash);
     }
     return rv;
 }
@@ -2960,7 +2993,7 @@ static const QoreMethod* findAOTStaticCallMethodByName(const QoreClass* qc, cons
     return findAOTInstanceMethod(qc, method_name, nullptr);
 }
 
-static const AbstractQoreFunctionVariant* findAOTStaticMethodVariantByRef(
+const AbstractQoreFunctionVariant* qore_aot_resolve_static_method_variant(
         QoreProgram* pgm, const QoreMethod*& method, const QoreAOTStaticMethodRef& method_ref,
         bool pseudo) {
     if (!method || !method_ref.sig_text) {
@@ -5005,9 +5038,25 @@ static QoreAOTContext* buildContextFromSlotMap(
                     }
                     qc = findAOTClassByPathInContext(pgm, ref1, call_class_ctx, false);
                     if (qc) {
-                        const QoreMethod* m = findAOTStaticMethod(qc, method_name);
+                        const QoreMethod* m = qore_aot_local_static_call(qc, method_ref);
                         if (!m) {
-                            m = findAOTInstanceMethod(qc, method_name, call_class_ctx);
+                            m = findAOTStaticMethod(qc, method_name);
+                        }
+                        if (!m) {
+                            if (call_class_ctx && qore_class_private::runtimeCheckSelfClassAccess(*qc, call_class_ctx)) {
+                                m = findAOTInstanceMethod(qc, method_name, call_class_ctx);
+                            } else if (findAOTInstanceMethod(qc, method_name, call_class_ctx)) {
+                                const char* caller_name = call_class_ctx ? call_class_ctx->name.c_str() : "<none>";
+                                setAOTExprSlotResolveError(i, expr_kind_name,
+                                    "cannot call non-static method '" + std::string(qc->getName())
+                                        + "::" + method_name + "()' from class '" + caller_name + "': '"
+                                        + qc->getName() + "' is not a base class of '" + caller_name + "'");
+                                if (call_args) {
+                                    call_args->deref(nullptr);
+                                }
+                                has_unsupported = true;
+                                continue;
+                            }
                         }
                         if (m) {
                             const QoreTypeInfo* receiver_type_info = nullptr;
@@ -5038,7 +5087,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                             }
                             const AbstractQoreFunctionVariant* resolved_variant = nullptr;
                             if (method_ref.sig_text) {
-                                resolved_variant = findAOTStaticMethodVariantByRef(pgm, m, method_ref, false);
+                                resolved_variant = qore_aot_resolve_static_method_variant(pgm, m, method_ref, false);
                             }
                             QoreParseListNode* pln = makeAOTParseArgsFromList(call_args);
                             AbstractFunctionCallNode* call_node = nullptr;

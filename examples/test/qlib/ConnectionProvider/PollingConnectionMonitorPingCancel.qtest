@@ -74,8 +74,8 @@ class WindowController inherits AsyncSocketIo::AsyncSocketIoController {
     }
 
     #! Runs the given hook in the next cancellation of the operations of the given owner
-    arm(string owner, code hook) {
-        self.owner = owner;
+    arm(PollingConnectionMonitor monitor, string name, code hook) {
+        owner = sprintf("pcm:%s:%s", get_object_unique_hash(monitor), name);
         self.hook = hook;
     }
 
@@ -536,7 +536,7 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         int tid = m.reached.get(EventWait);
         # the schedulings of the thread of the first ping in the window
         list<hash<auto>> window_scheduled = ();
-        ctl.arm("pcm:" + name, sub () {
+        ctl.arm(m, name, sub () {
             # the entry is still the one that is replaced
             assertEq("idle", m.getInfo().connections{name});
             m.scheduled.clear();
@@ -622,7 +622,7 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         HttpConnection new_conn = conn(name);
         # the TID of the thread of the ping that starts on the entry that is replaced
         int stale_tid;
-        ctl.arm("pcm:" + name, sub () {
+        ctl.arm(m, name, sub () {
             # the events of the tasks that ended before; the task of the stale ping ends after this
             m.done.clear();
             # the first ping is still in its first step
@@ -681,7 +681,7 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         Queue in_window();
         # the caller waits here, a cancellation point, until the test has cancelled it
         Queue cancelled();
-        ctl.arm("pcm:" + name, sub () {
+        ctl.arm(m, name, sub () {
             in_window.push(gettid());
             cancelled.get(EventWait);
         });

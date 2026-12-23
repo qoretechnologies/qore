@@ -51,12 +51,16 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
                 "literal [1, \"two\"]",
             "global list: ok",
             "global: ok",
+            "module before teardown: 0",
             "namespace variable: ok",
             "object in nested lists held by a global: nested",
             "object moved out of a captured variable to a global: moved",
             "objects handed to a global: hand, queue size 0",
             "sole constant object: ok",
+            "thread data: stderr set, top released, class released, module ok, enum 42, static released",
             "top-level local: ok",
+            "warm reader: released",
+            "warm reader: set",
         );
     }
 
@@ -102,6 +106,7 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
             assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
             hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env, exe));
             assertEq(0, r.rc, sprintf("AOT %s: exit status; stderr: %s", opt, r.stderr));
+            assertEq("", r.stderr, "AOT " + opt + " stderr");
             assertEq(Expected, lines(r.stdout), "AOT " + opt);
         }
     }

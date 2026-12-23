@@ -6700,6 +6700,20 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_static_method_call_ref_aot(QoreAOTC
             class_path, method_name);
         return toBits(QoreValue());
     }
+    if (!cls || !qore_class_private::runtimeCheckSelfClassAccess(*qc, cls)) {
+        const char* caller_name = cls ? cls->name.c_str() : "<none>";
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' from class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name, caller_name, qc->getName(), caller_name);
+        return toBits(QoreValue());
+    }
+    if (!qore_class_private::runtimeCheckSelfClassMembership(*qc, qore_class_private::get(*obj->getClass()))) {
+        const char* obj_cls_name = obj->getClassName();
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' on object of class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name, obj_cls_name, qc->getName(), obj_cls_name);
+        return toBits(QoreValue());
+    }
     return toBits(QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, obj, method, cls)));
 } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
@@ -6754,6 +6768,20 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_local_method_call_ref_aot(QoreAOTCo
     }
 
     const qore_class_private* cls = rc.getClass() ? rc.getClass() : runtime_get_class();
+    if (!cls || !qore_class_private::runtimeCheckSelfClassAccess(*qc, cls)) {
+        const char* caller_name = cls ? cls->name.c_str() : "<none>";
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' from class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name, caller_name, qc->getName(), caller_name);
+        return toBits(QoreValue());
+    }
+    if (!qore_class_private::runtimeCheckSelfClassMembership(*qc, qore_class_private::get(*obj->getClass()))) {
+        const char* obj_cls_name = obj->getClassName();
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' on object of class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name, obj_cls_name, qc->getName(), obj_cls_name);
+        return toBits(QoreValue());
+    }
     return toBits(QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, obj, method, cls)));
 } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
@@ -6827,6 +6855,19 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_self_method_ref_aot(const char* met
 extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t object_bits,
         const char* method_name, ExceptionSink* xsink) try {
     QoreValue obj_val = fromBits(object_bits);
+    // what a call x{"name"}(...) calls: "\x03<method name>" (qore#9710, qore_aot_object_method_ref_name())
+    if (method_name[0] == '\x03') {
+        return toBits(qore_make_brace_call_target(&loc_builtin, obj_val, method_name + 1, xsink));
+    }
+    // a reference \x{"name"}() with a value that can be a hash: "\x04<method name>", or "\x05<method name>" if it has a
+    // declared hash type
+    if (method_name[0] == '\x04' || method_name[0] == '\x05') {
+        const bool declared_hash = method_name[0] == '\x05';
+        ++method_name;
+        if (qore_brace_reference_is_to_hash_code(obj_val, declared_hash)) {
+            return toBits(qore_make_hash_code_reference(obj_val, method_name, xsink));
+        }
+    }
     QoreObject* obj = obj_val.getType() == NT_OBJECT ? obj_val.get<QoreObject>() : nullptr;
     if (!obj) {
         // issue #995: a reference to a pseudo-method of the value, as in ParseObjectMethodReferenceNode::makeReference();
@@ -12235,7 +12276,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_get_object_class(uint64_t obj_bits) {
 //! entry into it takes no count of its own (ProgramThreadCountContextHelper::setHeld())
 static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBase* uvb,
         int nargs, const uint64_t* args, ExceptionSink* xsink,
-        uint64_t** arg_cleanups = nullptr, bool held = false);
+        uint64_t** arg_cleanups = nullptr, bool held = false,
+        const qore_class_private* static_class = nullptr);
 #endif // QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 
 // also used by the code of the calls that give the references of their arguments to the callee
@@ -19786,7 +19828,8 @@ extern "C" DLLEXPORT int qore_rt_call_ref_boxed_given_v1(uint64_t ref_bits, cons
 */
 template <bool CONSUME>
 static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held,
+        const qore_class_private* static_class) {
     // a closure that runs in another Program than the one that compiled it is called through the call path, which
     // holds that Program before anything of the variant is read (UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN,
     // qore#7202); a synchronized closure is likewise called through the call path so uvb->gate is acquired
@@ -19853,7 +19896,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
     std::optional<CalleeProgramContextHelper> closure_context;
     if (!self) {
         // the call Program context of the closure's frame is set as a call of the closure sets it (qore#7079)
-        closure_context.emplace(get_thread_data_for_native_calls(), cb ? cb->getClassCtx() : nullptr, xsink);
+        closure_context.emplace(get_thread_data_for_native_calls(), cb ? cb->getClassCtx() : static_class, xsink);
     }
 
     // For object closures, establish the captured self in both TLS stores so that
@@ -20029,23 +20072,26 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t execClosureDirect_t(const QoreClosureB
 #ifdef QORE_JIT_RUNTIME_GIVEN_ARGS_DEFS
 //! defined in JITRuntimeGivenArgs.cpp (see qore_rt_call_fast_consume_impl())
 DLLLOCAL uint64_t execClosureDirectConsume(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
-    return execClosureDirect_t<true>(cb, uvb, nargs, args, xsink, arg_cleanups, held);
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held,
+        const qore_class_private* static_class) {
+    return execClosureDirect_t<true>(cb, uvb, nargs, args, xsink, arg_cleanups, held, static_class);
 }
 #else
 DLLLOCAL uint64_t execClosureDirectConsume(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held);
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held,
+        const qore_class_private* static_class);
 #endif
 
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 static uint64_t execClosureDirect(const QoreClosureBase* cb, const UserVariantBase* uvb,
-        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held) {
+        int nargs, const uint64_t* args, ExceptionSink* xsink, uint64_t** arg_cleanups, bool held,
+        const qore_class_private* static_class) {
     // a call that gives the references of its temporary arguments releases them in the callee's frame (issue
     // #5882)
     if (arg_cleanups) {
-        return execClosureDirectConsume(cb, uvb, nargs, args, xsink, arg_cleanups, held);
+        return execClosureDirectConsume(cb, uvb, nargs, args, xsink, arg_cleanups, held, static_class);
     }
-    return execClosureDirect_t<false>(cb, uvb, nargs, args, xsink, arg_cleanups, held);
+    return execClosureDirect_t<false>(cb, uvb, nargs, args, xsink, arg_cleanups, held, static_class);
 }
 
 static uint64_t qore_rt_call_immediate_closure_impl(const QoreClosureParseNode* cn,
@@ -20076,7 +20122,9 @@ static uint64_t qore_rt_call_immediate_closure_impl(const QoreClosureParseNode* 
                         arg_cleanups, leaf_result)) {
                 return leaf_result;
             }
-            return execClosureDirect(nullptr, uvb, nargs, args, xsink, arg_cleanups);
+            // The immediate call omits the closure object, but the body still has its lexical class
+            // for private overloads and for closures it creates (qore#9756).
+            return execClosureDirect(nullptr, uvb, nargs, args, xsink, arg_cleanups, false, cn->getStaticClass());
         }
     }
     if (*xsink) {
@@ -25367,6 +25415,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_ternary(
         uint64_t rv;
         if (!qore_rt_lv_path_ternary_round(inst, path_copy, offset_val, length_val, replacement_val, retry, rv,
                 xsink)) {
+            // ~LValueHelper() (memberNotification()) and ~ReferenceHolder() (removed element destructors) in
+            // qore_rt_lv_path_ternary_round() run AFTER its return value is evaluated (qore#9825).
+            if (*xsink) {
+                fromBits(rv).discard(xsink);
+                return toBits(QoreValue());
+            }
             return rv;
         }
     } while (retry.again());
@@ -25398,7 +25452,7 @@ static int qore_rt_lv_path_ternary_round(QoreIRLValuePathInstruction* inst, IRLV
     // a weak reference to a list: its list is changed; a value removed or inserted that needs a scan starts the scan
     // of the lvalue's object (qore#7297)
     if (lvh.getType() == NT_WEAKREF_LIST && lvh.viewWeakContainer()) {
-        return toBits(QoreValue());
+        return -1;
     }
     if (lvh.getType() == NT_LIST) {
         lvh.changedScannedValue(lvh.getValue());
@@ -29052,27 +29106,33 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
         }
 
         case NT_HASH: {
-            const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method->getName());
-            if (ref) {
-                ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
-                    return toBits(QoreValue());
+            // Built-in hash pseudo-methods take precedence over code stored under their name (qore#9710)
+            if (!pseudo_classes_hash_has_method(method->getName())) {
+                const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method->getName());
+                if (ref) {
+                    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                        return toBits(QoreValue());
+                    }
+                    return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
                 }
-                return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
             }
             break;
         }
 
         case NT_WEAKREF_HASH: {
-            // the hash is held with a reference of its own while its member is called (qore#7198)
-            ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
-            const AbstractQoreNode* ref = check_call_ref(*h, method->getName());
-            if (ref) {
-                ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
-                    return toBits(QoreValue());
+            // Built-in hash pseudo-methods take precedence over code stored under their name (qore#9710)
+            if (!pseudo_classes_hash_has_method(method->getName())) {
+                // the hash is held with a reference of its own while its member is called (qore#7198)
+                ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
+                const AbstractQoreNode* ref = check_call_ref(*h, method->getName());
+                if (ref) {
+                    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                        return toBits(QoreValue());
+                    }
+                    return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
                 }
-                return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
             }
             break;
         }
@@ -29162,10 +29222,11 @@ static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits, c
         return toBits(QoreValue());
     }
 
-    // Match QoreDotEvalOperatorNode::evalWithBase(): objects and hashes get
-    // normal name-based dispatch before pseudo-method dispatch.  This preserves
-    // user method overrides such as className() and hash member callrefs such as
-    // h.size().
+    // Match QoreDotEvalOperatorNode::evalWithBase(): objects get normal
+    // name-based dispatch before pseudo-method dispatch (preserving user method
+    // overrides such as className()).  Hashes dispatch built-in pseudo-methods
+    // directly without checking hash code members (qore#9710); NT_WEAKREF_HASH
+    // falls through qore_pseudo_class_accepts_type() to pseudo_classes_eval().
     // the type is read once (see below)
     qore_type_t bt = base.getType();
     switch (bt) {
@@ -29176,8 +29237,6 @@ static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits, c
             }
             [[fallthrough]];
         case NT_WEAKREF:
-        case NT_HASH:
-        case NT_WEAKREF_HASH:
             return dot_eval_fallback_with_args(base, method->getName(), args, arg_cleanups, nargs, xsink,
                 explicit_type_param_instantiation);
         default:
@@ -29372,30 +29431,37 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
         return toBits(pinned->invoke(*arg_list, xsink));
     }
 
-    // Check for hash member closures/call references (e.g. h.f() where h.f is a closure)
+    // Check for hash member closures/call references (e.g. h.f() where h.f is a closure),
+    // only when method_name is not a built-in hash pseudo-method (qore#9710)
     if (base.getType() == NT_HASH) {
-        const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method_name);
-        if (ref) {
+        if (const QoreMethod* pm = pseudo_classes_find_hash_method(method_name)) {
+            return toBits(pseudo_hash_method_eval(*pm, base, *arg_list, xsink));
+        } else {
+            const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method_name);
+            if (ref) {
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
-            if (arg_cleanups) {
-                return toBits(qore_rt_invoke_call_ref_given_list(
-                    reinterpret_cast<const ResolvedCallReferenceNode*>(ref), *arg_list, xsink));
-            }
+                if (arg_cleanups) {
+                    return toBits(qore_rt_invoke_call_ref_given_list(
+                        reinterpret_cast<const ResolvedCallReferenceNode*>(ref), *arg_list, xsink));
+                }
 #endif
-            return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
+                return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
+            }
         }
     } else if (base.getType() == NT_WEAKREF_HASH) {
-        // the hash is held with a reference of its own while its member is called (qore#7198)
-        ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
-        const AbstractQoreNode* ref = check_call_ref(*h, method_name);
-        if (ref) {
+        if (!pseudo_classes_hash_has_method(method_name)) {
+            // the hash is held with a reference of its own while its member is called (qore#7198)
+            ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
+            const AbstractQoreNode* ref = check_call_ref(*h, method_name);
+            if (ref) {
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
-            if (arg_cleanups) {
-                return toBits(qore_rt_invoke_call_ref_given_list(
-                    reinterpret_cast<const ResolvedCallReferenceNode*>(ref), *arg_list, xsink));
-            }
+                if (arg_cleanups) {
+                    return toBits(qore_rt_invoke_call_ref_given_list(
+                        reinterpret_cast<const ResolvedCallReferenceNode*>(ref), *arg_list, xsink));
+                }
 #endif
-            return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
+                return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
+            }
         }
     }
 

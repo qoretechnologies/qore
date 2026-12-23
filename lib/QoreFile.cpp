@@ -3384,7 +3384,11 @@ QoreObject* File::startPollRead(ExceptionSink* xsink, QoreObject* self, const ch
     }
 
     SocketPollOperationBase* p = *poller;
-    ReferenceHolder<QoreObject> rv(new QoreObject(QC_FILEPOLLOPERATION, getProgram(), poller.release()), xsink);
+    // the operation is created for the code that calls the method (qore#9565)
+    ReferenceHolder<QoreObject> rv(qore_new_caller_object(self, QC_FILEPOLLOPERATION, getProgram(),
+        *poller), xsink);
+    // the object's now
+    poller.release();
     if (!*xsink) {
         p->setSelf(*rv);
         qore_poll_op_set_member(rv, "sock", self->objectRefSelf(), xsink);

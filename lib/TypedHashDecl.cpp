@@ -41,6 +41,7 @@
 #include "qore/intern/QoreTypeInfo.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QorePseudoMethods.h"
 
 static thread_local const typed_hash_decl_private* parse_hashdecl_type_param_context = nullptr;
 
@@ -157,6 +158,31 @@ int HashDeclMemberInfo::parseInit(const char* name, bool priv) {
     else assert(!parseTypeInfo);
 #endif
     refreshInitializationFilter();
+
+    // Warn under QP_WARN_LANGUAGE_TRAPS when a hashdecl declares a code member with the same name as a built-in hash
+    // pseudo-method, since h.<name>() calls the built-in method rather than the member (qore#9710)
+    if (typeInfo && QoreTypeInfo::hasType(typeInfo) && pseudo_classes_hash_has_method(name)) {
+        const QoreTypeInfo* val_type = qore_get_value_type(typeInfo);
+        bool is_code_member = (val_type == codeTypeInfo || QoreTypeInfo::getComplexCodeType(val_type) != nullptr);
+        if (is_code_member) {
+            QoreProgram* pgm = getProgram();
+            if (pgm && pgm->checkWarning(QP_WARN_LANGUAGE_TRAPS)) {
+                QoreStringMaker suggestion("h{\"%s\"}()", name);
+                QoreDiagnosticMetadata metadata("HASHDECL-CODE-MEMBER-SHADOWS-HASH-METHOD",
+                    "a hashdecl code member with the name of a built-in hash method is shadowed by the built-in "
+                    "method in h.<name>() calls; use h{\"<name>\"}() to invoke the member");
+                metadata.addFact("member", name);
+                metadata.addFact("type", QoreTypeInfo::getName(typeInfo));
+                metadata.addSuggestion(suggestion.c_str());
+                metadata.addFix("rename the member or invoke it via h{\"<name>\"}()", "review-required");
+                QoreStringNode* desc = new QoreStringNodeMaker("hashdecl member '%s' has code type '%s' and the same "
+                    "name as a built-in hash method; calling h.%s() calls the built-in hash method, not this member "
+                    "(use h{\"%s\"}() to call the member)", name, QoreTypeInfo::getName(typeInfo), name, name);
+                qore_program_private::makeParseWarning(pgm, *loc, QP_WARN_LANGUAGE_TRAPS, "LANGUAGE-TRAP", desc,
+                    metadata);
+            }
+        }
+    }
 
     if (!exp) {
         return err;
@@ -1881,28 +1907,58 @@ void typed_hash_decl_private::freezeDynamicPath() const {
     dynamic_path_frozen.store(true, std::memory_order_release);
 }
 
+void typed_hash_decl_private::recordNamespaceInfoIntern(const qore_ns_private* n) {
+    assert(n);
+    n->getPath(ns_cell->ns_path);
+    ns_cell->ns_visible = n->isExportedPath();
+    ns_cell->has_ns_info = true;
+}
+
+void typed_hash_decl_private::updateNamespaceVisibilityOnDeleteIntern(const qore_ns_private* n) noexcept {
+    assert(n);
+    ns_cell->ns_visible = n->isExportedPath();
+    ns_cell->has_ns_info = true;
+}
+
+bool typed_hash_decl_private::getNamespaceInfo(std::string& out_path, bool& visible) const {
+    std::lock_guard<std::mutex> al(nsLock());
+    if (const qore_ns_private* n = ns_cell->ns.load(std::memory_order_relaxed)) {
+        n->getPath(out_path);
+        visible = n->isExportedPath();
+        return true;
+    }
+    if (!ns_cell->has_ns_info) {
+        return false;
+    }
+    out_path = ns_cell->ns_path;
+    visible = ns_cell->ns_visible;
+    return true;
+}
+
 std::string TypedHashDecl::getNamespacePath(bool anchored) const {
     std::string path;
     // when called during construction, this is nullptr
     if (priv) {
+        bool found = false;
         if (priv->hasNamespace()) {
 #ifdef DEBUG
             qore_decl_path_test_hook(getName(), 9);
 #endif
             // the path is read under the lock that is taken before the namespace is destroyed: no Program is entered,
-            // and the thread can be one that Qore does not know (qore#8591); a hashdecl whose namespace has been
-            // destroyed meanwhile has its name alone
-            bool found = false;
+            // and the thread can be one that Qore does not know (qore#8591)
             priv->withNamespaceLocked([&path, &found](const qore_ns_private& n) {
                 n.getPath(path);
                 found = true;
             });
-            if (!path.empty()) {
-                path += "::";
-            }
-            if (found && anchored) {
-                path.insert(0, "::");
-            }
+        }
+        if (!found) {
+            found = priv->getStoredNamespacePath(path);
+        }
+        if (!path.empty()) {
+            path += "::";
+        }
+        if (found && anchored) {
+            path.insert(0, "::");
         }
         path += getName();
     }

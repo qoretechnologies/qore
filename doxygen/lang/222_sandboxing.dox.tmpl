@@ -556,6 +556,82 @@ authenticate();
     around direct native implementations. Foreign runtime I/O that does not use Qore's policy checks remains outside
     this mechanism; provenance is execution context, not data taint tracking.
 
+    @subsection sandbox_which_capability A System-Policy Call or a Trusted Build
+
+    Host code that runs for a sandboxed caller can do its work through a capability of
+    @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()" or of
+    @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()". The first is for an
+    \e operation for the caller, the second for \e making something that the host keeps for everybody. What the call
+    makes and keeps (an object, a @ref closure "closure", a call reference) behaves as follows afterwards:
+
+    |!Question|!Made in a system-policy call|!Made in a trusted build
+    |whose is it?|the caller's: it keeps the caller's sandbox for its whole life|the host's: as if the host had made it \
+        with no sandboxed caller
+    |used by the host|under the restrictions of the first caller, except for the policy that the call masked|with no \
+        sandbox
+    |used for a sandboxed caller of another isolation domain|two domains govern the code: \c SANDBOX-ISOLATION-ERROR \
+        when it starts a thread, for example|under the restrictions of that caller only
+    |the first caller is interrupted|its code is interrupted for every user|no effect
+    |used directly by sandboxed code|the restrictions of that code apply|the restrictions of that code apply
+    |a closure of the caller that is called in the call or stored|keeps the caller's sandbox|keeps the caller's \
+        sandbox; do not store it in what everybody uses
+
+    While the call runs:
+
+    |!Question|!System-policy call|!Trusted build
+    |the caller's filesystem and network policy|masked|does not apply
+    |the caller's interrupt|ends an operation that waits|does not reach it
+    |the caller's thread limit|counts the threads that are started|does not count them
+    |the isolation domain|the caller's|the caller's
+
+    So host code that keeps an object that it made in a system-policy call, in a cache, a registry or a static member,
+    keeps the sandbox of whoever came first with it. Nothing reports this when the object is stored; it shows when a
+    second caller uses it. Make such objects at startup, or in a trusted build.
+
+    This holds for each object that they keep, too: one that a method makes later, in the call of a sandboxed caller,
+    and stores in its object keeps the sandbox of that caller. Make all parts in the build, or make a late part in a
+    trusted build as well.
+
+    An operation that can wait and also makes a lasting object uses both: a system-policy call for the operation, so
+    that the caller's interrupt still ends it, and in it a trusted build that makes only the object:
+
+    @code{.py}
+class Catalog {
+    private:internal {
+        static hash<string, CatalogEntry> entries;
+        static Mutex lck();
+        # both are created during trusted startup
+        static code fetch = SandboxManager::createSystemPolicyCall(\Catalog::fetchIntern());
+        static code build = SandboxManager::createTrustedBuildCall(\Catalog::buildIntern());
+    }
+
+    static CatalogEntry get(string name) {
+        return entries{name} ?? Catalog::fetch(name);
+    }
+
+    # can wait for the server: the caller's interrupt ends it
+    private:internal static CatalogEntry fetchIntern(string name) {
+        string text = read_from_catalog_server(check_name(name));
+        return Catalog::build(name, text);
+    }
+
+    # makes the object that every caller uses from then on; the text is data, never code
+    private:internal static CatalogEntry buildIntern(string name, string text) {
+        AutoLock al(lck);
+        return entries{name} ?? (entries{name} = new CatalogEntry(text));
+    }
+}
+    @endcode
+
+    A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
+    restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
+    another domain cannot run in it (\c SANDBOX-ISOLATION-ERROR; see @ref sandbox_isolation_domains). This includes
+    the threads that the constructor of an object starts, such as those of a pool. Start them at startup, let a thread
+    that the host started there start them, or use
+    @ref Qore::SandboxManager::createSystemThreadCall() "SandboxManager::createSystemThreadCall()" in a module.
+
+    @since %Qore 3.0
+
     @subsection sandbox_capability_domain_relief Declaring the Domains of a System-Policy Capability
 
     A capability of @ref Qore::SandboxManager::createSystemPolicyCall() masks the sandbox policy of its caller, but the
@@ -1667,7 +1743,35 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     \c Class::newObjectArgs(), \c Class::callConstructor(), \c ConstructorMethod::call(), and
     \c ConstructorMethod::callArgs()) attributes ownership to the calling code and receiver object just as a direct
     \c new expression does; in particular, host code instantiating a sandboxed class through reflection creates a
-    host-owned object, not a sandbox-owned one.  The host code of a
+    host-owned object, not a sandbox-owned one.  An object that a method of a builtin class creates and returns to
+    its caller (directly or in a returned list or hash) is created for the calling code as well, not for the code that
+    created the object whose method it is: a \c File from \c Dir::openFile(), a \c Dir from \c Dir::openDir(), the
+    poll operations of the \c startPoll*() methods of \c Socket and \c HTTPClient (and the \c EventNotifier that an
+    operation of an \c HTTPClient waits on), an iterator, a \c Future of \c Promise::getFuture(), a \c ParseOptions
+    or \c ColumnarResult object, and the datasources and pools of the factories of \c Datasource and
+    \c DatasourcePool, for example, have the provenance and the owner of the calling code
+    (<a href="https://github.com/qoretechnologies/qore/issues/9565">issue 9565</a>).  The calling code is the code that
+    calls the method of the builtin class: if a method of a %Qore class that inherits the builtin class calls it on its
+    own object, that method is the calling code, and the new object has the provenance and the owner of an object that
+    the method creates with \c new, also when other code called the method.  A call reference to a method of an object
+    creates for the code that created the reference, whoever calls it, as a closure does; if the %Program of that code
+    was deleted, no code owns the object.  Two methods return an object that shares its changeable state with the object
+    whose method it is: \c Socket::getServerAlias() and \c InputStreamLineIterator::getStreamReader(); if a sandbox
+    governs that object, the new object has its provenance and its owner, whoever calls the method, and otherwise those
+    of the calling code.  An object that the receiver keeps
+    for itself and also hands out (the streams of a \c StreamPipe, the certificate of
+    \c Socket::getRemoteCertificate(), the \c "sock" output of an \c HttpAcceptPollOperationBase, the \c Socket of an
+    \c FtpPortAcceptPollOperation) keeps the receiver's, as the reference documentation of these methods notes.  This
+    does not cover yet the methods of the classes of binary modules (such as \c reflection, \c DataFrame or \c krb5:
+    <a href="https://github.com/qoretechnologies/qore/issues/9646">issue 9646</a>), whose objects still have the
+    provenance and the owner of the code that created the receiver, nor the objects created on the I/O thread or while
+    a TLS handshake runs, such as the \c Socket of \c Socket::acceptSSL() and the peer certificate of a QUIC
+    connection, and the objects that a method creates while %Qore code runs
+    (\c AbstractDatasource::newDatasource() and \c newPool(), and \c Program::deserialize())
+    (<a href="https://github.com/qoretechnologies/qore/issues/9647">issue 9647</a>); host code that decides
+    with @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" on such an object must
+    allow for this.
+    The host code of a
     @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" call (and the module code that it
     calls) creates its objects for the governed %Program's sandbox, which owns them as it owns those of its own code,
     except in a method of an object that another sandbox owns; so does a
@@ -3301,8 +3405,10 @@ SandboxManager::checkPublishedObjects({"entry": h});
       borrower uses a validator of its own in a copy (see
       @ref RestClientIo::RestClientIo::copyWithValidator() "RestClientIo::copyWithValidator()"), which has the current
       headers, credentials and other settings of the client; a copy of a client, also one for another URL, signs its
-      token requests with the client's token signer.  A borrower cannot read or replace the signer, but it can read the
-      signatures of the token requests, so a signature must be valid only for one request and a short time (see
+      token requests with the client's token signer.  A borrower cannot read or replace the signer or read
+      its signatures.  It can change the token URL, the proxy or the TLS verification of the client, but then token
+      requests raise an exception until the owner sets the signer again, which accepts the settings of that time: the
+      owner first checks or restores them, or makes a new client (see
       @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()").
       Host code that sandboxed code calls is refused by these methods
       as well, also for an object that the host code itself created: it takes the object over with

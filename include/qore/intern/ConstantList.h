@@ -183,7 +183,7 @@ DLLLOCAL uint64_t qore_next_constant_init_seq();
 
 //! The values and the entries of the constants that a Program, a namespace or a class releases (qore#8590)
 /** Clearing constants at run time moves their values here, and the entries that it releases too; the values are
-    released when the list is destroyed, and the entries are deleted only after that.  Releasing a value can run a
+    released by releaseValues() or at destruction, the entries only at destruction.  Releasing a value can run a
     destructor that reads a constant through a reference compiled into the code (a RuntimeConstantRefNode, which
     holds its entry), also one released here: that read finds the entry, which has no value then (see
     ConstantEntry::released), and never a freed entry.
@@ -192,7 +192,7 @@ class ConstantReleaseList {
 public:
     //! @param xsink for the exceptions of the destructors run when the values are released
     /** @param active if not null, set to this list until the entries are deleted, so that a reference to a
-        constant that is resolved by name while the values are released finds the entry
+        constant that is resolved by name during teardown finds the entry
         (qore_program_private::const_release_list; see findReleased())
     */
     DLLLOCAL ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active = nullptr);
@@ -200,7 +200,10 @@ public:
     //! Releases the values, then deletes the entries
     DLLLOCAL ~ConstantReleaseList();
 
-    //! The list that the values of the constants are appended to
+    //! Releases the values once, keeping the entries available for later destructors during Program teardown
+    DLLLOCAL void releaseValues();
+
+    //! The list that the values of the constants are appended to before releaseValues()
     DLLLOCAL QoreListNode& getValues() {
         return *values;
     }
@@ -211,7 +214,7 @@ public:
     //! Keeps the entry that the cleared list \a cl had under its name, to be found until the entries are deleted
     /** Code compiled ahead of time resolves a reference to a constant by its name when the code first runs
         (qore_aot_resolve_constant_path_value()), where the other execution modes hold the entry from the parse; a
-        reference that first runs while the values are released finds the same entry here, which reads as no value
+        reference that first runs during teardown finds the same entry here, which reads as no value
         if it was released (ConstantEntry::released), as in the other modes, and not an unknown constant
         (qore#8590)
     */

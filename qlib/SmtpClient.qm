@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.4";
+    version = "2.5";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,11 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_5 SmtpClient 2.5
+    - removed HTTP-only options from @ref SmtpClient::SmtpConnection "SmtpConnection"; previously accepted HTTP-only
+      options on stored SMTP connections are ignored with a warning so existing connections still open
+      (<a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
 
     @subsection smtpclient_v2_4 SmtpClient 2.4
     - an @ref SmtpClient::SmtpConnection "SmtpConnection" refuses an \c ssl_ca_file at a path that holds a private
@@ -2212,10 +2217,15 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                 "smtps": True,
                 "smtp": True,
             },
-            # SmtpClient takes the CA file and the CA data options of HTTP connections (qore#8969), and none of their
-            # other trust options (qore#9124)
-            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::TrustOptionNames)
-                + HttpConnection::ConnectionScheme.options{HttpConnection::ProtocolTrustOptionNames} + {
+            # SmtpClient takes connect_timeout, disable_automatic_pings, ssl_verify_cert, ssl_ca_file,
+            # ssl_ca_cert_data, timeout, and its own SMTP options (qore#8969, qore#9124, qore#9749)
+            "options": {
+                "connect_timeout": HttpConnection::ConnectionScheme.options.connect_timeout,
+                "disable_automatic_pings": HttpConnection::ConnectionScheme.options.disable_automatic_pings,
+                "ssl_verify_cert": HttpConnection::ConnectionScheme.options.ssl_verify_cert,
+                "ssl_ca_file": HttpConnection::ConnectionScheme.options.ssl_ca_file,
+                "ssl_ca_cert_data": HttpConnection::ConnectionScheme.options.ssl_ca_cert_data,
+                "timeout": HttpConnection::ConnectionScheme.options.timeout,
                 "auth_mechanism": <ConnectionOptionInfo>{
                     "display_name": "Auth mechanism",
                     "short_desc": "Forces a specific SASL authentication mechanism",
@@ -2299,6 +2309,37 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                 },
             },
         });
+
+        #! Previously accepted HTTP-only options that SmtpConnection no longer declares (qore#9749)
+        /** Stored SMTP connections created before SmtpClient 2.5 may carry these options; they are ignored with a
+            warning rather than raising \c CONNECTION-OPTION-ERROR so existing stored connections still open.
+        */
+        const hash<string, bool> LegacyIgnoredHttpOptions = map {$1: True},
+            keys (((HttpConnection::ConnectionScheme.options - HttpConnection::TrustOptionNames)
+                + HttpConnection::ConnectionScheme.options{HttpConnection::ProtocolTrustOptionNames})
+                - ("connect_timeout", "disable_automatic_pings", "ssl_verify_cert", "ssl_ca_file",
+                    "ssl_ca_cert_data", "timeout", "username", "password"));
+    }
+
+    #! Strips previously accepted HTTP-only options with a warning so stored SMTP connections still open (qore#9749)
+    /** When the connection has no logger and terminal I/O is allowed, the warning is written to \c stderr on each
+        construction of the connection.
+    */
+    private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
+        list<string> ignored = select keys options, LegacyIgnoredHttpOptions.$1;
+        if (ignored) {
+            options -= ignored;
+            string msg = sprintf("Connection %s (type %y): ignoring deprecated HTTP option%s %s that SMTP "
+                "connections do not use", DataProvider::AbstractDataProvider::getErrorName(name),
+                ConnectionScheme.display_name, ignored.size() == 1 ? "" : "s",
+                DataProvider::AbstractDataProvider::getErrorNames(ignored));
+            if (logger) {
+                logger.warn("%s", msg);
+            } else if (SandboxManager::isTerminalIoAllowed()) {
+                stderr.printf("WARNING: %s\n", msg);
+            }
+        }
+        return AbstractConnectionWithInfo::validateOptions(options, check_required);
     }
 
     #! creates the SmtpConnection connection object
@@ -2461,7 +2502,10 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         hash<auto> copts = {
             "log": rtopts.log,
             "dbglog": rtopts.dbglog,
-        } + opts.("auth_mechanism", "token", "ssl_verify_cert", "ssl_ca_file", "ssl_ca_cert_data");
+        } + opts.("auth_mechanism", "connect_timeout", "token", "ssl_verify_cert", "ssl_ca_file", "ssl_ca_cert_data");
+        if (exists opts.timeout) {
+            copts.read_timeout = opts.timeout;
+        }
         # credentials in the URL take precedence, as documented for the username / password options;
         # the token is always passed through so that combining it with URL credentials is reported as
         # the conflict it is rather than being silently dropped

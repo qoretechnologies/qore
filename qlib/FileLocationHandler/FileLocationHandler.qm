@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.5";
+    version = "3.6";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -48,9 +48,9 @@ module FileLocationHandler {
         FileLocationHandler::init();
     };
     # the module's own code registers its default handlers (process-wide: the handler registration and connection
-    # filter APIs declare PROCESS, so a restricted caller cannot use them) and starts the background threads of its
-    # stream I/O
-    domains = "PROCESS_CONTROL,THREAD_CONTROL";
+    # filter APIs declare PROCESS, so a restricted caller cannot use them), starts the background threads of its
+    # stream I/O, and reads the current directory to bind a relative output path when a write provider is created
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,EXTERNAL_INFO";
 }
 
 /** @mainpage FileLocationHandler Module
@@ -580,6 +580,13 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 */
 /** @page filelocationhandler_relnotes Release Notes
 
+
+    @section filelocationhandler_v3_6 FileLocationHandler v3.6
+    - added @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream", with which write providers check and
+      bind their destination when they are created, and open it with the first record (if a provider of sandboxed code is
+      lent to code of another sandbox, both policies apply then), and
+      @ref FileLocationHandler::FileLocationHandler::prepareOutputStreamForLocation() "FileLocationHandler::prepareOutputStreamForLocation()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
 
     @section filelocationhandler_v3_5 FileLocationHandler v3.5
     - \c getAsyncClient() now gives an asynchronous client built for a borrower (sandboxed, restricted from external
