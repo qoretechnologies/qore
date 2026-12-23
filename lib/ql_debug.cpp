@@ -37007,6 +37007,17 @@ static QoreValue f_dbg_quic_pause_bound_checks(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Debug-only: removes the closed sessions of the QUIC servers in every pass of the I/O thread (True) instead of in
+//! every 100th, or as usual again (False) (qore#9740)
+/** Makes the cleanup run in every pass, for tests.
+
+    @param every_pass True to remove them in every pass, False to restore the usual interval
+*/
+static QoreValue f_dbg_quic_cleanup_every_pass(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_quic_cleanup_every_pass.store(get_param_value(params, 0).getAsBool(), std::memory_order_release);
+    return QoreValue();
+}
+
 //! Debug-only: the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a
 //! closed QUIC session; see qore_dbg_h3_client_closed_sends (qore#9267)
 /** @return the number of such calls in the process so far; a test compares it before and after the step it checks
@@ -57169,6 +57180,8 @@ void qore_dbg_quic_unregister_session(int64_t session_id) noexcept {
     } catch (const std::exception& e) {
         printd(0, "qore_dbg_quic_unregister_session() session %lld: %s\n", (long long)session_id, e.what());
     }
+    // dbg_quic_wait_session() (qore#9740)
+    qore_dbg_quic_notify_idle_waiters();
 }
 
 //! waits until the predicate is true; it is checked again whenever qore_dbg_quic_notify_idle_waiters() is called
@@ -57192,7 +57205,9 @@ static bool dbg_quic_wait_until(const std::function<bool()>& pred, int timeout_m
         }
         std::unique_lock<std::mutex> lk(dbg_quic_idle_m);
         if (!dbg_quic_idle_cv.wait_until(lk, deadline, [gen] { return dbg_quic_idle_gen != gen; })) {
-            return false;
+            // the state is checked once more at the deadline
+            lk.unlock();
+            return pred();
         }
     }
 }
@@ -57348,6 +57363,65 @@ static QoreValue f_dbg_quic_client_stream_calls(const QoreListNode* params, Runt
         rv->push(h.release(), xsink);
     }
     return rv.release();
+}
+
+//! waits until a QUIC session has reached a state on its way to its removal (qore#9740)
+/** A session that is gone has reached every state.
+
+    @param session_id the QUIC session ID
+    @param state "returned": no dispatch of a stream runs; "reset": the peer has reset a stream with an error;
+    "closed": the connection has closed; "kept": a cleanup of the server has run since and left the session in place;
+    "unused": it has closed, and no handler uses a stream of it any more
+    (QuicSession::hasHandlerStreams()), so that the next cleanup removes it; "gone": the session was removed and
+    deleted
+    @param timeout_ms the maximum time to wait in milliseconds
+
+    @return True if the session has reached the state, False if the wait timed out
+*/
+static QoreValue f_dbg_quic_wait_session(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t session_id = get_param_value(params, 0).getAsBigInt();
+    QoreStringValueHelper state(get_param_value(params, 1));
+    int64_t timeout_ms = get_param_value(params, 2).getAsBigInt();
+    // checks the state of a session that is not gone; empty for "gone"
+    std::function<bool(const QuicSession&)> check;
+    if (!strcmp(state->c_str(), "returned")) {
+        check = [](const QuicSession& s) { return !s.dbgHasRunningDispatch(); };
+    } else if (!strcmp(state->c_str(), "reset")) {
+        check = [](const QuicSession& s) { return s.dbgHasPeerReset(); };
+    } else if (!strcmp(state->c_str(), "closed")) {
+        check = [](const QuicSession& s) { return s.isClosed(); };
+    } else if (!strcmp(state->c_str(), "kept")) {
+        check = [](const QuicSession& s) { return s.dbgWasKept(); };
+    } else if (!strcmp(state->c_str(), "unused")) {
+        check = [](const QuicSession& s) { return s.isClosed() && !s.hasHandlerStreams(); };
+    }
+    if (session_id <= 0 || timeout_ms < 0 || timeout_ms > INT_MAX
+            || (!check && strcmp(state->c_str(), "gone"))) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_wait_session(): invalid session ID %lld, state \"%s\" or "
+            "timeout %lld", (long long)session_id, state->c_str(), (long long)timeout_ms);
+        return QoreValue();
+    }
+    SocketSyncPoll::assertNotOnIoThread("Qore", "dbg_quic_wait_session", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return dbg_quic_wait_until([session_id, &check]() {
+        std::shared_ptr<QuicSession> session;
+        {
+            std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+            auto i = dbg_quic_sessions.find(session_id);
+            if (i == dbg_quic_sessions.end()) {
+                return true;
+            }
+            // a session that is being deleted is gone
+            if (!check) {
+                return i->second.expired();
+            }
+            session = i->second.lock();
+        }
+        // the reference is released without a lock held
+        return !session || check(*session);
+    }, static_cast<int>(timeout_ms));
 }
 
 //! Debug-only: waits until a QUIC session has no data in flight and can send at once (qore#7638)
@@ -65688,6 +65762,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id",
         boolTypeInfo, QORE_PARAM_NO_ARG, "pause");
+    qns.addBuiltinVariant("dbg_quic_cleanup_every_pass", f_dbg_quic_cleanup_every_pass,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
+        boolTypeInfo, QORE_PARAM_NO_ARG, "every_pass");
     qns.addBuiltinVariant("dbg_h3_client_closed_sends", f_dbg_h3_client_closed_sends,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_quic_wait_clock_parking", f_dbg_quic_wait_clock_parking,
@@ -66588,6 +66665,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "stream_id", bigIntTypeInfo, QORE_PARAM_NO_ARG, "more_than", timeoutTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_quic_wait_session", f_dbg_quic_wait_session, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", stringTypeInfo, QORE_PARAM_NO_ARG, "state",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_wait_all_idle", f_dbg_quic_wait_all_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_set_client_peer_response_timeout", f_dbg_quic_set_client_peer_response_timeout,

@@ -85,6 +85,14 @@ static void qore_socket_object_raise_poll_result_exception(const QoreHashNode* e
         arg.refSelf());
 }
 
+//! Raises QUIC-ERROR with the session ID as its argument: the socket has no such QUIC session
+/** The argument tells it from the other errors with this code, which have none (see Socket::submitQuicStreamData())
+*/
+static void qore_socket_object_raise_no_quic_session(int64_t session_id, ExceptionSink* xsink) {
+    xsink->raiseExceptionArg("QUIC-ERROR", QoreValue(static_cast<int64>(session_id)),
+        "no QUIC session with id %lld on this socket", (long long)session_id);
+}
+
 static bool qore_socket_object_exec_exception_is(const QoreHashNode& ex, const char* err) {
     QoreValue ex_err = ex.getKeyValue("err");
     // a NT_STRING value may be an inline (SSO) short string with no QoreStringNode; the data
@@ -534,8 +542,7 @@ private:
             if (use_first_quic_session) {
                 xsink->raiseException("QUIC-ERROR", "no active QUIC session on this socket");
             } else {
-                xsink->raiseException("QUIC-ERROR", "no QUIC session with id %lld on this socket",
-                    (long long)quic_session_id);
+                qore_socket_object_raise_no_quic_session(quic_session_id, xsink);
             }
             return false;
         }
@@ -2311,14 +2318,24 @@ public:
                         body ? body->size() : 0, end_stream, xsink);
                     // 2: a close frame was staged on the stream before: this one is not sent
                     output = rv == 2 ? 1 : rv;
+                    if (end_stream) {
+                        session->noteHandlerDone(stream_id);
+                    }
                 } else {
                     output = session->sendStreamData(stream_id, body ? body->getPtr() : nullptr,
                         body ? body->size() : 0, end_stream, xsink);
+                    // the application is done with a stream that it ends, also if the stream has failed; an end that
+                    // is refused with its data for a full send buffer (1) is sent again (qore#9740)
+                    if (end_stream && output != 1) {
+                        session->noteHandlerDone(stream_id);
+                    }
                 }
                 break;
 
             case Action::Cancel:
                 output = session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+                // also if the stream was gone already (qore#9740)
+                session->noteHandlerDone(stream_id);
                 break;
 
             case Action::Response:
@@ -2373,6 +2390,7 @@ public:
 
             case Action::Reset:
                 output = session->resetStream(stream_id);
+                session->noteHandlerDone(stream_id);
                 break;
 
             case Action::Datagram:
@@ -2497,8 +2515,7 @@ private:
                 xsink->raiseException("QUIC-SESSION-ERROR", "session %lld not found",
                     (long long)session_id);
             } else {
-                xsink->raiseException("QUIC-ERROR", "no QUIC session with id %lld on this socket",
-                    (long long)session_id);
+                qore_socket_object_raise_no_quic_session(session_id, xsink);
             }
         }
         return session;
@@ -8019,7 +8036,11 @@ int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_
         if (!session) {
             return 0;
         }
-        if (session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink)) {
+        const int rv = session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+        // also if the stream was gone already or the cancel failed, and before the I/O thread is woken, which removes a
+        // closed session that no handler uses (qore#9740)
+        session->noteHandlerDone(stream_id);
+        if (rv) {
             return -1;
         }
         // does nothing on the I/O thread

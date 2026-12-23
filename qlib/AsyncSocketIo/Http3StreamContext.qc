@@ -156,8 +156,9 @@ public class Http3StreamContext inherits AbstractStreamContext {
     /** @param data the binary payload to send
         @param end_stream if True, signals end of stream after this data
 
-        @throw QUIC-STREAM-CLOSED the stream's connection has ended, the QUIC connection is closed and the stream's
-        send buffer is full, or the peer stopped the stream; the data was not sent
+        @throw QUIC-STREAM-CLOSED this context has ended or aborted the stream, the stream is closed, or its QUIC
+        session is gone; the data was not sent
+        @throw QUIC-STREAM-RESET the peer reset the stream with an error; the data was not sent
     */
     sendData(binary data, bool end_stream = False) {
         checkWebSocketDataFrame(data);
@@ -199,8 +200,10 @@ public class Http3StreamContext inherits AbstractStreamContext {
 
         @throw STREAM-SEND-TIMEOUT the peer acknowledged no data for this time, or the stream ended with its send
         buffer full; the data was not sent
-        @throw QUIC-STREAM-CLOSED the stream's connection has ended, the QUIC connection is closed and the stream's
-        send buffer is full, or the peer stopped the stream; the data was not sent
+        @throw QUIC-STREAM-CLOSED the data was not sent, as nothing more can be sent on the stream: the peer stopped
+        it, the server cancelled it, this context has ended or aborted it, its QUIC session is gone, or
+        the QUIC connection is closed and the stream's send buffer is full
+        @throw QUIC-STREAM-RESET the peer reset the stream with an error; the data was not sent
         @throw SOCKET-SYNC-ON-IO-THREAD-ERROR the stream send buffer is full and this method was called on the async
         I/O controller's I/O path, where it cannot wait
 
@@ -325,9 +328,18 @@ public class Http3StreamContext inherits AbstractStreamContext {
     /** @param data the data to send
         @param end_stream if @ref True, signals end of stream after this data
 
-        @throw QUIC-STREAM-CLOSED the stream's connection has ended
+        @throw QUIC-STREAM-CLOSED this context has ended or aborted the stream, or the stream's session is gone, so
+        that its sender is told the same as for a stream that is closed
     */
     private int submitData(binary data, bool end_stream) {
+        # nothing follows the end of the stream; its session can be gone too, as nothing uses it any more
+        if (ended) {
+            if (!data && end_stream) {
+                return 0;
+            }
+            throw "QUIC-STREAM-CLOSED", sprintf("cannot send data on HTTP/3 stream %d: the stream has ended",
+                stream_id);
+        }
         try {
             return sock.submitQuicStreamData(session_id, stream_id, data, end_stream);
         } catch (hash<ExceptionInfo> ex) {
@@ -337,9 +349,9 @@ public class Http3StreamContext inherits AbstractStreamContext {
     }
 
     #! Waits until the stream's send buffer has room; see @ref Qore::Socket::waitForQuicStreamDrain()
-    /** @param wait_ms the time to wait in milliseconds; a negative value waits until it has room
+    /** @param wait_ms the time to wait in milliseconds; a negative value waits without a limit
 
-        @throw QUIC-STREAM-CLOSED the stream's connection has ended
+        @throw QUIC-STREAM-CLOSED the stream's session is gone
     */
     private int waitForDrain(int wait_ms) {
         try {
@@ -350,14 +362,15 @@ public class Http3StreamContext inherits AbstractStreamContext {
         }
     }
 
-    #! Raises \c QUIC-STREAM-CLOSED if the error means that the stream's connection has ended
-    /** The stream has ended with it, so its sender is told the same as for a stream that is closed.  Other errors with
-        the same code are not about the end of the stream and are left to the caller.
+    #! Raises \c QUIC-STREAM-CLOSED if the error is that the stream's session is gone; other errors are the caller's
+    /** The session had the stream when this context was created, so its stream has closed with it.  Only this error is
+        converted: it has the session ID as its argument (see @ref Qore::Socket::submitQuicStreamData()), which other
+        errors with the same code do not have, as they are not about the end of the stream.
     */
     private checkConnectionEnded(hash<ExceptionInfo> ex) {
-        if (ex.err == "QUIC-ERROR" && ex.desc == sprintf("no QUIC session with id %d on this socket", session_id)) {
-            throw "QUIC-STREAM-CLOSED", sprintf("cannot send data on HTTP/3 stream %d: the QUIC connection is closed",
-                stream_id);
+        if (ex.err == "QUIC-ERROR" && ex.arg === session_id) {
+            throw "QUIC-STREAM-CLOSED", sprintf("cannot send data on HTTP/3 stream %d: its QUIC session %d is gone, "
+                "as the connection is closed", stream_id, session_id);
         }
     }
 
@@ -409,14 +422,19 @@ public class Http3StreamContext inherits AbstractStreamContext {
 
         @return @ref True if the data was accepted; @ref False if the stream send buffer is full (backpressure)
 
-        @throw QUIC-STREAM-CLOSED the stream's connection has ended, the QUIC connection is closed and the stream's
-        send buffer is full, or the peer stopped the stream; the data was not sent
+        @throw QUIC-STREAM-CLOSED the data was not sent, as nothing more can be sent on the stream: the peer stopped
+        it, the server cancelled it, this context has ended or aborted it, its QUIC session is gone, or
+        the QUIC connection is closed and the stream's send buffer is full
+        @throw QUIC-STREAM-RESET the peer reset the stream with an error; the data was not sent
 
         @since AsyncSocketIo 1.0
     */
     bool trySendData(binary data, bool end_stream = False) {
         checkWebSocketDataFrame(data);
         int rc = submitData(data, end_stream);
+        if (end_stream && rc != 1) {
+            ended = True;
+        }
         # wake the I/O controller so queued packets are flushed on its next tick
         if (wake_callback) {
             wake_callback();

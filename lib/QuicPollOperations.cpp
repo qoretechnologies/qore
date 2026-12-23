@@ -3184,24 +3184,17 @@ int SocketQuicServerPollOperation::recvAndProcessPacket(ExceptionSink* xsink, Qu
 // Note: idle sessions are handled by ngtcp2's built-in idle timeout
 // (QUIC_MAX_IDLE_TIMEOUT), which marks them as closed after inactivity.
 //
-// We also require hasDispatchedStreams() == false before removing the
-// session: a handler thread that received a headers-only dispatched stream
-// looks the session up by session_id via qore_socket_private::getQuicSession
-// when it calls readQuicStreamDataBlock / cleanupQuicStream, so the session
-// must stay in the socket's session map until every dispatched stream has
-// been erased (cleanupStream / resetStream / cancelStream /
-// takeCompletedStream).  Without this guard, a GET-with-body over H3 where
-// the client tears the QUIC connection down immediately after the response
-// would race: isClosed() flips true before the handler thread reads the
-// body, cleanupClosedSessions erases the session from the socket map, then
-// the handler's readQuicStreamDataBlock throws QUIC-ERROR "no QUIC session
-// with id N on this socket".
+// The session of a closed connection stays in the socket's session map until
+// no handler uses its streams (see hasHandlerStreams()).
 void SocketQuicServerPollOperation::cleanupClosedSessions() {
     auto it = sessions_.begin();
     while (it != sessions_.end()) {
         if (it->second->isClosed()
                 && !it->second->hasCompletedStreams()
-                && !it->second->hasDispatchedStreams()) {
+                && !it->second->hasHandlerStreams()) {
+#ifdef DEBUG
+            it->second->dbgSetReaped();
+#endif
             // Report the close before erasing so the persistent-session teardown
             // path is not lost when this is the only place the session is reaped
             // (e.g. a session that closed without any reset/abandon event).
@@ -3225,6 +3218,11 @@ void SocketQuicServerPollOperation::cleanupClosedSessions() {
             sock->priv->socket->priv->removeQuicSession(it->first);
             it = sessions_.erase(it);
         } else {
+#ifdef DEBUG
+            if (it->second->isClosed()) {
+                it->second->dbgNoteKept();
+            }
+#endif
             ++it;
         }
     }
@@ -3477,7 +3475,12 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     }
 
                     // Periodically clean up closed sessions (amortized O(n/CLEANUP_INTERVAL))
-                    if (++cleanup_counter_ >= CLEANUP_INTERVAL) {
+                    bool cleanup_due = ++cleanup_counter_ >= CLEANUP_INTERVAL;
+#ifdef DEBUG
+                    // dbg_quic_cleanup_every_pass() (qore#9740)
+                    cleanup_due = cleanup_due || qore_dbg_quic_cleanup_every_pass.load(std::memory_order_acquire);
+#endif
+                    if (cleanup_due) {
                         cleanup_counter_ = 0;
                         cleanupClosedSessions();
                     }

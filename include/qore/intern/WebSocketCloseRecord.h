@@ -44,8 +44,11 @@
     @ref Qore::WebSocketCloseRecord "WebSocketCloseRecord" and reads it before it calls the transport, so the record
     decides after the stream or the session has ended, when the session's own records are gone.
 
-    The flag is a single atomic: it is set with release and read with acquire semantics, without a lock and without
+    Each flag is a single atomic: it is set with release and read with acquire semantics, without a lock and without
     re-entering the interpreter.
+
+    The reference that a stream context holds also tells a QUIC session that a connection can still send on the
+    stream, until the connection has ended it (setHandlerDone(), QuicSession::hasHandlerStreams(), #9740).
 */
 class WebSocketCloseRecord : public AbstractPrivateData {
 public:
@@ -59,8 +62,19 @@ public:
         return close_sent.load(std::memory_order_acquire);
     }
 
+    //! Records that the connection has ended its stream, so that it sends nothing more on it (#9740)
+    DLLLOCAL void setHandlerDone() {
+        handler_done.store(true, std::memory_order_release);
+    }
+
+    //! Returns true if the connection has ended its stream
+    DLLLOCAL bool isHandlerDone() const {
+        return handler_done.load(std::memory_order_acquire);
+    }
+
 private:
     std::atomic<bool> close_sent{false};
+    std::atomic<bool> handler_done{false};
 };
 
 //! A counted reference to a WebSocketCloseRecord

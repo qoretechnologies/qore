@@ -1267,6 +1267,8 @@ QuicSession::QuicSession() : session_id_(next_session_id_.fetch_add(1, std::memo
 
 QuicSession::~QuicSession() {
 #ifdef DEBUG
+    // a session that was removed because no handler used it has no running dispatch left (hasHandlerStreams(); #9740)
+    assert(!dbg_reaped_ || engine_cancelled_streams_.empty());
     // sessions are recorded for dbg_quic_wait_idle() and dbg_quic_wait_all_idle() (see createServer() and
     // createClient()), which only a debug build has
     qore_dbg_quic_unregister_session(session_id_);
@@ -3072,6 +3074,7 @@ std::atomic<QuicReadPktTestHook> qore_dbg_quic_read_pkt_hook{nullptr};
 std::atomic<int64_t> qore_dbg_quic_drop_input_session{0};
 std::atomic<int64_t> qore_dbg_quic_dropped_input{0};
 std::atomic<int64_t> qore_dbg_quic_pause_checks_session{0};
+std::atomic<bool> qore_dbg_quic_cleanup_every_pass{false};
 #endif
 
 int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
@@ -3689,6 +3692,10 @@ void QuicSession::closeIdleLocked() {
     // returning false.  Without this flag the caller's isClosed() check would still return false and the UDP socket
     // would leak.
     idle_closed_.store(true, std::memory_order_release);
+#ifdef DEBUG
+    // dbg_quic_wait_session() (qore#9740)
+    qore_dbg_quic_notify_idle_waiters();
+#endif
     printd(5, "QuicSession::closeIdleLocked(): idle timeout (session %lld)\n", (long long)session_id_);
 #if defined(DEBUG) || defined(DEBUG_ASYNC_IO)
     if (conn_) {
@@ -4636,8 +4643,23 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
     // the error from QUIC-STREAM-CLOSED to QUIC-STREAM-RESET, and so further writes end immediately instead of
     // staging data or re-entering send-rate tracking (qore#9829).
     auto it = streaming_body_data_.find(stream_id);
-    if (locally_cancelled_streams_.count(stream_id)
-            || (it != streaming_body_data_.end() && it->second.locally_cancelled)) {
+    // Backpressure (see below): the data would take the staged data over the limit of the stream.  A WebSocket control
+    // frame of the frame state is staged past the limit (sendStreamControlFrame()).
+    bool over_limit = false;
+    if (it != streaming_body_data_.end() && !ignore_limit && data && len > 0) {
+        const QuicStreamingBodyData& sbd = it->second;
+        over_limit = sbd.send_limit
+            ? (!sbd.data.empty() && sbd.data.size() + len > sbd.send_limit)
+            : sbd.data.size() > QUIC_MAX_STREAM_BODY;
+    }
+    // A send that was refused for a full buffer before the I/O thread cancelled the stream
+    // (cancelStreamOnIoThreadLocked()) can still be waiting, and is made again after each of its waits: it is refused
+    // as before, so that it ends with its own error (STREAM-SEND-TIMEOUT), until the stream or the connection has
+    // closed (qore#9740).
+    if ((locally_cancelled_streams_.count(stream_id)
+            || (it != streaming_body_data_.end()
+                && (it->second.locally_cancelled || it->second.engine_cancelled)))
+            && !(over_limit && it->second.engine_cancelled && it->second.send_refused)) {
         // The close of the connection wins over a stream reset/cancel (qore#8432).
         if (len && (closed_.load(std::memory_order_acquire) || isClosed())) {
             return sendOnClosedConnection(stream_id, xsink);
@@ -4711,10 +4733,6 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
     // the FIN when the buffer is transiently above the threshold would leave the
     // stream open forever if the caller has no retry loop for the FIN.
     // a stream with its own limit (setStreamSendLimit()) refuses data that would take the staged data over it
-    // a WebSocket control frame of the frame state is staged past the limit (sendStreamControlFrame())
-    bool over_limit = !ignore_limit && (sbd.send_limit
-        ? (data && len > 0 && !sbd.data.empty() && sbd.data.size() + len > sbd.send_limit)
-        : (sbd.data.size() > QUIC_MAX_STREAM_BODY && (data && len > 0)));
     if (over_limit) {
         // a closed connection sends nothing more, and the stream's data record, which outlives the close, never
         // drains: a sender told to wait for room (1) would find the wait ended at once (waitForStreamDrain() returns
@@ -4731,6 +4749,7 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
         if (sbd.send_limit) {
             sbd.refused_len = len;
         }
+        sbd.send_refused = true;
         return 1;
     }
     // data taken within the limit ends the wait for room for the refused data; a control frame staged past the limit
@@ -4890,8 +4909,9 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
     {
         std::lock_guard<std::recursive_mutex> lock(mtx_);
         auto it = streaming_body_data_.find(stream_id);
-        if (it == streaming_body_data_.end() || it->second.locally_cancelled) {
-            return -1;  // stream not found or cancelled locally (qore#9829)
+        if (it == streaming_body_data_.end() || it->second.locally_cancelled || it->second.engine_cancelled) {
+            // stream not found or cancelled by this side: it will not drain (qore#9829, qore#9740)
+            return -1;
         }
         const QuicStreamingBodyData& sbd = it->second;
         // a stream with its own limit is drained when the data it refused last fits, as sendStreamData() then takes
@@ -4942,6 +4962,10 @@ int QuicSession::streamSendFlushed(int64_t stream_id) {
 
 void QuicSession::notifyStreamDrain() {
     wakeStreamDrainWaiters();
+#ifdef DEBUG
+    // dbg_quic_wait_session(): called on every path that closes the connection (qore#9740)
+    qore_dbg_quic_notify_idle_waiters();
+#endif
 }
 
 void QuicSession::registerStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
@@ -5973,7 +5997,7 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeHeadersReadyStreamCopy() {
             info->dispatched = true;
             // Pin the session in the socket's session map until the handler
             // calls cleanupStream (or the stream is otherwise erased).  See
-            // hasDispatchedStreams() for the race this prevents.
+            // hasHandlerStreams() for the race this prevents.
             dispatched_stream_count_.fetch_add(1, std::memory_order_release);
 
             printd(5, "QuicSession::takeHeadersReadyStreamCopy() stream_id=" QLLD "\n", (int64)id);
@@ -6146,6 +6170,12 @@ bool QuicSession::settleStreamCreditLocked(QuicStreamInfo& stream) {
 
 bool QuicSession::cleanupStream(int64_t stream_id) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
+#ifdef DEBUG
+    // dbg_quic_wait_session() (qore#9740)
+    ON_BLOCK_EXIT([] { qore_dbg_quic_notify_idle_waiters(); });
+#endif
+    // the dispatch of the stream has returned, also of one that the I/O thread cancelled meanwhile (qore#9740)
+    engine_cancelled_streams_.erase(stream_id);
     bool queued_frame = false;
     auto it = streams_.find(stream_id);
     if (it != streams_.end()) {
@@ -8616,6 +8646,10 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
     // raise QUIC-STREAM-RESET after streamCloseCallback() has erased the stream
     // from streams_.
     peer_reset_streams_[stream_id] = app_error_code;
+#ifdef DEBUG
+    // dbg_quic_wait_session() (qore#9740)
+    qore_dbg_quic_notify_idle_waiters();
+#endif
 }
 
 int QuicSession::streamOpenCallback(ngtcp2_conn* /* conn */, int64_t stream_id, void* user_data) {
@@ -9280,9 +9314,89 @@ void QuicSession::endBoundBodiesUnlocked(const std::vector<int64_t>& ended) {
         }
         // cancelStream() removes the body from the bounds; it is removed here as well for a stream that is gone
         eraseBoundBody(stream_id);
-        ExceptionSink cancel_xsink;
-        cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, &cancel_xsink);
-        cancel_xsink.clear();
+        cancelStreamOnIoThreadLocked(stream_id, NGHTTP3_H3_REQUEST_CANCELLED);
+    }
+}
+
+void QuicSession::cancelStreamOnIoThreadLocked(int64_t stream_id, uint64_t app_error_code) {
+    // cancelStream() releases the stream's record, which keeps a closed session for the handler while its dispatch
+    // runs (hasHandlerStreams()).  The handler did not ask for the cancel: it can still read, send on or end its
+    // stream, so the session is kept for it until its dispatch returns (cleanupStream()).  A tunnel whose dispatch has
+    // returned is not added, as no other cleanupStream() call follows: its connection's record keeps the session
+    auto sit = streams_.find(stream_id);
+    if (is_server_ && sit != streams_.end() && sit->second->dispatched && !sit->second->tunnel_released) {
+        try {
+            engine_cancelled_streams_.insert(stream_id);
+        } catch (const std::bad_alloc&) {
+            // without the memory for it, the session can be removed before the dispatch returns
+        }
+    }
+    auto bit = streaming_body_data_.find(stream_id);
+    if (bit != streaming_body_data_.end()) {
+        bit->second.engine_cancelled = true;
+    }
+    ExceptionSink cancel_xsink;
+    cancelStream(stream_id, app_error_code, &cancel_xsink);
+    cancel_xsink.clear();
+    // a send that waits for room on the stream is told that the stream has ended (waitForStreamDrain())
+    notifyStreamDrain();
+}
+
+bool QuicSession::hasRunningDispatchLocked() const {
+    if (!engine_cancelled_streams_.empty()) {
+        return true;
+    }
+    for (const auto& i : streams_) {
+        // tunnel_released: the dispatch of the tunnel has returned; its connection has a record in ws_close_records_
+        if (i.second->dispatched && !i.second->tunnel_released) {
+            return true;
+        }
+    }
+    return false;
+}
+
+#ifdef DEBUG
+void QuicSession::dbgNoteKept() {
+    if (!dbg_kept_.exchange(true, std::memory_order_acq_rel)) {
+        // dbg_quic_wait_session() (qore#9740)
+        qore_dbg_quic_notify_idle_waiters();
+    }
+}
+
+bool QuicSession::dbgHasPeerReset() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    for (const auto& i : peer_reset_streams_) {
+        if (i.second != NGHTTP3_H3_NO_ERROR) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+bool QuicSession::hasHandlerStreams() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (hasRunningDispatchLocked()) {
+        return true;
+    }
+    for (const auto& i : ws_close_records_) {
+        // the session holds one reference, and the stream context of the connection another
+        if (!i.second->is_unique() && !i.second->isHandlerDone()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void QuicSession::noteHandlerDone(int64_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    auto it = ws_close_records_.find(stream_id);
+    if (it != ws_close_records_.end()) {
+        it->second->setHandlerDone();
+#ifdef DEBUG
+        // dbg_quic_wait_session() (qore#9740)
+        qore_dbg_quic_notify_idle_waiters();
+#endif
     }
 }
 
@@ -9530,9 +9644,7 @@ void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
             // the client is told that the response ends early, so that a short body is not taken for a complete
             // one; the request's entry in streams_ is usually gone by now, which cancelStream() does not need, and
             // a stream that ngtcp2 or nghttp3 no longer knows is ignored there
-            ExceptionSink cancel_xsink;
-            cancelStream(stream_id, NGHTTP3_H3_INTERNAL_ERROR, &cancel_xsink);
-            cancel_xsink.clear();
+            cancelStreamOnIoThreadLocked(stream_id, NGHTTP3_H3_INTERNAL_ERROR);
         }
     }
 

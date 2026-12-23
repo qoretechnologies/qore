@@ -16655,8 +16655,9 @@ class Http3HandlerSocket inherits Qore::Socket {
         try {
             return real.waitForQuicStreamDrain(session_id, stream_id, timeout_ms);
         } catch (hash<ExceptionInfo> ex) {
-            # the stream's connection has ended: the stream is closed, which is -1 (qore#9740)
-            if (ex.err == "QUIC-ERROR" && ex.desc == sprintf("no QUIC session with id %d on this socket", session_id)) {
+            # the stream's connection has ended: the stream is closed, which is -1; only this error has the session ID
+            # as its argument (qore#9740)
+            if (ex.err == "QUIC-ERROR" && ex.arg === session_id) {
                 return -1;
             }
             rethrow;

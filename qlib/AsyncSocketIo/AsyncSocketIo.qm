@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.2";
+    version = "3.3";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,11 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_3 AsyncSocketIo 3.3
+    - a send on an @ref AsyncSocketIo::Http3StreamContext "Http3StreamContext" whose stream has ended raises
+      \c QUIC-STREAM-CLOSED
+      (<a href="https://github.com/qoretechnologies/qore/issues/9740">issue 9740</a>)
 
     @subsection asyncsocketio_3_2 AsyncSocketIo 3.2
     - the minimum rate of the sends of an HTTP/2 or HTTP/3 stream context

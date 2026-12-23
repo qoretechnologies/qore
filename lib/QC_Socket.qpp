@@ -10949,10 +10949,13 @@ int Socket::submitQuicStreamWebSocketClose(int session_id, int stream_id, binary
 
     @return 0 on success, 1 if buffer full (backpressure)
 
-    @throw QUIC-ERROR if no QUIC session with the given ID is active
+    @throw QUIC-ERROR if no QUIC session with the given ID is active; the exception's \c arg is then the session ID, and
+    @ref nothing for other errors with this code
     @throw QUIC-HTTP3-ERROR if no streaming response for the given stream
-    @throw QUIC-STREAM-CLOSED if the connection is closed and the stream's send buffer is full (the description names
-    the cause of the close), as the buffer would never drain
+    @throw QUIC-STREAM-CLOSED if nothing more can be sent on the stream: the client stopped it, the server cancelled it
+    (for example for its minimum send rate; see @ref setQuicInputStreamSendBound()), or the connection is closed and
+    the stream's send buffer is full (the description names the cause of the close), as the buffer would never drain
+    @throw QUIC-STREAM-RESET if the client reset the stream with an error
     @throw WEBSOCKET-CLOSING-ERROR \a body is a WebSocket data frame and a close frame was staged on the stream before
     (see @ref submitQuicStreamWebSocketClose())
 
@@ -11118,7 +11121,8 @@ int Socket::submitQuicStreamingResponseWithStream(int session_id, int stream_id,
 
     @return 0 if buffer drained, 1 if timed out, -1 if stream not found or closed
 
-    @throw QUIC-ERROR if no QUIC session with the given ID is active
+    @throw QUIC-ERROR if no QUIC session with the given ID is active; the exception's \c arg is then the session ID, and
+    @ref nothing for other errors with this code
 
     @since %Qore 3.0
 */

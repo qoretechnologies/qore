@@ -28,7 +28,7 @@
 %requires HttpServerUtil >= 1.11
 %requires WebSocketUtil >= 1.6
 %requires Util
-%requires AsyncSocketIo >= 3.2
+%requires AsyncSocketIo >= 3.3
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger >= 1.3
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.12";
+    version = "2.13";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_13 Version 2.13
+    - on HTTP/3, a broadcast (@ref WebSocketHandler::WebSocketHandler::sendAll() "WebSocketHandler::sendAll()") goes on
+      to the other connections after a connection whose client reset its stream, and that connection is closed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9740">issue 9740</a>)
 
     @section websockethandler_v2_12 Version 2.12
     - on HTTP/2 and HTTP/3, the minimum rate of a send that waits for the client (the \c send_min_rate option) applies
@@ -943,9 +948,8 @@ public class WebSocketConnection {
         not stall a broadcast or have frames silently dropped — closing is the only stream-safe response).  When no
         limit is set, @ref AsyncSocketIo::AbstractStreamContext::sendDataWithTimeout() "sendDataWithTimeout()" waits
         for a full stream send buffer to drain, and the connection is closed once the peer has taken none of the
-        stream's data for the send timeout.  A frame that cannot be sent because the client's QUIC connection is closed
-        or the client stopped the stream (\c QUIC-STREAM-CLOSED) closes the connection too, without an error for the
-        sender.
+        stream's data for the send timeout.  A frame that cannot be sent because the stream is closed (see
+        @ref isStreamClosedError()) closes the connection too, without an error for the sender.
 
         @since %WebSocketHandler 2.8
     */
@@ -953,10 +957,9 @@ public class WebSocketConnection {
         try {
             streamSendOrDropIntern(encoded);
         } catch (hash<ExceptionInfo> ex) {
-            # the client's connection is closed, or it stopped the stream: the frame cannot be sent, and the
-            # connection is stopped as for a client that takes nothing, so that a broadcast goes on to the other
-            # connections (qore#8432)
-            if (ex.err != "QUIC-STREAM-CLOSED") {
+            # the stream or its connection is closed: the frame cannot be sent, and the connection is stopped as for a
+            # client that takes nothing, so that a broadcast goes on to the other connections (qore#8432, qore#9740)
+            if (!isStreamClosedError(ex)) {
                 rethrow;
             }
             handler.logInfo("WebSocket stream closed by the client or its connection; disconnecting: %s",
@@ -967,6 +970,17 @@ public class WebSocketConnection {
                 handler.logError("error disconnecting the WebSocket client: %s", log_get_masked_exception_string(ex1));
             }
         }
+    }
+
+    #! Returns @ref True if a send failed because nothing more can be sent on the connection's stream
+    /** - \c QUIC-STREAM-CLOSED: the client's QUIC connection is closed, the client stopped the stream, or the stream
+          has ended
+        - \c QUIC-STREAM-RESET: the client reset the stream
+
+        @since %WebSocketHandler 2.13
+    */
+    private static bool isStreamClosedError(hash<ExceptionInfo> ex) {
+        return ex.err == "QUIC-STREAM-CLOSED" || ex.err == "QUIC-STREAM-RESET";
     }
 
     #! Sends an encoded frame on the HTTP/2 or HTTP/3 stream; see @ref streamSendOrDrop()
