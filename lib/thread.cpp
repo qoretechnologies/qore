@@ -6512,7 +6512,7 @@ namespace {
 */
 class ReleaseRoundsHelper {
 public:
-    DLLLOCAL ReleaseRoundsHelper(ThreadData* td) : td(td->release_rounds ? nullptr : td),
+    ReleaseRoundsHelper(ThreadData* td) : td(td->release_rounds ? nullptr : td),
             tld_save_refused(td->tld_save_refused) {
         if (this->td) {
             assert(!td->thread_resources_refused);
@@ -6520,7 +6520,7 @@ public:
         }
     }
 
-    DLLLOCAL ~ReleaseRoundsHelper() {
+    ~ReleaseRoundsHelper() {
         if (td) {
             td->release_rounds = 0;
             td->thread_resources_refused = false;
