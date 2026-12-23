@@ -6166,6 +6166,16 @@ public enum LogEncodedItem : string {
     Value = "value",
 }
 
+# which of the text after a parameter can be read as a part of a sensitive value; see log_mask_url_param()
+enum LogUrlRest : string {
+    # none
+    Shown = "shown",
+    # the parameters without a "=" up to the next one that has one
+    Valueless = "valueless",
+    # all of it
+    All = "all",
+}
+
 #! Finds the sensitive parameter names in the parts of one URL or request target
 /** This is the one rule for the names of URL parameters: @ref log_is_sensitive_query_param(),
     @ref log_mask_url_query_values() and the safe URLs of the \c ConnectionProvider module use it (see
@@ -6549,9 +6559,14 @@ public class LogUrlNameChecker {
       - all that follows a parameter that is a sensitive name without a value (as in \c "?pwd&x"), also once decoded
       - a value with a sensitive name or user information in it, as text or once decoded up to
         @ref LogUrlNameChecker::MaximumDecodings times (as a nested URL with a \c token parameter), or that cannot be
-        decoded, and all that follows it
-      - the path from the segment that has such a name before a \c "=" (as \c "/cb%3Ftoken%3Dt"), and all that
-        follows it
+        decoded; a value that ends in such a name after a \c "/" is one too.  The parameters after it are kept, so that
+        \c "?path=/guide/token&page=2" gives \c "?path=<masked>&page=2", but for those without a \c "=" that follow it
+        at once, which can belong to the value; if the value has a \c "?" or a \c "://" that is not encoded, all that
+        follows it is masked, as it can belong to the nested URL
+      - a name with such a parameter or user information in its decoded text (as \c "?x%26pwd%3Dp=1"), or that cannot be
+        decoded, with its value and all that follows it
+      - the path from the segment that has such a name before a \c "=" (as \c "/cb%3Ftoken%3Dt"), also after a path
+        parameter, and all that follows it
     - @ref LogQueryMasking::MaskAll: every value is masked, also a parameter without a name (as in \c "?abc"),
       which is replaced as a whole
     - @ref LogQueryMasking::Full: nothing is masked
@@ -6755,13 +6770,16 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
     }
     # the segments of the path, after the authority of a URL (qore#9628)
     if (checker) {
-        int seg_start = work.find("://");
-        seg_start = seg_start == -1 ? 0 : work.find("/", seg_start + 3);
         int seg_end = start == -1 ? work.size() : start;
         int semi = work.find(";");
         if (semi != -1 && semi < seg_end) {
             seg_end = semi;
         }
+        # a scheme is before the first "/" of the path: a "://" after it is one of a URL in the target
+        int seg_start = work.find("/");
+        seg_start = seg_start > 0 && seg_start < seg_end && work.substr(seg_start - 1, 3) == "://"
+            ? work.find("/", seg_start + 2)
+            : 0;
         if (seg_start != -1 && seg_start < seg_end) {
             int cut = checker.findSensitiveSegmentText(force_encoding(work.substr(seg_start, seg_end - seg_start),
                 enc), seg_end < work.size());
@@ -6779,7 +6797,8 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
         int semi = work.find(";");
         if (semi != -1 && semi < path_end) {
             bool mask_rest = False;
-            head = log_mask_path_params(work.substr(0, path_end), enc, mask_all, names, checker, \mask_rest);
+            head = log_mask_path_params(work.substr(0, path_end), semi, enc, mask_all, names, checker, start != -1,
+                \mask_rest);
             if (mask_rest && start != -1 && start < work.size() - 1) {
                 return binary_to_string(head + binary(work.substr(start, 1) + "<masked>"), enc);
             }
@@ -6798,6 +6817,8 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
     int next_amp = -2;
     int next_semi = -2;
     int next_hash = -2;
+    # which of the text after the last parameter can be read as a part of a sensitive value
+    LogUrlRest rest = LogUrlRest::Shown;
     while (True) {
         if (next_amp != -1 && next_amp < pos) {
             next_amp = work.find("&", pos);
@@ -6817,10 +6838,13 @@ string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
 
         # the bytes of a parameter are a whole string of the encoding of the target, as it is split at ASCII characters
         string parameter = work.substr(pos, separator - pos);
-        # set if the text after the parameter can be read as a part of a sensitive value
-        bool mask_rest = False;
-        rv += binary(log_mask_url_param(parameter, enc, mask_all, names, checker, \mask_rest));
-        if (mask_rest && separator < end - 1) {
+        if (rest == LogUrlRest::Valueless && parameter.find("=") == -1) {
+            rv += binary(parameter == "" ? "" : "<masked>");
+        } else {
+            rest = LogUrlRest::Shown;
+            rv += binary(log_mask_url_param(parameter, enc, mask_all, names, checker, \rest));
+        }
+        if (rest == LogUrlRest::All && separator < end - 1) {
             rv += binary(work.substr(separator, 1) + "<masked>");
             break;
         }
@@ -6848,9 +6872,9 @@ bool sub log_url_needs_checker(string work, int start) {
 }
 
 # masks a parameter of a query, a fragment or a path, given as bytes taken as ISO-8859-1, without its separator; see
-# log_mask_url_query_values(); sets mask_rest if the text after it can be read as a part of a sensitive value
+# log_mask_url_query_values(); sets rest if text after it can be read as a part of a sensitive value
 string sub log_mask_url_param(string parameter, string enc, bool mask_all, *hash<string, bool> names,
-        *LogUrlNameChecker checker, reference<bool> mask_rest) {
+        *LogUrlNameChecker checker, reference<LogUrlRest> rest) {
     int equals = parameter.find("=");
     if (mask_all) {
         # a parameter without a value can be a value without a name
@@ -6870,23 +6894,38 @@ string sub log_mask_url_param(string parameter, string enc, bool mask_all, *hash
                 return parameter;
             }
             if (equals == -1) {
-                mask_rest = True;
+                rest = LogUrlRest::All;
                 return parameter;
             }
             return parameter.substr(0, equals + 1) + "<masked>";
         }
         LogEncodedItem encoded = name.find("%") == -1 ? LogEncodedItem::Shown : checker.checkEncodedItem(name);
+        # an unencoded URL or query as the parameter (as "http://h/cb?code=c"): its text before the "=" can end in a
+        # sensitive name, and can have one with a value before that (as "http://h/cb?code?c")
+        bool query = name.find("?") != -1;
+        if (query && checker.hasValuelessSensitiveName(name)) {
+            encoded = LogEncodedItem::Value;
+        }
         if (equals == -1) {
             if (encoded == LogEncodedItem::Value || LogUrlNameChecker::hasUserInfo(name)) {
-                mask_rest = True;
+                rest = LogUrlRest::All;
                 return "<masked>";
             }
-            mask_rest = encoded == LogEncodedItem::Name || checker.isSensitiveName(name);
+            if (encoded == LogEncodedItem::Name || checker.isSensitiveName(name)
+                || (query && checker.hasValuelessSensitiveName(name, True, True))) {
+                rest = LogUrlRest::All;
+            }
             return parameter;
         }
         # a name with percent-encoding is compared only once decoded; the names without parts are not counted by the
         # checker: a target can have any number of them
-        if (encoded != LogEncodedItem::Shown || (name.find("%") == -1 && (log_has_name_separator(name)
+        if (encoded == LogEncodedItem::Value) {
+            # the name holds a value itself (as "x%26pwd%3Dp")
+            rest = LogUrlRest::All;
+            return "<masked>=<masked>";
+        }
+        if (encoded != LogEncodedItem::Shown || (query && checker.hasSensitiveParamName(name + "="))
+            || (name.find("%") == -1 && (log_has_name_separator(name)
             ? checker.isSensitiveName(name)
             : checker.isSensitiveSingleName(name)))) {
             return parameter.substr(0, equals + 1) + "<masked>";
@@ -6896,34 +6935,51 @@ string sub log_mask_url_param(string parameter, string enc, bool mask_all, *hash
             || (value.find("=") != -1 && checker.hasSensitiveParamName(value))
             || ((value.find("/") != -1 || value.find("?") != -1) && checker.hasValuelessSensitiveName(value, True))
             || (value.find("%") != -1 && checker.hasEncodedSensitiveParam(value, True))) {
-            mask_rest = True;
+            # an unencoded URL or query in the value can go on after the separator (as "next=/cb?token=a&b=c"); any
+            # other value ends there, but a name at its end can have the text after it as its value (as "u=/cb/pwd&a")
+            rest = value.find("?") != -1 || value.find("://") != -1 ? LogUrlRest::All : LogUrlRest::Valueless;
             return parameter.substr(0, equals + 1) + "<masked>";
         }
     } catch () {
         # a parameter that cannot be checked is taken as sensitive, so that its value is not logged
-        mask_rest = True;
+        rest = LogUrlRest::All;
         return equals == -1 ? "<masked>" : parameter.substr(0, equals + 1) + "<masked>";
     }
     return parameter;
 }
 
 # masks the values of the path parameters of a path (as ";jsessionid=..."), given as bytes taken as ISO-8859-1, as
-# log_mask_url_query_values() masks query parameters; returns the path as bytes
-binary sub log_mask_path_params(string path, string enc, bool mask_all, *hash<string, bool> names,
-        *LogUrlNameChecker checker, reference<bool> mask_rest) {
-    bool rest = False;
-    # a parameter ends at the next ";" or at the end of its segment
-    binary rv = binary(regex_subst(path, ";([^;/]*+)", string sub (hash<RegexMatchInfo> m) {
-        string parameter = m.groups[0] ?? "";
-        if (rest) {
-            return parameter == "" ? ";" : ";<masked>";
+# log_mask_url_query_values() masks query parameters, and the segments between them as it masks those before them; semi is
+# the position of the first ";"; followed is True if a query or a fragment follows the path; returns the path as bytes and
+# sets mask_rest if the text after it can be read as a part of a sensitive value
+binary sub log_mask_path_params(string path, int semi, string enc, bool mask_all, *hash<string, bool> names,
+        *LogUrlNameChecker checker, bool followed, reference<bool> mask_rest) {
+    binary rv = binary(path.substr(0, semi));
+    # a parameter ends at the next ";" or at the end of its segment; the segments after it end at the next ";"
+    *list<auto> parts = path.substr(semi) =~ x/(;[^;\/]*+|\/[^;]*+)/g;
+    foreach string part in (parts) {
+        if (mask_rest) {
+            if (part.size() > 1) {
+                return rv + binary(part.substr(0, 1) + "<masked>");
+            }
+            rv += binary(part);
+            continue;
         }
-        bool param_rest = False;
-        string masked = log_mask_url_param(parameter, enc, mask_all, names, checker, \param_rest);
-        rest = param_rest;
-        return ";" + masked;
-    }, RE_Global));
-    mask_rest = rest;
+        if (part.substr(0, 1) == ";") {
+            LogUrlRest param_rest = LogUrlRest::Shown;
+            rv += binary(";" + log_mask_url_param(part.substr(1), enc, mask_all, names, checker, \param_rest));
+            mask_rest = param_rest != LogUrlRest::Shown;
+            continue;
+        }
+        int cut = checker
+            ? checker.findSensitiveSegmentText(force_encoding(part, enc), followed || $# < parts.size() - 1)
+            : -1;
+        if (cut != -1) {
+            mask_rest = True;
+            return rv + binary(part.substr(0, part.rfind("/", cut) + 1) + "<masked>");
+        }
+        rv += binary(part);
+    }
     return rv;
 }
 

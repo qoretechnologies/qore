@@ -1,0 +1,125 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires Logger
+
+%exec-class LoggerUrlPositionsTest
+
+#! The values of sensitive parameters are masked in each position of a request target (qore#9628)
+/** The targets are all the combinations of a position, a name, a form of the name, a number of encodings and a place of
+    the parameter in the text at the position
+*/
+public class LoggerUrlPositionsTest inherits QUnit::Test {
+    public {
+        #! the text of all secrets
+        const Secret = "ZQX";
+
+        #! the positions in a request target; the "%s" is the text with the parameter
+        const Positions = {
+            "query": "/p?%s",
+            "later parameter": "/p?a=1&%s",
+            "after a semicolon": "/p?a=1;%s",
+            "before a parameter": "/p?%s&b=2",
+            "fragment": "/p#%s",
+            "fragment after a query": "/p?a=1#%s",
+            "path parameter": "/p;%s",
+            "later path parameter": "/p;a=1;%s",
+            "path parameter before a segment": "/p;%s/x",
+            "last segment": "/a/%s",
+            "segment": "/a/%s/b",
+            "path with a URL in the query": "/%s?next=http://h/a",
+            "segment after a path parameter": "/a;v=1/%s",
+            "query of a URL": "http://h/a?%s",
+            "segment of a URL": "http://h/a/%s",
+        };
+
+        #! names that are sensitive on their own
+        const Names = ("pwd", "password", "token", "secret", "api_key", "key", "code", "session");
+
+        #! the forms of a name; the "%s" is the name
+        const Forms = ("%s", "x[%s]", "x.%s", "x+%s", "x_%s", "x-%s", "%s[]", "%s[a]", "%s[0]", "a[b][%s]", "x.y.%s",
+            "x%%5B%s%%5D", "x%%2E%s", "x%%20%s");
+
+        #! the places of the parameter in the text; the "%s" is the parameter, encoded with the text around it
+        const Places = {
+            "pair": {"text": "%s", "all": "%s"},
+            "URL as value": {"text": "http://h/cb?%s", "all": "u=%s"},
+            "URL as name": {"text": "http://h/cb?%s", "all": "%s=1"},
+        };
+
+        #! the highest number of encodings
+        const MaxEncodings = 3;
+
+        #! names that are not sensitive in any form
+        const PlainNames = ("page", "author");
+    }
+
+    constructor() : Test("LoggerUrlPositionsTest", "1.0", \ARGV) {
+        foreach hash<auto> i in (Positions.pairIterator()) {
+            addTestCase("sensitive names: " + i.key, \sensitiveTest(), i.value);
+        }
+        addTestCase("other names", \plainTest());
+        set_return_value(main());
+    }
+
+    #! returns the targets for a position and a name with up to the given number of encodings
+    private list<string> getTargets(string position, string name, int max = MaxEncodings) {
+        list<string> rv = ();
+        foreach string form in (Forms) {
+            string pair = sprintf(form, name) + "=" + Secret;
+            foreach hash<auto> place in (Places.iterator()) {
+                string text = sprintf(place.text, pair);
+                for (int i = 0; i <= max; ++i) {
+                    if (i) {
+                        text = encode_url(text, True);
+                    }
+                    rv += sprintf(position, sprintf(place.all, text));
+                }
+            }
+        }
+        return rv;
+    }
+
+    sensitiveTest(string position) {
+        int count = 0;
+        list<string> leaks = ();
+        foreach string name in (Names) {
+            foreach string target in (getTargets(position, name)) {
+                ++count;
+                # these names only count as a whole: "x_code" and "x-code" are names such as "status_code"
+                if (name == "code" && target =~ /x[_-]code/) {
+                    continue;
+                }
+                string log = log_mask_url_query_values(target);
+                if (log.find(Secret) >= 0) {
+                    leaks += target + " -> " + log;
+                }
+            }
+        }
+        assertEq(Names.size() * Forms.size() * Places.size() * (MaxEncodings + 1), count, "targets");
+        assertEq((), leaks[0..9], sprintf("%d of %d targets show the value", leaks.size(), count));
+    }
+
+    #! the masking is for the names: the same targets with other names are not changed
+    plainTest() {
+        list<string> changed = ();
+        foreach string position in (Positions.iterator()) {
+            foreach string name in (PlainNames) {
+                # a form can have an encoding itself; text with more encodings than the limit is masked
+                foreach string target in (getTargets(position, name, MaxEncodings - 1)) {
+                    string log = log_mask_url_query_values(target);
+                    if (log != target) {
+                        changed += target + " -> " + log;
+                    }
+                }
+            }
+        }
+        assertEq((), changed[0..9], sprintf("%d targets with other names are changed", changed.size()));
+    }
+}

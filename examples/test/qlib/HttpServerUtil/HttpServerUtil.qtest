@@ -516,8 +516,11 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq("/<masked>", mask_sensitive_url_query_values("/code=c/state"));
         # masking is idempotent
         assertEq("/cb?code=<masked>", mask_sensitive_url_query_values(mask_sensitive_url_query_values("/cb?code=c")));
-        # a decoded name that is not valid text does not raise an exception and is taken as sensitive (qore#9628)
-        assertEq("/cb?%e9code=<masked>&token%e9=<masked>", mask_sensitive_url_query_values("/cb?%e9code=x&token%e9=y"));
+        # a decoded name that is not valid text does not raise an exception; it can hold a parameter with a value itself,
+        # so it is masked with its value and what follows (qore#9628)
+        assertEq("/cb?a=1&<masked>=<masked>&<masked>",
+            mask_sensitive_url_query_values("/cb?a=1&%e9code=x&token%e9=y"));
+        assertEq("/cb?<masked>=<masked>", mask_sensitive_url_query_values("/cb?%e9%26pwd%3DZQX=1"));
 
         # a name that decodes to a NUL character does not raise an exception
         assertEq("/cb?a%00b=1&t%00oken=1&token%00=<masked>",

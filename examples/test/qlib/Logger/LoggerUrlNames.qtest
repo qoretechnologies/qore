@@ -55,6 +55,8 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
             "/p?u=x?%s=ZQX", "/p?u=%s=ZQX", "/p?u=/cb/%s=ZQX", "/p?u=/cb?%s&ZQX",
             "/p?u=x%%3F%s%%3DZQX", "/p?u=x%%26%s%%3DZQX&b=1", "/p?u=x%%2526%s%%253DZQX", "/p?u=x%%26%s&ZQX",
             "/p?u=x%%26%s%%26ZQX", "/p?x%%26%s%%3DZQX", "/p?x%%26%s&ZQX", "/p#u=x%%3F%s%%3DZQX", "/p;u=x%%3B%s%%3DZQX",
+            "/%s=ZQX?u=http://h/a", "/cb%%3F%s%%3DZQX?u=http://h/", "/a;v=1/%s=ZQX", "/a;v=1/cb%%3F%s%%3DZQX/b",
+            "/a;%s/ZQX", "/p?x%%26%s%%3DZQX=1",
             "/cb%%3F%s%%3DZQX", "/cb%%3F%s?ZQX", "/a/%s=ZQX", "/a/%s%%3DZQX/b?c=1",
         );
 
@@ -72,15 +74,38 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
             # a name without a value: the text after it can be its value
             "/p?pwd&ZQX&b=2#c": "/p?pwd&<masked>",
             "/p?pwd&ZQX": "/p?pwd&<masked>",
-            "/p?a=pwd=ZQX&b=2": "/p?a=<masked>&<masked>",
+            "/p?a=pwd=ZQX&b=2": "/p?a=<masked>&b=2",
             "/p?a=1&pwd": "/p?a=1&pwd",
             "/p?a=1&pwd&": "/p?a=1&pwd&",
             "/p?pass%77ord&ZQX": "/p?pass%77ord&<masked>",
             "/p?x%26state&ZQX": "/p?x%26state&<masked>",
             "/p?x%26pwd%3DZQX&page=2": "/p?<masked>&<masked>",
-            "/p;pwd;ZQX/x?ZQX": "/p;pwd;<masked>/x?<masked>",
+            "/p;pwd;ZQX/x?ZQX": "/p;pwd;<masked>?<masked>",
             # nested names and user information
-            "/p?next=http%3A%2F%2Fh%2F%3Ftoken%3DZQX&page=2": "/p?next=<masked>&<masked>",
+            "/p?next=http%3A%2F%2Fh%2F%3Ftoken%3DZQX&page=2": "/p?next=<masked>&page=2",
+            # the parameters after a value that is masked, each by its own name
+            "/p?path=/guide/token&lang=en&v=3": "/p?path=<masked>&lang=en&v=3",
+            "/p?name=a.b.c&dir=/home/x/keys&show=1": "/p?name=a.b.c&dir=<masked>&show=1",
+            "/p?q=how+to/reset/password&page=2": "/p?q=<masked>&page=2",
+            "/p?url=https%3A%2F%2Fexample.com%2Fkey&x=2": "/p?url=<masked>&x=2",
+            "/p?mail=a:joe@example.com&x=1;y=2#z=3": "/p?mail=<masked>&x=1;y=2#z=3",
+            "/p?path=/guide/token&pwd=ZQX&v=3": "/p?path=<masked>&pwd=<masked>&v=3",
+            "/p?path=/guide/token&u=/a/pwd=ZQX&v=3": "/p?path=<masked>&u=<masked>&v=3",
+            # an unencoded URL as a parameter
+            "/p?http://h/cb?code=ZQX&v=3": "/p?http://h/cb?code=<masked>&v=3",
+            "/p?http://h/cb?a=1&code=ZQX&v=3": "/p?http://h/cb?a=1&code=<masked>&v=3",
+            "/p?http://h/cb?code&ZQX": "/p?http://h/cb?code&<masked>",
+            "/p?http://h/cb?code?ZQX=1&v=3": "/p?<masked>=<masked>&<masked>",
+            "/p?http://h/cb?code?ZQX&v=3": "/p?<masked>&<masked>",
+            "/p?http://h%20/cb?code=ZQX&v=3": "/p?http://h%20/cb?code=<masked>&v=3",
+            # those without a "=" can belong to the value
+            "/p?path=/guide/token&ZQX&v=3&w": "/p?path=<masked>&<masked>&v=3&w",
+            "/p?path=/guide/token&ZQX&&ZQX;ZQX#ZQX": "/p?path=<masked>&<masked>&&<masked>;<masked>#<masked>",
+            "/p?u=x%26pwd&ZQX&v=3": "/p?u=<masked>&<masked>&v=3",
+            # an unencoded URL or query in the value can go on with any of them
+            "/p?u=http://h/token&a=ZQX&v=3": "/p?u=<masked>&<masked>",
+            "/p?u=/cb?pwd&a=ZQX&v=3": "/p?u=<masked>&<masked>",
+            "/p?u=%zz/token&v=3": "/p?u=<masked>&v=3",
             "/p?next=/cb?token=ZQX&page=2": "/p?next=<masked>&<masked>",
             "/p?next=https://u:ZQX@h/": "/p?next=<masked>",
             "/p?next=https%3A%2F%2Fu%3AZQX%40h%2F": "/p?next=<masked>",
@@ -91,6 +116,28 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
             "/a/token=ZQX/b": "/a/<masked>",
             "https://h:80/a/cb%3Ftoken%3DZQX": "https://h:80/a/<masked>",
             "token=ZQX": "<masked>",
+            # a URL in the query or in a path parameter gives the target no scheme
+            "/token=ZQX?next=http://h/a": "/<masked>",
+            "/cb%3Ftoken%3DZQX?next=http://h/": "/<masked>",
+            "/a/token=ZQX#http://h/": "/a/<masked>",
+            "/a/token=ZQX;u=http://h/": "/a/<masked>",
+            "/http://h/token=ZQX": "/http://h/<masked>",
+            "a/token=ZQX?next=http://h/a": "a/<masked>",
+            "token=ZQX?next=http://h/a": "<masked>",
+            "http://token=h/a/token=ZQX?next=http://h/a": "http://token=h/a/<masked>",
+            # the segments after a path parameter
+            "/a;v=1/token=ZQX": "/a;v=1/<masked>",
+            "/a;v=1/b/token=ZQX/c?d=1": "/a;v=1/b/<masked>?<masked>",
+            "/a;v=1/cb%3Ftoken%3DZQX": "/a;v=1/<masked>",
+            "/a;v=1/b;w=2/cb%3Fpwd;ZQX": "/a;v=1/b;w=2/<masked>",
+            "/a;v=1/cb%3Fpwd?ZQX": "/a;v=1/<masked>?<masked>",
+            "/a;pwd/ZQX": "/a;pwd/<masked>",
+            "/a;pwd/;ZQX": "/a;pwd/;<masked>",
+            "/a;pwd=ZQX/b;v=1": "/a;pwd=<masked>/b;v=1",
+            # a name that holds a value
+            "/a?x%26pwd%3DZQX=1&b=2": "/a?<masked>=<masked>&<masked>",
+            "/a?http%3A%2F%2Fu%3AZQX%40h=1": "/a?<masked>=<masked>",
+            "/a;x%26pwd%3DZQX=1/b": "/a;<masked>=<masked>/<masked>",
         };
 
         #! request targets that are not masked
@@ -101,6 +148,9 @@ public class LoggerUrlNamesTest inherits QUnit::Test {
             "/p?next=https%3A%2F%2Fh%3A80%2Fx", "/p?b64=YWJj==&page=2", "https://h:80/users/a%40b.c?page=2",
             "https://h:80/users/a@b.c", "/p?at=10:30&page=2", "/p?email=a@b.c", "/p?a=ä&b=%C3%A4", "/p;v=1.2/x;w=2?a=1",
             "/p?code=&page=2",
+            "/a;v=1/users/a%40b/tokens?page=2", "/a;v=1/reset/password", "/a;v=1/b;w=2/c", "/a?x%26y=1&b=2",
+            "/users/1?next=http://h/a", "http://h/a;v=1/b?next=http://h/",
+            "/p?http://h/cb?status_code=1&v=3", "/p?http://h/code/cb?a=1", "/p?a?b=1",
         );
     }
 
