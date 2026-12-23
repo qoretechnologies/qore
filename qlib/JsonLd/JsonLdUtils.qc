@@ -142,6 +142,27 @@ public hash<auto> sub parseIriComponents(string iri) {
     return result;
 }
 
+#! Returns True if the strict reading of a URL and the reading of the URL parse mode in effect both accept it and read
+#! the same host, port and user information
+/** A reference that is resolved by the rules of RFC 3986 can give a URL that the compatibility reading, the default
+    URL parse mode, reads with another host: the reference \c "/a:b@evil.example/ctx" resolved against
+    \c "https://user:pw@good.example/doc" gives a URL whose host is \c "evil.example" in that reading, with a password
+    that holds the user information of the base URL, which would be sent to that host as basic authentication; the
+    strict reading refuses it (qore#8827)
+*/
+bool sub urlReadingsAgree(string url) {
+    hash<UrlInfo> strict;
+    hash<UrlInfo> in_effect;
+    try {
+        strict = parse_url(url, QURL_MODE_STRICT);
+        in_effect = parse_url(url);
+    } catch (hash<ExceptionInfo> ex) {
+        return False;
+    }
+    return strict.host === in_effect.host && strict.port === in_effect.port
+        && strict.username === in_effect.username && strict.password === in_effect.password;
+}
+
 #! Resolves a relative IRI against a base IRI
 /** Implements RFC 3986 Section 5.3 reference resolution
     @param base the base IRI

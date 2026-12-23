@@ -48,6 +48,9 @@ const Calls = {
     "set_global_http2_mode_enum": "set_global_http2_mode(HTTP2Mode::Auto)",
     # the default mode: a call that is allowed changes nothing (qore#8721)
     "set_global_tls_verify_mode": "set_global_tls_verify_mode(TlsVerifyMode::Strict)",
+    # the default mode and no queue: a call that is allowed changes nothing (qore#8827)
+    "set_global_url_parse_mode": "set_global_url_parse_mode(UrlParseMode::Compat)",
+    "set_url_parse_warning_queue": "set_url_parse_warning_queue()",
     "srand": "srand(1)",
 };
 
@@ -79,6 +82,8 @@ const HostCalls = {
     "set_global_http2_mode": sub (int pid) { set_global_http2_mode("auto"); },
     "set_global_http2_mode_enum": sub (int pid) { set_global_http2_mode(HTTP2Mode::Auto); },
     "set_global_tls_verify_mode": sub (int pid) { set_global_tls_verify_mode(TlsVerifyMode::Strict); },
+    "set_global_url_parse_mode": sub (int pid) { set_global_url_parse_mode(UrlParseMode::Compat); },
+    "set_url_parse_warning_queue": sub (int pid) { set_url_parse_warning_queue(); },
     "srand": sub (int pid) { srand(1); },
 };
 

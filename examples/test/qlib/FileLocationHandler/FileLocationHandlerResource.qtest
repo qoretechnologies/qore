@@ -198,6 +198,10 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
     }
 
     constructor() : Test("FileLocationHandler resource test", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("HTTP redirects and metadata", \httpRedirectTest());
         addTestCase("HTTP headers and content types", \httpHeaderTest());
         addTestCase("HTTP data", \httpDataTest());

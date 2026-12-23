@@ -34,11 +34,12 @@
 %requires FileLocationHandler
 %requires(reexport) HttpClientIo
 %requires HttpServerUtil >= 1.12
+%requires Util >= 3.9
 
 module HttpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for HTTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -120,6 +121,11 @@ module HttpClientDataProvider {
     unless the \c pre_encoded_urls option is set.
 
     @section httpclientdataprovider_relnotes Release Notes
+
+    @subsection httpclientdataprovider_v1_5 HttpClientDataProvider v1.5
+    - the origin, the path and the user information of the target URL come from one reading of the URL (see
+      @ref Util::get_http_url_reading() "get_http_url_reading()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection httpclientdataprovider_v1_4 HttpClientDataProvider v1.4
     - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the masked response headers under \c headers if

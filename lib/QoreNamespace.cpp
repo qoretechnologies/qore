@@ -357,6 +357,8 @@ const QoreEnumDecl* enumHTTP3Mode;
 const QoreEnumDecl* enumTlsVerifyMode;
 const QoreEnumDecl* enumExecMode;
 const QoreEnumDecl* enumDateUnit;
+const QoreEnumDecl* enumUrlParseMode;
+const TypedHashDecl* hashdeclUrlParseWarningInfo;
 
 DLLLOCAL void init_context_functions(QoreNamespace& ns);
 DLLLOCAL void init_RangeIterator_functions(QoreNamespace& ns);
@@ -365,6 +367,7 @@ DLLLOCAL QoreEnumDecl* init_enum_HTTP3Mode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_TlsVerifyMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_ExecMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_DateUnit(QoreNamespace& ns);
+DLLLOCAL QoreEnumDecl* init_enum_UrlParseMode(QoreNamespace& ns);
 
 GVEntryBase::GVEntryBase(const QoreProgramLocation* loc, char* n, const QoreTypeInfo* typeInfo,
         QoreParseTypeInfo* parseTypeInfo, qore_var_t type) :
@@ -2917,6 +2920,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclHashSerializationInfo = init_hashdecl_HashSerializationInfo(qns);
     hashdeclListSerializationInfo = init_hashdecl_ListSerializationInfo(qns);
     hashdeclUrlInfo = init_hashdecl_UrlInfo(qns);
+    hashdeclUrlParseWarningInfo = init_hashdecl_UrlParseWarningInfo(qns);
     hashdeclHttpContentTypeInfo = init_hashdecl_HttpContentTypeInfo(qns);
     hashdeclModuleParseOptionMaskInfo = init_hashdecl_ModuleParseOptionMaskInfo(qns);
     hashdeclFtpResponseInfo = init_hashdecl_FtpResponseInfo(qns);
@@ -2945,6 +2949,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     enumTlsVerifyMode = init_enum_TlsVerifyMode(qns);
     enumExecMode = init_enum_ExecMode(qns);
     enumDateUnit = init_enum_DateUnit(qns);
+    enumUrlParseMode = init_enum_UrlParseMode(qns);
 
     hashdeclPasswordHashOptions = init_hashdecl_PasswordHashOptions(qns);
     hashdeclPasswordHashInfo = init_hashdecl_PasswordHashInfo(qns);

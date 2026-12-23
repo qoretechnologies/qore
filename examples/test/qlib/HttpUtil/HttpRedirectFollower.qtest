@@ -35,6 +35,8 @@
 
 public class HttpRedirectFollowerTest inherits QUnit::Test {
     constructor() : Test("HttpRedirectFollowerTest", "1.0") {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("initial state", \testInitialState());
         addTestCase("status codes", \testStatusCodes());
         addTestCase("location resolution", \testLocationResolution());
@@ -421,6 +423,33 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             assertEq("body", rf.getBody());
             assertEq({"Authorization": "x"}, rf.getHeaders());
             assertEq((), rf.getRedirects());
+        }
+        # the authority of a location is read strictly in every URL parse mode, also in Compat, whose reading takes
+        # an IPv6 address without brackets for a host and a port, and a ']' outside of brackets into the host
+        # (qore#8827)
+        {
+            set_global_url_parse_mode(UrlParseMode::Compat);
+            on_exit set_global_url_parse_mode(UrlParseMode::Strict);
+            assertEq(("::1", 8080), (parse_url("http://::1:8080/x").host, parse_url("http://::1:8080/x").port),
+                "Compat reads an IPv6 address without brackets");
+            assertEq("a]", parse_url("http://a]/x").host, "Compat reads a ']' into the host");
+            foreach UrlParseMode mode in ((UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Strict)) {
+                set_global_url_parse_mode(mode);
+                foreach string loc in ("http://::1:8080/x", "http://a]/x", "http://[x:s3cr3t@b]:1/x") {
+                    HttpRedirectFollower rf("http://a", "/start", "GET");
+                    string label = sprintf("%y in the mode %d", loc, mode);
+                    try {
+                        rf.follow(302, NOTHING, {"location": loc});
+                        fail(label + ": expected HTTP-CLIENT-REDIRECT-ERROR");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, label);
+                        assertRegex("has an invalid host", ex.desc, label);
+                        assertEq(-1, ex.desc.find("s3cr3t"), label + ": password masked in error");
+                    }
+                    assertEq("http://a/start", rf.getRequestUrl(), label);
+                    assertEq((), rf.getRedirects(), label);
+                }
+            }
         }
     }
 

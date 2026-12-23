@@ -50,6 +50,9 @@ class ParseUrlRfcDifferentialTest inherits QUnit::Test {
     }
 
     constructor() : Test("ParseUrlRfcDifferentialTest", "1.0", \ARGV) {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827); the compatibility reading, the
+        # default, reads these URLs as release 2.2.1 did (see url-parse-modes.qtest)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("forms of the issue", \formsTest());
         addTestCase("every short URL", \exhaustiveTest());
         addTestCase("sample of longer URLs", \sampleTest());

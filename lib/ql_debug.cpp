@@ -32176,8 +32176,226 @@ public:
     }
 };
 
+//! sets the process-wide URL parse mode for the scope of a unit test and restores it after (qore#8827)
+struct UtUrlParseModeGuard {
+    int old_mode;
+
+    DLLLOCAL UtUrlParseModeGuard(int mode) : old_mode(qore_global_url_parse_mode.exchange(mode)) {
+    }
+
+    DLLLOCAL ~UtUrlParseModeGuard() {
+        qore_global_url_parse_mode.store(old_mode);
+    }
+};
+
+//! the proxy URL parser of the connection manager in the URL parse mode Compat: the rules of the strict reading (an
+//! invalid scheme, an '@' after the authority that release 2.2.1 took for the end of user information) are not
+//! applied, and the URL is read with the host and the port before its path; a URL that parse_url() refuses for its
+//! ambiguous authority is refused in every mode (qore#9640); in the mode Warn, the URL is read as in Compat and
+//! reported (qore#8827)
+static void ut_manager_proxy_url_parse_compat(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    {
+        UtUrlParseModeGuard guard(QORE_URL_PARSE_COMPAT);
+        std::string label = "Compat: ";
+        // the rules of the strict reading are not applied in Compat: no URL is reported either
+        ReferenceHolder<Queue> queue(new Queue, &xsink);
+        queue->ref();
+        qore_set_url_parse_warning_queue(*queue, &xsink);
+        UT_ASSERT(c, !xsink, "Compat: the warning queue is set");
+        struct {
+            const char* url;
+            const char* host;
+            int port;
+        } cases[] = {
+            // an '@' after the authority, where release 2.2.1 read user information up to it, and parse_url() can
+            // read no host: read with the host and the port before the '/', as in RFC 3986
+            {"http://proxy.example.com:3128/x:y@", "proxy.example.com", 3128},
+            // read alike by both readings
+            {"http://proxy.example.com:3128/p?x=1", "proxy.example.com", 3128},
+        };
+        for (auto& tc : cases) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink, (label + "a proxy URL that parse_url() does not refuse by its authority is accepted")
+                .c_str());
+            UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyHost() == tc.host,
+                (label + "the proxy host is read before the path").c_str());
+            UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyPort() == tc.port,
+                (label + "the proxy port is read before the path").c_str());
+            xsink.clear();
+        }
+        // the compatibility reading of parse_url() reads another server than the text before the path, so the URL is
+        // refused as parse_url() refuses it, with a fixed message that gives no text of it (qore#9640)
+        static const char* refused[] = {
+            // release 2.2.1 read the user "proxy.example.com/p?x=a", the host "b" and the port 1
+            "http://proxy.example.com/p?x=a@b:1",
+            // the text before "://" is not a scheme: release 2.2.1 read the host "other.example.com"
+            "proxy.example.com:3128/x?next=http://other.example.com",
+        };
+        for (const char* url : refused) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, (bool)xsink, (label + "a proxy URL with an ambiguous authority is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                std::string expected = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR") && expected == desc->c_str(),
+                    (label + "the error of a proxy URL with an ambiguous authority").c_str());
+                UT_ASSERT(c, !strstr(desc->c_str(), "example.com"),
+                    (label + "the error gives no text of the proxy URL").c_str());
+            }
+            xsink.clear();
+        }
+        // user information is refused in every mode
+        {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = "http://user:secret@proxy.example.com:3128";
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "a proxy URL with user information is refused").c_str());
+            xsink.clear();
+        }
+        UT_ASSERT_EQ(c, 0, queue->size(), "Compat: no proxy URL is reported");
+        qore_set_url_parse_warning_queue(nullptr, &xsink);
+        UT_ASSERT(c, !xsink, "Compat: the warning queue is reset");
+        xsink.clear();
+    }
+
+    // Warn: the URL is read as in Compat and reported once to the warning queue, with the origin of the proxy
+    {
+        UtUrlParseModeGuard guard(QORE_URL_PARSE_WARN);
+        // the queue is released when the warning queue is reset below; this reference is for the test
+        ReferenceHolder<Queue> queue(new Queue, &xsink);
+        queue->ref();
+        qore_set_url_parse_warning_queue(*queue, &xsink);
+        UT_ASSERT(c, !xsink, "Warn: the warning queue is set");
+        // release 2.2.1 read user information up to the '@', which the strict reading refuses
+        const char* url = "http://proxy.example.com:3128/x:y@";
+        for (int i = 0; i < 2; ++i) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyHost() == "proxy.example.com"
+                && mgr->proxyPort() == 3128, "Warn: the proxy URL is read as in Compat");
+            xsink.clear();
+        }
+        UT_ASSERT_EQ(c, 1, queue->size(), "Warn: the proxy URL is reported once");
+        if (queue->size() > 0) {
+            QoreValue w = queue->shift(&xsink);
+            const QoreHashNode* wh = w.getType() == NT_HASH ? w.get<const QoreHashNode>() : nullptr;
+            QoreValue err = wh ? wh->getKeyValue("err") : QoreValue();
+            QoreValue origin = wh ? wh->getKeyValue("origin") : QoreValue();
+            // the values can be inline short strings (issue #7038)
+            QoreStringDataHelper err_str(err);
+            QoreStringDataHelper origin_str(origin);
+            UT_ASSERT(c, err_str && !strcmp(err_str.c_str(), "URL-STRICT-REFUSED"),
+                "Warn: the proxy URL warning is URL-STRICT-REFUSED");
+            UT_ASSERT(c, origin_str && !strcmp(origin_str.c_str(), "http://proxy.example.com:3128"),
+                "Warn: the proxy URL warning gives the origin of the proxy");
+            // the description is a fixed text, given whole, also when it is longer than the cap of the origin
+            QoreStringDataHelper desc_str(wh ? wh->getKeyValue("desc") : QoreValue());
+            std::string expected_desc = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
+            UT_ASSERT(c, expected_desc.size() > 256 && desc_str && expected_desc == desc_str.c_str(),
+                "Warn: the proxy URL warning gives its whole description");
+            w.discard(&xsink);
+        }
+        // an IPv6 address in brackets with a long valid zone (qore#8789: 1*unreserved) ends the host, so that the
+        // '@' after it is a part of the path in both readings: it is read as in Compat and not reported; a zone with
+        // control characters is refused in Compat too (qore#8789)
+        {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = std::string("http://[fe80::1%") + std::string(300, 'x') + "]:3128/x:y@";
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyPort() == 3128,
+                "Warn: the proxy URL with a long valid zone is read as in Compat");
+            xsink.clear();
+        }
+        UT_ASSERT_EQ(c, 0, queue->size(), "Warn: the proxy URL with a long valid zone is not reported");
+        // a long host name with the '@' that the strict reading refuses: the origin caps it
+        {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = std::string("http://") + std::string(300, 'x') + ":3128/x:y@";
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink && mgr->hasProxy() && mgr->proxyPort() == 3128,
+                "Warn: the proxy URL with a long host is read as in Compat");
+            xsink.clear();
+        }
+        UT_ASSERT_EQ(c, 1, queue->size(), "Warn: the proxy URL with a long host is reported");
+        if (queue->size() > 0) {
+            QoreValue w = queue->shift(&xsink);
+            const QoreHashNode* wh = w.getType() == NT_HASH ? w.get<const QoreHashNode>() : nullptr;
+            QoreStringDataHelper origin_str(wh ? wh->getKeyValue("origin") : QoreValue());
+            std::string expected = std::string("http://") + std::string(256 - 7, 'x') + "...";
+            UT_ASSERT(c, origin_str && expected == origin_str.c_str(),
+                "Warn: the origin of the proxy caps the long host");
+            w.discard(&xsink);
+        }
+        {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = std::string("http://[fe80::1%\n\x1b") + std::string(300, 'x') + "]:3128/p?x=a@b:1";
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, (bool)xsink, "Warn: the proxy URL with a control-character zone is refused (qore#8789)");
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    "Warn: the error of a proxy URL with a control-character zone");
+                UT_ASSERT(c, !strpbrk(desc->c_str(), "\n\x1b") && !strstr(desc->c_str(), "a@b")
+                    && !strstr(desc->c_str(), "xxxx"), "Warn: the error gives no text of the proxy URL");
+            }
+            xsink.clear();
+        }
+        UT_ASSERT_EQ(c, 0, queue->size(), "Warn: a refused invalid-zone proxy URL emits no warning");
+        qore_set_url_parse_warning_queue(nullptr, &xsink);
+        UT_ASSERT(c, !xsink, "Warn: the warning queue is reset");
+        xsink.clear();
+    }
+}
+
+//! a percent-decoding error raises URL-ENCODING-ERROR in the caller's ExceptionSink in every URL parse mode, and the
+//! parse fails, also when a path is left; the compatibility reading lost the exception, which was then reported as
+//! unhandled, and gave the URL without the part (the independent review of the qore#8827 fix-up, BL2)
+static void ut_url_parse_decode_error(UnitTestCounters& c) {
+    static const int modes[] = {QORE_URL_PARSE_COMPAT, QORE_URL_PARSE_WARN, QORE_URL_PARSE_STRICT};
+    static const char* names[] = {"Compat", "Warn", "Strict"};
+    // fake credentials
+    static const char* urls[] = {"http://a%ff/", "http://u%ff:Xyzzy65@h/", "http://u:Xyzzy66%ff@h/"};
+    ExceptionSink xsink;
+    // no URL is reported in the mode Warn
+    ReferenceHolder<Queue> queue(new Queue, &xsink);
+    queue->ref();
+    qore_set_url_parse_warning_queue(*queue, &xsink);
+    UT_ASSERT(c, !xsink, "decode error: the warning queue is set");
+    for (size_t m = 0; m < sizeof(modes) / sizeof(modes[0]); ++m) {
+        UtUrlParseModeGuard guard(modes[m]);
+        for (const char* url : urls) {
+            std::string label = std::string(names[m]) + ": decode error in " + url + ": ";
+            QoreURL qurl;
+            int rc = qurl.parse(&xsink, url, QURL_DECODE);
+            UT_ASSERT_EQ(c, -1, rc, (label + "the parse fails").c_str());
+            UT_ASSERT(c, xsink.isException(), (label + "an exception is raised").c_str());
+            if (xsink.isException()) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "URL-ENCODING-ERROR"),
+                    (label + "the exception is URL-ENCODING-ERROR").c_str());
+            }
+            xsink.clear();
+        }
+    }
+    UT_ASSERT_EQ(c, 0, queue->size(), "decode error: no URL is reported");
+    qore_set_url_parse_warning_queue(nullptr, &xsink);
+    UT_ASSERT(c, !xsink, "decode error: the warning queue is reset");
+    xsink.clear();
+}
+
 static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     ExceptionSink xsink;
+    // the refusals of the strict reading are checked in UrlParseMode::Strict (qore#8827)
+    UtUrlParseModeGuard guard(QORE_URL_PARSE_STRICT);
 
     // an IPv6 proxy host is given in brackets, with or without a port; the host is kept without them (qore#8645)
     {
@@ -32778,8 +32996,11 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             // an empty user name before a password of digits
             {"http://:1234?secret@proxy.example.com/p", UAK_AMBIGUOUS, nullptr, 0},
             {"http://:1234#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
-            // an IPv6 address in brackets before a password of digits
-            {"http://[::1]:1234#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
+            // a valid IPv6 address in brackets ends the host: the '#' after its port starts a fragment, and the '@'
+            // is a part of it, which release 2.2.1 took for the end of user information with a password of digits
+            {"http://[::1]:1234#secret@proxy.example.com", UAK_HOST, "::1", 1234},
+            // brackets that do not hold an IPv6 address, before a password of digits
+            {"http://[::1x]:1234#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // no scheme: release 2.2.1 took the text up to the first "://" for the scheme
             {"user:1234#://x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // a password that is not a port
@@ -32839,7 +33060,7 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             }
             xsink.clear();
 
-            QoreURL qurl(&xsink, url, 0);
+            QoreURL qurl(&xsink, url, QURL_MODE_STRICT);
             switch (tc.kind) {
                 case UAK_HOST:
                     // parse_url() reads the same host and port, and no user information; a URL without a port gives
@@ -32885,7 +33106,7 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // test finds the bug only under valgrind or ASan (the C++ unit tests are run under valgrind for this change)
     {
         const std::string url_str("http://user:pw@host.example.com:8080/p");
-        QoreURL qurl(&xsink, url_str, 0);
+        QoreURL qurl(&xsink, url_str, QURL_MODE_STRICT);
         UT_ASSERT(c, !xsink, "QoreURL parses a std::string with an ExceptionSink");
         if (!xsink) {
             UT_ASSERT(c, qurl.getHost() && !strcmp(qurl.getHost()->c_str(), "host.example.com"),
@@ -32928,7 +33149,7 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             xsink.clear();
 
             // parse_url() accepts it with the same host and port (no port is the default port 80)
-            QoreURL qurl(&xsink, tc.url, 0);
+            QoreURL qurl(&xsink, tc.url, QURL_MODE_STRICT);
             UT_ASSERT(c, !xsink, (label + "parse_url() accepts the URL too").c_str());
             if (!xsink) {
                 UT_ASSERT(c, qurl.getHost() && !strcmp(qurl.getHost()->c_str(), tc.host),
@@ -48006,6 +48227,8 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_url_ipv6_zone(c);
     ut_manager_proxy_url_parse(c);
     ut_url_ipv6_zone_consumers(c);
+    ut_manager_proxy_url_parse_compat(c);
+    ut_url_parse_decode_error(c);
     ut_http2_pending_response_data(c);
     ut_http2_ws_close_records_outlive_session(c);
     ut_http2_connection_construct(c);

@@ -93,6 +93,10 @@ class OneRecordTest inherits QUnit::Test {
     }
 
     constructor() : Test("OneRecord test", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("types test", \typesTest());
         addTestCase("storage test", \storageTest());
         addTestCase("server info test", \serverInfoTest());

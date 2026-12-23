@@ -4085,7 +4085,17 @@ scheme://user:pass@hostname:port/path
         if (!AbstractConnection::isUrlParsed(self.url)) {
             return SafeUrlMask;
         }
-        string url = AbstractConnection::buildSafeUrl(urlh);
+        string url = AbstractConnection::buildSafeUrl(urlh, self.url);
+        # where get_masked_url() of the URL's text hides more than the password that parse_url() found in it, and
+        # parse_url() found user information in it or the URL rebuilt from the parts shows the text that
+        # get_masked_url() hides (ex: the path "/SECRET@host" of "http://u:x:8080/SECRET@host"), the URL is given as
+        # get_masked_url() gives it, or as "<masked>" if that has a query, ";" parameters or a fragment, whose
+        # sensitive values these rules mask and get_masked_url() does not (qore#9640)
+        if (urlh == self.urlh
+            && AbstractConnection::maskedTextRuleApplies(self.url, urlh, string sub () { return url; })) {
+            string masked = get_masked_url(self.url);
+            return masked =~ /[?;#]/ ? SafeUrlMask : masked;
+        }
         # other parts than those of the connection's URL, such as those of the root directory that
         # FilesystemConnection gives (qore#7954), make a URL that is given as get_masked_url() gives it: "<masked>"
         # for one that parse_url() refuses, such as one with user information and no host; one with nothing after
@@ -4098,16 +4108,18 @@ scheme://user:pass@hostname:port/path
 
     #! Returns the safe URL of a parsed URL hash by the rules of @ref connectionprovider_safe_urls (qore#9317)
     /** @param urlh a parsed URL hash, as @ref Qore::parse_url() returns it
+        @param url_text the text of the URL that \a urlh was parsed from, if known: a host that can hold credentials
+        is not masked if the strict reading of the text gives the same host (see getSafeUrlParts())
 
         @return the URL rebuilt from the parts of \a urlh, with no credentials; \c "<masked>" for a hash with no host
         and no path
     */
-    private:internal static string buildSafeUrl(hash<auto> urlh) {
+    private:internal static string buildSafeUrl(hash<auto> urlh, *string url_text) {
         if (!AbstractConnection::hasText(urlh.host) && !AbstractConnection::hasText(urlh.path)) {
             return SafeUrlMask;
         }
         hash<SafeUrlWork> work();
-        hash<auto> h = AbstractConnection::getSafeUrlParts(urlh, \work);
+        hash<auto> h = AbstractConnection::getSafeUrlParts(urlh, \work, url_text);
 %ifdef QoreDebug
         AbstractConnection::addSafeUrlWork(work);
 %endif
@@ -4140,6 +4152,80 @@ scheme://user:pass@hostname:port/path
             url += h.path;
         }
         return url;
+    }
+
+    #! Returns @ref True "True" if the safe URL of a URL is the result of get_masked_url() (qore#9640)
+    /** @param url the text of the URL
+        @param urlh the result of @ref Qore::parse_url() "parse_url()" for \a url
+        @param safe returns the safe URL that the other rules make of \a urlh; called only if it is needed
+
+        @return @ref True "True" if @ref Qore::get_masked_url() "get_masked_url()" of \a url hides more than its
+        password (see maskedTextHidesMore()), and \a urlh has user information (a user name, a password, or a host
+        that can hold credentials: see @ref Qore::get_masked_host() "get_masked_host()") or \a safe shows the
+        hidden text; a URL without user information in this reading whose safe URL does not show it, such as
+        <tt>https://h/v1/m:gen?email=a\@b</tt>, keeps the safe URL of the other rules
+    */
+    private:internal static bool maskedTextRuleApplies(string url, hash<auto> urlh, code<string()> safe) {
+        bool userinfo = exists urlh.username || exists urlh.password
+            || (urlh.host.typeCode() == NT_STRING && get_masked_host(urlh.host) == SafeUrlMask);
+        # without user information in this reading, get_masked_url() can hide text of the safe URL only where an '@'
+        # can end user information in another reading
+        if (!userinfo && url.find("@") < 0) {
+            return False;
+        }
+        string masked = get_masked_url(url);
+        # get_masked_url() hides nothing (the case of most URLs)
+        if (masked == url) {
+            return False;
+        }
+        *string hidden = AbstractConnection::maskedTextHidden(url, masked, urlh.password);
+        if (!exists hidden) {
+            return False;
+        }
+        return userinfo || (hidden.val() && safe().find(hidden) >= 0);
+    }
+
+    #! Returns @ref True "True" if get_masked_url() of a URL hides more of its text than its password (qore#9640)
+    /** @param url the text of the URL
+        @param password the raw password that @ref Qore::parse_url() "parse_url()" found in it, if any
+
+        @return @ref True "True" if the text that @ref Qore::get_masked_url() "get_masked_url()" hides, the text
+        between the longest common prefix and the longest common suffix of \a url and of its result, is not exactly
+        \a password (as HTTPClient decides it for its safe URL); fails safe: a password that cannot be told apart
+        from the mask (ex: one that starts with \c '<'), and a mask that hides no text, give @ref True "True"; the
+        texts are compared as bytes
+    */
+    private:internal static bool maskedTextHidesMore(string url, auto password) {
+        string masked = get_masked_url(url);
+        return masked != url && exists AbstractConnection::maskedTextHidden(url, masked, password);
+    }
+
+    #! Returns the text that get_masked_url() of a URL hides if it is more than its password (qore#9640)
+    /** @param url the text of the URL
+        @param masked the result of get_masked_url() for \a url, which differs from it
+        @param password the raw password that @ref Qore::parse_url() "parse_url()" found in \a url, if any
+
+        @return the hidden text (see maskedTextHidesMore()), which can be empty, or @ref nothing if it is exactly the
+        password
+    */
+    private:internal static *string maskedTextHidden(string url, string masked, auto password) {
+        binary u = binary(url);
+        binary m = binary(masked);
+        int prefix = 0;
+        while (prefix < m.size() && prefix < u.size() && m[prefix] == u[prefix]) {
+            ++prefix;
+        }
+        int suffix = 0;
+        while (suffix < m.size() - prefix && suffix < u.size() - prefix
+                && m[m.size() - 1 - suffix] == u[u.size() - 1 - suffix]) {
+            ++suffix;
+        }
+        binary hidden = u.substr(prefix, u.size() - prefix - suffix);
+        if (hidden.size() && password.typeCode() == NT_STRING && hidden == binary(password)) {
+            return;
+        }
+        # the hidden bytes are a part of the text of the URL
+        return hidden.toString(url.encoding());
     }
 
     #! Returns @ref True "True" if \a masked is \a url with no part or with parts of it masked (qore#9317)
@@ -4255,7 +4341,7 @@ scheme://user:pass@hostname:port/path
         if (no_scheme) {
             remove urlh.protocol;
         }
-        return AbstractConnection::buildSafeUrl(urlh);
+        return AbstractConnection::buildSafeUrl(urlh, text);
     }
 
     #! Returns the parsed URL hash of the connection without credentials, for the information of the connection
@@ -4269,8 +4355,14 @@ scheme://user:pass@hostname:port/path
         if (!urlh || !AbstractConnection::isUrlParsed(self.url)) {
             return {};
         }
+        # the parts of a URL of which get_masked_url() hides more than the password are not given, as the safe URL is
+        # not made of them then (see getSafeUrl(hash); qore#9640)
+        if (AbstractConnection::maskedTextRuleApplies(self.url, urlh,
+                string sub () { return AbstractConnection::buildSafeUrl(urlh, self.url); })) {
+            return {};
+        }
         hash<SafeUrlWork> work();
-        hash<auto> rv = AbstractConnection::getSafeUrlParts(urlh, \work);
+        hash<auto> rv = AbstractConnection::getSafeUrlParts(urlh, \work, self.url);
 %ifdef QoreDebug
         AbstractConnection::addSafeUrlWork(work);
 %endif
@@ -4330,12 +4422,17 @@ scheme://user:pass@hostname:port/path
     #! Returns the parts of a parsed URL hash with no credentials (qore#9317)
     /** @param urlh a parsed URL hash
         @param work the count of the work done (see dbgTakeSafeUrlWork())
+        @param url_text the text of the URL that \a urlh was parsed from, if known: a host that can hold credentials
+        (see @ref Qore::get_masked_host() "get_masked_host()") is masked unless the strict reading of this text gives
+        the same host, which was then not taken from user information (ex: the host list \c "h1:1,h2:2" of
+        <tt>mongodb://h1:1,h2:2/db</tt>; qore#9640)
 
         @return \a urlh without the \c password key, with the \c username, \c host and \c path keys masked by the
         rules of @ref connectionprovider_safe_urls; the \c host, the \c port and the \c path are masked where another
         reader can take them for a part of a sensitive value
     */
-    private:internal static hash<auto> getSafeUrlParts(hash<auto> urlh, reference<hash<SafeUrlWork>> work) {
+    private:internal static hash<auto> getSafeUrlParts(hash<auto> urlh, reference<hash<SafeUrlWork>> work,
+            *string url_text) {
         hash<auto> rv = urlh - "password";
         # a part that is not valid text in its encoding (as one with a raw byte of invalid UTF-8, which parse_url()
         # accepts and the URL of deserialized data can have, while the constructor refuses it) cannot be read by
@@ -4387,8 +4484,11 @@ scheme://user:pass@hostname:port/path
             return rv;
         }
         if (urlh.host.typeCode() == NT_STRING) {
+            # a host that can hold credentials is kept if the strict reading of the URL gives the same host, as
+            # get_safe_url() does (qore#9640)
+            bool strict_host = AbstractConnection::isStrictReadingHost(url_text, urlh.host, \work);
             rv.host = AbstractConnection::maskAuthorityPart(urlh.host, True, \mask_rest, \work,
-                urlh.port || AbstractConnection::hasText(urlh.path));
+                urlh.port || AbstractConnection::hasText(urlh.path), strict_host);
             # a host with ";" parameters before a path with an '@': a reader that takes the user information up to
             # that '@' reads them as ";" parameters of the user name, whose value can go on through it
             if (!mask_rest && urlh.host.find(";") >= 0 && urlh.path.typeCode() == NT_STRING) {
@@ -4458,12 +4558,14 @@ scheme://user:pass@hostname:port/path
         @param work the count of the work done (see dbgTakeSafeUrlWork())
         @param followed @ref True "True" for a user name, which a host follows, and for a host that a port or a path
         follows
+        @param strict_host @ref True "True" if \a str is a host that the strict reading of the URL gives too, so
+        that it was not taken from user information: it is then not masked only because it can hold credentials
 
         @return \a str with the parameter section after its first \c ";" masked as in a path, or \c "<masked>" if
         \a str is of another syntax, whose credentials cannot be found
     */
     private:internal static string maskAuthorityPart(string str, bool host, reference<bool> mask_rest,
-            reference<hash<SafeUrlWork>> work, bool followed = False) {
+            reference<hash<SafeUrlWork>> work, bool followed = False, bool strict_host = False) {
         work.units += str.size() * 4;
         int pos = str.find(";");
         string head = pos < 0 ? str : str.substr(0, pos);
@@ -4479,6 +4581,9 @@ scheme://user:pass@hostname:port/path
             || str.find("&") >= 0
             || head.find("=") >= 0
             || (host && str =~ /[{}|\\^"<>`[:space:]]/)
+            # a host that can hold credentials, which the compatibility reading of a URL can take from its user
+            # information (see get_masked_host()), unless the strict reading of the URL gives the same host (qore#9640)
+            || (host && !strict_host && get_masked_host(str) == "<masked>")
             || (head.find("%") >= 0 && AbstractConnection::hasEncodedSensitiveParam(head, \work, at_end, True))
             || (!host && str.find("%") >= 0 && AbstractConnection::hasEncodedColon(str, \work))) {
             mask_rest = True;
@@ -4488,6 +4593,27 @@ scheme://user:pass@hostname:port/path
             return str;
         }
         return str.substr(0, pos + 1) + AbstractConnection::maskParams(str.substr(pos + 1), ";", \mask_rest, \work);
+    }
+
+    #! Returns @ref True "True" if a host that can hold credentials is the host of the strict reading of a URL
+    /** @param url_text the text of the URL; @ref False "False" is returned without it
+        @param host the host that a reading of \a url_text gave
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return @ref True "True" if \a host can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()")
+        and @ref Qore::parse_url() "parse_url()" with @ref Qore::QURL_MODE_STRICT accepts \a url_text and gives the
+        same host, which was then not taken from user information (qore#9640)
+    */
+    private:internal static bool isStrictReadingHost(*string url_text, auto host, reference<hash<SafeUrlWork>> work) {
+        if (!exists url_text || host.typeCode() != NT_STRING || get_masked_host(host) != "<masked>") {
+            return False;
+        }
+        work.units += url_text.size();
+        try {
+            return parse_url(url_text, QURL_MODE_STRICT).host === host;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
     }
 
     #! Returns @ref True "True" if a user name has a \c ":" once percent-decoded, or cannot be decoded
@@ -5503,7 +5629,7 @@ scheme://user:pass@hostname:port/path
                 # the base rules on the URL; serialized data can have no URL, whose parsing fails above, and then
                 # nothing is shown (qore#9317)
                 *hash<auto> h = exists self.url ? Qore::parseURL(self.url) : NOTHING;
-                shown = h ? AbstractConnection::buildSafeUrl(h) : SafeUrlMask;
+                shown = h ? AbstractConnection::buildSafeUrl(h, self.url) : SafeUrlMask;
             }
             if (exists stored_safe_url && AbstractConnection::isMaskedFormOf(stored_safe_url, shown)) {
                 safe_url = stored_safe_url;

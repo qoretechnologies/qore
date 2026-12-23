@@ -41,6 +41,9 @@ auto sub try_call(code c) {
 *string sub proxy(string url) {
     return HttpClientIo::get_proxy_url_from_environment(url);
 }
+auto sub proxy_or_error(string url) {
+    return try_call(*string sub () { return HttpClientIo::get_proxy_url_from_environment(url); });
+}
 auto sub download(string url) {
     return try_call(auto sub () {
         UrlDownloader::UrlDownloader dl(<UrlDownloader::UrlDownloadOptions>{\"output\": \"-\",
@@ -59,6 +62,7 @@ auto sub download(string url) {
     constructor() : Test("AmbientEnvironment", "1.0", \ARGV) {
         addTestCase("expansion of environment variables", \expansionTest());
         addTestCase("proxy from the environment", \proxyTest());
+        addTestCase("proxy host that could hold credentials", \proxyCredentialHostTest());
         set_return_value(main());
     }
 
@@ -137,6 +141,55 @@ auto sub download(string url) {
             auto v = pgms{kind}.callFunction("download", target);
             assertNeq("DONE", v, kind);
             assertEq(AmbientCallers::may_read(kind) ? calls + 1 : calls, proxy.handler.calls, kind);
+        }
+    }
+
+    #! a proxy URL whose host could hold credentials is not given to code that may not receive the host's secrets
+    /** The default URL reading takes \c "user:password" of \c "http://user:password:3128" and \c "password]" of
+        \c "http://[x:y@password]:3128" for the host, so the proxy URL rebuilt without user information would still
+        hold it; such code gets no proxy, as for a proxy URL that cannot be parsed (\c "http://[user:password]:3128",
+        which the rule for a host in brackets refuses in every mode), and a proxy with an IPv6 address is still given
+        to it (qore#8827)
+    */
+    proxyCredentialHostTest() {
+        hash<string, Program> pgms = AmbientCallers::make_programs(Source, "proxy-host");
+        # fake values only: no proxy listens at these addresses, and only the URLs are compared
+        # a host that can hold credentials in the default reading: "fakeuser:FAKEPW8827" and "FAKEPW8827]" (these
+        # reach the check of the host in http_proxy_url_without_credentials(); qore#8827)
+        list<string> cred_hosts = ("http://fakeuser:FAKEPW8827:3128", "http://[x:y@FAKEPW8827]:3128");
+        foreach string p in (cred_hosts) {
+            assertEq("<masked>", get_masked_host(parse_url(p).host), p + ": the default reading has a masked host");
+        }
+        # refused by the rule for a host in brackets in every mode
+        string refused_host = "http://[fakeuser:FAKEPW8827]:3128";
+        assertThrows("PARSE-URL-ERROR", \parse_url(), refused_host, "a host in brackets that is not an IPv6 address");
+        string v6 = "http://[::1]:3128/p";
+        # credentials in the user information of a proxy with an IPv6 address are removed, and the proxy is given
+        string v6_creds = "http://fakeuser:FAKEPW8827@[::1]:3128/p";
+        foreach string kind in (keys pgms) {
+            foreach string p in (cred_hosts + (refused_host, v6, v6_creds)) {
+                AmbientCallers::EnvHelper penv({"http_proxy": p, "no_proxy": NOTHING, "NO_PROXY": NOTHING,
+                    "all_proxy": NOTHING, "ALL_PROXY": NOTHING});
+                # a value that cannot be parsed, and for code that may not receive the host's secrets a proxy that
+                # cannot be given without its credentials, fail closed (qore#9707, qore#8827)
+                *string expected;
+                if (!AmbientCallers::may_read(kind)) {
+                    expected = NOTHING;
+                } else if (p == refused_host) {
+                    expected = "HTTPCLIENT-OPTION-ERROR";
+                } else if (AmbientCallers::may_receive(kind)) {
+                    expected = p;
+                } else if (p == v6 || p == v6_creds) {
+                    expected = v6;
+                } else {
+                    expected = "HTTPCLIENT-OPTION-ERROR";
+                }
+                *string got = pgms{kind}.callFunction("proxy_or_error", "http://example.com/");
+                assertEq(expected, got, kind + ": " + p);
+                if (!AmbientCallers::may_receive(kind)) {
+                    assertEq(-1, (got ?? "").find("FAKEPW8827"), kind + ": " + p + ": no credential text");
+                }
+            }
         }
     }
 

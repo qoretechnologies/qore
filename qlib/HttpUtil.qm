@@ -28,7 +28,7 @@
 %modern
 
 module HttpUtil {
-    version = "1.1";
+    version = "1.2";
     desc = "Shared HTTP client and server utilities: cookies (RFC 6265) and redirects (RFC 9110)";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -103,6 +103,11 @@ list<string> types = http_get_list_field_elements(hdr, "accept");
     @endcode
 
     @section httputilrelnotes Release Notes
+
+    @subsection httputil_1_2 HttpUtil 1.2
+    - @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower" reads the origin of a redirect location strictly in
+      every @ref url_parse_modes "URL parse mode"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection httputil_1_1 HttpUtil 1.1
     - @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower" refuses redirect targets whose authority contains
@@ -1035,7 +1040,11 @@ public class HttpRedirectFollower {
         }
         hash<UrlInfo> next_info;
         try {
-            next_info = HttpRedirectFollower::parseOrigin(scheme + "://" + authority);
+            # the authority of the location, which a server sends, is read strictly in every URL parse mode: the
+            # authority has no '#' or '?' here, and a host in brackets that is not an IPv6 address is refused in every
+            # mode, but the compatibility reading would take an IPv6 address without brackets ("::1:8080") for a host
+            # and a port, and a '[' or a ']' outside of brackets ("a]") into the host (qore#8827)
+            next_info = HttpRedirectFollower::parseOrigin(scheme + "://" + authority, QURL_MODE_STRICT);
         } catch (hash<ExceptionInfo> ex) {
             # the error of parseOrigin() is not given: the origin is built from the authority without its user
             # information, so the text of a password that is not read as one (ex: after a raw '#') can be in its
@@ -1131,6 +1140,8 @@ public class HttpRedirectFollower {
         scheme
 
         @param url the URL
+        @param parse_options @ref parse_url_options for @ref Qore::parse_url() "parse_url()", such as a
+        \c QURL_MODE_* option to read the URL in a given @ref url_parse_modes "URL parse mode" (since %Qore 3.0)
 
         @return the parsed URL; the \c protocol and \c port keys are always set, and \c username, \c password, and
         \c path are removed
@@ -1138,10 +1149,10 @@ public class HttpRedirectFollower {
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid, its scheme is not valid (the message gives no form of the
         URL), or it has no host
     */
-    static hash<UrlInfo> parseOrigin(string url) {
+    static hash<UrlInfo> parseOrigin(string url, *int parse_options) {
         hash<UrlInfo> info;
         try {
-            info = parse_url(url);
+            info = parse_url(url, parse_options);
         } catch (hash<ExceptionInfo> ex) {
             # the message of parse_url() only: a URL that it refuses is not given in any form, as the credentials in it
             # cannot be found reliably (qore#8959)
@@ -1274,11 +1285,24 @@ public class HttpRedirectFollower {
     #! Returns the URL with any user information removed, for error messages
     /** Any password is masked with @ref Qore::get_masked_url() "get_masked_url()" first, as the URL may not be parsed:
         the user information that remains before the host is then removed.  A password can have a raw \c "#" (as
-        before %Qore 3.0) or \c "/", which ended the user information that was removed (qore#8827).
+        before %Qore 3.0) or \c "/", which ended the user information that was removed (qore#8827).  A URL in which
+        @ref Qore::parse_url() "parse_url()" finds no user information is given as get_masked_url() gives it: an
+        \c "@" after the authority is not the end of user information, so that cutting the text up to it would give
+        another host than the one that is read (ex: <tt>http://:80/p#a\@b</tt> is not given as <tt>http://b</tt>).
     */
     private static string removeUserInfo(string url) {
-        url = get_masked_url(url);
-        return url =~ x/^([^:\/?#]+:\/\/)[^\/?#]*@/ ? regex_subst(url, "^([^:/?#]+://)[^/?#]*@", "$1") : url;
+        string masked = get_masked_url(url);
+        # the text of an exception of the parser is not used: it is not given in the message
+        *hash<UrlInfo> h;
+        try {
+            h = parse_url(url);
+        } catch () {
+        }
+        if (h && !exists h.username && !exists h.password) {
+            return masked;
+        }
+        return masked =~ x/^([^:\/?#]+:\/\/)[^\/?#]*@/ ? regex_subst(masked, "^([^:/?#]+://)[^/?#]*@", "$1")
+            : masked;
     }
 
     #! Returns the URL with every value of its query and fragment parameters masked, for error messages

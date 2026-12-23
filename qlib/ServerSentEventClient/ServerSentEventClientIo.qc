@@ -350,7 +350,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
           (since %ServerSentEventClient 1.3)
 
         @throw SSE-ERROR missing or invalid option
-        @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
+        @throw PARSE-URL-ERROR the \c url option cannot be parsed, or has an ambiguous authority in the strict reading
+        (see @ref url_parse_modes)
     */
     constructor(hash<auto> opts) {
         holder_id = get_object_unique_hash(self);

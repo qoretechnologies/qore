@@ -256,10 +256,18 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
             assertEq("FTP-URL-ERROR", ex.err, "ftp: " + url);
         }
         foreach string url in (BadZoneFormUrls) {
-            assertThrows("PARSE-URL-ERROR", \parse_url(), (url,), url);
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url, QURL_MODE_STRICT), url);
+            set_global_url_parse_mode(UrlParseMode::Strict);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
             assertNothing(parseURL(url), url);
             assertThrows("HTTP-CLIENT-URL-ERROR", sub () { new HTTPClient({"url": url}); }, NOTHING, url);
         }
+        # the compatibility reading of the default URL parse mode: a '/' ends the host before the ']', which is
+        # refused in every mode; text in brackets before an '@' is user information, as in Qore 2 (qore#8827)
+        assertThrows("PARSE-URL-ERROR", "without a closing", \parse_url(), ("http://[fe80::1%a/b]",));
+        hash<UrlInfo> h = parse_url("http://[fe80::1%a@b]");
+        assertEq(("[fe80", ":1%a", "b]"), (h.username, h.password, h.host), "the compatibility reading of a raw zone "
+            "with an '@'");
         # a zone with a '%' is refused in a host list too, also with QURL_DECODE, which does not decode the IPv6 hosts
         # of a host list
         hash<ExceptionInfo> ex = getError(sub () { parse_url("mongodb://h1:1,[fe80::1%eth%00]:2/db", QURL_DECODE); });
@@ -718,7 +726,12 @@ class UrlIpv6ZoneTest inherits QUnit::Test {
                 checkWritten(safe_url, "http://u:<masked>@" + row.written + ":8080/p", row, "get_safe_url(): " + url);
             } else {
                 assertEq("http://u:<masked>@" + row.keep + ":8080/p", safe_url, "get_safe_url(): " + url);
-                assertThrows("PARSE-URL-ERROR", \parse_url(), (safe_url,), "get_safe_url(): " + url);
+                # the strict reading refuses an IPv6 address without brackets; the compatibility reading of the
+                # default URL parse mode takes it for the host and the port, as Qore 2 did (qore#8827)
+                assertThrows("PARSE-URL-ERROR", \parse_url(), (safe_url, QURL_MODE_STRICT), "get_safe_url(): " + url);
+                hash<UrlInfo> compat = parse_url(safe_url, QURL_MODE_COMPAT);
+                assertEq(row.keep, compat.host, "get_safe_url() in Compat: " + url);
+                assertEq(8080, compat.port, "get_safe_url() in Compat: " + url);
             }
         }
         # a value that starts with "[[" is no IPv6 host in brackets: every writer writes it as given

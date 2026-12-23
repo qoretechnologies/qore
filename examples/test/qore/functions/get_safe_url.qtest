@@ -10,6 +10,8 @@
 
 public class getSafeUrlTest inherits QUnit::Test {
     constructor() : Test("get_safe_url test", "1.0") {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("main test", \mainTest());
 
         # Return for compatibility with test harnesses that check the return value
