@@ -8165,8 +8165,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 h.expires_in);
             remove h.expires_in;
         }
-        if (*softint expires_in = h.expires_in ?? oauth2_token_expiry_hint) {
+        # the server gives the lifetime in seconds (RFC 6749 5.1); the hint is in minutes (qore#9818)
+        if (*softint expires_in = h.expires_in) {
             new_opts.oauth2_token_expiry = now_us() + seconds(expires_in);
+        } else if (oauth2_token_expiry_hint) {
+            new_opts.oauth2_token_expiry = now_us() + minutes(oauth2_token_expiry_hint);
         }
         if (h.url && h.url != getURL()) {
             new_opts.url = h.url;
