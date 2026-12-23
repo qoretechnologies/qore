@@ -2183,6 +2183,12 @@ private:
     */
     bool readsTopLevelFromRuntime(const LocalVar* local) const;
 
+    //! Returns true if the function being lowered caches the value of a variable of the top-level code
+    /** Any call can change such a variable, so the cached value is checked at each read; see
+        readsTopLevelFromRuntime() for the ones without a cache.  To be called after preCreateLocalAllocas()
+    */
+    bool hasCachedTopLevelLocal() const;
+
     //! The reference flag of each local that has one: see localReferenceFlag()
     std::unordered_map<const void*, llvm::AllocaInst*> local_reference_flags;
 

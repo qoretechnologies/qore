@@ -1,0 +1,212 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class TopLevelLoopValueTest
+
+#! A loop of the top-level code reads the value that a call in the loop gave a variable
+/** Functions, methods and destructors can change a variable of the top-level code without a reference to it.  Native
+    code keeps a copy of the value, and a loop reads it before the call that changes it is compiled.  So each case is
+    a program of its own whose first call is in the loop; every loop ends after 20 rounds if it does not see the
+    change.  The output must be that of the AST interpreter in every execution mode.
+*/
+class TopLevelLoopValueTest inherits QUnit::Test {
+    public {
+        #! name: (program, output)
+        const Cases = {
+            "int": (
+                "int i = 0;
+                sub inc() { ++i; }
+                int c = 0;
+                while (i < 4) { if (++c > 20) { break; } inc(); }
+                printf('%d %d', c, i);", "4 4"),
+            "string": (
+                "string s = 'a';
+                sub grow() { s += 'x'; }
+                int c = 0;
+                while (s.size() < 5) { if (++c > 20) { break; } grow(); }
+                printf('%d %d', c, s.size());", "4 5"),
+            "float": (
+                "float f = 0.0;
+                sub add() { f += 1.0; }
+                int c = 0;
+                while (f < 4.0) { if (++c > 20) { break; } add(); }
+                printf('%d %d', c, f);", "4 4"),
+            "bool": (
+                "bool b = True;
+                int n = 0;
+                sub stop() { if (++n > 3) { b = False; } }
+                int c = 0;
+                while (b) { if (++c > 20) { break; } stop(); }
+                printf('%d %d', c, n);", "4 4"),
+            "date": (
+                "date d = 2026-01-01Z;
+                sub next() { d += 1D; }
+                int c = 0;
+                while (d < 2026-01-05Z) { if (++c > 20) { break; } next(); }
+                printf('%d %s', c, d.format('DD'));", "4 05"),
+            "auto": (
+                "auto i = 0;
+                sub inc() { ++i; }
+                int c = 0;
+                while (i < 4) { if (++c > 20) { break; } inc(); }
+                printf('%d %d', c, i);", "4 4"),
+            "for loop": (
+                "int i = 0;
+                sub inc() { ++i; }
+                int c = 0;
+                for (; i < 4;) { if (++c > 20) { break; } inc(); }
+                printf('%d %d', c, i);", "4 4"),
+            "do loop, read in the body": (
+                "int i = 0;
+                sub inc() { ++i; }
+                int c = 0;
+                do { if (++c > 20) { break; } if (i > 2) { break; } inc(); } while (True);
+                printf('%d %d', c, i);", "4 3"),
+            "call in a nested loop": (
+                "int i = 0;
+                sub inc() { ++i; }
+                int c = 0;
+                while (True) {
+                    if (++c > 20) { break; }
+                    int k = i;
+                    if (k >= 3) { break; }
+                    for (int j = 0; j < 1; ++j) { inc(); }
+                }
+                printf('%d %d', c, i);", "4 3"),
+            "destructor": (
+                "int i = 0;
+                class A { destructor() { ++i; } }
+                int c = 0;
+                while (i < 4) { if (++c > 20) { break; } A a(); }
+                printf('%d %d', c, i);", "4 4"),
+            "call in a map": (
+                "int i = 0;
+                int sub inc(int x) { return i += x; }
+                int c = 0;
+                while (i < 4) { if (++c > 20) { break; } list<auto> l = map inc($1), (1,); }
+                printf('%d %d', c, i);", "4 4"),
+            "call that throws": (
+                "int i = 0;
+                sub inc() { if (++i < 3) { throw 'X'; } }
+                int c = 0;
+                while (i < 4) {
+                    if (++c > 20) { break; }
+                    try { inc(); } catch (hash<ExceptionInfo> ex) { }
+                }
+                printf('%d %d', c, i);", "4 4"),
+            "loop in a function": (
+                "int i = 0;
+                sub inc() { ++i; }
+                sub run() {
+                    int c = 0;
+                    while (i < 4) { if (++c > 20) { break; } inc(); }
+                    printf('%d %d', c, i);
+                }
+                run();", "4 4"),
+            "loop in a method": (
+                "string s = 'a';
+                class A {
+                    grow() { s += 'x'; }
+                    run() {
+                        int c = 0;
+                        while (s.size() < 5) { if (++c > 20) { break; } grow(); }
+                        printf('%d %d', c, s.size());
+                    }
+                }
+                A a();
+                a.run();", "4 5"),
+            "reference": (
+                "int i = 0;
+                sub inc(reference<int> r) { ++r; }
+                int c = 0;
+                while (i < 4) { if (++c > 20) { break; } inc(\\i); }
+                printf('%d %d', c, i);", "4 4"),
+            "two variables in one condition": (
+                "int i = 0;
+                string s = 'a';
+                sub inc() { ++i; }
+                sub grow() { s += 'x'; }
+                int c = 0;
+                while (i < 6 && s.size() < 4) { if (++c > 20) { break; } inc(); grow(); }
+                printf('%d %d %d', c, i, s.size());", "3 3 4"),
+            "read in a map and in a switch": (
+                "int i = 0;
+                sub inc() { ++i; }
+                int c = 0;
+                int n = 0;
+                while (True) {
+                    if (++c > 20) { break; }
+                    list<auto> l = map $1 + i, (0, 1);
+                    n += l[1];
+                    switch (i) {
+                        case 3: c += 100; break;
+                    }
+                    if (c > 100) { break; }
+                    inc();
+                }
+                printf('%d %d %d', c, i, n);", "104 3 10"),
+            "no call": (
+                "int i = 0;
+                int c = 0;
+                while (i < 4) { if (++c > 20) { break; } ++i; }
+                printf('%d %d', c, i);
+                sub inc() { ++i; }", "4 4"),
+        };
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("values of top-level variables in loops", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::require_qcc_compiler();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        map addTestCase($1.key, \caseTest(), $1.value), Cases.pairIterator();
+        set_return_value(main());
+    }
+
+    caseTest(string program, string expected) {
+        TmpDir dir("top-level-loop-value-");
+        string script = dir.path + "/case.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n" + program + "\n");
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(expected, ExecModeHarness::run_command(command(script, mode)).out, mode);
+        }
+        # native code from the first call
+        assertEq(expected, ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/case-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s",
+                env, qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe)).out, sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script);
+    }
+}
