@@ -33,7 +33,7 @@
 %modern
 
 module YamlRpcClientIo {
-    version = "1.0";
+    version = "1.1";
     desc = "Pure-Qore YAML-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,12 @@ client.close();
     @endcode
 
     @section yamlrpcclientio_relnotes Release History
+
+    @subsection yamlrpcclientio_v1_1 YamlRpcClientIo v1.1
+    - fixed a bug where the \c proxy option on @ref YamlRpcClientIo::YamlRpcClientIo "YamlRpcClientIo" and
+      @ref YamlRpcClientIo::YamlRpcIoConnection "YamlRpcIoConnection" was ignored instead of being forwarded to
+      @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9722">issue 9722</a>)
 
     @subsection yamlrpcclientio_v1_0 YamlRpcClientIo v1.0
     - initial release

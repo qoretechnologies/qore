@@ -158,6 +158,9 @@ public class OneRecordClient {
                 "connect_timeout": connect_timeout,
                 "request_timeout": timeout,
             } + ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(opts));
+        if (opts.proxy.val()) {
+            mgr_opts.proxy_url = opts.proxy;
+        }
         mgr = new HttpClientIo::HttpClientConnectionManager(mgr_opts);
     }
 

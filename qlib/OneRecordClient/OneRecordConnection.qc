@@ -119,10 +119,11 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
         hash<auto> client_opts = real_opts - "url";
         client_opts.url = http_url;
 
-        # the TLS client options of the connection (qore#9130)
+        # the TLS client and proxy options of the connection (qore#9130, qore#9722)
         hash<OneRecordClientOptions> opts = cast<hash<OneRecordClientOptions>>({
             "connect_timeout": client_opts.connect_timeout,
             "timeout": client_opts.timeout,
+            "proxy": client_opts.proxy,
         } + HttpClientIo::http_client_tls_client_options(client_opts));
         OneRecordClient client(http_url, opts);
 

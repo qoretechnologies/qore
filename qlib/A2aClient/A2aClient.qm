@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.1";
+    version = "1.2";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,12 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_2 A2aClient v1.2
+    - fixed a bug where the \c proxy option on @ref A2aClient::A2aClient "A2aClient" and
+      @ref A2aClient::A2aConnection "A2aConnection" was ignored instead of being forwarded to
+      @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9722">issue 9722</a>)
 
     @subsection A2aClient_1_1 A2aClient v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

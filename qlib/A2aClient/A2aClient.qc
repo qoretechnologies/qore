@@ -581,6 +581,8 @@ public class A2aClient {
             manager that the client creates, also the managers that close() creates again (qore#9124)
         */
         hash<auto> tls_mgr_opts = {};
+        #! Proxy URL forwarded to every connection manager of the client (qore#9722)
+        *string proxy_url;
     }
     public {
         #! Default connect timeout (30 seconds)
@@ -669,9 +671,13 @@ public class A2aClient {
     constructor(string url, *hash<auto> opts) {
         # the TLS client options of the caller, checked (qore#9124)
         hash<auto> tls = HttpClientIo::http_client_tls_client_options(opts);
+        if (exists opts.proxy && (opts.proxy.typeCode() != NT_STRING || opts.proxy.val())) {
+            proxy_url = opts.proxy;
+        }
         # the proof of the code that creates the client, or the one that the trusted creator of the connection that
-        # creates it grants, bound to its target and its CA locations (qore#7262, qore#9124)
+        # creates it grants, bound to its target, proxy and CA locations (qore#7262, qore#9124, qore#9722)
         creator_proof = HttpClientIo::HttpClientCreatorProof::forClient(url, {
+            "proxy": proxy_url,
             "ssl_ca_file": tls.ssl_ca_file,
             "ssl_ca_path": tls.ssl_ca_path,
         });
@@ -1335,6 +1341,9 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             };
         # the caller's TLS client options, for every manager of the client (qore#9124)
         mgr_opts += tls_mgr_opts;
+        if (proxy_url.val()) {
+            mgr_opts.proxy_url = proxy_url;
+        }
         return creator_proof
             ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)
             : new HttpClientIo::HttpClientConnectionManager(mgr_opts);

@@ -1,0 +1,472 @@
+#!/usr/bin/env qore
+# test-platform: macos - verifies TCP proxy routing and CONNECT tunneling for HttpClientIo-backed connections
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ../../RefusedQuicPort.qm
+%requires ConnectionProvider
+%requires A2aClient
+%requires McpClient
+%requires JsonRpcClientIo
+%requires JsonRpcConnection
+%requires YamlRpcClientIo
+%requires YamlRpcClient
+%requires OneRecordClient
+%requires AgUi
+
+%exec-class HttpDerivedConnectionProxyTest
+
+#! Minimal local TCP server that counts direct connections (must remain 0 when proxy is configured)
+class CountingTargetServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Mutex lck();
+        int hits = 0;
+        bool stopping = False;
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background acceptLoop();
+    }
+
+    int getHits() {
+        AutoLock al(lck);
+        return hits;
+    }
+
+    resetHits() {
+        AutoLock al(lck);
+        hits = 0;
+    }
+
+    stop() {
+        {
+            AutoLock al(lck);
+            stopping = True;
+        }
+        try {
+            Socket wake();
+            wake.connect("127.0.0.1:" + port, 500ms);
+            wake.close();
+        } catch () {
+        }
+        try {
+            listener.close();
+        } catch () {
+        }
+        done.waitForZero(5s);
+    }
+
+    private acceptLoop() {
+        on_exit done.dec();
+        while (True) {
+            {
+                AutoLock al(lck);
+                if (stopping) {
+                    break;
+                }
+            }
+            *Socket client;
+            try {
+                client = listener.accept(200ms);
+            } catch () {
+                break;
+            }
+            if (!client) {
+                continue;
+            }
+            {
+                AutoLock al(lck);
+                if (stopping) {
+                    client.close();
+                    break;
+                }
+                ++hits;
+            }
+            try {
+                client.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}", 500ms);
+            } catch () {
+            }
+            try {
+                client.close();
+            } catch () {
+            }
+        }
+    }
+}
+
+#! Minimal local HTTP/CONNECT proxy that records incoming request lines and rejects with 502
+#! without ever connecting to the target
+class RecordingProxyServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Mutex lck();
+        list<string> request_lines = ();
+        bool stopping = False;
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background acceptLoop();
+    }
+
+    list<string> getRequestLines() {
+        AutoLock al(lck);
+        return request_lines;
+    }
+
+    resetRequestLines() {
+        AutoLock al(lck);
+        request_lines = ();
+    }
+
+    stop() {
+        {
+            AutoLock al(lck);
+            stopping = True;
+        }
+        try {
+            Socket wake();
+            wake.connect("127.0.0.1:" + port, 500ms);
+            wake.close();
+        } catch () {
+        }
+        try {
+            listener.close();
+        } catch () {
+        }
+        done.waitForZero(5s);
+    }
+
+    private acceptLoop() {
+        on_exit done.dec();
+        while (True) {
+            {
+                AutoLock al(lck);
+                if (stopping) {
+                    break;
+                }
+            }
+            *Socket client;
+            try {
+                client = listener.accept(200ms);
+            } catch () {
+                break;
+            }
+            if (!client) {
+                continue;
+            }
+            {
+                AutoLock al(lck);
+                if (stopping) {
+                    client.close();
+                    break;
+                }
+            }
+            try {
+                string req = "";
+                while (req.find("\r\n\r\n") < 0 && req.size() < 8192) {
+                    string chunk = client.recv(0, 2s);
+                    if (!chunk.val()) {
+                        break;
+                    }
+                    req += chunk;
+                }
+                int nl = req.find("\r\n");
+                if (nl > 0) {
+                    string first_line = req.substr(0, nl);
+                    AutoLock al(lck);
+                    request_lines += first_line;
+                }
+                client.send("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", 2s);
+            } catch () {
+            }
+            try {
+                client.close();
+            } catch () {
+            }
+        }
+    }
+}
+
+public class HttpDerivedConnectionProxyTest inherits QUnit::Test {
+    private {
+        CountingTargetServer target;
+        RecordingProxyServer proxy;
+        RefusedTcpPort refused_proxy_port;
+    }
+
+    constructor() : Test("HttpDerivedConnectionProxyTest", "1.0") {
+        target = new CountingTargetServer();
+        proxy = new RecordingProxyServer();
+        refused_proxy_port = new RefusedTcpPort();
+
+        addTestCase("refusing proxy blocks direct connections (plain HTTP)", \testRefusingProxyPlain());
+        addTestCase("refusing proxy blocks direct connections (HTTPS)", \testRefusingProxyTls());
+        addTestCase("working local proxy receives plain HTTP requests", \testWorkingProxyPlain());
+        addTestCase("working local proxy receives HTTPS CONNECT requests", \testWorkingProxyTls());
+        addTestCase("invalid proxy values fail closed without leaking secrets", \testInvalidProxyValues());
+
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (refused_proxy_port) {
+            refused_proxy_port.close();
+            delete refused_proxy_port;
+        }
+        if (proxy) {
+            proxy.stop();
+            delete proxy;
+        }
+        if (target) {
+            target.stop();
+            delete target;
+        }
+    }
+
+    destructor() {
+        globalTearDown();
+    }
+
+    private list<hash<auto>> getConnectionSpecs(bool tls) {
+        string host_port = sprintf("127.0.0.1:%d", target.port);
+        return (
+            {
+                "name": "A2aConnection",
+                "create": object sub (hash<auto> opts) {
+                    A2aConnection conn("a2a-test", "test",
+                        sprintf("%s://%s/a2a", tls ? "a2as" : "a2a", host_port), {}, opts);
+                    return conn.get(False);
+                },
+                "invoke": sub (object client) {
+                    on_exit cast<A2aClient>(client).close();
+                    cast<A2aClient>(client).getAgentCard();
+                },
+            },
+            {
+                "name": "McpConnection",
+                "create": object sub (hash<auto> opts) {
+                    McpConnection conn("mcp-test", "test",
+                        sprintf("%s://%s/mcp", tls ? "mcps" : "mcp", host_port), {}, opts);
+                    return conn.get(False);
+                },
+                "invoke": sub (object client) {
+                    on_exit cast<McpClient>(client).close();
+                    cast<McpClient>(client).initialize(<McpClientInfo>{"name": "test", "version": "1.0"});
+                },
+            },
+            {
+                "name": "JsonRpcIoConnection",
+                "create": object sub (hash<auto> opts) {
+                    JsonRpcIoConnection conn("jsonrpcio-test", "test",
+                        sprintf("%s://%s/JSON", tls ? "jsonrpcios" : "jsonrpcio", host_port), {}, opts);
+                    return conn.get(False);
+                },
+                "invoke": sub (object client) {
+                    on_exit cast<JsonRpcClientIo>(client).close();
+                    cast<JsonRpcClientIo>(client).call("test.ping");
+                },
+            },
+            {
+                "name": "JsonRpcConnection::getAsync",
+                "create": object sub (hash<auto> opts) {
+                    JsonRpcConnection conn("jsonrpc-async-test", "test",
+                        sprintf("%s://%s/JSON", tls ? "jsonrpcs" : "jsonrpc", host_port), {}, opts);
+                    return conn.getAsync(False);
+                },
+                "invoke": sub (object client) {
+                    on_exit cast<JsonRpcClientIo>(client).close();
+                    cast<JsonRpcClientIo>(client).call("test.ping");
+                },
+            },
+            {
+                "name": "YamlRpcIoConnection",
+                "create": object sub (hash<auto> opts) {
+                    YamlRpcIoConnection conn("yamlrpcio-test", "test",
+                        sprintf("%s://%s/YAML", tls ? "yamlrpcios" : "yamlrpcio", host_port), {}, opts);
+                    return conn.get(False);
+                },
+                "invoke": sub (object client) {
+                    on_exit cast<YamlRpcClientIo>(client).close();
+                    cast<YamlRpcClientIo>(client).call("test.ping");
+                },
+            },
+            {
+                "name": "YamlRpcConnection::getAsync",
+                "create": object sub (hash<auto> opts) {
+                    YamlRpcConnection conn("yamlrpc-async-test", "test",
+                        sprintf("%s://%s/YAML", tls ? "yamlrpcs" : "yamlrpc", host_port), {}, opts);
+                    return conn.getAsync(False);
+                },
+                "invoke": sub (object client) {
+                    on_exit cast<YamlRpcClientIo>(client).close();
+                    cast<YamlRpcClientIo>(client).call("test.ping");
+                },
+            },
+            {
+                "name": "OneRecordConnection",
+                "create": object sub (hash<auto> opts) {
+                    OneRecordConnection conn("onerecord-test", "test",
+                        sprintf("%s://%s", tls ? "onerecords" : "onerecord", host_port), {}, opts);
+                    return conn.get(False);
+                },
+                "invoke": sub (object client) {
+                    on_exit cast<OneRecordClient>(client).close();
+                    cast<OneRecordClient>(client).getServerInfo();
+                },
+            },
+            {
+                "name": "AgUiConnection",
+                "create": object sub (hash<auto> opts) {
+                    AgUiConnection conn("agui-test", "test",
+                        sprintf("%s://%s/agui", tls ? "aguis" : "agui", host_port), {}, opts);
+                    return conn.get(False);
+                },
+                "invoke": sub (object client) {
+                    cast<AgUiHttpAgent>(client).run(<AgUiRunAgentInput>{
+                        "threadId": "t-proxy",
+                        "runId": "r-proxy",
+                    });
+                },
+            },
+        );
+    }
+
+    private runRefusingProxySuite(bool tls) {
+        string refusing_proxy = sprintf("http://127.0.0.1:%d", refused_proxy_port.port);
+        string mode = tls ? "https" : "http";
+        foreach hash<auto> spec in (getConnectionSpecs(tls)) {
+            target.resetHits();
+            bool threw = False;
+            try {
+                object client = spec.create({
+                    "proxy": refusing_proxy,
+                    "connect_timeout": 2000,
+                    "timeout": 2000,
+                });
+                spec.invoke(client);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+            }
+            assertTrue(threw, sprintf("%s (%s): refusing proxy must raise an error", spec.name, mode));
+            assertEq(0, target.getHits(),
+                sprintf("%s (%s): refusing proxy must not connect directly to target", spec.name, mode));
+        }
+    }
+
+    testRefusingProxyPlain() {
+        runRefusingProxySuite(False);
+    }
+
+    testRefusingProxyTls() {
+        runRefusingProxySuite(True);
+    }
+
+    private runWorkingProxySuite(bool tls) {
+        string proxy_url = sprintf("http://127.0.0.1:%d", proxy.port);
+        string mode = tls ? "https" : "http";
+        string expected_host = sprintf("127.0.0.1:%d", target.port);
+        foreach hash<auto> spec in (getConnectionSpecs(tls)) {
+            target.resetHits();
+            proxy.resetRequestLines();
+            bool threw = False;
+            try {
+                object client = spec.create({
+                    "proxy": proxy_url,
+                    "connect_timeout": 2000,
+                    "timeout": 2000,
+                });
+                spec.invoke(client);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+            }
+            assertTrue(threw, sprintf("%s (%s): 502 proxy response must raise an error", spec.name, mode));
+            assertEq(0, target.getHits(),
+                sprintf("%s (%s): working proxy must not connect directly to target", spec.name, mode));
+            list<string> lines = proxy.getRequestLines();
+            assertGt(0, lines.size(),
+                sprintf("%s (%s): proxy must receive at least one request", spec.name, mode));
+            if (lines.size() > 0) {
+                if (tls) {
+                    assertTrue(lines[0].find("CONNECT " + expected_host) == 0,
+                        sprintf("%s (%s): expected CONNECT %s, got %y", spec.name, mode, expected_host, lines[0]));
+                } else {
+                    assertTrue(lines[0].find("http://" + expected_host) >= 0,
+                        sprintf("%s (%s): expected absolute-form http://%s request, got %y",
+                            spec.name, mode, expected_host, lines[0]));
+                }
+            }
+        }
+    }
+
+    testWorkingProxyPlain() {
+        runWorkingProxySuite(False);
+    }
+
+    testWorkingProxyTls() {
+        runWorkingProxySuite(True);
+    }
+
+    testInvalidProxyValues() {
+        string secret_proxy = "/SECRET_PROXY_TOKEN_9722/path";
+        foreach hash<auto> spec in (getConnectionSpecs(False)) {
+            # Hostless path proxy must fail closed without leaking the secret value
+            target.resetHits();
+            bool threw = False;
+            string err_text = "";
+            try {
+                object client = spec.create({
+                    "proxy": secret_proxy,
+                    "connect_timeout": 2000,
+                    "timeout": 2000,
+                });
+                spec.invoke(client);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                err_text = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            assertTrue(threw, sprintf("%s: hostless proxy must fail closed", spec.name));
+            assertEq(-1, err_text.find("SECRET_PROXY_TOKEN_9722"),
+                sprintf("%s: error must not echo proxy value: %y", spec.name, err_text));
+            assertEq(0, target.getHits(),
+                sprintf("%s: hostless proxy must not connect directly to target", spec.name));
+
+            # "0" proxy must not be silently dropped as falsy
+            target.resetHits();
+            threw = False;
+            try {
+                object client = spec.create({
+                    "proxy": "0",
+                    "connect_timeout": 2000,
+                    "timeout": 2000,
+                });
+                spec.invoke(client);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+            }
+            assertTrue(threw, sprintf("%s: proxy='0' must fail closed", spec.name));
+            assertEq(0, target.getHits(),
+                sprintf("%s: proxy='0' must not connect directly to target", spec.name));
+        }
+    }
+}
