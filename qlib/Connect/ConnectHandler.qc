@@ -1381,7 +1381,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
             if ((frames[i].flags & CONNECT_FLAG_COMPRESSED) && recv_encoding) {
                 frame_data = ConnectCompression::decompress(frame_data, recv_encoding);
             }
-            messages += codec.deserialize(frame_data);
+            push messages, codec.deserialize(frame_data);
         }
         return messages;
     }
