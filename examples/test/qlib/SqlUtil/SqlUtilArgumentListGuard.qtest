@@ -80,9 +80,12 @@ class SqlUtilArgumentListGuardTest inherits QUnit::Test {
                 "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: push array_binds, {\"^pgtype^\": ntype + \"[]\", "
                     "\"^value^\": prepareBulkArrayValues(i.value, ntype)};": 1,
                 "PgsqlSqlUtilBase.qm getWhereColumnComparisonIntern: push info.args, bindArrayValue(arg);": 1,
+                "PgsqlSqlUtilBase.qm getBulkUpdateClosure: push args, {\"^pgtype^\": array_types[col], "
+                    "\"^value^\": array};": 1,
             },
             "a value after a check of its type": {
                 "OracleSqlUtilBase.qm getInSql: push info.args, v ?? NULL;": 1,
+                "OracleSqlUtilBase.qm getDateComparisonIntern: push info.args, arg;": 1,
                 "OracleSqlUtilBase.qm getDateComparisonIntern: push info.args, v0;": 1,
                 "OracleSqlUtilBase.qm getDateComparisonIntern: push info.args, v1;": 1,
                 "OracleSqlUtilBase.qm getDateComparisonIntern: push info.args, v;": 1,
@@ -111,6 +114,9 @@ class SqlUtilArgumentListGuardTest inherits QUnit::Test {
                 "PgsqlSqlUtilBase.qm getInsertSqlAndArgs: unnest_args += \"%v\";": 1,
                 "PgsqlSqlUtilBase.qm doReturningImpl: args += rh.type ?* c.qore_type ?* Type::String;": 1,
                 "BulkInsertOperation.qc setupStaticRowValues: ret_args += h.key;": 1,
+                # the positions and the names of the objects in a query of the catalog
+                "PgsqlSqlUtilBase.qm readObjects: args += pos;": 1,
+                "PgsqlSqlUtilBase.qm readObjects: args += key{$1}, cols;": 1,
             },
             "arguments of an expression on Firebird": {
                 "XdbcFirebirdSqlUtilBase.qm min: args[i] = <FirebirdInferredValue>{\"value\": args[i]};": 1,

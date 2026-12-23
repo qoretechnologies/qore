@@ -48,6 +48,9 @@ public class ListValueDatasource inherits Qore::SQL::AbstractDatasource {
     public {
         #! the statements since the last call of take()
         list<hash<auto>> log = ();
+
+        #! the number of rows that each statement reports
+        int affected = 1;
     }
 
     private {
@@ -81,7 +84,7 @@ public class ListValueDatasource inherits Qore::SQL::AbstractDatasource {
 
     auto exec(string sql, ...) { record("exec", sql, argv); return 1; }
     auto execRaw(string sql) { record("execRaw", sql); return 1; }
-    auto vexec(string sql, *softlist<auto> args) { record("vexec", sql, args); return 1; }
+    auto vexec(string sql, *softlist<auto> args) { record("vexec", sql, args); return affected; }
     auto select(string sql, ...) { record("select", sql, argv); return row; }
     auto vselect(string sql, *softlist<auto> args) { record("vselect", sql, args); }
     auto selectRow(string sql, ...) { record("selectRow", sql, argv); return row; }
@@ -128,7 +131,7 @@ public class ListValueStatement inherits Qore::SQL::AbstractSQLStatement {
     nothing prepareRaw(string sql) { self.sql = sql; ds.record("prepareRaw", sql); }
     nothing execArgs(softlist<auto> args) { ds.record("execArgs", NOTHING, args); }
     nothing exec(...) { ds.record("execStmt", NOTHING, argv); }
-    int affectedRows() { return 1; }
+    int affectedRows() { return ds.affected; }
     nothing bind(...) {}
     nothing bindArgs(softlist<auto> args) {}
     nothing bindPlaceholders(...) {}

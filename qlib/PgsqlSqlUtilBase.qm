@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.25
+%requires SqlUtil >= 3.28
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.27";
+    version = "1.28";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -327,6 +327,26 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_28 PgsqlSqlUtilBase v1.28
+    - the closure of \c getBulkUpdateClosure() supports a column that is both set and compared
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
+    - the closure of \c getBulkUpdateClosure() supports rows with an operator, a field reference or an expression, which
+      are updated with one statement per row, and takes a value that is not a list for every row
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
+    - the closure of \c getBulkUpdateClosure() supports an example row with an empty condition, and the columns passed
+      to it must be the columns of the example row
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
+    - the closure of \c getBulkUpdateClosure() returns the number of rows updated; before, it returned the number of
+      rows given (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
+    - the closure of \c getBulkUpdateClosure() supports array columns, with one statement per row
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
+    - the closure of \c getBulkUpdateClosure() compares values with \c date, \c time, \c timestamp, \c real, \c numeric
+      and \c char columns as \c update() does
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
+    - in the closure of \c getBulkUpdateClosure(), a row whose condition has @ref null matches no row and is skipped,
+      also for an array column updated with one statement per row
+      (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
 
     @section pgsqlsqlutilbasev1_27 PgsqlSqlUtilBase v1.27
     - a bulk update takes single values beside lists, as documented: a single value applies to every row
@@ -8178,6 +8198,57 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "time with time zone": "time with time zone", "time without time zone": "time without time zone",
             "interval": "interval", "uuid": "uuid", "json": "json", "jsonb": "jsonb",
         };
+
+        #! The types that update() compares a value with, by the cast of the column, where they are not the column's
+        /** The driver binds a date with its time and time zone, a float with double precision and a string as text; all
+            of these comparisons can use an index on the column
+        */
+        const BulkConditionTypes = {
+            "date": "timestamptz", "timestamp": "timestamptz", "timestamp without time zone": "timestamptz",
+            "real": "double precision", "pg_catalog.bpchar": "text",
+        };
+
+        #! No value of the array is converted
+        const BV_Plain = 0;
+        #! Dates are converted to the time zone of the datasource
+        const BV_Calendar = 1;
+        #! A time in a condition: also, a relative date is compared with its days
+        const BV_ConditionTime = 2;
+        #! A value to set in a \c numeric column: a float has 15 digits, as when the server converts it
+        const BV_SetNumeric = 3;
+        #! A value to set in a column of characters: a boolean value is stored as "true" or "false"; the server gives
+        #! the text of a float, for which there is no array
+        const BV_SetText = 4;
+        #! A value compared with an integer column: a float must have an exact integer value
+        const BV_CompareInteger = 5;
+        #! A value compared with a \c numeric column: there is no array for a float
+        const BV_CompareNumeric = 6;
+
+        #! The conversions that apply to a list with an element type
+        const BulkConvertedLists = {
+            "list<date>": {BV_Calendar: True, BV_ConditionTime: True},
+            "list<float>": {BV_SetNumeric: True, BV_SetText: True, BV_CompareInteger: True, BV_CompareNumeric: True},
+            "list<bool>": {BV_SetText: True},
+        };
+
+        #! How values to set are converted, by the cast of the column
+        const BulkSetConversions = {
+            "date": BV_Calendar, "timestamp": BV_Calendar, "timestamp without time zone": BV_Calendar,
+            "time": BV_Calendar, "time without time zone": BV_Calendar,
+            "numeric": BV_SetNumeric, "decimal": BV_SetNumeric,
+            "text": BV_SetText, "varchar": BV_SetText, "character varying": BV_SetText,
+            "pg_catalog.bpchar": BV_SetText,
+        };
+
+        #! How compared values are converted, by the cast of the column
+        const BulkConditionConversions = {
+            "time": BV_ConditionTime, "time without time zone": BV_ConditionTime,
+            "integer": BV_CompareInteger, "smallint": BV_CompareInteger, "bigint": BV_CompareInteger,
+            "numeric": BV_CompareNumeric, "decimal": BV_CompareNumeric,
+        };
+
+        #! Integers below this limit have an exact value as a float
+        const MaxExactFloat = 9007199254740992.0;
     }
 
     #! Casts of UNNEST elements and array values must leave length and precision checks to assignment
@@ -8256,25 +8327,121 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         @return unwrapped values with absolute calendar values in the datasource zone
     */
     private list<auto> prepareBulkArrayValues(list<auto> values, string native_type) {
+        return getBulkArrayValues(values, isPgCalendarType(native_type) ? BV_Calendar : BV_Plain) ?? ();
+    }
+
+    #! Returns @ref True "True" for the type of a date or time without a time zone
+    private bool isPgCalendarType(string native_type) {
         # Timestamp precision precedes WITH/WITHOUT TIME ZONE rather than ending the type name.
         string normalized = native_type;
         normalized =~ s/\(\s*\d+\s*\)//;
         normalized = normalizePgTypeName(normalized);
-        bool calendar = normalized == "timestamp" || normalized == "timestamp without time zone"
+        return normalized == "timestamp" || normalized == "timestamp without time zone"
             || normalized == "date" || normalized == "time" || normalized == "time without time zone";
+    }
+
+    #! Returns the values of an array argument; see @ref prepareBulkArrayValues()
+    /** @param values the values, which can be explicit bind hashes
+        @param conversion how the values are converted, such as \c BV_Calendar
+
+        @return @ref nothing if a float must be bound with its type as by update(), for which there is no array
+    */
+    private *list<auto> getBulkArrayValues(list<auto> values, int conversion) {
+        # a list with an element type has no bind hash
+        if (ValueListTypes{values.fullType()}) {
+            if (!conversion || !BulkConvertedLists{values.fullType()}{conversion}) {
+                return values;
+            }
+        } else if (hasOneExactType(values)) {
+            # neither bind hashes nor values that are converted
+            return values;
+        }
         *TimeZone tz;
         list<auto> result = ();
         foreach auto value in (values) {
-            if (value.typeCode() == NT_HASH && value.hasKey("^value^")) {
+            if (value instanceof hash<auto> && value.hasKey("^value^")) {
                 value = value."^value^";
             }
-            if (calendar && value.typeCode() == NT_DATE && value.absolute()) {
-                if (!tz) { tz = getPgDatasourceTimeZone(); }
-                value = tz.date(value);
+            if (conversion) {
+                switch (value.typeCode()) {
+                    case NT_DATE: {
+                        if (conversion <= BV_ConditionTime) {
+                            if (value.absolute()) {
+                                if (!tz) { tz = getPgDatasourceTimeZone(); }
+                                value = tz.date(value);
+                            } else if (conversion == BV_ConditionTime) {
+                                value = getTimeOfInterval(value);
+                            }
+                        }
+                        break;
+                    }
+                    case NT_FLOAT: {
+                        if (conversion == BV_SetNumeric) {
+                            # the text of a NaN can have a sign, which the server does not accept
+                            value = value.nanp() ? "NaN" : sprintf("%.15g", value);
+                        } else if (conversion == BV_SetText || conversion == BV_CompareNumeric
+                            || (conversion == BV_CompareInteger && !(value > -MaxExactFloat && value < MaxExactFloat
+                            && value == value.toInt()))) {
+                            return;
+                        }
+                        break;
+                    }
+                    case NT_BOOLEAN: {
+                        if (conversion == BV_SetText) {
+                            value = value ? "true" : "false";
+                        }
+                        break;
+                    }
+                }
             }
             result += (value,);
         }
         return result;
+    }
+
+    #! Returns the time of a day that is equal to a relative date, or @ref null if there is none
+    /** The server compares them as intervals, where a month has 30 days and a day 24 hours
+    */
+    private static auto getTimeOfInterval(date value) {
+        int us = (((value.years() * 365 + value.months() * 30 + value.days()) * 24 + value.hours()) * 60
+            + value.minutes()) * 60 + value.seconds();
+        us = us * 1000000 + value.microseconds();
+        if (us < 0 || us > 86400000000) {
+            return NULL;
+        }
+        int seconds = us / 1000000;
+        return sprintf("%02d:%02d:%02d.%06d", seconds / 3600, seconds / 60 % 60, seconds % 60, us % 1000000);
+    }
+
+    #! Returns @ref True "True" if all values are integers or @ref null, or if all are strings or @ref null
+    /** The assignment to a typed list takes less time than the type of each value; a list of numbers cannot be found
+        in this way, as it takes floats
+    */
+    private static bool hasOneExactType(list<auto> values) {
+        int type = NT_NOTHING;
+        foreach auto value in (values) {
+            type = value.typeCode();
+            if (type != NT_NULL && type != NT_NOTHING) {
+                break;
+            }
+        }
+        try {
+            switch (type) {
+                case NT_INT: {
+                    list<*int> typed = values;
+                    return True;
+                }
+                case NT_STRING: {
+                    list<*string> typed = values;
+                    return True;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "RUNTIME-TYPE-ERROR") {
+                rethrow;
+            }
+        }
+        return False;
     }
 
     #! Deduplicates a hash-of-lists by primary key columns, keeping the last occurrence of each key
@@ -8689,69 +8856,85 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         };
     }
 
-    #! UNNEST flattens array values, so bind each row through update() to keep its array wrappers
-    private:internal code<int(hash<auto>, hash<auto>)> getArrayColumnUpdateClosure(hash<auto> example_set,
-            hash<auto> example_cond) {
-        list<string> array_set_keys = keys example_set;
-        list<string> array_cond_keys = keys example_cond;
+    #! Returns @ref True "True" if the value is a list with a list at any place
+    private:internal static bool hasListElement(auto value) {
+        return value instanceof list<auto> && !ValueListTypes{value.fullType()}
+            && inlist(NT_LIST, (map $1.typeCode(), value));
+    }
+
+    #! Returns the closure of @ref getBulkUpdateClosure() for rows with array columns, with one statement per row
+    private:internal code<int(hash<auto>, hash<auto>)> getArrayBulkUpdateClosure(list<string> set_keys,
+            list<string> cond_keys) {
         return int sub (hash<auto> set_data, hash<auto> cond_data) {
-            checkBulkUpdateKeys("set", set_data, array_set_keys);
-            checkBulkUpdateKeys("condition", cond_data, array_cond_keys);
-            if (!isBulkInsertRow(set_data) && !isBulkInsertRow(cond_data)) {
-                return self.update(set_data, cond_data);
-            }
-            # A scalar can precede the column holding the arrays.
+            checkBulkUpdateKeys("set", set_data, set_keys);
+            checkBulkUpdateKeys("condition", cond_data, cond_keys);
             *int size;
-            foreach auto vals in (set_data.values() + cond_data.values()) {
-                if (vals.typeCode() == NT_LIST) {
-                    if (exists size && vals.size() != size) {
-                        throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
+            if (!isBulkInsertRow(set_data) && !isBulkInsertRow(cond_data)
+                && !(map True, set_data.values() + cond_data.values(), hasListElement($1))) {
+                # a single row, whose lists are arrays
+                set_data = map {$1.key: ($1.value,)}, set_data.pairIterator();
+                cond_data = map {$1.key: ($1.value,)}, cond_data.pairIterator();
+                size = 1;
+            } else {
+                foreach hash<auto> i in ((map $1, set_data.pairIterator()) + (map $1, cond_data.pairIterator())) {
+                    if (i.value.typeCode() != NT_LIST) {
+                        continue;
                     }
-                    size = vals.size();
+                    if (!exists size) {
+                        size = i.value.size();
+                    } else if (i.value.size() != size) {
+                        throwBulkUpdateSizeError($# < set_data.size() ? "set" : "condition", i.key, i.value.size(),
+                            size);
+                    }
                 }
             }
-            # refuse a list for a row of any other column before the first row is updated
-            checkBulkUpdateLists((map {$1.key: $1.value}, set_data.pairIterator(), !isArrayColumn(columns, $1.key)),
-                (map {$1.key: $1.value}, cond_data.pairIterator(), !isArrayColumn(columns, $1.key)));
-            int count = 0;
-            for (int idx = 0; idx < size; ++idx) {
-                hash<auto> row = map {$1.key: $1.value.typeCode() == NT_LIST ? $1.value[idx] : $1.value},
+            # the SQL of all rows is generated before the first row is updated, so that a refused value updates no row
+            list<hash<SqlCommandInfo>> commands;
+            for (int i = 0; i < size; ++i) {
+                hash<auto> row = map {$1.key: $1.value instanceof list<auto> ? $1.value[i] : $1.value},
                     set_data.pairIterator();
-                hash<auto> cond = map {$1.key: $1.value.typeCode() == NT_LIST ? $1.value[idx] : $1.value},
+                hash<auto> cond = map {$1.key: $1.value instanceof list<auto> ? $1.value[i] : $1.value},
                     cond_data.pairIterator();
-                count += self.update(row, cond);
+                hash<SqlCommandInfo> command = getUpdateSql(row, cond);
+                # NULL in the condition matches no row
+                if (!(map True, cond.iterator(), $1 === NULL || !exists $1)) {
+                    push commands, command;
+                }
             }
+            int count = 0;
+            map count += execData(NOTHING, $1.sql, $1.args), commands;
             return count;
         };
     }
 
-    # Every UPDATE placeholder is inside UNNEST, including a value shared by all rows. Construct the
-    # arrays in placeholder order, separately for SET and WHERE since a column can occur in both.
-    private:internal list<auto> bulkUpdateArgs(hash<auto> data, list<string> names, list<auto> rows) {
-        hash<auto> binds;
-        foreach string k in (names) {
-            auto value = data{k};
-            if (value.typeCode() != NT_LIST) {
-                binds{k} = map value, rows;
-            } else {
-                if (value.size() != rows.size()) {
-                    throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
-                }
-                binds{k} = value;
-            }
-        }
-        return transformBulkBindArgs(binds);
-    }
-
     #! Returns a closure for performing bulk update operations using UNNEST
     /** Generates an efficient UPDATE ... FROM (SELECT unnest(...)) WHERE ... statement that processes
-        all rows in a single SQL execution. Rows with PostgreSQL array columns are updated individually
-        so that the elements of each array stay together. For a bulk update, supply one array per row
-        for each array column. For UNNEST, the first SET value determines whether the call is a batch, as in
-        @ref SqlUtil::AbstractTable::getBulkUpdateClosure(). In a batch, all lists must be the same length and
-        each scalar is used for every row.
-        A list for a row of any other column is refused before any row is updated. If the
-        database or the driver rejects a later row, earlier updates remain in the transaction until you roll it back.
+        all rows in a single SQL execution. If a row has an operator, a field reference or an expression, if
+        \a example_cond is empty, or if there is a PostgreSQL array column, one statement per row is executed instead
+        for all rows of the call, so that the elements of each array stay together. The same applies if a float is
+        compared with a \c numeric column, or a float with a fraction or from 2<sup>53</sup> with an integer column, or
+        if a float is set in a column of characters; use a number, an integer or a string there. The closure
+        returns the number of rows of the table that were updated in both cases. If several of the rows given
+        match the same row of the table, the single statement updates it once, with the values of any one of
+        them, and counts it once; one statement per row updates and counts it for each of them, and it has the
+        values of the last one. @ref null in the condition matches no row in both cases; see
+        @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()".
+
+        For a bulk update, supply one array per row for each array column. Only if neither the values to set nor the
+        condition have a list of rows, a list for an array column is the array of a single row. If all columns are array
+        columns, an empty list for each of them is therefore a single row with empty arrays and not a call without rows.
+
+        A row with a value or an operator that is refused before it is sent to the server updates no row. If the server
+        rejects a later row in one statement per row, earlier updates remain in the transaction until you roll it back.
+
+        Values are compared as with @ref SqlUtil::AbstractTable::update() "AbstractTable::update()": the time of a date
+        is compared with a \c date column, a float is compared with a \c real column in double precision, and trailing
+        blanks of a string are compared with a \c char column. Only a compared value outside the range of an integer
+        column, such as 40000 for \c smallint, is an error of the server here, while it matches no row with
+        @ref SqlUtil::AbstractTable::update() "AbstractTable::update()".
+
+        The single statement has the types of the columns when the closure is made; after the type of a column is
+        altered, make a new closure.
 
         @param example_set an example single-row hash of SET column values
         @param example_cond an example single-row hash of WHERE condition values
@@ -8782,6 +8965,13 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         list<string> set_assignments = ();
         list<string> unnest_placeholders = ();
         list<string> unnest_aliases = ();
+        # the native type of the column of each argument
+        list<string> arg_types;
+        # how the values of an argument are converted
+        list<int> conversions;
+        # the columns whose value in a row is a list, which the driver binds in an array of the column's type
+        list<string> vector_set_keys = ();
+        list<string> vector_cond_keys = ();
         int idx = 0;
 
         # SET columns
@@ -8792,15 +8982,24 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
-            string ntype = col.native_type;
-            if (ntype == "ARRAY") {
-                return getArrayColumnUpdateClosure(example_set, example_cond);
+            # UNNEST would flatten each array into individual elements: each row is bound by itself
+            if (col.native_type == "ARRAY") {
+                return getArrayBulkUpdateClosure(keys example_set, keys example_cond);
             }
             string alias = sprintf("s%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias,
-                BulkCastTypes{ntype} ?? getBindCastType(col.getNativeTypeString()));
+            string ntype = col.getNativeTypeString();
+            push arg_types, ntype;
+            *string cast_type = BulkCastTypes{col.native_type};
+            if (!cast_type) {
+                cast_type = getBindCastType(ntype);
+                if (isListVectorColumn(col)) {
+                    push vector_set_keys, k;
+                }
+            }
+            push conversions, BulkSetConversions{cast_type} ?? BV_Plain;
+            set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias, cast_type);
             ++idx;
         }
 
@@ -8813,19 +9012,38 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
-            string ntype = col.native_type;
-            if (ntype == "ARRAY") {
-                return getArrayColumnUpdateClosure(example_set, example_cond);
+            if (col.native_type == "ARRAY") {
+                return getArrayBulkUpdateClosure(keys example_set, keys example_cond);
             }
             string alias = sprintf("c%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            where_clauses += sprintf("t.%s = dq.%s::%s", getColumnSqlName(k), alias,
-                BulkCastTypes{ntype} ?? getBindCastType(col.getNativeTypeString()));
+            string ntype = col.getNativeTypeString();
+            *string cast_type = BulkCastTypes{col.native_type};
+            if (!cast_type) {
+                cast_type = getBindCastType(ntype);
+                if (isListVectorColumn(col)) {
+                    push vector_cond_keys, k;
+                }
+            }
+            # the values are compared with the operators that update() uses
+            *string compare_type = BulkConditionTypes{cast_type};
+            push arg_types, compare_type ?? ntype;
+            push conversions, BulkConditionConversions{cast_type} ?? BV_Plain;
+            string name = getColumnSqlName(k);
+            if (cast_type == "pg_catalog.bpchar") {
+                # an index has the comparison as a bpchar; the comparison as text has the blanks of the value
+                where_clauses += sprintf("t.%s = dq.%s::%s and t.%s::pg_catalog.text = dq.%s", name, alias, cast_type,
+                    name, alias);
+            } else {
+                where_clauses += sprintf("t.%s = dq.%s::%s", name, alias, compare_type ?? cast_type);
+            }
             ++idx;
         }
 
-        string sql = sprintf("update %s as t set %s from (select %s) as dq where %s",
+        # without a condition, each row updates all rows of the table: the rows are executed in their order
+        bool by_row = !example_cond;
+        *string sql = by_row ? NOTHING : sprintf("update %s as t set %s from (select %s) as dq where %s",
             getSqlName(),
             (foldl $1 + ", " + $2, set_assignments),
             (foldl $1 + ", " + $2, (map sprintf("unnest(%s) as %s", unnest_placeholders[$#], unnest_aliases[$#]),
@@ -8834,7 +9052,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         bool use_direct_exec = !(ds instanceof Datasource || ds instanceof DatasourcePool);
         *AbstractSQLStatement stmt;
-        if (!use_direct_exec) {
+        if (!use_direct_exec && !by_row) {
             stmt = new SQLStatement(ds);
             stmt.prepare(sql);
         }
@@ -8842,35 +9060,73 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # capture column keys for building bind args in the closure
         list<string> set_keys = keys example_set;
         list<string> cond_keys = keys example_cond;
-        # the columns whose value in a row is a list, which the driver binds in an array of the column's type
-        list<string> vector_set_keys = map $1, set_keys, isListVectorColumn(columns{$1});
-        list<string> vector_cond_keys = map $1, cond_keys, isListVectorColumn(columns{$1});
-
+        # the type of the array of each argument
+        list<string> array_types = map $1 + "[]", arg_types;
         return int sub (hash<auto> set_data, hash<auto> cond_data) {
-            checkBulkUpdateKeys("set", set_data, set_keys);
-            checkBulkUpdateKeys("condition", cond_data, cond_keys);
             # detect single-row input and convert to hash-of-lists
             if (set_data.firstValue().typeCode() != NT_LIST) {
                 set_data = map {$1.key: ($1.value,)}, set_data.pairIterator();
                 cond_data = map {$1.key: ($1.value,)}, cond_data.pairIterator();
             }
-            checkBulkUpdateLists(set_data - vector_set_keys, cond_data - vector_cond_keys);
             # the value of a vector column has numbers and no lists
-            foreach string k in (vector_set_keys) {
-                map checkBulkUpdateLists({k: $1}, {}), set_data{k}, $1.typeCode() == NT_LIST;
+            hash<BulkUpdateInfo> info = checkBulkUpdateData(set_data, cond_data, set_keys, cond_keys, True,
+                vector_set_keys, vector_cond_keys);
+            if (!info.rows) {
+                return 0;
             }
-            foreach string k in (vector_cond_keys) {
-                map checkBulkUpdateLists({}, {k: $1}), cond_data{k}, $1.typeCode() == NT_LIST;
+            if (info.has_single_value) {
+                # a value that is not a list is the value of every row
+                set_data = map {$1.key: $1.value instanceof list<auto>
+                    ? $1.value
+                    : getRepeatedList($1.value, info.rows)}, set_data.pairIterator();
+                cond_data = map {$1.key: $1.value instanceof list<auto>
+                    ? $1.value
+                    : getRepeatedList($1.value, info.rows)}, cond_data.pairIterator();
             }
-            list<auto> rows = set_data.firstValue();
-            list<auto> args = bulkUpdateArgs(set_data, set_keys, rows) + bulkUpdateArgs(cond_data, cond_keys, rows);
+            if (by_row || info.has_operator) {
+                return updateBulkVectorRows(set_data, cond_data, vector_set_keys, vector_cond_keys);
+            }
+            # the arguments in the order of the example: set columns then cond columns; a column can be in both
+            if (keys set_data != set_keys) {
+                set_data = set_data{set_keys};
+            }
+            if (keys cond_data != cond_keys) {
+                cond_data = cond_data{cond_keys};
+            }
+            list<auto> args;
+            int col = 0;
+            foreach auto values in (set_data.values() + cond_data.values()) {
+                *list<auto> array = getBulkArrayValues(values, conversions[col]);
+                if (!exists array) {
+                    return updateBulkVectorRows(set_data, cond_data, vector_set_keys, vector_cond_keys);
+                }
+                push args, {"^pgtype^": array_types[col], "^value^": array};
+                ++col;
+            }
             if (use_direct_exec) {
-                ds.vexec(sql, args);
-            } else {
-                stmt.execArgs(args);
+                return ds.vexec(sql, args);
             }
-            return set_data.firstValue().size();
+            stmt.execArgs(args);
+            return stmt.affectedRows();
         };
+    }
+
+    #! Updates the rows of a call of a bulk update closure one by one
+    /** @param set_data the lists of the values to set
+        @param cond_data the lists of the compared values
+        @param vector_set_keys the vector columns to set
+        @param vector_cond_keys the vector columns in the condition
+    */
+    private int updateBulkVectorRows(hash<auto> set_data, hash<auto> cond_data, list<string> vector_set_keys,
+            list<string> vector_cond_keys) {
+        # a list for a vector column is given in a bind hash in the statement of a row
+        set_data = map {$1.key: inlist($1.key, vector_set_keys)
+            ? getVectorBindValues(columns{$1.key}, $1.value)
+            : $1.value}, set_data.pairIterator();
+        cond_data = map {$1.key: inlist($1.key, vector_cond_keys)
+            ? getVectorBindValues(columns{$1.key}, $1.value, True)
+            : $1.value}, cond_data.pairIterator();
+        return updateBulkRows(set_data, cond_data, True);
     }
 
     #! Performs a high-performance bulk insert using the PostgreSQL COPY protocol
@@ -9041,6 +9297,25 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! Returns @ref True "True" if the column is an array column, or a column of a vector type of pgvector
     private bool columnTakesListImpl(AbstractColumn col) {
         return col.native_type == "ARRAY" || col.native_type =~ /^"?(vector|halfvec|sparsevec)\b/i;
+    }
+
+    #! Returns the values of a \c vector or \c halfvec column with each list of numbers in a bind hash
+    /** @param col the column
+        @param rows the value of each row
+        @param cond if the values are compared with the column
+    */
+    private:internal static list<auto> getVectorBindValues(AbstractColumn col, list<auto> rows, bool cond = False) {
+        string type = (col.native_type =~ x/^"?(vector|halfvec)\b/i)[0].lwr();
+        list<auto> rv = ();
+        foreach auto v in (rows) {
+            if (v instanceof list<auto>) {
+                hash<auto> bound = {"^pgtype^": type, "^value^": v};
+                push rv, cond ? op_eq(bound) : bound;
+            } else {
+                push rv, v;
+            }
+        }
+        return rv;
     }
 
     #! Returns @ref True "True" if the value of the column is a list of numbers: a \c vector or \c halfvec column
