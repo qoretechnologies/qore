@@ -558,6 +558,15 @@ static bool qore_binary_load_error_can_fallback_to_source(ExceptionSink& xsink) 
         return false;
     }
 
+    // Do not fall back to loading the source module when user code already ran and failed (e.g. a dependency's
+    // constant/var initializer threw, was interrupted/cancelled, or hit a limit), or when module init failed: falling
+    // back would swallow the real error and re-run user code (qore#9747).  A refusal of the load itself is no reason:
+    // no user code ran, code that may not load native code gets the source of the module instead (qore#6776; see
+    // loadBinaryModuleFromPathIntern()), and the load of the source makes the policy checks again.
+    if (module_load_user_code_ran || module_load_last_init_failed) {
+        return false;
+    }
+
     QoreValue desc = xsink.getExceptionDesc();
     if (desc.getType() == NT_STRING) {
         QoreStringValueHelper str(desc);
@@ -3015,7 +3024,7 @@ void QoreBuiltinModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink
         // provisional feature so subsequent loads reach that check instead of reporting success
         // through either Program feature lookup (qore#9248). For other namespace errors keep the
         // feature to prevent a retry that would double-register the same items.
-        if (is_aot_user && isInitFailed()) {
+        if (is_aot_user && (isInitFailed() || !qmc.isNamespaceMerged())) {
             qore_program_private::get(*tpgm)->removeUserFeature(name.c_str());
             return;
         }
@@ -4815,6 +4824,21 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             dbg_load_waiter_cond.broadcast();
 #endif
             int wait_rc = module_load_cond.waitWithInterrupt(mutex, &xsink);
+#ifdef DEBUG
+            if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
+                const char* hold_mod = getenv("QORE_TEST_WAIT_FOR_TERMINAL_ON_CANCEL_MODULE");
+                if (hold_mod && !strcmp(hold_mod, name)) {
+                    while (true) {
+                        module_load_map_t::iterator hi = module_load_map.find(name);
+                        if (hi == module_load_map.end() || hi->second.owner_tid != owner_tid
+                                || hi->second.state == MLS_FAILED || hi->second.state == MLS_LOADED) {
+                            break;
+                        }
+                        module_load_cond.wait(mutex);
+                    }
+                }
+            }
+#endif
             --module_load_waiting;
             // NOTE: the entry may have been erased while we were unlocked; re-find below.  Decrement
             // the waiter count on the (possibly still-present) entry and drop our wait-for edge.
@@ -4822,6 +4846,12 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             if (wi != module_load_map.end() && wi->second.owner_tid == owner_tid) {
                 assert(wi->second.waiters);
                 --wi->second.waiters;
+                // if this interrupted waiter was the last waiter on an already-terminal entry,
+                // clean up the entry so later loads do not observe a stale MLS_FAILED/MLS_LOADED state
+                if (wait_rc == QORE_COND_RESULT_INTERRUPTED && wi->second.waiters == 0
+                        && (wi->second.state == MLS_FAILED || wi->second.state == MLS_LOADED)) {
+                    module_load_map.erase(wi);
+                }
             }
             clearModuleLoadWaitEdge(q_gettid());
             if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
