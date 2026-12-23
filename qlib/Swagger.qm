@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,12 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_15 Swagger v2.15
+    - a schema composed with \c allOf of a schema that refers back to it, directly or through other schemas, has all
+      properties of that schema, also those that are declared after the reference; a \c required name that is declared
+      there is accepted with <tt>additionalProperties: false</tt>
+      (<a href="https://github.com/qoretechnologies/qore/issues/9810">issue 9810</a>)
 
     @section swagger_2_14 Swagger v2.14
     - Clients and servers now use the declared \c collectionFormat for array parameters in
@@ -1125,6 +1131,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     private:internal {
         #! the raw parsed definitions; used for resolving out-of-order references
         *hash<auto> source_definition_hash;
+
+        #! @ref True once the document is built (or deserialized), so that its schema objects are complete (qore#9810)
+        bool load_complete = False;
+
+        #! The number of schema objects that are being read, one inside the other (qore#9810)
+        transient int schema_depth = 0;
+
+        #! The schema objects whose \c "allOf" is composed when the outermost one is read (qore#9810)
+        transient list<SchemaObject> pending_compositions = ();
     }
 
     #! Builds the schema representation from the deserialized schema hash describing the root document object
@@ -1331,6 +1346,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             if (optional_field(objType, oh, "externalDocs", NT_HASH, \extDocsObj))
                 externalDocs = new ExternalDocumentationObject(extDocsObj);
         }
+        load_complete = True;
     }
 
     *int getParseFlags() {
@@ -1343,6 +1359,49 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     *string getQueryDateFormat() {
         return query_date_format;
+    }
+
+    #! Starts the reading of a schema object; endSchemaObject() ends it
+    /** A member of an \c "allOf" can refer to a schema that is still being read, as the property of a schema can refer
+        to the schema itself.  Its properties are not known before that schema is read, so that no \c "allOf" is
+        composed before the outermost schema is read; code outside of the reading of a schema never sees a schema
+        object that is not complete (qore#9810).
+
+        A schema object that a type build or a validation creates, when the document is built, refers only to complete
+        schemas; it is composed immediately, and nothing is written in the document
+    */
+    beginSchemaObject() {
+        if (!load_complete) {
+            ++schema_depth;
+        }
+    }
+
+    #! Ends the reading of a schema object, and composes every \c "allOf" when the outermost schema is read
+    /** @param failed the schema was not read because of an error, which ends the reading of the outermost schema too
+    */
+    endSchemaObject(bool failed = False) {
+        if (load_complete) {
+            return;
+        }
+        # still counted here, as composing a schema can create further schema objects, which are added to the list
+        on_exit --schema_depth;
+        if (!failed && schema_depth == 1 && pending_compositions) {
+            on_exit pending_compositions = ();
+            for (int i = 0; i < pending_compositions.size(); ++i) {
+                pending_compositions[i].completeComposition();
+            }
+        }
+    }
+
+    #! Registers a schema object with an \c "allOf" to be composed when the outermost schema is read
+    /** @return @ref False if the document is built, so that the schema object is composed immediately
+    */
+    bool addPendingComposition(SchemaObject so) {
+        if (load_complete) {
+            return False;
+        }
+        push pending_compositions, so;
+        return True;
     }
 
     *SchemaObject tryGetSchemaObject(string name, hash<auto> oh, reference<string> hash_str) {
@@ -1383,8 +1442,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # process additional attributes
         if (optional_field("Swagger", attr, "xml", NT_HASH, \xmlObj)) {
             attr -= "xml";
-            ref = ref.copy();
-            ref.xml = new XmlObject(xmlObj);
+            ref = ref.copyWithXml(self, new XmlObject(xmlObj));
         }
         # additional sibling elements are ignored...
         return ref;
@@ -1467,6 +1525,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # the transient member is initialized here, as this method is defined
         response_types = {};
         self += members;
+        # the schema objects of a serialized document were complete (qore#9810)
+        load_complete = True;
         # the references of the document, the directory that their files are read from and the permission to read
         # them are restored only from trusted data of this document; other data reads no files (qore#6980,
         # qore#9182)
@@ -5182,6 +5242,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! If the schema only describes a use of the one object schema it refers to; see isDescribedReference()
         bool described_reference = False;
 
+        #! What is needed to compose the schema when the outermost schema is read; not set later (qore#9810)
+        transient *hash<auto> pending_composition;
+
+        #! The schema that this one is a copy of, until the outermost schema is read (qore#9810)
+        transient *SchemaObject pending_copy;
+
+        #! @ref True while the schema is composed (qore#9810)
+        transient *bool composing;
+
         #! The keywords that describe a use of a schema rather than the values the schema accepts
         /** Beside these, only vendor extensions (\c "x-...") and a \c type naming the referenced schema's own type
             leave a one-member \c allOf of a \c "$ref" the schema it refers to; see isDescribedReference()
@@ -5310,41 +5379,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     if (val.typeCode() != NT_HASH)
                         throw "INVALID-FIELD-TYPE", sprintf("Schema Object %y: invalid 'allOf' list value "
                             "datatype: %y", name, val.type());
-                    SchemaObject so;
                     if (val.size() == 1 && val.hasKey("$ref")) {
-                        so = swagger.resolveSchemaObject(an, val."$ref", val);
-                        # a schema that only adds to one schema it refers to is identified by that schema: its
-                        # properties are the referenced schema's
-                        if (allOfList.size() == 1) {
-                            schema_identity = so.getSchemaIdentity() ?? schema_identity;
-                            described_reference = SchemaObject::isDescribedReference(oh, so);
-                        }
+                        allOf[allOf.size()] = swagger.resolveSchemaObject(an, val."$ref", val);
                     } else if (val.type == "object" && val.properties) {
                         addProperties(val.properties, opt_flags);
                     } else {
-                        so = SchemaObject::newSchemaObject(an, val, swagger, NOTHING,
+                        allOf[allOf.size()] = SchemaObject::newSchemaObject(an, val, swagger, NOTHING,
                             AbstractRestSchemaObject::childSchemaIdentity(location, "allOf/" + $#));
-                    }
-                    if (so) {
-                        allOf[allOf.size()] = so;
-                        # a property of the member is added unless this schema already has it; a declared one
-                        # replaces one that only a "required" list gave (see undeclared_required)
-                        foreach hash<auto> i in (so.properties.pairIterator()) {
-                            if (properties.hasKey(i.key)
-                                && (!undeclared_required{i.key} || so.undeclared_required{i.key})) {
-                                continue;
-                            }
-                            properties{i.key} = i.value;
-                            if (so.undeclared_required{i.key}) {
-                                undeclared_required{i.key} = True;
-                            } else {
-                                remove undeclared_required{i.key};
-                            }
-                        }
-                        nullable_properties += so.nullable_properties;
-                        if (!exists additionalProperties && exists so.additionalProperties) {
-                            additionalProperties = so.additionalProperties;
-                        }
                     }
                 }
             }
@@ -5366,21 +5407,6 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (optional_field(objType, oh, "required", SwaggerListToStringSet, \required, opt_flags)) {
             if (!required)
                 throw "INVALID-FIELD-FORMAT", sprintf("Schema Object %y: field 'required' is an empty list", name);
-            # "required" asserts only that a member is present; a name that neither "properties" nor an "allOf"
-            # member declares is a property with the empty schema, which accepts any value (see
-            # AbstractRestSchemaObject::undeclared_required).  Additional properties accept it anyway, unless they
-            # are explicitly forbidden, which no value could then satisfy
-            if (*list<string> missing = keys (required - keys properties)) {
-                if (additionalProperties === False) {
-                    throw "INVALID-FIELD-VALUE", sprintf("Schema Object %y: the following required properties are "
-                        "not defined, and \"additionalProperties\" is false, so no value can have them: %y", name,
-                        missing);
-                }
-                if (!additionalProperties) {
-                    addProperties((map {$1: {}}, missing), opt_flags);
-                    map undeclared_required{$1} = True, missing;
-                }
-            }
         }
 
         if (optional_field(objType, oh, "discriminator", NT_STRING, \discriminator)) {
@@ -5403,6 +5429,129 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         if (oh.hasKey("example"))
             example = oh.example;
+
+        if (allOf) {
+            # composed when all the schemas that it can refer to are read (qore#9810)
+            pending_composition = {"oh": oh};
+            if (!swagger.addPendingComposition(self)) {
+                completeComposition();
+            }
+        } else if (required) {
+            addUndeclaredRequired();
+        }
+    }
+
+    #! Completes the schema with what its \c "allOf" members declare, once (qore#9810)
+    /** Called when every schema that the members can refer to is read.  A member that is itself composed is completed
+        first
+    */
+    completeComposition() {
+        if (pending_copy) {
+            completeCopy(remove pending_copy);
+            return;
+        }
+        # a complete schema can be published, so that nothing is written in it
+        if (!pending_composition) {
+            return;
+        }
+        hash<auto> composition = remove pending_composition;
+        composing = True;
+        on_exit remove composing;
+        if (allOf) {
+            foreach SchemaObject member in (allOf) {
+                member.completeComposition();
+            }
+            # a schema that only adds to one schema it refers to is identified by that schema: its properties are the
+            # referenced schema's
+            hash<auto> oh = composition.oh;
+            if (oh.allOf.size() == 1 && oh.allOf[0].size() == 1 && oh.allOf[0].hasKey("$ref")) {
+                schema_identity = allOf[0].getSchemaIdentity() ?? schema_identity;
+                described_reference = SchemaObject::isDescribedReference(oh, allOf[0]);
+            }
+            foreach SchemaObject member in (allOf) {
+                composeWith(member);
+            }
+        }
+
+        if (required) {
+            addUndeclaredRequired();
+        }
+    }
+
+    #! Gives a property to each required name that no schema declares
+    private:internal addUndeclaredRequired() {
+        # "required" asserts only that a member is present; a name that neither "properties" nor an "allOf"
+        # member declares is a property with the empty schema, which accepts any value (see
+        # AbstractRestSchemaObject::undeclared_required).  Additional properties accept it anyway, unless they
+        # are explicitly forbidden, which no value could then satisfy
+        if (*list<string> missing = keys (required - keys properties)) {
+            if (additionalProperties === False) {
+                throw "INVALID-FIELD-VALUE", sprintf("Schema Object %y: the following required properties are "
+                    "not defined, and \"additionalProperties\" is false, so no value can have them: %y", name,
+                    missing);
+            }
+            if (!additionalProperties) {
+                addProperties((map {$1: {}}, missing), swagger.getParseFlags());
+                map undeclared_required{$1} = True, missing;
+            }
+        }
+    }
+
+    #! Adds what an \c "allOf" member declares
+    private:internal composeWith(SchemaObject member) {
+        # a property of the member is added unless this schema already has it; a declared one replaces one that only
+        # a "required" list gave (see undeclared_required)
+        foreach hash<auto> i in (member.properties.pairIterator()) {
+            if (properties.hasKey(i.key) && (!undeclared_required{i.key} || member.undeclared_required{i.key})) {
+                continue;
+            }
+            properties{i.key} = i.value;
+            if (member.undeclared_required{i.key}) {
+                undeclared_required{i.key} = True;
+            } else {
+                remove undeclared_required{i.key};
+            }
+        }
+        nullable_properties += member.nullable_properties;
+        if (!exists additionalProperties && exists member.additionalProperties) {
+            additionalProperties = member.additionalProperties;
+        }
+        # schemas composed of each other: the member does not have the properties of its own members yet
+        if (member.composing) {
+            foreach SchemaObject inherited in (member.allOf) {
+                if (!inherited.composing) {
+                    inherited.completeComposition();
+                    composeWith(inherited);
+                }
+            }
+        }
+    }
+
+    #! Returns a copy of the schema with another XML description
+    /** The schema can still be read, so its copy is completed when the outermost schema is read (qore#9810)
+    */
+    SchemaObject copyWithXml(SwaggerSchema doc, XmlObject xml) {
+        SchemaObject rv = copy();
+        rv.xml = xml;
+        remove rv.pending_composition;
+        rv.pending_copy = self;
+        if (!doc.addPendingComposition(rv)) {
+            remove rv.pending_copy;
+        }
+        return rv;
+    }
+
+    #! Takes over everything but the XML description from the schema that this one is a copy of
+    private:internal completeCopy(SchemaObject source) {
+        source.completeComposition();
+        XmlObject own_xml = xml;
+        self += source.getState();
+        xml = own_xml;
+    }
+
+    #! Returns the members of the schema without its document, which a schema refers to weakly
+    private:internal hash<auto> getState() {
+        return map {$1: self{$1}}, keys self, $1 != "swagger" && exists self{$1};
     }
 
     #! Private copy constructor
@@ -5767,7 +5916,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (rv) {
             return rv;
         }
-        return new SchemaObject(name, oh, swagger, hash_str, require_items, location);
+        swagger.beginSchemaObject();
+        {
+            on_error swagger.endSchemaObject(True);
+            rv = new SchemaObject(name, oh, swagger, hash_str, require_items, location);
+        }
+        swagger.endSchemaObject();
+        return rv;
     }
 
     #! Throws an \c "INVALID-FIELD-TYPE" exception for a non-hash schema definition

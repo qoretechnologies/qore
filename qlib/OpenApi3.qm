@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -380,6 +380,12 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_8 OpenApi3 v1.8
+    - a schema composed with \c allOf of a schema that refers back to it, directly or through other schemas, has all
+      properties of that schema, also those that are declared after the reference; a \c required name that is declared
+      there is accepted with <tt>additionalProperties: false</tt>
+      (<a href="https://github.com/qoretechnologies/qore/issues/9810">issue 9810</a>)
 
     @section openapi3_1_7 OpenApi3 v1.7
     - the "or nothing" variant and the discriminator type of a recursive object type have all of its fields; those that
@@ -1244,6 +1250,12 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         #! (qore#6947); empty once the document is built
         transient list<SchemaObject> unresolved_mappings = ();
 
+        #! The number of schema objects that are being read, one inside the other (qore#9810)
+        transient int schema_depth = 0;
+
+        #! The schema objects whose \c "allOf" is composed when the outermost one is read (qore#9810)
+        transient list<SchemaObject> pending_compositions = ();
+
         #! type map; identifer -> {Y,N} -> type
         hash<string, hash<string, AbstractDataProviderType>> typemap;
 
@@ -1588,6 +1600,49 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         }
     }
 
+    #! Starts the reading of a schema object; endSchemaObject() ends it
+    /** A member of an \c "allOf" can refer to a schema that is still being read, as the property of a schema can refer
+        to the schema itself.  Its properties are not known before that schema is read, so that no \c "allOf" is
+        composed before the outermost schema is read; code outside of the reading of a schema never sees a schema
+        object that is not complete (qore#9810).
+
+        A schema object that a type build or a validation creates, when the document is built, refers only to complete
+        schemas; it is composed immediately, and nothing is written in the document
+    */
+    beginSchemaObject() {
+        if (!load_complete) {
+            ++schema_depth;
+        }
+    }
+
+    #! Ends the reading of a schema object, and composes every \c "allOf" when the outermost schema is read
+    /** @param failed the schema was not read because of an error, which ends the reading of the outermost schema too
+    */
+    endSchemaObject(bool failed = False) {
+        if (load_complete) {
+            return;
+        }
+        # still counted here, as composing a schema can create further schema objects, which are added to the list
+        on_exit --schema_depth;
+        if (!failed && schema_depth == 1 && pending_compositions) {
+            on_exit pending_compositions = ();
+            for (int i = 0; i < pending_compositions.size(); ++i) {
+                pending_compositions[i].completeComposition();
+            }
+        }
+    }
+
+    #! Registers a schema object with an \c "allOf" to be composed when the outermost schema is read
+    /** @return @ref False if the document is built, so that the schema object is composed immediately
+    */
+    bool addPendingComposition(SchemaObject so) {
+        if (load_complete) {
+            return False;
+        }
+        push pending_compositions, so;
+        return True;
+    }
+
     #! Registers a schema object of the document that declares a discriminator mapping, while the document is built
     /** The build of the document resolves its mappings when every schema object is parsed (qore#6947); a schema object
         created later, in a type build, resolves its mappings when a validation needs them, so the call does nothing
@@ -1754,8 +1809,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         # Only the XML override needs a copy of the referenced schema.
         if (oh.hasKey("xml")) {
             hash<auto> xmlObj = checked_field_value("OpenApi", oh, "xml", NT_HASH);
-            ref = ref.copy();
-            ref.xml = new XmlObject(xmlObj);
+            ref = ref.copyWithXml(self, new XmlObject(xmlObj));
         }
         return ref;
     }
@@ -6526,6 +6580,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         #! this object (see getDiscriminatorSchema(); qore#9182, qore#6947)
         transient bool mappings_restored = False;
 
+        #! What is needed to compose the schema when the outermost schema is read; not set later (qore#9810)
+        transient *hash<auto> pending_composition;
+
+        #! @ref True while the schema is composed (qore#9810)
+        transient *bool composing;
+
+        #! The schema that this one is a copy of, until the outermost schema is read (qore#9810)
+        transient *SchemaObject pending_copy;
+
         #! The data type of the schema as a union alternative, if it differs from its data type
         *AbstractDataProviderType alternativeDataType;
 
@@ -6897,86 +6960,6 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         NOTHING, True, AbstractRestSchemaObject::childSchemaIdentity(location,
                             "allOf/" + allOf.size()));
                 }
-                # a schema that only adds to one schema it refers to, which is how OpenAPI 3.0 gives a property
-                # of a reusable type a description of its own, is identified by that schema: its properties are
-                # the referenced schema's
-                if (allOfList.size() == 1 && allOfList[0]."$ref".typeCode() == NT_STRING) {
-                    schema_identity = allOf[0].getSchemaIdentity() ?? schema_identity;
-                    # decided from the keywords as written, because the merge below gives this schema the
-                    # properties and "required" set of the schema it refers to
-                    described_reference = SchemaObject::isDescribedReference(oh, allOf[0]);
-                }
-                # Merge allOf member schemas into this schema so that getDataType()
-                # exposes the union of their properties and required sets. Local
-                # fields declared on the outer schema take precedence over inherited
-                # ones. If no explicit type was set, default to "object" since
-                # allOf composition is only meaningful for object schemas.
-                foreach SchemaObject member in (allOf) {
-                    foreach hash<auto> i in (member.properties.pairIterator()) {
-                        if (!exists properties{i.key}) {
-                            properties{i.key} = i.value;
-                            if (member.undeclared_required{i.key}) {
-                                undeclared_required{i.key} = True;
-                            }
-                            continue;
-                        }
-                        # a declared property replaces one that only a "required" list gave, and is never
-                        # replaced by one (see undeclared_required)
-                        if (undeclared_required{i.key}) {
-                            if (!member.undeclared_required{i.key}) {
-                                properties{i.key} = i.value;
-                                remove undeclared_required{i.key};
-                            }
-                            continue;
-                        }
-                        if (member.undeclared_required{i.key}) {
-                            continue;
-                        }
-                        # two members declaring the same *object* property compose it, rather than the
-                        # first one seen winning; see mergeAllOfProperty()
-                        properties{i.key} = SchemaObject::mergeAllOfProperty(
-                            cast<SchemaObject>(properties{i.key}), cast<SchemaObject>(i.value));
-                    }
-                    if (member.required) {
-                        required += member.required;
-                    }
-                    if (member.additionalProperties && !exists additionalProperties) {
-                        additionalProperties = member.additionalProperties;
-                    }
-                }
-                if (type == "any" && properties) {
-                    type = "object";
-                } else if (type == "any" && !keywords.type) {
-                    # "allOf" is an intersection, so a member's type constrains the composition as a whole.  A
-                    # one-member "allOf" wrapping a scalar $ref -- the standard way to attach a description or
-                    # an example to a reusable scalar type -- would otherwise leave the schema unconstrained,
-                    # discarding the referenced type entirely.
-                    adoptScalarTypeFromAllOf();
-                }
-            }
-        }
-
-        # "required" asserts only that a member is present (JSON Schema Validation section 5.4.3); a name that
-        # neither "properties" nor an "allOf" member declares is a property with the empty schema, which accepts
-        # any value (see AbstractRestSchemaObject::undeclared_required).  Additional properties accept it anyway,
-        # unless they are explicitly forbidden, which no value could then satisfy.
-        #
-        # A member of a composition gives no property of its own: refining a constraint by requiring a property
-        # that the schema composing it declares is the standard idiom.  Pinecone writes a document scoring method
-        # as an object declaring every property, plus an "anyOf" of four branches selecting a "type" and requiring
-        # the property that type needs; the required names of "allOf" members are merged into this schema above
-        if (required && !composed && (*list<string> missing = keys (required - keys properties))) {
-            if (additionalProperties === False) {
-                throw "INVALID-FIELD-VALUE", sprintf("Schema Object %y: the following required properties are not "
-                    "defined, and \"additionalProperties\" is false, so no value can have them: %y", name, missing);
-            }
-            if (!additionalProperties) {
-                foreach string k in (missing) {
-                    properties{k} = SchemaObject::newSchemaObject(k, {}, openapi3, NOTHING, NOTHING,
-                        AbstractRestSchemaObject::childSchemaIdentity(
-                            AbstractRestSchemaObject::childSchemaIdentity(location, "properties"), k));
-                    undeclared_required{k} = True;
-                }
             }
         }
 
@@ -7024,11 +7007,6 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 AbstractRestSchemaObject::childSchemaIdentity(location, "not"));
         }
 
-        # a composition that is only a wrapper around one schema describes whatever that schema describes
-        if (!desc.val() && (allOf || oneOf || anyOf)) {
-            inheritDescriptionFromWrapper();
-        }
-
         if (keywords.xml) {
             xml = new XmlObject(checked_field_value(obj_type, oh, "xml", NT_HASH));
         }
@@ -7048,6 +7026,181 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     "expected list", name, oh.examples.type());
             }
         }
+
+        if (allOf || (!desc.val() && (oneOf || anyOf))) {
+            # composed when all the schemas that it can refer to are read (qore#9810)
+            pending_composition = {
+                "oh": oh,
+                "typed": keywords.type,
+                "composed": composed,
+                "location": location,
+            };
+            if (!openapi3.addPendingComposition(self)) {
+                completeComposition();
+            }
+        } else if (required) {
+            addUndeclaredRequired(composed, location);
+        }
+    }
+
+    #! Completes the schema with what its \c "allOf" members declare, once (qore#9810)
+    /** Called when every schema that the members can refer to is read.  A member that is itself composed is completed
+        first
+    */
+    completeComposition() {
+        if (pending_copy) {
+            completeCopy(remove pending_copy);
+            return;
+        }
+        # a complete schema can be published, so that nothing is written in it
+        if (!pending_composition) {
+            return;
+        }
+        hash<auto> composition = remove pending_composition;
+        composing = True;
+        on_exit remove composing;
+        if (allOf) {
+            hash<auto> oh = composition.oh;
+            foreach SchemaObject member in (allOf) {
+                member.completeComposition();
+            }
+            # a schema that only adds to one schema it refers to, which is how OpenAPI 3.0 gives a property
+            # of a reusable type a description of its own, is identified by that schema: its properties are
+            # the referenced schema's
+            if (oh.allOf.size() == 1 && oh.allOf[0]."$ref".typeCode() == NT_STRING) {
+                schema_identity = allOf[0].getSchemaIdentity() ?? schema_identity;
+                # decided from the keywords as written, because the merge below gives this schema the
+                # properties and "required" set of the schema it refers to
+                described_reference = SchemaObject::isDescribedReference(oh, allOf[0]);
+            }
+            # Merge allOf member schemas into this schema so that getDataType()
+            # exposes the union of their properties and required sets. Local
+            # fields declared on the outer schema take precedence over inherited
+            # ones. If no explicit type was set, default to "object" since
+            # allOf composition is only meaningful for object schemas.
+            foreach SchemaObject member in (allOf) {
+                composeWith(member);
+            }
+            if (type == "any" && properties) {
+                type = "object";
+            } else if (type == "any" && !composition.typed) {
+                # "allOf" is an intersection, so a member's type constrains the composition as a whole.  A
+                # one-member "allOf" wrapping a scalar $ref -- the standard way to attach a description or
+                # an example to a reusable scalar type -- would otherwise leave the schema unconstrained,
+                # discarding the referenced type entirely.
+                adoptScalarTypeFromAllOf();
+            }
+        }
+
+        if (required) {
+            addUndeclaredRequired(composition.composed, composition.location);
+        }
+
+        # a composition that is only a wrapper around one schema describes whatever that schema describes
+        if (!desc.val() && (allOf || oneOf || anyOf)) {
+            foreach SchemaObject member in (oneOf + anyOf) {
+                member.completeComposition();
+            }
+            inheritDescriptionFromWrapper();
+        }
+    }
+
+    #! Gives a property to each required name that no schema declares
+    private:internal addUndeclaredRequired(*bool composed, *string location) {
+        # "required" asserts only that a member is present (JSON Schema Validation section 5.4.3); a name that
+        # neither "properties" nor an "allOf" member declares is a property with the empty schema, which accepts
+        # any value (see AbstractRestSchemaObject::undeclared_required).  Additional properties accept it anyway,
+        # unless they are explicitly forbidden, which no value could then satisfy.
+        #
+        # A member of a composition gives no property of its own: refining a constraint by requiring a property
+        # that the schema composing it declares is the standard idiom.  Pinecone writes a document scoring method
+        # as an object declaring every property, plus an "anyOf" of four branches selecting a "type" and requiring
+        # the property that type needs; the required names of "allOf" members are merged into this schema above
+        if (!composed && (*list<string> missing = keys (required - keys properties))) {
+            if (additionalProperties === False) {
+                throw "INVALID-FIELD-VALUE", sprintf("Schema Object %y: the following required properties are not "
+                    "defined, and \"additionalProperties\" is false, so no value can have them: %y", name, missing);
+            }
+            if (!additionalProperties) {
+                foreach string k in (missing) {
+                    properties{k} = SchemaObject::newSchemaObject(k, {}, openapi3, NOTHING, NOTHING,
+                        AbstractRestSchemaObject::childSchemaIdentity(
+                            AbstractRestSchemaObject::childSchemaIdentity(location, "properties"), k));
+                    undeclared_required{k} = True;
+                }
+            }
+        }
+    }
+
+    #! Adds what an \c "allOf" member declares
+    private:internal composeWith(SchemaObject member) {
+        foreach hash<auto> i in (member.properties.pairIterator()) {
+            if (!exists properties{i.key}) {
+                properties{i.key} = i.value;
+                if (member.undeclared_required{i.key}) {
+                    undeclared_required{i.key} = True;
+                }
+                continue;
+            }
+            # a declared property replaces one that only a "required" list gave, and is never
+            # replaced by one (see undeclared_required)
+            if (undeclared_required{i.key}) {
+                if (!member.undeclared_required{i.key}) {
+                    properties{i.key} = i.value;
+                    remove undeclared_required{i.key};
+                }
+                continue;
+            }
+            if (member.undeclared_required{i.key}) {
+                continue;
+            }
+            # two members declaring the same *object* property compose it, rather than the
+            # first one seen winning; see mergeAllOfProperty()
+            properties{i.key} = SchemaObject::mergeAllOfProperty(
+                cast<SchemaObject>(properties{i.key}), cast<SchemaObject>(i.value));
+        }
+        if (member.required) {
+            required += member.required;
+        }
+        if (member.additionalProperties && !exists additionalProperties) {
+            additionalProperties = member.additionalProperties;
+        }
+        # schemas composed of each other: the member does not have the properties of its own members yet
+        if (member.composing) {
+            foreach SchemaObject inherited in (member.allOf) {
+                if (!inherited.composing) {
+                    inherited.completeComposition();
+                    composeWith(inherited);
+                }
+            }
+        }
+    }
+
+    #! Returns a copy of the schema with another XML description
+    /** The schema can still be read, so its copy is completed when the outermost schema is read (qore#9810)
+    */
+    SchemaObject copyWithXml(OpenApi3Schema doc, XmlObject xml) {
+        SchemaObject rv = copy();
+        rv.xml = xml;
+        remove rv.pending_composition;
+        rv.pending_copy = self;
+        if (!doc.addPendingComposition(rv)) {
+            remove rv.pending_copy;
+        }
+        return rv;
+    }
+
+    #! Takes over everything but the XML description from the schema that this one is a copy of
+    private:internal completeCopy(SchemaObject source) {
+        source.completeComposition();
+        XmlObject own_xml = xml;
+        self += source.getState();
+        xml = own_xml;
+    }
+
+    #! Returns the members of the schema without its document, which a schema refers to weakly
+    private:internal hash<auto> getState() {
+        return map {$1: self{$1}}, keys self, $1 != "openapi3" && exists self{$1};
     }
 
     #! Copies the schema object
@@ -7890,6 +8043,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since %OpenApi3 1.0
     */
     private static SchemaObject mergeAllOfProperty(SchemaObject outer, SchemaObject inner) {
+        # the properties are copied, so they must be complete (qore#9810)
+        outer.completeComposition();
+        inner.completeComposition();
         if (!outer.properties || !inner.properties) {
             return outer;
         }
@@ -8435,7 +8591,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
         # Record presence once for both constructors. A declared null keyword still requires validation.
         hash<string, bool> keywords = map {$1: True}, keys oh;
-        return new SchemaObject(name, oh, openapi3, hash_str, require_items, composed, location, keywords);
+        openapi3.beginSchemaObject();
+        {
+            on_error openapi3.endSchemaObject(True);
+            rv = new SchemaObject(name, oh, openapi3, hash_str, require_items, composed, location, keywords);
+        }
+        openapi3.endSchemaObject();
+        return rv;
     }
 
     #! Throws an \c "INVALID-FIELD-TYPE" exception for a non-hash schema definition
