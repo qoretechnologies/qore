@@ -338,6 +338,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   once in a process
         # - QdpDebugMask (#9192): its checks run qdp in child processes of its own binary started without an execution
         #   mode, as the checks are of what qdp writes to its console
+        # - QdpOptionTextErrors (#9695): its checks run qdp in child processes of its own binary started without an
+        #   execution mode, as the checks are of what qdp writes when it refuses a provider spec
         # - HttpServerRestrictedListenerAddress (#9153): its checks run in a child process of the qore interpreter
         #   started without an execution mode, whose module path makes HttpServer library code
         # - SealedOAuth2RestrictedTrustStore (#9153): its checks run in child processes of the qore interpreter
@@ -447,6 +449,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/DataProvider/QdpInfo.qtest",
                                  "examples/test/qlib/DataProvider/QdpDpql.qtest",
                                  "examples/test/qlib/DataProvider/QdpDebugMask.qtest",
+                                 "examples/test/qlib/DataProvider/QdpOptionTextErrors.qtest",
                                  "examples/test/qore/classes/File/FileForegroundTty.qtest",
                                  "examples/test/qore/parser/type-name-encoding.qtest",
                                  "examples/test/qlib/HttpClientIo/ConnectionManagerTeardown.qtest",

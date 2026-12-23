@@ -305,9 +305,12 @@ public class DpqlParser {
 
         @since %DataProvider 3.11 the description gives the position of the first diagnostic before its message, as a
         message is a sentence that says how to make the text valid
-        @throw PERMISSION-DENIED a list or hash literal has an expression (\c %EVAL=, see
-        @ref Util::parse_to_qore_value() "parse_to_qore_value()"), and the calling code is restricted from the
-        @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional domain; also raised by parseWithInfo()
+        @since %DataProvider 3.31 a list or hash literal with an expression (\c %EVAL=) or a placeholder that reads a
+        file or a URL (such as <tt>$&lt;...&gt;</tt> or <tt>$json&lt;...&gt;</tt>) raises \c DPQL-PARSE-ERROR
+        (\c DPQL-E013) for all calling code, as a literal holds only literal values and inline data (see
+        @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()"); before, it raised
+        \c PERMISSION-DENIED for code restricted from the @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" functional
+        domain, and the expression was evaluated or the location read for other code
     */
     hash<DataProviderExpression> parse(string text) {
         hash<DpqlParseResult> result = parseWithInfo(text);
@@ -378,7 +381,8 @@ public class DpqlParser {
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            # a literal that the calling code may not have evaluated (%EVAL=) is refused (qore#6954)
+            # a PERMISSION-DENIED error is not a syntax error; a literal raises none, as it is read as literal values
+            # only (qore#9695)
             if (ex.err == "PERMISSION-DENIED") {
                 rethrow;
             }
@@ -2466,9 +2470,12 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     #! Parses a list or hash literal
     /** The text between the quotes of a quoted value is read like that of any other DPQL string: it takes the
         escapes of @ref unescapeString(), so that a value written by the serializer is read back unchanged and a
-        quote can be written in it.  The remaining text is read by @ref Util::parse_to_qore_value() "parse_to_qore_value()",
-        which reads a quoted string as it is and cannot hold a quote of its own kind: the quoted values are replaced
-        by words before and restored after.
+        quote can be written in it.  The remaining text is read by
+        @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads a quoted string as it is
+        and cannot hold a quote of its own kind: the quoted values are replaced by words before and restored after.
+        It reads literal values and inline data only: an expression (\c %EVAL=), a placeholder that reads a file or a
+        URL, a placeholder of an unknown type and lists or hashes nested more than 100 levels deep are errors
+        (\c DPQL-E013), for all calling code (qore#9695).
 
         A list or hash holds only literal values: a field reference or a function call is refused, as it would
         otherwise be read as the text of its characters.
@@ -2492,12 +2499,25 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             string text = substituteQuotedValues(tok, prefix, \strings);
             checkLiteralItems(tok, text);
             checkStructuredLiteral(tok);
-            rv = restoreQuotedValues(parse_to_qore_value(text), prefix, strings);
+            rv = restoreQuotedValues(parse_to_qore_literal_value(text), prefix, strings);
         } catch (hash<ExceptionInfo> ex) {
-            # an expression (%EVAL=) that the calling code may not have evaluated is refused, not a syntax error
-            # (qore#6954); an error that was reported is not reported again
+            # a PERMISSION-DENIED error is not a syntax error, and an error that was reported is not reported again
             if (ex.err == "PERMISSION-DENIED" || ex.err == "DPQL-PARSE-ERROR") {
                 rethrow;
+            }
+            # a form that a literal does not hold (%EVAL=, a placeholder of a file or a URL) or too deep a nesting:
+            # the error names the form, from the fixed text of the LITERAL-VALUE-ERROR; any other error of the parser
+            # can quote the text of the literal, which can hold a secret, so it is not shown (qore#9695)
+            if (ex.err == "LITERAL-VALUE-ERROR") {
+                if (ex.arg.reason == "form") {
+                    addError(sprintf("A %s holds only literal values and inline data: %s is not accepted. Write the "
+                        "text in quotes to use it as a value.", tok.type == DPQL_TOK_HASH ? "hash" : "list",
+                        ex.arg.form), "DPQL-E013", tok);
+                } else {
+                    addError(sprintf("This %s can't be read: %s.", tok.type == DPQL_TOK_HASH ? "hash" : "list",
+                        ex.desc), "DPQL-E013", tok);
+                }
+                throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
             }
             addError(tok.type == DPQL_TOK_HASH
                     ? "These key-value pairs can't be read: write them between braces, such as {a=1, b=2}."
@@ -2525,9 +2545,9 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         - two values without a <tt>','</tt> between them (\c DPQL-E001): <tt>(1 2, 3)</tt> would have the text
           <tt>"1 2"</tt>, and <tt>(a "b")</tt> two values; a date with a time after a space is one value
 
-        The lists and hashes in the literal are checked too, but not the text after <tt>\%STR=</tt> or
-        <tt>\%EVAL=</tt>, which is taken as it is.  A <tt>':'</tt> between a key and its value is reported before any
-        other issue of the literal, as its error says what to write instead.
+        The lists and hashes in the literal are checked too, but not the text after <tt>\%STR=</tt>, which is taken as
+        it is, or after <tt>\%EVAL=</tt>, which is refused when the literal is read.  A <tt>':'</tt> between a key and
+        its value is reported before any other issue of the literal, as its error says what to write instead.
 
         @param tok the list or hash literal token
         @param colon_only True to report only a <tt>':'</tt> between a key and its value or in a key (\c DPQL-E014)

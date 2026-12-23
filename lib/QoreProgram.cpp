@@ -3069,6 +3069,8 @@ void qore_program_private_base::newProgram() {
     dmap["QORE_HAS_PROGRAM_SERIALIZE"] = true;
     // Serializable::serializeTrusted(), serializeTrustedToData() and deserializeTrusted() exist (qore#7146)
     dmap["QORE_HAS_SERIALIZE_TRUSTED"] = true;
+    // Util::parse_to_qore_literal_value() exists (Util 3.8, which is installed with the library; qore#9695)
+    dmap["QORE_HAS_PARSE_LITERAL_VALUE"] = true;
 
     // the built-in defines that the identity of an AOT image fixes (the version and the platform): a conditional on
     // them takes the same branch where the code is compiled and where it is loaded (qore#6351); not the options

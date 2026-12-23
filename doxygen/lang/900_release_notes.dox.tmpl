@@ -460,6 +460,22 @@
     @ref Util::parse_to_qore_value() "parse_to_qore_value()" would read as another value (ex: \c "123"), and raises
     \c SERIALIZATION-ERROR for one with both quote characters (see @ref util_3_0).
 
+    @par DPQL List and Hash Literals Hold Literal Values Only
+    A DPQL list or hash literal with \c %EVAL= or a file or URL placeholder (\c {a=$<file>}) is \c DPQL-E013, and an
+    app action option string with one raises \c PARSE-ERROR, for all callers; pass such values as hashes from code
+    or call @ref Util::parse_to_qore_value() on trusted text (see @ref dpql_syntax; issue 9695).
+
+    @par DataProvider Factory Strings Hold Literal Options Only
+    The options of a factory string (\c "db{a=$<file>}") holding \c %EVAL= or a file or URL placeholder raise
+    \c PROVIDER-ERROR, which never gives the options; pass the options as a hash from code to give a value read from
+    elsewhere (see @ref DataProvider::DataProvider::getFactoryObjectFromString(); issue 9695).
+
+    @par A Data Provider String Holds One Option String
+    A factory string, a DPQL provider spec and a qdp provider spec hold one option string, before the first \c "/", and
+    a path whose child names may hold path parameters such as \c "{id}", also without an option string: any other
+    curly bracket, also in a factory, connection or child name, is refused with an error that gives no option text
+    (see @ref dataprovider_v3_31; issue 9695).
+
     @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
     On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so
     its calls of its own exported functions are direct calls: a function of \c libqore that another object defines
@@ -4515,6 +4531,10 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
+      - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads literal values and
+        inline data only and raises \c LITERAL-VALUE-ERROR, with no text of the input, for \c %EVAL= and the
+        placeholders of files and URLs
+        (see @ref util_3_9; <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
         @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -5000,6 +5020,9 @@
       destructors of the values of a thread's exceptions now run before the thread's data is deleted (see also
       @ref thread_resources for resources set at the end of a thread)
       (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>)
+    - @ref Util::parse_to_qore_value() "parse_to_qore_value()" no longer raises \c RUNTIME-TYPE-ERROR for a list
+      whose first two values are a raw and a quoted string, as in <tt>a'b', 1</tt>, or with a key given twice
+      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option

@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in qdp child processes of its own binary started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class QdpOptionTextErrorsTest
+
+#! qdp's errors show none of the text of an option string whose curly brackets do not match (qore#9695)
+/** qdp splits a provider spec into a name and one option string itself; a "{" or "}" left in the name (an option
+    string that is not closed, a second one, a "}" with no "{") made the errors that give the name show the options,
+    which can hold credentials.  Such a spec is refused, naming the text before a leading "{" only, for the provider
+    argument and for the output provider of the pipeline command.
+*/
+public class QdpOptionTextErrorsTest inherits QUnit::Test {
+    public {
+        const Factory = "qore-test-9695-nofactory";
+        const Marker = "SECRET";
+        const Refused = "cannot be parsed: it must be one option string in balanced curly brackets after the name, "
+            "followed by nothing or a \"/\" path whose only curly brackets are path parameters such as \"{id}\" "
+            "(ex: \"swagger{schema=pets.json}/pets/{id}/get\")";
+    }
+
+    private {
+        TmpDir dir;
+    }
+
+    constructor() : Test("QdpOptionTextErrorsTest", "1.0") {
+        dir = new TmpDir("qdp-option-text-");
+        addTestCase("the provider argument", \providerTest());
+        addTestCase("the output provider of the pipeline command", \pipelineOutputTest());
+        addTestCase("random broken option strings", \randomTest());
+        addTestCase("path parameters in the path after the option string", \pathParameterTest());
+        set_return_value(main());
+    }
+
+    providerTest() {
+        foreach hash<auto> i in (stray().pairIterator()) {
+            hash<auto> r = runQdp(quote(Factory + i.key) + " info");
+            checkRefused(r, i.value, i.key);
+        }
+    }
+
+    pipelineOutputTest() {
+        foreach hash<auto> i in (stray().pairIterator()) {
+            hash<auto> r = runQdp(quote("file{root=" + dir.path + "}") + " pipeline " + quote(Factory + i.key));
+            checkRefused(r, i.value, i.key);
+        }
+    }
+
+    #! one marker in random broken option strings of the provider argument: no output holds it
+    /** the marker is always after the first "{", so it is never a part of the name that an error may give; the
+        strings are made from a fixed seed, so that a failure can be repeated; qdp is a process for each string, so
+        their number is small (the factory functions and DPQL specs, which check in the same way, get more)
+    */
+    randomTest() {
+        list<string> tokens = ("{", "}", "{", "}", "'", "\"", "=", ",", "/", "a", "x=1", "$hexdata<", ">", " ",
+            Marker);
+        srand(96952);
+        for (int i = 0; i < 15; ++i) {
+            string opts = "{";
+            int n = rand() % 10 + 1;
+            int at = rand() % (n + 1);
+            for (int j = 0; j <= n; ++j) {
+                if (j == at) {
+                    opts += Marker;
+                }
+                opts += tokens[rand() % tokens.size()];
+            }
+            hash<auto> r = runQdp(quote(Factory + opts) + " info");
+            assertNeq(0, r.rc, opts);
+            assertEq(-1, (r.out + r.err).find(Marker), opts);
+        }
+    }
+
+    #! a path after the option string may name children with path parameters, such as "{id}" or "{name}.json"
+    pathParameterTest() {
+        string schema = dir.path + "/pets.json";
+        File f();
+        f.open2(schema, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("{\"swagger\": \"2.0\", \"info\": {\"title\": \"pets\", \"version\": \"1.0\"}, "
+            "\"basePath\": \"/api\", \"paths\": {"
+            "\"/pets/{id}\": {\"get\": {\"parameters\": [{\"name\": \"id\", \"in\": \"path\", \"required\": true, "
+            "\"type\": \"string\"}], \"responses\": {\"200\": {\"description\": \"ok\"}}}}, "
+            "\"/files/{name}.json\": {\"get\": {\"parameters\": [{\"name\": \"name\", \"in\": \"path\", "
+            "\"required\": true, \"type\": \"string\"}], \"responses\": {\"200\": {\"description\": \"ok\"}}}}}}");
+        f.close();
+        foreach string path in ("/pets/{id}/get", "/files/{name}.json/GET") {
+            hash<auto> r = runQdp(quote(sprintf("swagger{schema=%y}", schema) + path) + " info");
+            assertEq(0, r.rc, path + ": " + r.err);
+            assertEq(-1, r.err.find(Refused), path);
+            assertRegex("GET", r.out, path);
+        }
+        # without an option string, a "{" after the first "/" starts a path parameter: the name is looked up as a
+        # connection, not as a factory with an option string
+        foreach string path in ("/pets/{id}/get", "/files/{name}.json") {
+            hash<auto> r = runQdp(quote(Factory + path) + " info");
+            assertNeq(0, r.rc, path);
+            assertEq(-1, r.err.find(Refused), path);
+            assertRegex(sprintf("no connection or datasource connection \"%s\" exists", Factory), r.err, path);
+        }
+        # the option string of an app action spec follows the action: the application is looked up
+        {
+            hash<auto> r = runQdp(quote("@q9695noapp/act{connection=c1}") + " info");
+            assertNeq(0, r.rc);
+            assertEq(-1, r.err.find(Refused));
+            assertRegex("Application \"q9695noapp\" is unknown", r.err);
+        }
+    }
+
+    #! the spec suffixes and the name that the error gives
+    private hash<string, string> stray() {
+        string named = sprintf("the option string of the data provider spec %y ", Factory);
+        return {
+            "{password=" + Marker: named,
+            "{password=" + Marker + ", x={a=1}": named,
+            "{a=1}{password=" + Marker + "}": named,
+            "{a=1}/child{password=" + Marker + "}": named,
+            "{a=1}/child{password=" + Marker: named,
+            "{password='a}" + Marker + "'}": named,
+            "{a=1}" + Marker: named,
+            # a path parameter holds a name only (letters, digits, "_", "." and "-")
+            "{a=1}/pets/{password=" + Marker + "}/get": named,
+            "{a=1}/pets/{x " + Marker + "}/get": named,
+            "{a=1}/pets/{{" + Marker + "}}/get": named,
+            # also without an option string: the error names the text before the first "{"
+            "/pets/{password=" + Marker + "}/get": sprintf("the option string of the data provider spec %y ",
+                Factory + "/pets/"),
+            "/pets/{" + Marker: sprintf("the option string of the data provider spec %y ", Factory + "/pets/"),
+            "/pets/{id}/" + Marker + "}": sprintf("the option string of the data provider spec %y ",
+                Factory + "/pets/"),
+            "/" + Marker + "}/{id}": "the option string of the data provider spec ",
+            "password=" + Marker + "}": "the option string of the data provider spec ",
+        };
+    }
+
+    private checkRefused(hash<auto> r, string prefix, string label) {
+        assertNeq(0, r.rc, label);
+        assertNeq(-1, r.err.find("qdp: ERROR: " + prefix + Refused), label);
+        assertEq(-1, (r.out + r.err).find(Marker), label);
+    }
+
+    private static string quote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    #! runs qdp with its output in files
+    private hash<auto> runQdp(string args) {
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        string cmd = sprintf("env -u QORE_DATA_PROVIDERS %s --enable-debug %s %s > %s 2> %s < /dev/null",
+            quote(TestInterpreter::qore_interpreter()), quote(get_script_dir() + "/../../../../bin/qdp"), args,
+            quote(out_path), quote(err_path));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "out": ReadOnlyFile::readTextFile(out_path),
+            "err": ReadOnlyFile::readTextFile(err_path),
+        };
+    }
+}

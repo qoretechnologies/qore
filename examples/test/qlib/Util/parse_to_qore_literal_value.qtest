@@ -1,0 +1,285 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+
+%enable-all-warnings
+
+%exec-class ParseToQoreLiteralValueTest
+
+#! Util::parse_to_qore_literal_value(): the literal values and inline data of parse_to_qore_value(), and
+#! LITERAL-VALUE-ERROR for %EVAL= and every location form at every level (qore#9695)
+public class ParseToQoreLiteralValueTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("qore-parse-literal-value-");
+        # a file that a location form names: its text would be the value if it were read
+        string text_file;
+        string json_file;
+    }
+
+    constructor() : Test("ParseToQoreLiteralValueTest", "1.0") {
+        text_file = tmp.path + "/text.txt";
+        json_file = tmp.path + "/data.json";
+        File f();
+        f.open2(text_file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("file-contents");
+        f.close();
+        f.open2(json_file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("{\"from\": \"file\"}");
+        f.close();
+
+        addTestCase("literals as parse_to_qore_value()", \literals());
+        addTestCase("inline data", \inlineData());
+        addTestCase("location forms are refused", \locations());
+        addTestCase("%EVAL= is refused", \evalForms());
+        addTestCase("quoted text stays text", \quotedText());
+        addTestCase("nesting depth", \depth());
+        addTestCase("another encoding", \encoding());
+        addTestCase("parse_to_qore_value() is unchanged", \commandLine());
+        addTestCase("the feature define", \featureDefine());
+        addTestCase("the errors: codes, arguments and text", \errorText());
+        set_return_value(main());
+    }
+
+    #! wraps a form in each nesting position: alone, in a list, as a hash value, in nested lists and hashes, and after
+    #! white space
+    private list<string> positions(string form) {
+        return (
+            form,
+            "(" + form + ")",
+            "1, " + form,
+            "(1, " + form + ")",
+            "a=" + form,
+            "a=(" + form + ")",
+            "a={" + form + "}",
+            "{a=" + form + "}",
+            "a=(b=(c=(" + form + ", 2), 3))",
+            "((((" + form + "))))",
+            "x=1, y=2, z=" + form,
+            "  " + form,
+            "(  " + form + ")",
+            "a=( " + form + ")",
+        );
+    }
+
+    literals() {
+        list<string> texts = (
+            "1", "-17", "1.5", "2.0", "1.50", "1234567890123456789012345678901234567890", "True", "true", "False",
+            "false", "2026-12-22", "2026-12-22T10:20:30", "plain text", "'single quoted'", "\"double quoted\"",
+            "a=1", "a=1,b=two", "(1,2,3)", "(1,)", "()", "{}", "a=(1,2),b={c=3,d=(4,5)}", "((1,2),(3,4))",
+            "((1,2),)", "(a=(b=(c=x, 2, 3)))", "a=, b=1", "%STR=a,b=c", "(%STR=x=y)", "a=\"x,y\", b='p=q'",
+            "k=2026-01-01, v=False, w=1.25", "{a={b={c={d=deep}}}}", "1,2,3", "\"\"", "a=()", "a={}",
+        );
+        foreach string text in (texts) {
+            assertEq(parse_to_qore_value(text), parse_to_qore_literal_value(text), text);
+        }
+        # the types of the values
+        hash<auto> h = parse_to_qore_literal_value("i=1, f=1.5, b=True, d=2026-12-22, s=x, l=(1,2), h={k=v}");
+        assertEq(NT_INT, h.i.typeCode());
+        assertEq(NT_FLOAT, h.f.typeCode());
+        assertEq(NT_BOOLEAN, h.b.typeCode());
+        assertEq(NT_DATE, h.d.typeCode());
+        assertEq(NT_STRING, h.s.typeCode());
+        assertEq((1, 2), h.l);
+        assertEq({"k": "v"}, h.h);
+    }
+
+    inlineData() {
+        hash<string, binary> forms = {
+            "$hexdata<0a0b0c>": <0a0b0c>,
+            "$base64data<CgsM>": <0a0b0c>,
+            "$base64urldata<CgsM>": <0a0b0c>,
+        };
+        foreach hash<auto> i in (forms.pairIterator()) {
+            assertEq(i.value, parse_to_qore_literal_value(i.key), i.key);
+            assertEq((1, i.value), parse_to_qore_literal_value("1, " + i.key), i.key);
+            assertEq({"a": i.value}, parse_to_qore_literal_value("a=" + i.key), i.key);
+            assertEq({"a": {"b": (i.value, 2)}}, parse_to_qore_literal_value("a=(b=(" + i.key + ", 2))"), i.key);
+            assertEq({"a": {"b": i.value}}, parse_to_qore_literal_value("a={b=" + i.key + "}"), i.key);
+        }
+    }
+
+    locations() {
+        list<string> forms = (
+            "$<" + text_file + ">",
+            "$bin<" + text_file + ">",
+            "$base64<" + text_file + ">",
+            "$base64url<" + text_file + ">",
+            "$json<" + json_file + ">",
+            "$yaml<" + json_file + ">",
+            "$<file://" + text_file + ">",
+            "$<http://127.0.0.1:1/x>",
+            "$unknown<x>",
+        );
+        foreach string form in (forms) {
+            foreach string text in (positions(form)) {
+                assertThrows("LITERAL-VALUE-ERROR", "is not accepted", \parse_to_qore_literal_value(), (text), text);
+            }
+        }
+        # the error names a location form, and never the type of a placeholder that is not known, which is text of the
+        # user
+        assertThrows("LITERAL-VALUE-ERROR", "^\\$json<\\.\\.\\.> is not accepted", \parse_to_qore_literal_value(),
+            ("$json<" + json_file + ">",));
+        try {
+            parse_to_qore_literal_value("a=$q9695usertype<x>");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("LITERAL-VALUE-ERROR", ex.err);
+            assertRegex("^a placeholder of an unknown type is not accepted", ex.desc);
+            assertEq(-1, ex.desc.find("q9695usertype"));
+        }
+        # the same forms read the files with parse_to_qore_value(): each case above names a form that reads them
+        assertEq("file-contents", parse_to_qore_value("$<" + text_file + ">"));
+        assertEq({"a": {"b": {"from": "file"}}}, parse_to_qore_value("a=(b=$json<" + json_file + ">)"));
+        assertEq((1, "file-contents"), parse_to_qore_value("(1, $<" + text_file + ">)"));
+    }
+
+    evalForms() {
+        foreach string text in (positions("%EVAL=1+1")) {
+            assertThrows("LITERAL-VALUE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
+        }
+        list<string> more = (
+            "%EVAL=1",
+            " %EVAL =1",
+            "%EVAL=",
+            "a=1, %EVAL=2",
+            "(a=1, %EVAL=2)",
+            "{%EVAL=x}",
+            "a=(b=(c=1, %EVAL=2))",
+        );
+        foreach string text in (more) {
+            assertThrows("LITERAL-VALUE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
+        }
+        # the rest of a text that ends inside a bracket that is not closed is read as a raw string with its "="
+        # (qore#9695 review: such a %EVAL= was evaluated)
+        list<string> unclosed = (
+            "(%EVAL=6*7",
+            "{%EVAL=6*7",
+            "1, (%EVAL=6*7",
+            "a=(%EVAL=6*7",
+            "a={%EVAL=6*7",
+            "( %EVAL=6*7",
+            "x{%EVAL=6*7",
+            "(%EVAL=(sub () { return 42; })()",
+            # nothing is run: the expression would raise RAN
+            "(%EVAL=throw 'RAN', 'code ran'",
+        );
+        foreach string text in (unclosed) {
+            assertThrows("LITERAL-VALUE-ERROR", "%EVAL= is not accepted", \parse_to_qore_literal_value(), (text), text);
+        }
+        # negative: parse_to_qore_value() evaluates such a rest, and reads one with no %EVAL= as a string
+        assertEq(42, parse_to_qore_value("(%EVAL=6*7"));
+        assertEq("1, (%EVAL=6*7)", parse_to_qore_literal_value("(1, (%EVAL=6*7)"));
+        # parse_to_qore_value() evaluates it where it starts a level
+        assertEq(2, parse_to_qore_value("%EVAL=1+1"));
+        assertEq((2,), parse_to_qore_value("(%EVAL=1+1,)"));
+        assertEq({"a": {"b": 2}}, parse_to_qore_value("a=(b=(%EVAL=1+1))"));
+    }
+
+    errorText() {
+        # a LITERAL-VALUE-ERROR names the form in its argument, with fixed text only (qore#9695 review 2)
+        hash<string, *string> forms = {
+            "a=(%EVAL=1)": "%EVAL=",
+            "(%EVAL=1": "%EVAL=",
+            "a=$<SECRET>": "$<...>",
+            "x, $json<SECRET>": "$json<...>",
+            "a=$SECRET<x>": "a placeholder of an unknown type",
+            "a=" + strmul("(", 101) + "SECRET" + strmul(")", 101): NOTHING,
+        };
+        foreach hash<auto> i in (forms.pairIterator()) {
+            hash<ExceptionInfo> ex = catchError(i.key);
+            assertEq("LITERAL-VALUE-ERROR", ex.err, i.key);
+            assertEq(exists i.value ? "form" : "depth", ex.arg.reason, i.key);
+            assertEq(i.value, ex.arg.form, i.key);
+            assertEq(-1, sprintf("%y %y", ex.desc, ex.arg).find("SECRET"), i.key);
+            if (exists i.value) {
+                assertEq(0, ex.desc.find(i.value + " is not accepted: "), i.key);
+            }
+        }
+        # any other error has a code of its own: its text can quote the input, which a caller does not show
+        hash<string, string> other = {
+            "a='SECRET": "PARSE-ERROR",
+            "'x'SECRET": "PARSE-ERROR",
+            "a=2020-13-01SECRET": "INVALID-DATE",
+            "$hexdata<zzSECRET>": "PARSE-HEX-ERROR",
+            "$base64data<SECRET!!>": "BASE64-PARSE-ERROR",
+            "$base64urldata<S==ECRET>": "BASE64-PARSE-ERROR",
+        };
+        foreach hash<auto> i in (other.pairIterator()) {
+            assertEq(i.value, catchError(i.key).err, i.key);
+        }
+        # a key given twice in a list, first without a value, takes the later value (it raised RUNTIME-TYPE-ERROR)
+        assertEq(("x", {"a": 1}), parse_to_qore_literal_value("x, a=, a=1"));
+        assertEq((";", "b", {"": NOTHING, "x": "#]"}), parse_to_qore_literal_value(";,b''=,x = {#]"));
+        assertEq((";", "b", {"": NOTHING, "x": "#]"}), parse_to_qore_value(";,b''=,x = {#]"));
+    }
+
+    private hash<ExceptionInfo> catchError(string text) {
+        try {
+            parse_to_qore_literal_value(text);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(sprintf("%y: no exception", text));
+        throw "UNREACHABLE";
+    }
+
+    quotedText() {
+        assertEq("%EVAL=1+1", parse_to_qore_literal_value("\"%EVAL=1+1\""));
+        assertEq("$<" + text_file + ">", parse_to_qore_literal_value("'$<" + text_file + ">'"));
+        assertEq({"a": "%EVAL=1", "b": "$json<x>"}, parse_to_qore_literal_value("a='%EVAL=1', b=\"$json<x>\""));
+        assertEq({"%EVAL": 1}, parse_to_qore_literal_value("\"%EVAL\"=1"));
+        assertEq(("x", ("%EVAL=2",)), parse_to_qore_literal_value("x, (\"%EVAL=2\",)"));
+    }
+
+    depth() {
+        string deepest = strmul("(", 99) + "x" + strmul(")", 99);
+        auto v = parse_to_qore_literal_value("a=" + deepest);
+        int levels = 0;
+        while (v.typeCode() == NT_HASH || v.typeCode() == NT_LIST) {
+            v = v.typeCode() == NT_HASH ? v.firstValue() : v[0];
+            ++levels;
+        }
+        assertEq("x", v);
+        assertEq(1, levels);
+        assertEq({"a": "x"}, parse_to_qore_literal_value("a=" + strmul("(", 100) + "x" + strmul(")", 100)));
+        assertEq((1, 2), parse_to_qore_literal_value(strmul("(", 100) + "1,2" + strmul(")", 100)));
+        assertThrows("LITERAL-VALUE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
+            (strmul("(", 101) + "1,2" + strmul(")", 101)));
+        assertThrows("LITERAL-VALUE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
+            ("a=" + strmul("{b=", 101) + "1" + strmul("}", 101)));
+        # a very deep text raises the error at once, without reading it level by level
+        date start = now_us();
+        assertThrows("LITERAL-VALUE-ERROR", "nested more than 100 levels deep", \parse_to_qore_literal_value(),
+            (strmul("(", 200000) + strmul(")", 200000)));
+        assertLt(30s, now_us() - start);
+    }
+
+    encoding() {
+        string text = convert_encoding("name=Grüße, list=(ä, ö)", "ISO-8859-1");
+        assertEq("ISO-8859-1", text.encoding());
+        hash<auto> h = parse_to_qore_literal_value(text);
+        assertEq("Grüße", h.name);
+        assertEq("UTF-8", h.name.encoding());
+        assertEq(("ä", "ö"), h.list);
+        assertEq(parse_to_qore_value(text), h);
+    }
+
+    commandLine() {
+        assertEq(2, parse_to_qore_value("%EVAL=1+1"));
+        assertEq("file-contents", parse_to_qore_value("$<" + text_file + ">"));
+        assertEq({"from": "file"}, parse_to_qore_value("$json<" + json_file + ">"));
+        assertEq(<0a0b>, parse_to_qore_value("$hexdata<0a0b>"));
+    }
+
+    featureDefine() {
+%ifdef QORE_HAS_PARSE_LITERAL_VALUE
+        assertEq({"a": (1, <0a>)}, parse_to_qore_literal_value("a=(1, $hexdata<0a>)"));
+%else
+        assertTrue(False, "QORE_HAS_PARSE_LITERAL_VALUE is not defined");
+%endif
+    }
+}

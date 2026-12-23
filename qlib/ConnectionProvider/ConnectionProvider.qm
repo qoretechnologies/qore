@@ -28,7 +28,7 @@
 
 %modern
 
-%requires(reexport) Util >= 3.1
+%requires(reexport) Util >= 3.9
 %requires Logger >= 1.5
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
@@ -431,6 +431,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached, so that
       sandboxed code cannot change it unchecked (see @ref sandbox_process_wide_registries;
       (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
+    - a string \c headers option is shown (in the information and the safe options of a connection) as it is read by
+      @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": the file or URL of a placeholder is
+      not read and an expression with \c %EVAL= is not run to show it, and such an option is redacted as a whole
+      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
 
     @section connectionprovider_3_14 ConnectionProvider 3.14
     - security fix: a safe connection URL and the \c url and \c url_hash of the information of a connection mask
