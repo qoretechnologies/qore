@@ -52,11 +52,13 @@ string sub who() {
 }
 class Later { string ask() { return who(); } }
 class Item {
-    public { *code cb; *Queue end; }
+    public { *code cb; *Queue end; *Later late; *Later late_built; }
     destructor() { if (end) { end.push(who()); } }
     string ask() { return who(); }
     string later() { Later l(); return l.ask(); }
     string closure() { code c = string sub () { return who(); }; return c(); }
+    string kept() { if (!late) { late = new Later(); } return late.ask(); }
+    string kept_built(string name) { if (!late_built) { calls.build(\"late\", name); } return late_built.ask(); }
     string thread() { Queue q(); background sub () { q.push(who()); }(); return q.get(); }
 }
 nothing sub make(string name, *code cb) {
@@ -119,6 +121,7 @@ nothing sub start_worker() { background worker(); }
 auto sub run(string what, auto arg, *code cb) {
     switch (what) {
         case \"make\": make(arg, cb); break;
+        case \"late\": made{arg}.object.late_built = new Later(); break;
         case \"wait\": return wait_in_call();
         case \"threads\": return start_threads(arg);
         case \"worker\": start_worker(); break;
@@ -151,6 +154,8 @@ string sub use(string name, string what) {
         case \"later\": return h.object.later();
         case \"later-closure\": return h.object.closure();
         case \"thread\": return h.object.thread();
+        case \"kept\": return h.object.kept();
+        case \"kept-built\": return h.object.kept_built(name);
         case \"exception\": return h.exception.ask();
         case \"stored-callback\": return (h.object.cb)();
     }
@@ -189,6 +194,7 @@ public class SandboxCapabilityCreationsTest inherits QUnit::Test {
     constructor() : Test("SandboxCapabilityCreationsTest", "1.0", \ARGV) {
         addTestCase("what a trusted build makes is the host's", \buildTest());
         addTestCase("what a system-policy call makes keeps the caller's sandbox", \systemTest());
+        addTestCase("what an object of a build makes later and keeps", \keptLaterTest());
         addTestCase("what is made lifts no restriction of the code that uses it", \directUseTest());
         addTestCase("the caller's closure keeps the caller's sandbox", \closureTest());
         addTestCase("the destructor runs as for an object of the host", \destructorTest());
@@ -277,6 +283,21 @@ public class SandboxCapabilityCreationsTest inherits QUnit::Test {
         on_exit managers.a.clearInterrupt();
         assertEq("restricted=True domain=tenant-a file=read lock=PROGRAM-INTERRUPTED",
             useFrom(NOTHING, "system", "object"), "the caller's interrupt reaches the object");
+    }
+
+    #! A build makes no object the host's that a method of its objects makes later in the call of a tenant
+    keptLaterTest() {
+        from("a", "call", ("build", "make", "build"));
+        assertEq(tenantResult("a"), useFrom("a", "build", "kept"));
+        assertEq(tenantResult("a"), useFrom("a", "build", "kept-built"));
+        assertEq(tenantResult("a"), useFrom(NOTHING, "build", "kept"), "the host uses what was made in the call");
+        assertEq(HostResult, useFrom(NOTHING, "build", "kept-built"), "the host uses what was made in a build");
+        assertEq(HostResult, useFrom(NOTHING, "build", "object"), "the object that keeps them is the host's");
+        managers.a.requestInterrupt();
+        on_exit managers.a.clearInterrupt();
+        assertEq("restricted=True domain=tenant-a file=FILESYSTEM-ACCESS-DENIED lock=PROGRAM-INTERRUPTED",
+            useFrom(NOTHING, "build", "kept"));
+        assertEq(HostResult, useFrom(NOTHING, "build", "kept-built"));
     }
 
     directUseTest() {

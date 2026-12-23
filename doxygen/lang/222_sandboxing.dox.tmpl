@@ -586,6 +586,10 @@ authenticate();
     keeps the sandbox of whoever came first with it. Nothing reports this when the object is stored; it shows when a
     second caller uses it. Make such objects at startup, or in a trusted build.
 
+    This holds for each object that they keep, too: one that a method makes later, in the call of a sandboxed caller,
+    and stores in its object keeps the sandbox of that caller. Make all parts in the build, or make a late part in a
+    trusted build as well.
+
     An operation that can wait and also makes a lasting object uses both: a system-policy call for the operation, so
     that the caller's interrupt still ends it, and in it a trusted build that makes only the object:
 
