@@ -232,6 +232,10 @@ auto result = provider.getChildProvider("Greeter/SayHello").doRequest({"name": "
     - a streaming call is cancelled if one of its messages cannot be sent or a response cannot be read; before, the
       server could take the messages sent until then as the complete request
       (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
+    - @ref ConnectDataProvider::ConnectConnection "ConnectConnection" can be created from a configuration hash, as the
+      other connection classes; without this constructor a stored \c connect:// or \c connects:// connection could not
+      be loaded (\c RUNTIME-OVERLOAD-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9836">issue 9836</a>)
 
     @subsection connectdataprovider_v1_1 ConnectDataProvider Module Version 1.1
     - code that is lent a provider now gets the connection and the credentials that the provider holds instead of

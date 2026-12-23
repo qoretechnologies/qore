@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ConnectionProvider
+%requires QUnit
+%requires reflection
+
+%exec-class ConnectionConfigConstructorTest
+
+#! A connection store creates every connection with its class' constructor(hash<auto> config, *hash<auto> attr)
+class ConnectionConfigConstructorTest inherits QUnit::Test {
+    constructor() : Test("ConnectionConfigConstructor", "1.0") {
+        addTestCase("all schemes", \allSchemesTest());
+        set_return_value(main());
+    }
+
+    #! Returns the names of the modules in this repository that register connection schemes
+    /** not every scheme is in ConnectionSchemeCache::SchemeMap, so that getLoadAll() alone does not find them all
+    */
+    private list<string> getModules() {
+        hash<string, bool> rv();
+        string root = realpath(get_script_dir() + "/../../../../qlib");
+        code scan = sub (string dir, string file, *string name) {
+            if (file =~ /\.q[cm]$/ && ReadOnlyFile::readTextFile(dir + "/" + file)
+                =~ /ConnectionSchemeCache::register(Pending)?Scheme\(/) {
+                rv{name ?? (file =~ x/(.*)\.q[cm]$/)[0]} = True;
+            }
+        };
+        Dir d();
+        d.chdir(root);
+        map scan(root, $1), d.listFiles();
+        foreach string name in (d.listDirs()) {
+            Dir sub_dir();
+            sub_dir.chdir(root + "/" + name);
+            map scan(root + "/" + name, $1, name), sub_dir.listFiles();
+        }
+        return keys rv;
+    }
+
+    allSchemesTest() {
+        list<string> modules = getModules();
+        assertGt(100, modules.size(), "modules with schemes");
+        assertTrue(inlist("ConnectDataProvider", modules));
+        foreach string mod in (modules) {
+            try {
+                load_module(mod);
+            } catch (hash<ExceptionInfo> ex) {
+                # a module that needs an external binary module that this host does not have
+                if (ex.err != "LOAD-MODULE-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+
+        hash<string, hash<ConnectionSchemeInfo>> all = ConnectionSchemeCache::getLoadAll();
+        list<string> known = ("connect", "connects", "ws", "wss", "rest", "rests");
+        assertEq(known, (select known, exists all{$1}), "known schemes");
+
+        list<string> missing();
+        int created = 0;
+        foreach hash<auto> i in (all.pairIterator()) {
+            try {
+                object conn = i.value.cls.newObject({
+                    "name": "config",
+                    "url": i.key + "://localhost:1/x",
+                    "opts": {},
+                }, {"monitor": False});
+                ++created;
+                if (conn.getInfo().monitor) {
+                    missing += sprintf("%s: attributes ignored", i.key);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # many types have required options or accept only their service's URL: such an error comes from the
+                # constructor; an overload error shows that there is no constructor for a configuration
+                if (ex.err == "RUNTIME-OVERLOAD-ERROR") {
+                    missing += sprintf("%s: %s", i.key, ex.desc);
+                }
+            }
+        }
+        assertEq((), missing, "schemes without a constructor for a configuration");
+        assertGt(50, created, "connections created without options");
+    }
+}
