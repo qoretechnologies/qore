@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par FTP and SMTP Connections Drop Ignored HTTP-Only Options
+    @ref ConnectionProvider::FtpConnection "FtpConnection" and @ref SmtpClient::SmtpConnection "SmtpConnection" now
+    enforce \c timeout (and \c connect_timeout on SMTP) and drop ignored HTTP-only options with a warning on stored
+    connections (see @ref connectionprovider_3_16 and @ref smtpclient_v2_5;
+    <a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>).
+
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
@@ -3597,7 +3603,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
         @ref connectionprovider_3_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
+      - @ref ConnectionProvider::FtpConnection "FtpConnection" now enforces \c timeout and drops ignored HTTP-only
+        options with a warning on stored connections (see @ref connectionprovider_3_16 and
+        @ref qore_3_0_0_compatibility; <a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
+      - see @ref connectionprovider_3_16, @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
         @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
         @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
@@ -4353,6 +4362,9 @@
       - see @ref servicenowrestdataprovider_v2_1 for all changes
 
     - @ref smtpclientintro "SmtpClient" module
+      - @ref SmtpClient::SmtpConnection "SmtpConnection" now enforces \c connect_timeout and \c timeout and drops
+        ignored HTTP-only options with a warning on stored connections (see @ref smtpclient_v2_5 and
+        @ref qore_3_0_0_compatibility; <a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
       - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
 
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module

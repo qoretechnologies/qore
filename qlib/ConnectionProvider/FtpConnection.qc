@@ -79,10 +79,11 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "ftps": True,
                 "ftp": True,
             },
-            # FtpClient takes only disable_automatic_pings, ssl_verify_cert, username, and password (qore#9124, qore#9749)
+            # FtpClient takes disable_automatic_pings, ssl_verify_cert, timeout, username, and password (qore#9124, qore#9749)
             "options": {
                 "disable_automatic_pings": HttpConnection::ConnectionScheme.options.disable_automatic_pings,
                 "ssl_verify_cert": HttpConnection::ConnectionScheme.options.ssl_verify_cert,
+                "timeout": HttpConnection::ConnectionScheme.options.timeout,
                 "password": <ConnectionOptionInfo>{
                     "display_name": "Password",
                     "short_desc": "Sets the password for authentication",
@@ -107,8 +108,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         */
         const hash<string, bool> LegacyIgnoredHttpOptions = map {$1: True},
             keys ((HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames
-                - HttpConnection::TrustOptionNames) - ("disable_automatic_pings", "ssl_verify_cert", "username",
-                    "password"));
+                - HttpConnection::TrustOptionNames) - ("disable_automatic_pings", "ssl_verify_cert", "timeout",
+                    "username", "password"));
 
         #! Data provider subtypes supported
         const hash<auto> DataProviderSubtypeMap = {
@@ -155,6 +156,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
     }
 
     #! Strips previously accepted HTTP-only options with a warning so stored FTP connections still open (qore#9749)
+    /** When the connection has no logger and terminal I/O is allowed, the warning is written to \c stderr on each
+        construction of the connection.
+    */
     private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
         list<string> ignored = select keys options, LegacyIgnoredHttpOptions.$1;
         if (ignored) {
@@ -454,6 +458,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # only when set: without it, the process-wide TLS verification mode applies (qore#8744)
         if (exists opts.ssl_verify_cert) {
             fc.setSslVerifyCert(opts.ssl_verify_cert);
+        }
+        if (exists opts.timeout) {
+            fc.setTimeout(opts.timeout);
         }
         if (connect) {
             fc.connect();

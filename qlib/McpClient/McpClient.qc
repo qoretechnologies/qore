@@ -643,6 +643,9 @@ public class McpClient {
         }
         if (exists opts.streamable_read_timeout) {
             streamable_read_timeout = opts.streamable_read_timeout;
+        } else if (exists opts.timeout) {
+            # honor the connection/client timeout option on streamable HTTP requests (qore#9749)
+            streamable_read_timeout = opts.timeout;
         }
         if (exists opts.streamable_listener_timeout) {
             streamable_listener_timeout = opts.streamable_listener_timeout;

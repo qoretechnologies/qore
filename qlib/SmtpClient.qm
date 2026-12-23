@@ -2217,13 +2217,15 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                 "smtps": True,
                 "smtp": True,
             },
-            # SmtpClient takes only disable_automatic_pings, ssl_verify_cert, ssl_ca_file, ssl_ca_cert_data, and its
-            # own SMTP options (qore#8969, qore#9124, qore#9749)
+            # SmtpClient takes connect_timeout, disable_automatic_pings, ssl_verify_cert, ssl_ca_file,
+            # ssl_ca_cert_data, timeout, and its own SMTP options (qore#8969, qore#9124, qore#9749)
             "options": {
+                "connect_timeout": HttpConnection::ConnectionScheme.options.connect_timeout,
                 "disable_automatic_pings": HttpConnection::ConnectionScheme.options.disable_automatic_pings,
                 "ssl_verify_cert": HttpConnection::ConnectionScheme.options.ssl_verify_cert,
                 "ssl_ca_file": HttpConnection::ConnectionScheme.options.ssl_ca_file,
                 "ssl_ca_cert_data": HttpConnection::ConnectionScheme.options.ssl_ca_cert_data,
+                "timeout": HttpConnection::ConnectionScheme.options.timeout,
                 "auth_mechanism": <ConnectionOptionInfo>{
                     "display_name": "Auth mechanism",
                     "short_desc": "Forces a specific SASL authentication mechanism",
@@ -2315,11 +2317,14 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         const hash<string, bool> LegacyIgnoredHttpOptions = map {$1: True},
             keys (((HttpConnection::ConnectionScheme.options - HttpConnection::TrustOptionNames)
                 + HttpConnection::ConnectionScheme.options{HttpConnection::ProtocolTrustOptionNames})
-                - ("disable_automatic_pings", "ssl_verify_cert", "ssl_ca_file", "ssl_ca_cert_data", "username",
-                    "password"));
+                - ("connect_timeout", "disable_automatic_pings", "ssl_verify_cert", "ssl_ca_file",
+                    "ssl_ca_cert_data", "timeout", "username", "password"));
     }
 
     #! Strips previously accepted HTTP-only options with a warning so stored SMTP connections still open (qore#9749)
+    /** When the connection has no logger and terminal I/O is allowed, the warning is written to \c stderr on each
+        construction of the connection.
+    */
     private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
         list<string> ignored = select keys options, LegacyIgnoredHttpOptions.$1;
         if (ignored) {
@@ -2497,7 +2502,10 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         hash<auto> copts = {
             "log": rtopts.log,
             "dbglog": rtopts.dbglog,
-        } + opts.("auth_mechanism", "token", "ssl_verify_cert", "ssl_ca_file", "ssl_ca_cert_data");
+        } + opts.("auth_mechanism", "connect_timeout", "token", "ssl_verify_cert", "ssl_ca_file", "ssl_ca_cert_data");
+        if (exists opts.timeout) {
+            copts.read_timeout = opts.timeout;
+        }
         # credentials in the URL take precedence, as documented for the username / password options;
         # the token is always passed through so that combining it with URL credentials is reported as
         # the conflict it is rather than being silently dropped

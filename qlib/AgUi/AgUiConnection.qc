@@ -128,6 +128,10 @@ public class AgUiHttpAgent {
         if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, self.headers, self.url)) {
             self.headers."Authorization" = auth;
         }
+        if (exists opts.timeout) {
+            # honor the connection/client timeout option on SSE event reads (qore#9749)
+            event_timeout = opts.timeout;
+        }
         mgr = new HttpClientIo::HttpClientConnectionManager(makeManagerOptions(opts));
     }
 

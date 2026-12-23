@@ -177,14 +177,16 @@ class ConnectionHttpOptionsTest inherits QUnit::Test {
     }
 
     constructor() : Test("ConnectionHttpOptionsTest", "1.0", \ARGV) {
-        addTestCase("declared options match effective options", \declaredOptionsMatchEffectiveTest());
+        addTestCase("declared options match expected option set", \declaredOptionsMatchExpectedSetTest());
         addTestCase("HTTP options have effect on all 6 HttpClientIo-backed connections", \httpOptionsEffectTest());
+        addTestCase("timeout and connect_timeout take effect on FTP, SMTP, and all 6 HttpClientIo types",
+            \timeoutEffectTest());
         addTestCase("FTP and SMTP drop HTTP-only options with stored-connection warning", \ftpAndSmtpOptionsTest());
         addTestCase("negative option validation", \negativeOptionValidationTest());
         set_return_value(main());
     }
 
-    private declaredOptionsMatchEffectiveTest() {
+    private declaredOptionsMatchExpectedSetTest() {
         # Every HttpConnection option must be either in CommonHttpIoOptions or in UnsupportedHttpIoOptions
         list<string> all_http = sort(keys HttpConnection::ConnectionScheme.options);
         list<string> partitioned = sort(CommonHttpIoOptions + UnsupportedHttpIoOptions);
@@ -218,12 +220,12 @@ class ConnectionHttpOptionsTest inherits QUnit::Test {
             },
             "ftp": {
                 "scheme": ConnectionProvider::FtpConnection::ConnectionScheme,
-                "expected": sort(("disable_automatic_pings", "password", "ssl_verify_cert", "username")),
+                "expected": sort(("disable_automatic_pings", "password", "ssl_verify_cert", "timeout", "username")),
             },
             "smtp": {
                 "scheme": SmtpClient::SmtpConnection::ConnectionScheme,
-                "expected": sort(("auth_mechanism", "disable_automatic_pings", "password", "security",
-                    "ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert", "token", "username")),
+                "expected": sort(("auth_mechanism", "connect_timeout", "disable_automatic_pings", "password",
+                    "security", "ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert", "timeout", "token", "username")),
             },
         };
 
@@ -560,6 +562,141 @@ class ConnectionHttpOptionsTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq("HTTPCLIENT-OPTION-ERROR", ex.err);
             assertFalse(ex.desc.contains("12345"), "password value never appears in error message");
+        }
+    }
+
+    private timeoutEffectTest() {
+        # Silent TCP listener on 127.0.0.1:0: accepts connections and never sends any bytes
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0);
+        listener.listen(32);
+        int silent_port = listener.getSocketInfo().port;
+        bool stop_flag = False;
+        Mutex m();
+        list<Socket> accepted = ();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            while (!stop_flag) {
+                try {
+                    *Socket s = listener.accept(50ms);
+                    if (s) {
+                        AutoLock al(m);
+                        push accepted, s;
+                    }
+                } catch () {
+                    break;
+                }
+            }
+        }();
+        on_exit {
+            stop_flag = True;
+            listener.close();
+            done.waitForZero();
+            AutoLock al(m);
+            foreach Socket s in (accepted) {
+                s.close();
+            }
+        }
+
+        # 1. FTP: timeout is set on FtpClient and ends connect() against a silent server quickly
+        FtpConnection ftp_conn("ftp-to", "desc", sprintf("ftp://127.0.0.1:%d/", silent_port), {}, {
+            "timeout": 200,
+        });
+        FtpClient fc = ftp_conn.get(False);
+        assertEq(200, fc.getTimeout(), "FtpConnection passes timeout to FtpClient");
+        date t0 = now_us();
+        assertThrows("SOCKET-TIMEOUT", sub () {
+            ftp_conn.get(True);
+        });
+        assertTrue(get_duration_milliseconds(now_us() - t0) < 5000, "FTP timeout ended connect quickly");
+
+        # 2. SMTP: connect_timeout and timeout (-> read_timeout) are passed to SmtpClient and end connect() quickly
+        SmtpConnection smtp_conn("smtp-to", "desc", sprintf("smtp://127.0.0.1:%d/", silent_port), {}, {
+            "connect_timeout": 250,
+            "timeout": 200,
+        });
+        SmtpClient sc = smtp_conn.get(False);
+        assertEq(250, sc.getConnectTimeoutMs(), "SmtpConnection passes connect_timeout to SmtpClient");
+        t0 = now_us();
+        assertThrows("SOCKET-TIMEOUT", sub () {
+            smtp_conn.get(True);
+        });
+        assertTrue(get_duration_milliseconds(now_us() - t0) < 5000, "SMTP read timeout ended connect quickly");
+
+        # 3. All 6 HttpClientIo-backed connection types: timeout ends request against silent peer quickly
+        hash<string, code> silent_calls = {
+            "a2a": sub () {
+                A2aClient::A2aConnection c("a2a-to", "desc", sprintf("a2a://127.0.0.1:%d/", silent_port), {}, {
+                    "timeout": 200,
+                    "connect_timeout": 200,
+                });
+                A2aClient::A2aClient cl = c.get(False);
+                on_exit cl.close();
+                cl.getAgentCard();
+            },
+            "mcp": sub () {
+                McpClient::McpConnection c("mcp-to", "desc", sprintf("mcp://127.0.0.1:%d/mcp", silent_port), {}, {
+                    "timeout": 200,
+                    "connect_timeout": 200,
+                });
+                McpClient::McpClient cl = c.get(False);
+                on_exit cl.close();
+                cl.initialize(<McpClient::McpClientInfo>{"name": "t", "version": "1"});
+            },
+            "jsonrpcio": sub () {
+                JsonRpcClientIo::JsonRpcIoConnection c("jrpc-to", "desc",
+                    sprintf("jsonrpcio://127.0.0.1:%d/", silent_port), {}, {
+                        "timeout": 200,
+                        "connect_timeout": 200,
+                    });
+                JsonRpcClientIo::JsonRpcClientIo cl = c.get(False);
+                on_exit cl.close();
+                cl.call("ping");
+            },
+            "yamlrpcio": sub () {
+                YamlRpcClientIo::YamlRpcIoConnection c("yrpc-to", "desc",
+                    sprintf("yamlrpcio://127.0.0.1:%d/", silent_port), {}, {
+                        "timeout": 200,
+                        "connect_timeout": 200,
+                    });
+                YamlRpcClientIo::YamlRpcClientIo cl = c.get(False);
+                on_exit cl.close();
+                cl.call("ping");
+            },
+            "onerecord": sub () {
+                OneRecordClient::OneRecordConnection c("or-to", "desc",
+                    sprintf("onerecord://127.0.0.1:%d/", silent_port), {}, {
+                        "timeout": 200,
+                        "connect_timeout": 200,
+                    });
+                OneRecordClient::OneRecordClient cl = c.get(False);
+                on_exit cl.close();
+                cl.getServerInfo();
+            },
+            "agui": sub () {
+                AgUi::AgUiConnection c("agui-to", "desc",
+                    sprintf("agui://127.0.0.1:%d/agent", silent_port), {}, {
+                        "timeout": 200,
+                        "connect_timeout": 200,
+                    });
+                AgUi::AgUiHttpAgent cl = c.get(False);
+                cl.run(<AgUi::AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"});
+            },
+        };
+        foreach hash<auto> i in (silent_calls.pairIterator()) {
+            t0 = now_us();
+            bool timed_out = False;
+            try {
+                i.value();
+                fail(sprintf("%s: expected timeout against silent server", i.key));
+            } catch (hash<ExceptionInfo> ex) {
+                timed_out = (ex.err =~ /TIMEOUT/i || ex.desc =~ /TIMEOUT|timed out/i
+                    || (i.key == "agui" && ex.err == "AGUI-RUN-ERROR"));
+                assertTrue(timed_out, sprintf("%s: got timeout error (actual: %s: %s)", i.key, ex.err, ex.desc));
+            }
+            int elapsed = get_duration_milliseconds(now_us() - t0);
+            assertTrue(elapsed < 5000, sprintf("%s: timeout ended quickly (%d ms)", i.key, elapsed));
         }
     }
 }
