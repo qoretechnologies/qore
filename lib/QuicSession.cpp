@@ -5750,6 +5750,7 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeCompletedStream() {
                 (int)it->second->is_connect);
             auto result = std::move(it->second);
             if (result) {
+                settleStreamCreditLocked(*result);
                 saveClientSendSnapshotLocked(*result);
             }
             if (result->dispatched) {
@@ -6098,7 +6099,50 @@ bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
     lost = cinfo.pkt_lost;
     return true;
 }
+
+bool QuicSession::getConnectionDataLeft(uint64_t& bytes) const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return false;
+    }
+    bytes = ngtcp2_conn_get_max_data_left(conn_);
+    return true;
+}
+
+bool QuicSession::isConnectionWindowUsed() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_ || ngtcp2_conn_get_max_data_left(conn_)) {
+        return false;
+    }
+    ngtcp2_conn_info cinfo;
+    ngtcp2_conn_get_conn_info(conn_, &cinfo);
+    return cinfo.bytes_in_flight == 0;
+}
 #endif
+
+void QuicSession::creditConnectionLocked(uint64_t bytes, [[maybe_unused]] BodyCredit kind) {
+    assert(conn_);
+    ngtcp2_conn_extend_max_offset(conn_, bytes);
+#ifdef DEBUG
+    if (is_server_) {
+        QoreDbgQuicBodyCreditStats& s = qore_dbg_quic_body_credit_stats;
+        (kind == BodyCredit::Arrival ? s.arrival : kind == BodyCredit::Read ? s.read : s.removal).fetch_add(
+            static_cast<int64_t>(bytes), std::memory_order_relaxed);
+    }
+#endif
+}
+
+bool QuicSession::settleStreamCreditLocked(QuicStreamInfo& stream) {
+    uint64_t credit = stream.uncredited.take();
+    // a connection that is gone or ending sends no credit any more
+    if (!credit || !conn_ || ngtcp2_conn_in_closing_period(conn_) || ngtcp2_conn_in_draining_period(conn_)) {
+        return false;
+    }
+    creditConnectionLocked(credit, BodyCredit::Removal);
+    // MAX_DATA is written on the next I/O cycle
+    pending_write_.store(true, std::memory_order_release);
+    return true;
+}
 
 bool QuicSession::cleanupStream(int64_t stream_id) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
@@ -6153,6 +6197,9 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
         // opened on the connection.
         if (is_server_ && !isc && !it->second->body_complete && !it->second->body_too_large) {
             stopReadingStreamLocked(stream_id);
+            queued_frame = true;
+        }
+        if (settleStreamCreditLocked(*it->second)) {
             queued_frame = true;
         }
         bool notify_data = false;
@@ -6301,6 +6348,7 @@ int QuicSession::resetStream(int64_t stream_id) {
         ASYNC_IO_TRACE("QuicSession::resetStream ERASE session=%lld stream_id=%lld is_connect=%d\n",
             (long long)getSessionId(), (long long)stream_id,
             (int)it->second->is_connect);
+        settleStreamCreditLocked(*it->second);
         bool notify_data = false;
         if (it->second) {
             saveClientSendSnapshotLocked(*it->second);
@@ -6366,13 +6414,16 @@ QoreValue QuicSession::takeStreamData(int64_t stream_id, bool& complete, bool* c
             *credit_due = true;
         }
     } else if (conn_) {
-        ngtcp2_conn_extend_max_stream_offset(conn_, stream_id,
-                                              static_cast<uint64_t>(consumed));
-        ngtcp2_conn_extend_max_offset(conn_, static_cast<uint64_t>(consumed));
-        // Signal that MAX_STREAM_DATA/MAX_DATA frames need to be sent so the peer
-        // can continue sending. Without this, the window update is delayed until
-        // the next natural I/O cycle (timer or incoming packet).
-        pending_write_.store(true, std::memory_order_release);
+        // only the data received after the dispatch: the data before it was credited when it was received, and a second
+        // credit for it would widen the connection's window for good (issue #9822)
+        if (uint64_t credit = it->second->uncredited.take()) {
+            ngtcp2_conn_extend_max_stream_offset(conn_, stream_id, credit);
+            creditConnectionLocked(credit, BodyCredit::Read);
+            // Signal that MAX_STREAM_DATA/MAX_DATA frames need to be sent so the peer
+            // can continue sending. Without this, the window update is delayed until
+            // the next natural I/O cycle (timer or incoming packet).
+            pending_write_.store(true, std::memory_order_release);
+        }
     }
 
     SimpleRefHolder<BinaryNode> bin(new BinaryNode());
@@ -6744,6 +6795,7 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
     auto sit = streams_.find(stream_id);
     if (sit != streams_.end()) {
         if (sit->second) {
+            settleStreamCreditLocked(*sit->second);
             saveClientSendSnapshotLocked(*sit->second);
         }
         if (sit->second->dispatched) {
@@ -8195,6 +8247,11 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
         auto* session = static_cast<QuicSession*>(conn_user_data);
         ASYNC_IO_TRACE("QuicSession::h3RecvDataCallback ENTER session=%lld stream_id=%lld datalen=%zu\n",
             (long long)session->getSessionId(), (long long)stream_id, datalen);
+#ifdef DEBUG
+        if (session->is_server_) {
+            qore_dbg_quic_body_credit_stats.received.fetch_add(datalen, std::memory_order_relaxed);
+        }
+#endif
         // Use find() instead of getOrCreateStream() to avoid recreating zombie streams
         // that were already cleaned up by the handler (via cleanupStream())
         auto it = session->streams_.find(stream_id);
@@ -8207,7 +8264,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
                 (int64)stream_id, (int)datalen);
             ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                                   static_cast<uint64_t>(datalen));
-            ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
+            session->creditConnectionLocked(datalen, BodyCredit::Arrival);
             return 0;
         }
         auto* stream = it->second.get();
@@ -8283,7 +8340,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
                 ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                                       static_cast<uint64_t>(datalen));
             }
-            ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
+            session->creditConnectionLocked(datalen, BodyCredit::Arrival);
             return 0;
         }
 
@@ -8298,7 +8355,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             session->has_completed_streams_.store(true, std::memory_order_release);
             // the connection credit is granted now; the stream credit when the application consumes the data, if a
             // consume hook reports it (issues #5820 and #5821), otherwise now
-            ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
+            session->creditConnectionLocked(datalen, BodyCredit::Arrival);
             if (stream->credit_on_consume) {
                 session->deferred_stream_credit_[stream_id] += datalen;
 #ifdef DEBUG
@@ -8316,9 +8373,11 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
         // the handler actually consumes data (consumption-driven flow control). This
         // naturally caps the buffer to the initial flow control window
         // (QUIC_SERVER_INITIAL_MAX_STREAM_DATA = 256KB) and provides backpressure
-        // when the handler is slow.
+        // when the handler is slow.  The credit of data that is never read is given when the stream is removed
+        // (settleStreamCreditLocked(), issue #9822).
         if (stream->dispatched) {
             stream->body.insert(stream->body.end(), data, data + datalen);
+            stream->uncredited.add(datalen);
             session->notifyStreamData();
             return 0;
         }
@@ -8336,7 +8395,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             session->has_completed_streams_.store(true, std::memory_order_release);
             // the connection credit is granted now; the stream credit when the application consumes the data, if a
             // consume hook reports it (issue #5820), otherwise now
-            ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
+            session->creditConnectionLocked(datalen, BodyCredit::Arrival);
             if (stream->credit_on_consume) {
                 session->deferred_stream_credit_[stream_id] += datalen;
 #ifdef DEBUG
@@ -8357,7 +8416,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             // the rest of an oversized body is discarded; see below
             ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                                   static_cast<uint64_t>(datalen));
-            ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
+            session->creditConnectionLocked(datalen, BodyCredit::Arrival);
             return 0;
         }
         if (session->is_server_ && session->max_request_body_size_ > 0
@@ -8385,7 +8444,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             // Extend offsets so the connection can continue
             ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                                   static_cast<uint64_t>(datalen));
-            ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
+            session->creditConnectionLocked(datalen, BodyCredit::Arrival);
             // Mark stream complete with error so callers don't spin until timeout
             session->markStreamComplete(stream_id);
             return 0;
@@ -8409,7 +8468,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
                 }
                 ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                                       static_cast<uint64_t>(datalen));
-                ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
+                session->creditConnectionLocked(datalen, BodyCredit::Arrival);
                 session->markStreamComplete(stream_id);
                 return 0;
             }
@@ -8426,7 +8485,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
         // callback is responsible for extending flow control by datalen.
         ngtcp2_conn_extend_max_stream_offset(session->conn_, stream_id,
                                               static_cast<uint64_t>(datalen));
-        ngtcp2_conn_extend_max_offset(session->conn_, static_cast<uint64_t>(datalen));
+        session->creditConnectionLocked(datalen, BodyCredit::Arrival);
     } catch (...) {
         return NGHTTP3_ERR_CALLBACK_FAILURE;
     }

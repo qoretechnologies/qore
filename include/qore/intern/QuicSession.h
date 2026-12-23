@@ -84,6 +84,38 @@ enum class QuicStreamState {
     Closed,
 };
 
+//! Received body bytes of a stream whose flow-control credit has not been given back to the peer yet (issue #9822)
+/** Each byte is counted in one object only: a copy of a stream's information owes no credit, and a move takes the count
+    with it.
+*/
+class QuicUncreditedBytes {
+public:
+    DLLLOCAL QuicUncreditedBytes() = default;
+
+    DLLLOCAL QuicUncreditedBytes(const QuicUncreditedBytes&) noexcept {
+    }
+
+    DLLLOCAL QuicUncreditedBytes(QuicUncreditedBytes&& other) noexcept : bytes(other.take()) {
+    }
+
+    QuicUncreditedBytes& operator=(const QuicUncreditedBytes&) = delete;
+    QuicUncreditedBytes& operator=(QuicUncreditedBytes&&) = delete;
+
+    DLLLOCAL void add(uint64_t n) noexcept {
+        bytes += n;
+    }
+
+    //! Returns the count and sets it to 0: the caller gives the credit
+    DLLLOCAL uint64_t take() noexcept {
+        uint64_t rv = bytes;
+        bytes = 0;
+        return rv;
+    }
+
+private:
+    uint64_t bytes = 0;
+};
+
 //! Per-stream state (parallel to Http2StreamInfo)
 struct QuicStreamInfo {
     int64_t stream_id = -1;
@@ -122,6 +154,10 @@ struct QuicStreamInfo {
         return hdr_bytes + client_recv_body_bytes;
     }
     std::vector<char> body;
+    //! server: the bytes received after the dispatch, credited when they are read or when the stream is removed
+    /** All other body data is credited when it is received, also if it stays in @ref body (issue #9822)
+    */
+    QuicUncreditedBytes uncredited;
     bool headers_complete = false;
     bool body_complete = false;
     //! True once the peer ended the stream with FIN (on HEADERS or after the body)
@@ -954,6 +990,16 @@ public:
     /** @return false if the connection is not set up
     */
     DLLLOCAL bool getPacketCounts(uint64_t& sent, uint64_t& lost) const;
+
+    //! Debug-only, for tests: the bytes that the peer's connection window lets this side send now (issue #9822)
+    /** @return false if the connection is not set up
+    */
+    DLLLOCAL bool getConnectionDataLeft(uint64_t& bytes) const;
+
+    //! Debug-only, for tests: true if the peer has received as much data as its connection window allows (issue #9822)
+    /** All that this side sent is acknowledged, and it can send no more data before the peer gives credit
+    */
+    DLLLOCAL bool isConnectionWindowUsed() const;
 #endif
 
     //! Remove a dispatched stream from the session map
@@ -961,7 +1007,8 @@ public:
         @param stream_id the HTTP/3 stream ID
 
         @return true if a frame for the peer was queued (STOP_SENDING for a request that the handler did not read
-        to the end), which is only written once the I/O thread handles the session, so the caller must wake it
+        to the end, or the connection credit of data that it did not read), which is only written once the I/O thread
+        handles the session, so the caller must wake it
     */
     DLLLOCAL bool cleanupStream(int64_t stream_id);
 
@@ -972,6 +1019,25 @@ public:
         @param stream_id the HTTP/3 stream ID
     */
     DLLLOCAL void stopReadingStreamLocked(int64_t stream_id);
+
+    //! Gives the connection the credit of the stream's received data that was never read (issue #9822)
+    /** Called with the session's mutex held, before a stream is removed from the session map: the credit of the data
+        that is discarded with it would be lost for all streams of the connection otherwise.  The stream itself gets no
+        credit, as it receives nothing more.
+
+        @return true if credit was given, which is sent once the I/O thread handles the session
+    */
+    DLLLOCAL bool settleStreamCreditLocked(QuicStreamInfo& stream);
+
+    //! When received body data is credited
+    enum class BodyCredit {
+        Arrival,    //!< when it was received
+        Read,       //!< when the handler read it
+        Removal,    //!< when its stream was removed before the handler read it
+    };
+
+    //! Gives the connection the credit of received body data; called with the session's mutex held and \c conn_ set
+    DLLLOCAL void creditConnectionLocked(uint64_t bytes, BodyCredit kind);
 
     //! the map of the session's stream records
     using StreamMap = std::unordered_map<int64_t, std::unique_ptr<QuicStreamInfo>>;

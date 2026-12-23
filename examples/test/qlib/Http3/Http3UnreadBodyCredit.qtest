@@ -1,0 +1,650 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 flow control of a QUIC connection whose streams end before their data is read
+/*  Http3UnreadBodyCredit.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    qore#9822: the data of an HTTP/3 request that its handler never read took its size from the connection's
+    flow-control window for good, until no request of the connection could send a body any more.  Data that arrived
+    before the request was dispatched was credited twice when the handler read it, which widened the window for good.
+    Every byte of a request body is now credited to the connection once.
+
+    The cases end with an upload on the same connection that is larger than its window.  In a library built with
+    debugging, they also compare the bytes received with the bytes credited, and the client's view of the window with
+    the server's limit, which a credit given by both Qore and ngtcp2 would exceed.
+
+    The cases of refused and unread uploads and of uploads that the client gives up are also run over HTTP/2, which
+    gives the credit of all data when it arrives.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires ../../TestCertificates.qm
+
+%exec-class Http3UnreadBodyCreditTest
+
+#! the longest wait for an event that a correct server always produces
+const HangGuard = 15s;
+
+#! the server's flow-control window for the data of a connection
+const Window = 1024 * 1024;
+
+#! the size of an upload: the server's flow-control window for a stream
+const UploadSize = 256 * 1024;
+
+#! the number of uploads of a test case: five times the connection's window
+const Uploads = 20;
+
+#! the uploads that wakeTest() keeps unread, together a little less than the connection's window
+const HeldUploads = 4;
+const HeldSize = 250000;
+
+#! Answers on the path of the request, without a buffered body
+class BodyHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! receives the path of each request that waits or reads in parts
+        Queue entered();
+        #! each of these requests goes on when it gets an entry
+        Queue go();
+        #! each request that was answered before its handler returns ends when it gets an entry
+        Queue finish();
+        #! receives the session of each request that the server ended or answered before its handler returns
+        Queue done();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        # a request over HTTP/2 has no session ID; the paths that need one are used over HTTP/3 only
+        int session_id = cx."header-info".session_id ?? 0;
+        int stream_id = cx."header-info".stream_id;
+        string path = basename(hdr.path);
+        if (*string code = (path =~ x/^refuse-(\d+)$/)[0]) {
+            return makeResponse(code.toInt(), "refused");
+        }
+        switch (path) {
+            case "read": {
+                int size = 0;
+                while (*binary chunk = s.readQuicStreamDataBlock(session_id, stream_id, HangGuard)) {
+                    size += chunk.size();
+                }
+                return makeResponse(200, size.toString());
+            }
+            case "half": {
+                int size = 0;
+                while (size < UploadSize / 2) {
+                    *binary chunk = s.readQuicStreamDataBlock(session_id, stream_id, HangGuard);
+                    if (!chunk) {
+                        break;
+                    }
+                    size += chunk.size();
+                }
+                entered.push("/body/" + path);
+                go.get(HangGuard);
+                return makeResponse(200, "half");
+            }
+            case "throw": {
+                entered.push("/body/" + path);
+                go.get(HangGuard);
+                throw "TEST-ERROR", "the handler fails";
+            }
+            case "wait": {
+                entered.push("/body/" + path);
+                go.get(HangGuard);
+                return makeResponse(200, "waited");
+            }
+            case "reset": {
+                entered.push("/body/" + path);
+                go.get(HangGuard);
+                s.resetQuicStream(session_id, stream_id);
+                done.push(session_id);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "cancel": {
+                entered.push("/body/" + path);
+                go.get(HangGuard);
+                s.cancelQuicStream(session_id, stream_id);
+                done.push(session_id);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "early": {
+                entered.push("/body/" + path);
+                go.get(HangGuard);
+                s.submitQuicResponse(session_id, stream_id, 200, {"content-type": "text/plain"}, "early");
+                done.push(session_id);
+                finish.get(HangGuard);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "part": {
+                s.submitQuicResponseStreaming(session_id, stream_id, 200, {"content-type": "text/plain"});
+                s.submitQuicStreamData(session_id, stream_id, strmul("r", UploadSize / 2));
+                done.push(session_id);
+                go.get(HangGuard);
+                s.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "big": {
+                return makeResponse(200, strmul("r", UploadSize));
+            }
+        }
+        return makeResponse(200, "ok");
+    }
+}
+
+#! The server reads the body before it calls this handler
+class BufferedHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, (body ? body.size() : 0).toString());
+    }
+}
+
+#! Refuses all requests
+class RefusingAuthenticator inherits AbstractAuthenticator {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr, reference<hash> cx) {
+        return do401("no", cx);
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(data msg) {
+        send(msg.size().toString());
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    constructor(hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoConnection(self);
+    }
+}
+
+#! Gives the test the count of running handlers
+class CountController inherits HttpAsyncSocketIoController {
+    public {
+        #! the next request cannot be given to a handler thread
+        bool fail_submit;
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger)
+            : HttpAsyncSocketIoController(ctrl, logger, {}) {
+    }
+
+    submitToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+        if (fail_submit) {
+            fail_submit = False;
+            throw "TEST-ERROR", "the task cannot be submitted";
+        }
+        HttpAsyncSocketIoController::submitToHandlerPool(target, remove body);
+    }
+
+    #! Waits until all handlers have returned and their streams were cleaned up
+    bool waitForHandlers() {
+        return !handler_pool.active.waitForZero(HangGuard);
+    }
+}
+
+class CountServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new CountController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+        asyncIo.start();
+    }
+
+    CountController getController() {
+        return cast<CountController>(asyncIo);
+    }
+}
+
+class Http3UnreadBodyCreditTest inherits QUnit::Test {
+    private {
+        Logger logger;
+        CountServer server;
+        CountController ctrl;
+        BodyHandler handler;
+        string url;
+        HttpClientConnectionManager mgr;
+        #! the protocol of the test case: "h3" or "h2"
+        string protocol = "h3";
+        #! the size of each upload that checks the connection at the end of a test case
+        int check_size;
+        #! the bytes received and credited before the test case
+        *hash<auto> stats0;
+    }
+
+    constructor() : Test("Http3UnreadBodyCredit", "1.0") {
+        foreach int code in (503, 401, 404, 413) {
+            addTestCase(sprintf("a handler refuses uploads with %d", code), \run(), (\refusedTest(), code));
+        }
+        addTestCase("the server refuses uploads that no handler thread takes", \run(), \failedSubmitTest());
+        addTestCase("the server refuses uploads without a login", \run(), \unauthorizedTest());
+        addTestCase("the server refuses uploads above its maximum body size", \run(), \tooLargeTest());
+        addTestCase("handlers that throw", \run(), (\unreadTest(), ("/body/throw", 500, UploadSize, Uploads)));
+        addTestCase("handlers that do not read", \run(), (\unreadTest(), ("/body/wait", 200, UploadSize, Uploads)));
+        addTestCase("many small bodies that are not read", \run(), (\unreadTest(), ("/body/wait", 200, 8192, 200)));
+        addTestCase("handlers that read half", \run(), \halfTest());
+        addTestCase("the client resets its uploads", \run(), \resetTest());
+        addTestCase("handlers that reset the stream", \run(), (\endedTest(), "/body/reset"));
+        addTestCase("handlers that cancel the stream", \run(), (\endedTest(), "/body/cancel"));
+        addTestCase("the credit is sent when nothing else is", \run(), \wakeTest());
+        addTestCase("a WebSocket receives more than the window", \run(), \webSocketTest());
+        addTestCase("small uploads that are read are credited once", \run(), \smallReadTest());
+        addTestCase("large uploads that are read are credited once", \run(), \largeReadTest());
+        addTestCase("the client does not read responses", \run(), \clientTest());
+        addTestCase("a client that reads the data of a response itself credits it once", \run(), \clientReadTest());
+        foreach int code in (503, 401, 404, 413) {
+            addTestCase(sprintf("HTTP/2: a handler refuses uploads with %d", code), \runHttp2(),
+                (\refusedTest(), code));
+        }
+        addTestCase("HTTP/2: the server refuses uploads without a login", \runHttp2(), \unauthorizedTest());
+        addTestCase("HTTP/2: the server refuses uploads above its maximum body size", \runHttp2(), \tooLargeTest());
+        addTestCase("HTTP/2: handlers that do not read", \runHttp2(),
+            (\unreadTest(), ("/body/wait", 200, UploadSize, Uploads)));
+        addTestCase("HTTP/2: the client resets its uploads", \runHttp2(), \resetTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("unread-body-credit", LoggerLevel::getLevelFatal());
+    }
+
+    #! Runs a test case with a server and a connection of its own, and checks the connection's window at the end
+    private run(code test, *softlist<auto> args) {
+        handler = new BodyHandler();
+        server = new CountServer(<HttpServerOptionInfo>{"logger": logger});
+        on_exit {
+            # a test case that failed can have left requests in their handlers
+            for (int i = 0; i < 200; ++i) {
+                handler.go.push(True);
+                handler.finish.push(True);
+            }
+            delete mgr;
+            server.stop();
+            delete server;
+        }
+        ctrl = server.getController();
+        server.setHandler("body", "/body", NOTHING, handler);
+        server.setHandler("buffered", "/buffered", NOTHING, new BufferedHandler());
+        server.setHandler("ws", "/ws", NOTHING, new EchoHandler({"logger": logger}));
+        server.setHandler("login", "/login", NOTHING, new BufferedHandler(new RefusingAuthenticator()));
+        server.setDefaultHandler("buffered", new BufferedHandler());
+        url = addListener();
+        mgr = getManager();
+        check_size = 2 * Window;
+        stats0 = getStats();
+        call_function_args(test, args);
+        checkConnection();
+    }
+
+    #! Runs a test case over HTTP/2, as a control
+    private runHttp2(code test, *softlist<auto> args) {
+        protocol = "h2";
+        on_exit protocol = "h3";
+        run(test, args);
+    }
+
+    private string addListener(int max_body = 0) {
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+            "max_request_body_size": max_body,
+        }).port;
+        server.waitForAsyncIo();
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    private HttpClientConnectionManager getManager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_connections_per_host": 1,
+        });
+    }
+
+    private static *hash<auto> getStats() {
+        return Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_quic_body_credit_stats") : NOTHING;
+    }
+
+    #! Returns the bytes received and credited in the test case
+    private hash<auto> getStatsDiff() {
+        hash<auto> now = getStats();
+        return map {$1.key: $1.value - stats0{$1.key}}, now.pairIterator();
+    }
+
+    #! Uploads larger than the connection's window are served, and every byte received was credited once
+    private checkConnection() {
+        for (int size = 0; size < 2 * Window; size += check_size) {
+            checkRead(protocol == "h3" ? "/body/read" : "/buffered", check_size);
+        }
+        assertEq(1, mgr.getStats().total_connections, "the test case uses one connection");
+        assertTrue(ctrl.waitForHandlers(), "all handlers return");
+        if (protocol != "h3" || !Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        hash<auto> s = getStatsDiff();
+        assertEq(s.received, s.arrival + s.read + s.removal, sprintf("each byte is credited once: %y", s));
+        # the credit of the last quarter of the window at most is not sent yet
+        hash<auto> left = call_function("dbg_quic_client_connection_data_left");
+        assertEq(1, left.size(), "the test has one client connection");
+        assertLe(Window, left.firstValue(), "the connection's window is not wider than its limit");
+    }
+
+    private checkRead(string path, int size) {
+        hash<auto> r = mgr.request(url, "POST", path, NOTHING, binary(strmul("x", size)));
+        assertEq(200, r.status_code, "the upload is served");
+        assertEq(size.toString(), r.body.toString(), "the upload is complete");
+    }
+
+    private checkRefusals(string path, int code) {
+        binary body = binary(strmul("x", UploadSize));
+        for (int i = 0; i < Uploads; ++i) {
+            assertEq(code, mgr.request(url, "POST", path, NOTHING, body).status_code,
+                sprintf("upload %d is refused", i + 1));
+        }
+    }
+
+    private refusedTest(int code) {
+        checkRefusals("/body/refuse-" + code, code);
+    }
+
+    private failedSubmitTest() {
+        binary body = binary(strmul("x", UploadSize));
+        for (int i = 0; i < Uploads; ++i) {
+            ctrl.fail_submit = True;
+            assertEq(503, mgr.request(url, "POST", "/body/read", NOTHING, body).status_code,
+                sprintf("upload %d is refused", i + 1));
+        }
+    }
+
+    private unauthorizedTest() {
+        checkRefusals("/login", 401);
+    }
+
+    private tooLargeTest() {
+        url = addListener(UploadSize / 4);
+        check_size = UploadSize / 8;
+        checkRefusals("/buffered", 413);
+    }
+
+    private HttpClientStreamHandle startUpload(string path, *hash<auto> hdr) {
+        HttpClientStreamHandle rv = mgr.acquireStream(url + path);
+        rv.startStreaming("POST", path, hdr, True);
+        return rv;
+    }
+
+    #! A request without a body is served, after the data that was sent before it
+    private checkServed() {
+        assertEq(200, mgr.request(url, "GET", "/body/ok").status_code, "the connection serves other requests");
+    }
+
+    #! Reads a response to its end and returns its status
+    private static int readStatus(HttpClientStreamHandle s) {
+        *int rv;
+        while (True) {
+            auto d = s.readData(HangGuard);
+            if (!exists d) {
+                break;
+            }
+            if (d.typeCode() == NT_HASH) {
+                rv = rv ?? d.status_code;
+                if (d.end_stream || d.err) {
+                    break;
+                }
+            }
+        }
+        # the head of a response that came with its end is in the stream's response only
+        return rv ?? s.getResponse().status_code ?? -1;
+    }
+
+    private unreadTest(string path, int code, int size, int count) {
+        for (int i = 0; i < count; ++i) {
+            HttpClientStreamHandle s = startUpload(path);
+            # the data arrives after the request was given to its handler
+            assertEq(path, handler.entered.get(HangGuard), "the request is in its handler");
+            s.sendData(binary(strmul("x", size)), True);
+            checkServed();
+            handler.go.push(True);
+            assertEq(code, readStatus(s), sprintf("upload %d is answered", i + 1));
+        }
+        checkRemoval();
+    }
+
+    #! Data was discarded with its stream in the test case, so that the case tests what it says
+    private checkRemoval() {
+        assertTrue(ctrl.waitForHandlers(), "all handlers return");
+        if (protocol == "h3" && Option::HAVE_LIBRARY_DEBUGGING) {
+            hash<auto> s = getStatsDiff();
+            assertGt(0, s.removal, sprintf("data that was not read is credited: %y", s));
+        }
+    }
+
+    private halfTest() {
+        binary half = binary(strmul("x", UploadSize / 2));
+        for (int i = 0; i < Uploads; ++i) {
+            HttpClientStreamHandle s = startUpload("/body/half");
+            s.sendData(half);
+            assertEq("/body/half", handler.entered.get(HangGuard), "the handler has read half");
+            s.sendData(half, True);
+            checkServed();
+            handler.go.push(True);
+            assertEq(200, readStatus(s), sprintf("upload %d is answered", i + 1));
+        }
+        checkRemoval();
+    }
+
+    private resetTest() {
+        binary half = binary(strmul("x", UploadSize / 2));
+        for (int i = 0; i < 2 * Uploads; ++i) {
+            HttpClientStreamHandle s = startUpload("/body/wait");
+            assertEq("/body/wait", handler.entered.get(HangGuard), "the request is in its handler");
+            s.sendData(half);
+            checkServed();
+            # more data is on its way when the client resets the stream
+            s.sendData(half);
+            s.cancel();
+            # the handler returns before the reset in every second upload, or after it
+            if (i % 2) {
+                checkServed();
+            }
+            handler.go.push(True);
+            # so that the next handler cannot take this one's entry
+            assertTrue(ctrl.waitForHandlers(), "the handler returns");
+        }
+        checkRemoval();
+    }
+
+    #! The handler ends the stream itself while data is unread
+    private endedTest(string path) {
+        for (int i = 0; i < Uploads; ++i) {
+            HttpClientStreamHandle s = startUpload(path);
+            assertEq(path, handler.entered.get(HangGuard), "the request is in its handler");
+            s.sendData(binary(strmul("x", UploadSize / 2)));
+            checkServed();
+            handler.go.push(True);
+            assertEq(Type::Int, handler.done.get(HangGuard).type(), "the handler has ended the stream");
+            s.cancel();
+        }
+        checkRemoval();
+    }
+
+    #! The credit of discarded data reaches a client that waits for it, also if the connection is idle
+    private wakeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to wait for an idle connection");
+        }
+        # the credit of less than a quarter of the window is not sent: the credit of this upload waits until the first
+        # handler below returns, whose credit alone is less than that, too
+        assertEq(200, mgr.request(url, "POST", "/body/read", NOTHING, binary(strmul("x", 40000))).status_code,
+            "a small upload is read");
+        list<HttpClientStreamHandle> streams = ();
+        for (int i = 0; i < HeldUploads; ++i) {
+            HttpClientStreamHandle s = startUpload("/body/early");
+            assertEq("/body/early", handler.entered.get(HangGuard), "the request is in its handler");
+            s.sendData(binary(strmul("x", HeldSize)), True);
+            streams += s;
+        }
+        checkServed();
+        int session_id;
+        for (int i = 0; i < HeldUploads; ++i) {
+            handler.go.push(True);
+            session_id = handler.done.get(HangGuard);
+        }
+        map assertEq(200, readStatus($1), "the request is answered before its handler returns"), streams;
+        # this upload takes what is left of the connection's window.  Its handler does not read, as a read of any stream
+        # would wake the I/O thread, which would send the credit
+        HttpClientStreamHandle s = startUpload("/body/wait");
+        s.sendData(binary(strmul("x", UploadSize / 2)), True);
+        assertEq("/body/wait", handler.entered.get(HangGuard), "the upload is in its handler");
+        # first the client, which sends the data, then the server, which must have nothing more to send for it
+        int client_id = call_function("dbg_quic_client_connection_data_left").firstKey().toInt();
+        assertTrue(call_function("dbg_quic_wait_window_used", client_id, HangGuard), "the window is used up");
+        assertTrue(call_function("dbg_quic_wait_idle", session_id, HangGuard), "the server is idle");
+        assertEq(0, call_function("dbg_quic_connection_data_left", client_id), "the client has got no credit");
+        # the client cannot send this request before it gets credit
+        HttpClientStreamHandle blocked = mgr.acquireStream(url + "/body/ok");
+        blocked.startStreaming("POST", "/body/ok", NOTHING, True);
+        blocked.sendData(binary("x"), True);
+        # nothing is sent for the return of a handler but the credit.  Only one returns: the return of another one would
+        # wake the I/O thread, which would send the credit of the first one too
+        handler.finish.push(True);
+        assertEq(200, readStatus(blocked), "the request is served with the credit of the handler that returned");
+        for (int i = 1; i < HeldUploads; ++i) {
+            handler.finish.push(True);
+        }
+        handler.go.push(True);
+        assertEq(200, readStatus(s), "the last upload is answered");
+        checkRemoval();
+    }
+
+    private webSocketTest() {
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/ws");
+        s.startStreaming("CONNECT", "/ws", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        assertEq(200, s.readData(HangGuard).status_code, "the WebSocket is opened");
+        binary msg = binary(strmul("x", UploadSize / 2));
+        for (int i = 0; i < 2 * Uploads; ++i) {
+            s.sendData(ws_encode_message(msg, WSOP_Binary, True));
+            binary b = binary();
+            while (!b.size()) {
+                auto d = s.readData(HangGuard);
+                if (!exists d || (d.typeCode() == NT_HASH && (d.end_stream || d.err))) {
+                    break;
+                }
+                b = d.typeCode() == NT_HASH ? binary(d.data ?? d.body) : binary(d);
+            }
+            assertEq(msg.size().toString(), b.size() ? ws_parse_frame(b).msg : NOTHING,
+                sprintf("message %d is received", i + 1));
+        }
+        s.cancel();
+    }
+
+    private smallReadTest() {
+        # most of the data arrives with the headers, before the request is given to its handler
+        for (int i = 0; i < 100; ++i) {
+            checkRead(i % 2 ? "/body/read" : "/buffered", 16 * 1024);
+        }
+    }
+
+    private largeReadTest() {
+        checkRead("/body/read", 4 * Window);
+        checkRead("/buffered", 4 * Window);
+    }
+
+    private clientTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for a small window of the client");
+        }
+        # the client's window for a connection is as large as its window for a stream
+        call_function("dbg_quic_small_client_stream_window", True);
+        on_exit call_function("dbg_quic_small_client_stream_window", False);
+        delete mgr;
+        mgr = getManager();
+        for (int i = 0; i < Uploads; ++i) {
+            HttpClientStreamHandle s = mgr.acquireStream(url + "/body/big");
+            s.startStreaming("GET", "/body/big");
+            assertEq(200, s.readData(HangGuard).status_code, sprintf("response %d starts", i + 1));
+            checkServed();
+            s.cancel();
+        }
+        assertEq(UploadSize, mgr.request(url, "GET", "/body/big").body.size(), "a response is read to its end");
+    }
+
+    #! A client credits all data when it arrives, also data that is then read with Socket::readQuicStreamDataBlock()
+    private clientReadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for the window that the server has");
+        }
+        call_function("dbg_quic_small_client_stream_window", True);
+        on_exit call_function("dbg_quic_small_client_stream_window", False);
+        delete mgr;
+        mgr = getManager();
+        int server_id;
+        for (int i = 0; i < Uploads; ++i) {
+            HttpClientStreamHandle s = mgr.acquireStream(url + "/body/part");
+            hash<auto> req = s.submitAsync("GET", "/body/part");
+            Http3ClientConnection conn = cast<Http3ClientConnection>(s.getConnection());
+            server_id = handler.done.get(HangGuard);
+            int size = 0;
+            while (size < UploadSize / 2) {
+                *binary chunk = conn.getSocket().readQuicStreamDataBlock(conn.getSessionId(), req.stream_id, HangGuard);
+                if (!chunk) {
+                    break;
+                }
+                size += chunk.size();
+            }
+            assertEq(UploadSize / 2, size, sprintf("the data of response %d is read", i + 1));
+            handler.go.push(True);
+            assertEq(200, req.future.get(HangGuard).status_code, sprintf("response %d ends", i + 1));
+        }
+        # the client's window for a connection is as large as its window for a stream here
+        assertLe(UploadSize, call_function("dbg_quic_connection_data_left", server_id),
+            "the client's window is not wider than its limit");
+    }
+}

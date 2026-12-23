@@ -56919,6 +56919,9 @@ static QoreValue f_dbg_hold_http1_send_failure_recovery(const QoreListNode* para
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreDbgStreamCreditStats> qore_dbg_stream_credit_stats_storage;
 QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats = qore_dbg_stream_credit_stats_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<QoreDbgQuicBodyCreditStats> qore_dbg_quic_body_credit_stats_storage;
+QoreDbgQuicBodyCreditStats& qore_dbg_quic_body_credit_stats = qore_dbg_quic_body_credit_stats_storage.value;
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
@@ -58350,6 +58353,116 @@ static QoreValue f_dbg_quic_server_session_packets(const QoreListNode* params, R
         rv->setKeyValue(key.c_str(), h.release(), xsink);
     }
     return rv.release();
+}
+
+//! returns the bytes that each open QUIC client session of the process can send now in its server's connection window
+/** As a hash keyed by session ID; never more than the server's connection window, unless the server credited data twice
+    (issue #9822)
+*/
+static QoreValue f_dbg_quic_client_connection_data_left(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::vector<std::shared_ptr<QuicSession>> sessions;
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+        for (auto& i : dbg_quic_sessions) {
+            std::shared_ptr<QuicSession> session = i.second.lock();
+            if (session && !session->isServer()) {
+                sessions.push_back(std::move(session));
+            }
+        }
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(bigIntTypeInfo), xsink);
+    for (auto& session : sessions) {
+        uint64_t bytes;
+        if (session->isClosed() || !session->getConnectionDataLeft(bytes)) {
+            continue;
+        }
+        QoreStringMaker key("%lld", (long long)session->getSessionId());
+        rv->setKeyValue(key.c_str(), static_cast<int64_t>(bytes), xsink);
+    }
+    return rv.release();
+}
+
+//! returns the open QUIC session with the given ID, or raises an exception
+static std::shared_ptr<QuicSession> dbg_quic_get_session(int64_t session_id, const char* func, ExceptionSink* xsink) {
+    std::shared_ptr<QuicSession> session;
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+        auto i = dbg_quic_sessions.find(session_id);
+        if (i != dbg_quic_sessions.end()) {
+            session = i->second.lock();
+        }
+    }
+    if (!session) {
+        xsink->raiseException("QUIC-ERROR", "%s(): no QUIC session with id %lld", func, (long long)session_id);
+    }
+    return session;
+}
+
+//! returns the bytes that a QUIC session of a client or a server can send now in its peer's connection window
+/** As dbg_quic_client_connection_data_left(), for one session (issue #9822)
+
+    @param session_id the QUIC session ID
+
+    @throw QUIC-ERROR there is no such QUIC session, or it is closed
+*/
+static QoreValue f_dbg_quic_connection_data_left(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    std::shared_ptr<QuicSession> session = dbg_quic_get_session(get_param_value(params, 0).getAsBigInt(),
+        "dbg_quic_connection_data_left", xsink);
+    if (!session) {
+        return QoreValue();
+    }
+    uint64_t bytes = 0;
+    if (session->isClosed() || !session->getConnectionDataLeft(bytes)) {
+        xsink->raiseException("QUIC-ERROR", "dbg_quic_connection_data_left(): the session is closed");
+        return QoreValue();
+    }
+    return static_cast<int64>(bytes);
+}
+
+//! waits until the peer of a QUIC session has received as much data as its connection window allows (issue #9822)
+/** The session can then send no more data before it gets credit; the wait is woken when the session reads packets, as
+    in dbg_quic_wait_idle(), which does not return True for a session with data that waits for credit.
+
+    @param session_id the QUIC session ID
+    @param timeout_ms the maximum time to wait in milliseconds
+
+    @return True if the window is used up, False if the wait timed out
+
+    @throw QUIC-ERROR there is no such QUIC session
+*/
+static QoreValue f_dbg_quic_wait_window_used(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t timeout_ms = get_param_value(params, 1).getAsBigInt();
+    if (timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_wait_window_used(): invalid timeout %lld",
+            (long long)timeout_ms);
+        return QoreValue();
+    }
+    SocketSyncPoll::assertNotOnIoThread("Qore", "dbg_quic_wait_window_used", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    std::shared_ptr<QuicSession> session = dbg_quic_get_session(get_param_value(params, 0).getAsBigInt(),
+        "dbg_quic_wait_window_used", xsink);
+    if (!session) {
+        return QoreValue();
+    }
+    return dbg_quic_wait_until([&session]() { return session->isConnectionWindowUsed(); },
+        static_cast<int>(timeout_ms));
+}
+
+//! returns the connection credit that QUIC server sessions gave for received body data (issue #9822)
+/** @return a hash with keys \c received, \c arrival, \c read and \c removal (bytes); see QoreDbgQuicBodyCreditStats
+*/
+static QoreValue f_dbg_quic_body_credit_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+    QoreDbgQuicBodyCreditStats& s = qore_dbg_quic_body_credit_stats;
+    h->setKeyValue("received", s.received.load(), xsink);
+    h->setKeyValue("arrival", s.arrival.load(), xsink);
+    h->setKeyValue("read", s.read.load(), xsink);
+    h->setKeyValue("removal", s.removal.load(), xsink);
+    return h.release();
 }
 
 namespace {
@@ -66576,6 +66689,15 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_http_stream_credit_stats", f_dbg_http_stream_credit_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_body_credit_stats", f_dbg_quic_body_credit_stats, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoHashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_client_connection_data_left", f_dbg_quic_client_connection_data_left,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoHashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_connection_data_left", f_dbg_quic_connection_data_left, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id");
+    qns.addBuiltinVariant("dbg_quic_wait_window_used", f_dbg_quic_wait_window_used, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", timeoutTypeInfo, QORE_PARAM_NO_ARG,
+        "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_connect_buffered_bytes", f_dbg_quic_connect_buffered_bytes, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_http_stream_credit_wait_deferred", f_dbg_http_stream_credit_wait_deferred,

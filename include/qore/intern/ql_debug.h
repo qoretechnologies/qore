@@ -526,6 +526,20 @@ struct QoreDbgStreamCreditStats {
     std::atomic<int64_t> orphaned{0};
 };
 DLLLOCAL extern QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats;
+//! the connection credit that QUIC server sessions give for received body data, for dbg_quic_body_credit_stats()
+//! (issue #9822): received == arrival + read + removal once every request has ended whose connection is still open; the
+//! data of a stream that is removed while its connection closes is not credited
+struct QoreDbgQuicBodyCreditStats {
+    //! bytes of DATA payload received
+    std::atomic<int64_t> received{0};
+    //! bytes credited when they were received, also for streams that were removed before
+    std::atomic<int64_t> arrival{0};
+    //! bytes credited when a handler read them
+    std::atomic<int64_t> read{0};
+    //! bytes credited when their stream was removed before a handler read them
+    std::atomic<int64_t> removal{0};
+};
+DLLLOCAL extern QoreDbgQuicBodyCreditStats& qore_dbg_quic_body_credit_stats;
 //! the bytes held by the extended-CONNECT stream buffers of all QUIC sessions (QuicSession::connect_stream_data_),
 //! for dbg_quic_connect_buffered_bytes() (issue #5821)
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_connect_buffered;
