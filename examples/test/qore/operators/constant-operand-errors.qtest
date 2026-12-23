@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class ConstantOperandErrorsTest
+
+#! an operator with a constant operand is evaluated when the program is parsed: an error is then a parse error
+class ConstantOperandErrorsTest inherits QUnit::Test {
+    private {
+        #! a string that is not valid UTF-8, and one that needs more steps to match than the patterns allow
+        const Invalid = "\"\\xff\\xfe\"";
+        const Long = "\"" + strmul("a", 40) + "!\"";
+
+        const Errors = {
+            Invalid + " =~ /a/": "INVALID-ENCODING",
+            Invalid + " !~ /a/": "INVALID-ENCODING",
+            Invalid + " =~ x/(a)/": "INVALID-ENCODING",
+            Invalid + " =~ x/(a)/g": "INVALID-ENCODING",
+            Long + " =~ /(*LIMIT_MATCH=5)(a+)+$/": "REGEX-ERROR",
+            Long + " !~ /(*LIMIT_MATCH=5)(a+)+$/": "REGEX-ERROR",
+            Long + " =~ x/(*LIMIT_MATCH=5)((a+)+)$/": "REGEX-ERROR",
+        };
+    }
+
+    constructor() : Test("errors of operators with constant operands", "1.0", \ARGV) {
+        addTestCase("expression in a function", \errorTest(), ("auto sub t() { return %s; }",));
+        addTestCase("part of an expression", \errorTest(), ("auto sub t() { return (%s) ? 1 : 2; }",));
+        addTestCase("constant", \errorTest(), ("const T = %s;",));
+        addTestCase("default argument", \errorTest(), ("auto sub t(auto a = %s) { return a; }",));
+        addTestCase("operands without an error", \validTest());
+        addTestCase("the same errors at run time", \runtimeTest());
+        set_return_value(main());
+    }
+
+    #! returns the errors that parsing the code raises, in order
+    private static list<string> parseErrors(string code) {
+        Program p(PO_NEW_STYLE);
+        list<string> rv = ();
+        try {
+            p.parse(code, "test");
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                rv += e.err;
+                e = e.next;
+            }
+        }
+        return rv;
+    }
+
+    #! \a code has the place for the expression
+    errorTest(string code) {
+        foreach hash<auto> i in (Errors.pairIterator()) {
+            assertEq((i.value,), ConstantOperandErrorsTest::parseErrors(replace(code, "%s", i.key)), i.key);
+        }
+    }
+
+    validTest() {
+        hash<string, auto> values = {
+            "\"abc\" =~ /b/": True,
+            "\"abc\" !~ /b/": False,
+            "\"abc\" =~ /x/": False,
+            "\"abc\" =~ x/(b)/": ("b",),
+            "\"abcb\" =~ x/(b)/g": ("b", "b"),
+            "\"abc\" =~ x/(x)/": NOTHING,
+            "~NOTHING": -1,
+            "~NULL": -1,
+            "~5": -6,
+        };
+        foreach hash<auto> i in (values.pairIterator()) {
+            Program p(PO_NEW_STYLE);
+            # the value of the operand that is no number gives a warning
+            p.parse(sprintf("const T = %s; auto sub t() { return %s; } auto sub c() { return T; }", i.key, i.key),
+                "test", WARN_NONE);
+            assertEq(i.value, p.callFunction("t"), i.key);
+            assertEq(i.value, p.callFunction("c"), i.key + ": constant");
+        }
+    }
+
+    runtimeTest() {
+        foreach hash<auto> i in (Errors.pairIterator()) {
+            (string operand, string op) = (i.key =~ x/^("[^"]*") (.*)$/);
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf("auto sub t() { string s = %s; return s %s; }", operand, op), "test");
+            assertThrows(i.value, \p.callFunction(), "t", i.key);
+        }
+    }
+}
