@@ -199,6 +199,35 @@ module Logger {
     }
     @endcode
 
+    @section logger_registered_appenders Appenders of a Logger That a Process-Wide Registration Accepts
+
+    A logger that a process-wide registration accepts (such as with
+    @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()" or
+    <tt>DataProvider::setGlobalLogger()</tt>) is called in the call chains of all code of the process, also of code
+    that a sandbox with an isolation domain governs, which cannot change a registered object (see
+    @ref sandbox_registered_objects).  A custom appender that keeps state (events in a member, counters, a buffer)
+    therefore shares itself (@ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" in its
+    constructor) and changes that state only in an update scope of its own methods
+    (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"):
+
+    @code{.py}
+class CaptureAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        SandboxManager::shareObject(self);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            SandboxManager::updateSharedObject(self, sub () { messages += params; });
+        }
+    }
+}
+    @endcode
+
     @section logger_scenarios_appserver_many Application Server Running Many Sandboxed Program Containers
 
     This example is basically the same as the previous example, but to avoid I/O bottlenecks in logging, the
