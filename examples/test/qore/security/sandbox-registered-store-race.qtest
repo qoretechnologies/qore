@@ -751,13 +751,6 @@ string sub program_parse() {
 %endif
     }
 
-%ifdef QoreDebug
-    #! runs the tenant's setter \a func with the hook that lets a thread of the host, started before, register \a obj,
-    #! and returns once that registration waits for the store; returns the result of the setter and the registration's
-    #! exception
-    /** the registering thread is the host's, not one that the tenant's call starts (the hook runs in the call of the
-        tenant: a thread started there would register as the tenant)
-    */
     #! each kind of marking walk (the change of a registered value that marks the values that it stores) reaches a
     #! Program that a tenant of another thread is importing a function into: the walk finds the pin of the import,
     #! and refuses the change at once, which stores nothing (qore#9569;
@@ -964,6 +957,13 @@ string sub program_parse() {
 %endif
     }
 
+%ifdef QoreDebug
+    #! runs the tenant's setter \a func with the hook that lets a thread of the host, started before, register \a obj,
+    #! and returns once that registration waits for the store; returns the result of the setter and the registration's
+    #! exception
+    /** the registering thread is the host's, not one that the tenant's call starts (the hook runs in the call of the
+        tenant: a thread started there would register as the tenant)
+    */
     private hash<auto> registerDuringStore(Program t, string name, auto obj, string func, auto arg) {
         *string store;
         hash<auto> r = registerDuringCall(name, obj, sub () {
