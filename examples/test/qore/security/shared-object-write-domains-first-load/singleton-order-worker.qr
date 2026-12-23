@@ -1,0 +1,54 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires SingletonLibMod
+
+const Src = "
+%modern
+%requires SingletonLibMod
+string sub tryOp(code c) {
+    try {
+        c();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+sub firstUse() {
+    SingletonLibMod::Cache::get();
+}
+string sub directWrite() {
+    SingletonLibMod::Box b = SingletonLibMod::Cache::get();
+    return tryOp(sub () { b.val = 5; });
+}
+string sub libMethod() {
+    SingletonLibMod::Box b = SingletonLibMod::Cache::get();
+    return tryOp(sub () { b.setVal(6); });
+}
+string sub directDelete() {
+    SingletonLibMod::Box b = SingletonLibMod::Cache::get();
+    return tryOp(sub () { delete b; });
+}
+";
+
+Program sub mkRestricted() {
+    Program p(PO_NEW_STYLE | PO_NO_DATABASE);
+    p.parse(Src, "restricted");
+    return p;
+}
+
+if (ARGV[0] == "host") {
+    SingletonLibMod::Cache::get();
+} else {
+    mkRestricted().callFunction("firstUse");
+}
+
+Program p2 = mkRestricted();
+string d = p2.callFunction("directWrite");
+string m = p2.callFunction("libMethod");
+int v = SingletonLibMod::Cache::get().val;
+string del = p2.callFunction("directDelete");
+printf("direct=%s method=%s val=%d delete=%s\n", d, m, v, del);

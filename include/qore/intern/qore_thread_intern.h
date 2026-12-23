@@ -5986,6 +5986,28 @@ DLLLOCAL bool qore_calling_class_is_restricted();
 */
 DLLLOCAL bool qore_caller_is_restricted_or_untrusted();
 
+//! Returns the Program ID of the current executing frame if it is an unsandboxed functional-domain-restricted Program
+//! (and not a module's Program), or 0 otherwise; used at object construction time (qore#9015)
+DLLLOCAL qore_program_id_t qore_current_frame_domain_restricted_pgm_id();
+
+//! Returns true if the current code is restricted for shared-object checks on an object created by \a creator_pgm_id
+//! (qore#9015)
+/** Sandboxed callers keep the existing caller-based sandbox rules (qore_caller_is_restricted()).  For unsandboxed
+    code restricted only in a functional domain, the gate asks who writes: it refuses writes whose own frame is code
+    of a functional-domain-restricted Program unless \a creator_pgm_id matches that exact Program's ID.  A write in
+    a library (module) frame stays allowed regardless of its caller, and an object created by a module's Program has
+    \a creator_pgm_id == 0 (belongs to no caller).
+*/
+DLLLOCAL bool qore_caller_is_restricted_for_shared_objects(qore_program_id_t creator_pgm_id = 0);
+
+//! Returns true if \a pgm is restricted for shared-object update scopes and callbacks (qore#7737, qore#9015)
+/** Sandboxed Programs (qore_program_is_restricted()) are always restricted.  Unsandboxed module Programs
+    (qore_program_is_module_inline()) stay allowed even if they inherited a functional-domain parse option when loaded
+    first by a restricted script, using the same module rule as qore_caller_is_restricted_for_shared_objects().
+    All other Programs are restricted iff they restrict any functional domain.
+*/
+DLLLOCAL bool qore_program_is_restricted_for_shared_scope(const QoreProgram* pgm);
+
 // qore_caller_creates_shared_objects(), which returns true if what the calling code creates may be shared by every
 // Program (qore_caller_restricted_state() != 1: the code is not restricted, or the governing sandbox cannot be
 // resolved; a trusted (governed) sandbox's code creates shared objects, qore#7737), is exported in the public header
