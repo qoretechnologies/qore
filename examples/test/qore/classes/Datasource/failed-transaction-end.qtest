@@ -61,6 +61,7 @@ class FailedTransactionEndTest inherits QUnit::Test {
         }
         addTestCase("a begin that fails after it was sent", sub () { map beginTest($1), Kinds; });
         addTestCase("a rollback outside a transaction", sub () { rollbackOutsideTest(); });
+        addTestCase("a second commit after a failed one", sub () { map secondCommitTest($1), Drivers; });
         addTestCase("autocommit", sub () { autocommitTest(); });
         addTestCase("bulk load in autocommit mode", sub () { bulkLoadTest(); });
         addTestCase("a rollback and a statement that cannot be closed", sub () { map errorOrderTest($1), Kinds; });
@@ -150,6 +151,7 @@ class FailedTransactionEndTest inherits QUnit::Test {
                     assertEq((), (map $1.err, errs));
                     break;
                 case "nothing":
+                    assertEq((), (map $1.err, errs), e.key);
                     break;
                 default:
                     assertEq("THREAD-CANCELLED", errs[0].err, e.key);
@@ -204,6 +206,29 @@ class FailedTransactionEndTest inherits QUnit::Test {
             assertEq((), Qore::DbiTest::take_committed(), end + ": nothing is committed");
             delete stmt;
             assertEq(("tx:next",), nextUser(ds), end + ": the next user");
+        }
+    }
+
+    #! The work of a failed commit is lost: a second commit has nothing to store and raises no error
+    secondCommitTest(string driver) {
+        foreach bool use_stmt in (False, True) {
+            Datasource ds = cast<Datasource>(getDs(driver, "Datasource", "commit"));
+            *SQLStatement stmt;
+            if (use_stmt) {
+                stmt = new SQLStatement(ds);
+                stmt.beginTransaction();
+                stmt.prepare("tx:1");
+                stmt.exec();
+            } else {
+                ds.beginTransaction();
+                ds.exec("tx:1");
+            }
+            object committer = stmt ?? ds;
+            string info = sprintf("%s, %s", driver, committer.className());
+            assertThrows("DBI-TEST-COMMIT-ERROR", sub () { call_object_method(committer, "commit"); }, NOTHING, info);
+            ds.setOption("fault", "");
+            call_object_method(committer, "commit");
+            assertEq((), Qore::DbiTest::take_committed(), info);
         }
     }
 

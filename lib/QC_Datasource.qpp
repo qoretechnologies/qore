@@ -1320,8 +1320,8 @@ db.commit();
     for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
 
     @note When the commit fails, a transaction that is still open on the server is rolled back, or the connection is
-    closed, before the connection can be used again; the commit cannot be repeated, not even after an error such as a
-    locked database (since %Qore 3.0)
+    closed, before the connection can be used again, also after an error such as a locked database.  A second commit()
+    then stores nothing and raises no error for the lost work: repeat the whole transaction (since %Qore 3.0)
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
 */
