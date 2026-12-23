@@ -1509,6 +1509,102 @@ struct qore_ds_private : public QoreDbiForkObject {
         orphansDone(close, xsink);
     }
 
+    //! raises the exception for a commit that failed or lost the connection without an exception from the driver
+    /** @return -1 in every case
+    */
+    DLLLOCAL static int raiseCommitOutcomeUnknown(ExceptionSink* xsink) {
+        xsink->raiseException("DATASOURCE-COMMIT-OUTCOME-UNKNOWN",
+            "commit failed or the connection was aborted during commit; the transaction outcome is unknown");
+        return -1;
+    }
+
+    //! rolls the transaction back on the server, and closes the connection if the driver cannot do that (qore#9799)
+    /** The connection has no transaction open afterwards, so somebody else can use it.
+
+        A request to stop the thread is held back meanwhile, as a driver can refuse any call for it.  A request that
+        arrives while the driver waits for the server can still end the wait, as the driver's own cancellation callback
+        is called, so a rollback that failed is tried once more.  The time is bounded by the timeouts of the driver.
+        No code of the application runs here, except an observer of the mutations when the driver ends a bulk load.
+
+        @param xsink for the exceptions of the first call that failed
+        @param close_xsink for the errors of the statements that are closed with the connection; can be the same
+
+        @return 0 if the driver rolled the transaction back, -1 if the first call failed
+    */
+    DLLLOCAL int rollbackServer(ExceptionSink* xsink, ExceptionSink* close_xsink) {
+        QoreCancelDeferralHelper cdh;
+        // the caller's sink can already hold an exception, for example that of a thread that ends in a transaction
+        ExceptionSink rollback_xsink;
+        if (!qore_dbi_private::get(*dsl)->rollback(ds, &rollback_xsink) && !rollback_xsink) {
+            return 0;
+        }
+        xsink->assimilate(rollback_xsink);
+        if (isopen && !connection_aborted) {
+            ExceptionSink again_xsink;
+            const bool failed = qore_dbi_private::get(*dsl)->rollback(ds, &again_xsink) || again_xsink;
+            // the first call has reported the error
+            again_xsink.clear();
+            if (failed && isopen && !connection_aborted) {
+                connectionAborted(close_xsink);
+            }
+        }
+        return -1;
+    }
+
+    //! ends the transaction that the connection can still have after a commit, begin, autocommit or bulk load failed
+    /** A driver can refuse a call before it sends anything, for example when the thread was cancelled, or fail for a
+        reason that leaves the transaction open.  The core then counts the transaction as ended, so the next user of the
+        connection would continue it (qore#9799).  A driver that has no transaction open has nothing to do.
+
+        @param xsink for the errors of the statements that are closed with the connection; an error of the rollback is
+        not raised, as the caller has raised the error that made it necessary
+    */
+    DLLLOCAL void discardTransaction(ExceptionSink* xsink) {
+        if (!isopen || connection_aborted) {
+            // the transaction ended with the connection
+            return;
+        }
+        ExceptionSink rollback_xsink;
+        rollbackServer(&rollback_xsink, xsink);
+        rollback_xsink.clear();
+        // the caller reports the outcome of the transaction, if there was one
+        mutation_conn_lost = false;
+    }
+
+    //! commits a statement in autocommit mode if the driver does not do that itself
+    /** The statement does not stay uncommitted on the connection for its next user if that fails (qore#9799).
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int autoCommit(ExceptionSink* xsink) {
+        // the caller's sink can already hold the exception of the statement; a driver can report an error with an
+        // exception alone
+        ExceptionSink commit_xsink;
+        // an observer of the statement can have lost the connection; a server that commits by itself has done so then
+        const bool commits = qore_dbi_private::get(*dsl)->commitsInLibrary();
+        int rc = !isopen && commits ? -1 : qore_dbi_private::get(*dsl)->autoCommit(ds, &commit_xsink);
+        if ((rc || (connection_aborted && commits)) && !commit_xsink) {
+            raiseCommitOutcomeUnknown(&commit_xsink);
+        }
+        if (!commit_xsink) {
+            return 0;
+        }
+        xsink->assimilate(commit_xsink);
+        discardTransaction(xsink);
+        return -1;
+    }
+
+    //! rolls back a bulk load in autocommit mode that failed or was aborted
+    /** The rows do not stay uncommitted on the connection for its next user (qore#9799).  Nothing is done for a driver
+        that can start a transaction: its server ends what it does in autocommit mode by itself, and a transaction that
+        is open there was started by the application with SQL.
+    */
+    DLLLOCAL void discardBulkLoad(ExceptionSink* xsink) {
+        if (qore_dbi_private::get(*dsl)->commitsInLibrary()) {
+            discardTransaction(xsink);
+        }
+    }
+
     DLLLOCAL int commitIntern(ExceptionSink* xsink) {
         //printd(5, "qore_ds_private::commitIntern() this: %p in_transaction: %d active_transaction: %d\n", this, in_transaction, active_transaction);
         assert(isopen);
@@ -1526,9 +1622,10 @@ struct qore_ds_private : public QoreDbiForkObject {
         if (!getMutationCtx()) {
             int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
             if ((rc || connection_aborted) && !*xsink) {
-                xsink->raiseException("DATASOURCE-COMMIT-OUTCOME-UNKNOWN",
-                    "commit failed or the connection was aborted during commit; the transaction outcome is unknown");
-                rc = -1;
+                rc = raiseCommitOutcomeUnknown(xsink);
+            }
+            if (rc || *xsink) {
+                discardTransaction(xsink);
             }
             return rc;
         }
@@ -1551,9 +1648,11 @@ struct qore_ds_private : public QoreDbiForkObject {
 #endif
         commit_in_progress = false;
         if ((rc || connection_aborted) && !*xsink) {
-            xsink->raiseException("DATASOURCE-COMMIT-OUTCOME-UNKNOWN",
-                "commit failed or the connection was aborted during commit; the transaction outcome is unknown");
-            rc = -1;
+            rc = raiseCommitOutcomeUnknown(xsink);
+        }
+        if (rc || *xsink) {
+            // before the outcome is reported, as the code of an observer can use the connection
+            discardTransaction(xsink);
         }
         // a commit that did not demonstrably succeed is always ambiguous and is never reported as a
         // rollback: the server may have applied it
@@ -1571,11 +1670,13 @@ struct qore_ds_private : public QoreDbiForkObject {
             setInTransaction(false);
             active_transaction = false;
         });
+        // a request to stop the thread does not refuse the rollback; if the driver cannot roll the transaction back, the
+        // server ends it with the connection (qore#9799)
+        const int rc = rollbackServer(xsink, xsink);
+        const bool known = !rc && !connection_aborted;
         if (!getMutationCtx()) {
-            return qore_dbi_private::get(*dsl)->rollback(ds, xsink);
+            return rc;
         }
-        int rc = qore_dbi_private::get(*dsl)->rollback(ds, xsink);
-        const bool known = !rc && !*xsink && !connection_aborted;
         // no commit was attempted either way, so the operation can always be replayed
         dispatchMutationOutcome(SQL_STMT_CLASS_ROLLBACK,
             known ? SQL_MUTATION_OUTCOME_ROLLBACK : SQL_MUTATION_OUTCOME_ROLLBACK_ERROR, 1, xsink, xsink);

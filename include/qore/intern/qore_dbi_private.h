@@ -498,6 +498,14 @@ struct qore_dbi_private {
         return 0; // 0 = OK
     }
 
+    //! returns true if the server does not commit a statement in autocommit mode by itself
+    /** Such a driver has no method to start a transaction: the server starts one with each statement, and the library
+        commits it
+    */
+    DLLLOCAL bool commitsInLibrary() const {
+        return !f.begin_transaction;
+    }
+
     DLLLOCAL int autoCommit(Datasource* ds, ExceptionSink* xsink) const {
         // if the driver does not require explicit "begin" statements to
         // start a transaction, then we have to explicitly call "commit" here

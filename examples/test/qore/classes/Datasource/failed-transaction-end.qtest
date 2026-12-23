@@ -1,0 +1,545 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A commit, rollback or begin that fails does not leave a transaction open on the connection: the driver rolls it
+    back, or the connection is closed, before anybody uses the connection again (qore#9799).
+
+    The mock drivers have a small model of the server, which records the statements with the prefix "tx:" that it
+    commits.  "dbitesttx" starts its transactions with a begin method, as the PostgreSQL driver does; "dbitest" has
+    none, so each statement starts a transaction on the server, and the library commits it with autocommit.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%exec-class FailedTransactionEndTest
+
+%ifndef NoDbiTest
+class FailedTransactionEndObserver {
+    public {
+        list<int> outcomes = ();
+    }
+
+    nothing event(hash<SqlMutationEventInfo> e, auto arg) {
+        if (e.event == SQL_MUTATION_EVENT_OUTCOME) {
+            outcomes += e.outcome;
+        }
+    }
+}
+%endif
+
+class FailedTransactionEndTest inherits QUnit::Test {
+    private {
+        const Drivers = ("dbitest", "dbitesttx");
+        const Kinds = ("Datasource", "DatasourcePool");
+    }
+
+    constructor() : QUnit::Test("FailedTransactionEnd", "1.0", \ARGV) {
+%ifndef NoDbiTest
+        foreach string d in (Drivers) {
+            string driver = d;
+            foreach string k in (Kinds) {
+                string kind = k;
+                string info = sprintf(", %s, %s", driver, kind);
+                addTestCase("a cancelled thread" + info, sub () { cancelledTest(driver, kind); });
+                addTestCase("a cancelled thread with an SQLStatement" + info,
+                    sub () { cancelledStatementTest(driver, kind); });
+                addTestCase("a cancelled thread whose transaction a statement started" + info,
+                    sub () { startedByStatementTest(driver, kind); });
+                addTestCase("driver errors" + info, sub () { driverErrorTest(driver, kind); });
+                addTestCase("a thread that ends" + info, sub () { threadEndTest(driver, kind); });
+                addTestCase("mutation observer" + info, sub () { observerTest(driver, kind); });
+            }
+        }
+        addTestCase("a begin that fails after it was sent", sub () { map beginTest($1), Kinds; });
+        addTestCase("a rollback outside a transaction", sub () { rollbackOutsideTest(); });
+        addTestCase("a second commit after a failed one", sub () { map secondCommitTest($1), Drivers; });
+        addTestCase("autocommit", sub () { autocommitTest(); });
+        addTestCase("bulk load in autocommit mode", sub () { bulkLoadTest(); });
+        addTestCase("a rollback and a statement that cannot be closed", sub () { map errorOrderTest($1), Kinds; });
+        addTestCase("other stops", sub () { map stopTest($1), Drivers; });
+%else
+        addTestCase("skipped", sub () { testSkip("the dbitest module is not available"); });
+%endif
+        set_return_value(main());
+    }
+
+%ifndef NoDbiTest
+    setUp() {
+        Qore::DbiTest::take_committed();
+    }
+
+    private AbstractDatasource getDs(string driver, string kind, string fault = "stop-check") {
+        hash<auto> opts = {"type": driver, "user": "u", "pass": "p", "db": "d", "options": {"fault": fault}};
+        return kind == "Datasource" ? new Datasource(opts)
+            : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 1}});
+    }
+
+    #! Runs a call in a thread that is cancelled between the first and the second closure
+    /** @return the exceptions that the thread got, outermost first
+    */
+    private list<hash<auto>> runCancelled(code first, code second) {
+        Counter ready(1);
+        Counter go(1);
+        Counter done(1);
+        list<hash<auto>> errs = ();
+        bool waited = False;
+        code wait = sub () {
+            waited = True;
+            ready.dec();
+            go.waitForZero();
+        };
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                first();
+                defer_thread_cancel(wait);
+                second();
+            } catch (hash<ExceptionInfo> ex) {
+                defer_thread_cancel(sub () {
+                    # an unexpected error in the first closure fails the test and does not block it
+                    if (!waited) {
+                        wait();
+                    }
+                    for (*hash<ExceptionInfo> x = ex; x; x = x.next) {
+                        push errs, x{"err", "desc", "arg"};
+                    }
+                });
+            }
+        }();
+        ready.waitForZero();
+        cancel_thread(tid, "test");
+        go.dec();
+        done.waitForZero();
+        return errs;
+    }
+
+    #! Works with the connection as its next user, and returns what the server has committed until then
+    private list<auto> nextUser(AbstractDatasource ds) {
+        ds.beginTransaction();
+        ds.exec("tx:next");
+        ds.commit();
+        return Qore::DbiTest::take_committed();
+    }
+
+    cancelledTest(string driver, string kind) {
+        hash<string, code> ends = {
+            "commit": sub (auto ds) { ds.commit(); },
+            "rollback": sub (auto ds) { ds.rollback(); },
+            "commit, then rollback": sub (auto ds) { on_error ds.rollback(); ds.commit(); },
+            "statement, then rollback": sub (auto ds) { on_error ds.rollback(); ds.exec("tx:2"); },
+            "statement, then commit": sub (auto ds) { on_exit ds.commit(); ds.exec("tx:2"); },
+            "nothing": sub (auto ds) {},
+        };
+        foreach hash<auto> e in (ends.pairIterator()) {
+            AbstractDatasource ds = getDs(driver, kind);
+            code end = e.value;
+            list<hash<auto>> errs = runCancelled(
+                sub () { ds.beginTransaction(); ds.exec("tx:cancelled"); }, sub () { end(ds); });
+            assertEq((), Qore::DbiTest::take_committed(), e.key + ": nothing is committed");
+            switch (e.key) {
+                case "rollback":
+                    # the cancellation does not refuse the rollback
+                    assertEq((), (map $1.err, errs));
+                    break;
+                case "nothing":
+                    assertEq((), (map $1.err, errs), e.key);
+                    break;
+                default:
+                    assertEq("THREAD-CANCELLED", errs[0].err, e.key);
+                    # the server got no commit, so its outcome is not unknown
+                    assertEq((), (map $1, errs, $1.arg.commit_outcome_unknown), e.key);
+            }
+            # the next user commits nothing but its own work
+            assertEq(("tx:next",), nextUser(ds), e.key + ": the next user");
+        }
+    }
+
+    cancelledStatementTest(string driver, string kind) {
+        hash<string, code> ends = {
+            "commit": sub (SQLStatement stmt) { stmt.commit(); },
+            "rollback": sub (SQLStatement stmt) { stmt.rollback(); },
+            "exec, then rollback": sub (SQLStatement stmt) { on_error stmt.rollback(); stmt.exec(); },
+        };
+        foreach hash<auto> e in (ends.pairIterator()) {
+            AbstractDatasource ds = getDs(driver, kind);
+            code end = e.value;
+            *SQLStatement stmt;
+            list<hash<auto>> errs = runCancelled(sub () {
+                stmt = new SQLStatement(ds);
+                stmt.beginTransaction();
+                stmt.prepare("tx:cancelled");
+                stmt.exec();
+            }, sub () {
+                end(stmt);
+            });
+            # the cancellation is raised, but not by the rollback
+            assertEq(e.key == "rollback" ? () : ("THREAD-CANCELLED",), (map $1.err, errs), e.key);
+            assertEq((), Qore::DbiTest::take_committed(), e.key + ": nothing is committed");
+            delete stmt;
+            assertEq(("tx:next",), nextUser(ds), e.key + ": the next user");
+        }
+    }
+
+    #! The execution of an SQLStatement starts the transaction (qore#9603), and the datasource ends it
+    startedByStatementTest(string driver, string kind) {
+        foreach string end in ("commit", "rollback") {
+            AbstractDatasource ds = getDs(driver, kind);
+            *SQLStatement stmt;
+            list<hash<auto>> errs = runCancelled(sub () {
+                stmt = new SQLStatement(ds);
+                stmt.prepare("tx:statement");
+                stmt.exec();
+                ds.exec("tx:insert");
+            }, sub () {
+                call_object_method(ds, end);
+            });
+            assertEq(end == "rollback" ? () : ("THREAD-CANCELLED",), (map $1.err, errs), end);
+            assertEq((), Qore::DbiTest::take_committed(), end + ": nothing is committed");
+            delete stmt;
+            assertEq(("tx:next",), nextUser(ds), end + ": the next user");
+        }
+    }
+
+    #! The work of a failed commit is lost: a second commit has nothing to store and raises no error
+    secondCommitTest(string driver) {
+        foreach bool use_stmt in (False, True) {
+            Datasource ds = cast<Datasource>(getDs(driver, "Datasource", "commit"));
+            *SQLStatement stmt;
+            if (use_stmt) {
+                stmt = new SQLStatement(ds);
+                stmt.beginTransaction();
+                stmt.prepare("tx:1");
+                stmt.exec();
+            } else {
+                ds.beginTransaction();
+                ds.exec("tx:1");
+            }
+            object committer = stmt ?? ds;
+            string info = sprintf("%s, %s", driver, committer.className());
+            assertThrows("DBI-TEST-COMMIT-ERROR", sub () { call_object_method(committer, "commit"); }, NOTHING, info);
+            ds.setOption("fault", "");
+            call_object_method(committer, "commit");
+            assertEq((), Qore::DbiTest::take_committed(), info);
+        }
+    }
+
+    driverErrorTest(string driver, string kind) {
+        foreach hash<auto> i in ((
+            # the commit is not sent: the driver rolls back
+            {"fault": "commit", "end": "commit", "err": "DBI-TEST-COMMIT-ERROR", "committed": (), "closes": 0},
+            # the server has committed: there is nothing to roll back
+            {"fault": "commit-done", "end": "commit", "err": "DBI-TEST-COMMIT-ERROR", "committed": ("tx:1",),
+                "closes": 0},
+            # neither the commit nor the rollback works: the connection is closed
+            {"fault": "commit,rollback", "end": "commit", "err": "DBI-TEST-COMMIT-ERROR", "committed": (),
+                "closes": 1},
+            # only an exception reports the error of the commit
+            {"fault": "commit-rc0", "end": "commit", "err": "DBI-TEST-COMMIT-ERROR", "committed": (), "closes": 0},
+            {"fault": "rollback", "end": "rollback", "err": "DBI-TEST-ROLLBACK-ERROR", "committed": (), "closes": 1},
+            {"fault": "rollback-rc0", "end": "rollback", "err": "DBI-TEST-ROLLBACK-ERROR", "committed": (),
+                "closes": 1},
+            # the second call of the driver rolls back: the error is raised, but the connection is kept
+            {"fault": "rollback-once", "end": "rollback", "err": "DBI-TEST-ROLLBACK-ERROR", "committed": (),
+                "closes": 0},
+            {"fault": "commit,rollback-once", "end": "commit", "err": "DBI-TEST-COMMIT-ERROR", "committed": (),
+                "closes": 0},
+        )) {
+            string info = i.fault + ", " + i.end;
+            AbstractDatasource ds = getDs(driver, kind, i.fault);
+            ds.beginTransaction();
+            ds.exec("tx:1");
+            int closes = Qore::DbiTest::get_call_stats().closes;
+            string err;
+            try {
+                call_object_method(ds, i.end);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                # the failure of the internal rollback is not raised in addition
+                assertEq(NOTHING, ex.next, info);
+            }
+            assertEq(i.err, err, info);
+            assertEq(i.closes, Qore::DbiTest::get_call_stats().closes - closes, info);
+            assertFalse(ds.inTransaction(), info);
+            assertFalse(ds.currentThreadInTransaction(), info);
+            assertEq(i.committed, Qore::DbiTest::take_committed(), info);
+
+            # the faults are options of the datasource, so its new connection has them, too
+            if (i.end == "rollback") {
+                assertEq(("tx:next",), nextUser(ds), info + ": the next user");
+            } else {
+                # the commit fails for the next user as well; its error does not commit the work of the first one
+                ds.beginTransaction();
+                ds.exec("tx:next");
+                assertThrows("DBI-TEST-COMMIT-ERROR", \ds.commit());
+                assertEq(i.committed ? ("tx:next",) : (), Qore::DbiTest::take_committed(), info + ": the next user");
+            }
+        }
+    }
+
+    threadEndTest(string driver, string kind) {
+        # the thread ends in a transaction, and its connection is rolled back or closed
+        foreach string fault in ("stop-check", "stop-check,rollback") {
+            AbstractDatasource ds = getDs(driver, kind, fault);
+            Counter done(1);
+            background sub () {
+                # the exceptions of the thread's end are written to stderr
+                on_exit done.dec();
+                ds.beginTransaction();
+                ds.exec("tx:ended");
+            }();
+            done.waitForZero();
+            ds.beginTransaction();
+            ds.exec("tx:next");
+            ds.commit();
+            assertEq(("tx:next",), Qore::DbiTest::take_committed(), fault);
+        }
+    }
+
+    observerTest(string driver, string kind) {
+        # the outcomes that are reported stay true: a commit that failed is ambiguous, a rollback that failed an error
+        foreach hash<auto> i in ((
+            {"fault": "commit", "end": "commit", "outcome": SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS, "rollbacks": 1,
+                "closes": 0},
+            {"fault": "commit,rollback", "end": "commit", "outcome": SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS,
+                "rollbacks": 2, "closes": 1},
+            {"fault": "rollback", "end": "rollback", "outcome": SQL_MUTATION_OUTCOME_ROLLBACK_ERROR, "rollbacks": 2,
+                "closes": 1},
+            {"fault": "", "end": "rollback", "outcome": SQL_MUTATION_OUTCOME_ROLLBACK, "rollbacks": 1, "closes": 0},
+        )) {
+            AbstractDatasource ds = getDs(driver, kind, i.fault);
+            FailedTransactionEndObserver obs();
+            ds.setMutationObserver(\obs.event(), SQL_MUTATION_MASK_ALL);
+            on_exit ds.clearMutationObserver();
+            ds.beginTransaction();
+            ds.exec("tx:1");
+            hash<auto> before = Qore::DbiTest::get_call_stats();
+            try {
+                call_object_method(ds, i.end);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            hash<auto> after = Qore::DbiTest::get_call_stats();
+            assertEq(i.rollbacks, after.rollbacks - before.rollbacks, i.fault + ", " + i.end);
+            assertEq(i.closes, after.closes - before.closes, i.fault + ", " + i.end);
+            # one outcome for one transaction, also if the connection was closed
+            assertEq((i.outcome,), obs.outcomes, i.fault + ", " + i.end);
+            ds.select("select 1");
+            assertEq((i.outcome,), obs.outcomes, i.fault + ", " + i.end + ": nothing is reported later");
+        }
+        # a cancelled thread rolls back
+        AbstractDatasource ds = getDs(driver, kind);
+        FailedTransactionEndObserver obs();
+        ds.setMutationObserver(\obs.event(), SQL_MUTATION_MASK_ALL);
+        on_exit ds.clearMutationObserver();
+        runCancelled(sub () { ds.beginTransaction(); ds.exec("tx:1"); }, sub () { ds.rollback(); });
+        assertEq((SQL_MUTATION_OUTCOME_ROLLBACK,), obs.outcomes, "cancelled");
+    }
+
+    beginTest(string kind) {
+        # the server has started the transaction, but the driver reports an error
+        foreach hash<auto> i in (({"fault": "begin", "closes": 0}, {"fault": "begin,rollback", "closes": 1})) {
+            AbstractDatasource ds = getDs("dbitesttx", kind, i.fault);
+            ds.getServerVersion();
+            int closes = Qore::DbiTest::get_call_stats().closes;
+            assertThrows("DBI-TEST-BEGIN-ERROR", \ds.beginTransaction());
+            assertEq(i.closes, Qore::DbiTest::get_call_stats().closes - closes, kind + " " + i.fault);
+            assertFalse(ds.currentThreadInTransaction(), kind + " " + i.fault);
+            assertThrows("DBI-TEST-BEGIN-ERROR", \ds.exec(), "tx:1");
+            # a failed exec() keeps the connection for the thread until the rollback, which starts a transaction, too
+            assertThrows("DBI-TEST-BEGIN-ERROR", \ds.rollback());
+            assertFalse(ds.currentThreadInTransaction(), kind + " " + i.fault);
+            assertEq((), Qore::DbiTest::take_committed(), kind + " " + i.fault);
+        }
+
+        # no transaction has started, so an observer gets no outcome, also if the connection is closed
+        AbstractDatasource ds = getDs("dbitesttx", kind, "begin,rollback");
+        FailedTransactionEndObserver obs();
+        ds.setMutationObserver(\obs.event(), SQL_MUTATION_MASK_ALL);
+        on_exit ds.clearMutationObserver();
+        assertThrows("DBI-TEST-BEGIN-ERROR", \ds.beginTransaction());
+        ds.select("select 1");
+        assertEq((), obs.outcomes, kind);
+    }
+
+    rollbackOutsideTest() {
+        foreach string kind in (Kinds) {
+            AbstractDatasource ds = getDs("dbitesttx", kind);
+            list<hash<auto>> errs = runCancelled(sub () {}, sub () { ds.rollback(); });
+            # the start of the transaction that the rollback needs is not refused, either
+            assertEq((), (map $1.err, errs), kind);
+            assertEq(("tx:next",), nextUser(ds), kind);
+        }
+    }
+
+    autocommitTest() {
+        # the library commits each statement of a driver without a begin method; what it cannot commit is rolled back
+        foreach hash<auto> i in ((
+            {"fault": "commit", "closes": 0},
+            {"fault": "commit-rc0", "closes": 0},
+            {"fault": "commit-silent", "err": "DATASOURCE-COMMIT-OUTCOME-UNKNOWN", "closes": 0},
+            {"fault": "commit,rollback", "rollbacks": 2, "closes": 1},
+        )) {
+            foreach string call in ("exec", "select") {
+                string info = i.fault + ", " + call;
+                Datasource ds = cast<Datasource>(getDs("dbitest", "Datasource", i.fault));
+                ds.setAutoCommit(True);
+                ds.open();
+                hash<auto> before = Qore::DbiTest::get_call_stats();
+                assertThrows(i.err ?? "DBI-TEST-COMMIT-ERROR", sub () { call_object_method(ds, call, "tx:failed"); },
+                    NOTHING, info);
+                hash<auto> after = Qore::DbiTest::get_call_stats();
+                assertEq(i.rollbacks ?? 1, after.rollbacks - before.rollbacks, info);
+                assertEq(i.closes, after.closes - before.closes, info);
+                assertEq((), Qore::DbiTest::take_committed(), info);
+            }
+        }
+    }
+
+    bulkLoadTest() {
+        # the library commits a bulk load of a driver without a begin method; a load that fails is rolled back
+        foreach string end in ("aborted", "failed", "commit failed", "finished") {
+            Datasource ds = cast<Datasource>(getDs("dbitest", "Datasource",
+                {"failed": "bulk-rows", "commit failed": "commit"}{end} ?? ""));
+            ds.setAutoCommit(True);
+            ds.bulkLoadBegin("tx:rows", ("a",));
+            if (end == "failed") {
+                assertThrows("DBI-TEST-BULK-LOAD-ERROR", sub () { ds.bulkLoadRows({"a": (1, 2)}); });
+            } else {
+                ds.bulkLoadRows({"a": (1, 2)});
+            }
+            hash<auto> before = Qore::DbiTest::get_call_stats();
+            if (end == "commit failed") {
+                assertThrows("DBI-TEST-COMMIT-ERROR", sub () { ds.bulkLoadEnd(True); });
+            } else {
+                ds.bulkLoadEnd(end == "finished");
+            }
+            assertEq(end == "finished" ? 0 : 1, Qore::DbiTest::get_call_stats().rollbacks - before.rollbacks, end);
+            assertEq(end == "finished" ? ("tx:rows",) : (), Qore::DbiTest::take_committed(), end);
+            ds.setOption("fault", "");
+            ds.exec("tx:next");
+            assertEq(("tx:next",), Qore::DbiTest::take_committed(), end + ": the next statement");
+        }
+
+        # a load that cannot start, and a driver whose server commits by itself: a transaction that is open there was
+        # started with SQL, and is not touched
+        foreach hash<auto> i in (({"driver": "dbitest", "rollbacks": 1}, {"driver": "dbitesttx", "rollbacks": 0})) {
+            Datasource ds = cast<Datasource>(getDs(i.driver, "Datasource", "bulk-begin"));
+            ds.setAutoCommit(True);
+            ds.open();
+            int rollbacks = Qore::DbiTest::get_call_stats().rollbacks;
+            assertThrows("DBI-TEST-BULK-LOAD-ERROR", sub () { ds.bulkLoadBegin("tx:rows", ("a",)); });
+            assertEq(i.rollbacks, Qore::DbiTest::get_call_stats().rollbacks - rollbacks, i.driver);
+            ds.setOption("fault", "");
+            ds.bulkLoadBegin("tx:rows", ("a",));
+            ds.bulkLoadEnd(False);
+            assertEq(i.rollbacks * 2, Qore::DbiTest::get_call_stats().rollbacks - rollbacks, i.driver);
+        }
+    }
+
+    errorOrderTest(string kind) {
+        # the error of the rollback comes first, and then what fails when the connection is closed for it
+        AbstractDatasource ds = getDs("dbitest", kind, "rollback,stmt-close");
+        SQLStatement stmt(ds);
+        stmt.beginTransaction();
+        stmt.prepare("tx:1");
+        stmt.exec();
+        list<string> errs = ();
+        try {
+            ds.rollback();
+        } catch (hash<ExceptionInfo> ex) {
+            for (*hash<ExceptionInfo> x = ex; x; x = x.next) {
+                push errs, x.err;
+            }
+        }
+        assertEq("DBI-TEST-ROLLBACK-ERROR", errs[0], kind);
+        assertGt(1, errs.size(), kind);
+        assertEq((), Qore::DbiTest::take_committed(), kind);
+    }
+
+    #! the other requests that stop a thread, each made between the last statement and the end of the transaction
+    stopTest(string driver) {
+        foreach string kind in (Kinds) {
+            foreach string end in ("commit", "rollback") {
+                foreach bool stmt in ((False, True)) {
+                    foreach string stop in ("scope", "scope deadline", "interrupt", "time limit") {
+                        string info = sprintf("%s: %s%s, %s", kind, stmt ? "SQLStatement " : "", end, stop);
+                        AbstractDatasource ds = getDs(driver, kind);
+                        object obj = ds;
+                        if (stmt) {
+                            SQLStatement st(ds);
+                            st.beginTransaction();
+                            st.prepare("tx:stopped");
+                            st.exec();
+                            obj = st;
+                        } else {
+                            ds.beginTransaction();
+                            ds.exec("tx:stopped");
+                        }
+                        hash<auto> calls = Qore::DbiTest::get_call_stats();
+                        *string err = endStopped(stop, obj, end);
+                        # the call reached the driver
+                        assertGt(calls.commits + calls.rollbacks,
+                            Qore::DbiTest::get_call_stats().commits + Qore::DbiTest::get_call_stats().rollbacks, info);
+                        assertEq(end == "rollback" ? NOTHING : ({
+                            "interrupt": "PROGRAM-INTERRUPTED",
+                            "time limit": "SANDBOX-TIMEOUT",
+                        }{stop} ?? "THREAD-CANCELLED"), err, info);
+                        assertEq((), Qore::DbiTest::take_committed(), info);
+                        if (stmt) {
+                            delete obj;
+                        }
+                        assertEq(("tx:next",), nextUser(ds), info);
+                    }
+                }
+            }
+        }
+    }
+
+    #! Ends the transaction of an object with a request to stop pending; returns the exception, if any
+    private *string endStopped(string stop, object obj, string end) {
+        try {
+            switch (stop) {
+                case "scope": {
+                    CancellationScope scope();
+                    scope.cancel("test");
+                    call_object_method(obj, end);
+                    break;
+                }
+                case "scope deadline": {
+                    CancellationScope scope(0);
+                    call_object_method(obj, end);
+                    break;
+                }
+                default: {
+                    SandboxManager sm();
+                    Program p(PO_NEW_STYLE);
+                    p.setSandboxManager(sm);
+                    p.parse("nothing sub end(code arm, object obj, string end) {
+    arm();
+    call_object_method(obj, end);
+}", "borrower");
+                    code arm;
+                    if (stop == "interrupt") {
+                        arm = sub () { sm.requestInterrupt(); };
+                    } else {
+                        sm.setWallTimeLimit(50);
+                        # the limit expires in this call of the host
+                        arm = sub () { defer_thread_cancel(sub () { usleep(100ms); }); };
+                    }
+                    p.callFunction("end", arm, obj, end);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+%endif
+}
