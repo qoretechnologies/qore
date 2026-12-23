@@ -36,8 +36,8 @@
           "message": "入力ファイルの場所"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
-          "message": "CSV データの場所。`stream` および `data` と競合します。[FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) の呼び出しによって解決されます"
+          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
+          "message": "CSV データの場所。`stream` および `data` と競合します。[FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094) の呼び出しによって解決されます。ローカルの `file://` パスでは、`Util::substitute_env_vars()` が環境変数（`$VAR`、`${VAR}`、`$(VAR)`）を置換します。未定義の変数は空文字列に置換されます。`$` をエスケープする構文はありません。"
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
           "source": "Automatically detect headers",
@@ -1028,8 +1028,8 @@
           "message": "CSV出力ファイルを書き込む場所"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)",
-          "message": "出力CSVデータファイルの場所。\"stream\" とは相互排他的です。出力場所は [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9) の呼び出しによって処理されます"
+          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
+          "message": "出力CSVデータファイルの場所。\"stream\" とは相互排他的です。出力場所は [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9) の呼び出しによって処理されます。ローカルの `file://` パスでは、`Util::substitute_env_vars()` が環境変数（`$VAR`、`${VAR}`、`$(VAR)`）を置換します。未定義の変数は空文字列に置換されます。`$` をエスケープする構文はありません。"
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
           "source": "Output stream",
