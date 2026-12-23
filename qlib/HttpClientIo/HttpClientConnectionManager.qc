@@ -10743,6 +10743,13 @@ printf("%d connection(s) migrated\n", migrated);
     #! Removes a mask registered with @ref addLogMask() or @ref copyLogMask()
     /** The ID of the registration proves that the caller holds it, so there is no caller check.
 
+        The registration is removed also on a thread that is cancelled, such as in an \c on_error block or a
+        destructor that a cancellation of the thread runs: the removal runs with the cancellation of the thread
+        deferred (see @ref Qore::defer_thread_cancel() "defer_thread_cancel()"), which stays requested; the removal
+        runs no code that a subclass or a caller gives.  The mask is released after the deferral, outside the lock of
+        the masks: if the registration held its last reference, the objects that it captured are destroyed then
+        (qore#9668).
+
         @param id the ID of the registration
 
         @return @ref True if the registration was removed, @ref False if it was not known
@@ -10750,14 +10757,25 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     final bool removeLogMask(string id) {
+        # a closure of the module, which defer_thread_cancel() accepts for any caller; the mask that it returns is
+        # released when this method returns, after the deferral and the lock (qore#9668)
+        *code removed = defer_thread_cancel(*code sub () {
+            return removeLogMaskIntern(id);
+        });
+        return exists removed;
+    }
+
+    #! Removes a mask registration (see removeLogMask()); returns the mask, or @ref nothing "NOTHING" if the
+    #! registration is not known
+    private:internal *code removeLogMaskIntern(string id) {
         Mutex al = HttpClientDeferredLog::lock(log_lock);
         on_exit HttpClientDeferredLog::unlock(al);
         if (!log_masks.hasKey(id)) {
-            return False;
+            return;
         }
-        remove log_masks{id};
+        *code removed = remove log_masks{id};
         log_masker.setMasksIntern(log_masker_key, log_masks.values());
-        return True;
+        return removed;
     }
 
     #! Registers a mask

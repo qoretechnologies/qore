@@ -214,8 +214,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
         # the exceptions of the control plane are masked with the URL path mask of the router
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -239,8 +241,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
         # the exceptions of the control plane are masked with the URL path mask of the router
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -259,8 +263,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
         # the exceptions of the control plane are masked with the URL path mask of the router
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -279,8 +285,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         }
         # the exceptions of the control plane are masked with the URL path mask of the router
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;

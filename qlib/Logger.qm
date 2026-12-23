@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.7";
+    version = "1.8";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -342,6 +342,13 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_8 v1.8
+    - added @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()"
+      and @ref Logger::MaskingLoggerWrapper::maskHandledValue() "MaskingLoggerWrapper::maskHandledValue()", with which
+      code that masks an exception or a value that it handles fails closed when the masking fails, and the constant
+      @ref Logger::MaskFailedDesc "MaskFailedDesc"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
 
     @section logger_v1_7 v1.7
     - trusted code that acts for sandboxed code can give an object that it created for that code the host's logger with
@@ -5116,6 +5123,11 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
     }
 }
 
+#! The description of an exception that could not be masked (see MaskingLoggerWrapper::maskHandledException())
+/** @since Logger 1.8
+*/
+public const MaskFailedDesc = "the description of the exception is withheld, as it could not be masked";
+
 #! A logger wrapper that applies text masks to everything that it logs
 /** Each mask is a callback that receives a text and returns it with the parts that must not be logged replaced (for
     example secret URL path segments); the masks are applied in order.  The wrapper masks every logging method: the
@@ -5279,6 +5291,114 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
             }
         }
         return value;
+    }
+
+    #! Returns the masked form of the exception that an \c on_error or \c catch block handles; fails closed
+    /** For an \c on_error or \c catch block that masks or redacts the exception that it handles before it reaches the
+        caller: calls \a masker with the exception and returns its result, whose \c next key has the exceptions to
+        chain to the exception that the block rethrows.  If \a masker raises an exception, for any reason (also a
+        cancellation of the thread, an interrupt of its %Program or a limit of its sandbox, raised by the masks, by a
+        logger or by a method that a subclass overrides), or returns a value that is not a hash with a string \c err
+        key, the result is \a ex with the description @ref MaskFailedDesc, no argument and no chained exceptions (its
+        error code and location are kept), so that the text of the exception never reaches the caller unmasked; the
+        exception of \a masker is discarded: a cancellation of the thread stays requested and is raised again at its
+        next cancellation point (qore#9668).
+
+        If the argument of the result is equal to that of \a ex (nothing was masked in it), the result has the
+        argument of \a ex itself, so that code that recognizes an exception by its argument, such as
+        @ref Qore::Thread::CancellationScope::isOwn() "CancellationScope::isOwn()", recognizes the exception that the
+        block rethrows.
+
+        This method does not change the chain of the exception being handled: only the code of the
+        @ref Qore::Program "Program" whose block handles the exception can change it (see
+        @ref Qore::set_exception_chain() "set_exception_chain()"), and the code of a user module runs in a Program of
+        its own, so the block sets the chain itself, to the \c next key of the result, or drops it when it cannot be
+        set.
+
+        \a masker runs as any other code, not with the cancellation of the thread deferred, so that a mask or a method
+        that blocks can be cancelled.
+
+        @param ex the exception that the block handles
+        @param masker the code that returns the masked form of \a ex, or @ref nothing "NOTHING" if it needs no masking
+
+        @return the exception to rethrow, with the exceptions to chain to it in its \c next key, or
+        @ref nothing "NOTHING" if \a masker returned @ref nothing "NOTHING" (the exception is then raised as it is)
+
+        @par Example:
+        @code{.py}
+on_error {
+    *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+        return maskDiagnosticException(ex);
+    });
+    if (exists mex) {
+        # a function of the module that calls set_exception_chain() with mex.next, or with no chain if it fails
+        set_masked_chain(mex.next);
+        rethrow mex.err, mex.desc, mex.arg;
+    }
+}
+        @endcode
+
+        @note an exception that an \c on_error block raises does not replace the exception that the block handles: the
+        block's exception is chained to it, and the exception is raised with its own text; so a block that masks the
+        exception must not raise one itself, and this method raises none
+
+        @since Logger 1.8
+    */
+    static *hash<auto> maskHandledException(hash<ExceptionInfo> ex, code masker) {
+        auto rv;
+        bool failed;
+        try {
+            rv = masker(ex);
+            # a value that is not a hash with an error code cannot be rethrown as the exception
+            if (exists rv && (rv.typeCode() != NT_HASH || rv.err.typeCode() != NT_STRING)) {
+                failed = True;
+            }
+        } catch () {
+            failed = True;
+        }
+        if (failed) {
+            hash<auto> safe = ex - ("arg", "next");
+            safe.desc = MaskFailedDesc;
+            return safe;
+        }
+        # an argument that the masking left as it was is the exception's own (compared as values, as a mask returns a
+        # copy)
+        if (exists rv && rv.arg === ex.arg) {
+            rv.arg = ex.arg;
+        }
+        return rv;
+    }
+
+    #! Returns the masked form of a value that an \c on_error or \c catch block masks beside its exception; fails closed
+    /** For a value that such a block gives to the caller or logs, such as the information of a request: if \a masker
+        raises an exception, for any reason (see @ref maskHandledException()), or returns a value of another type than
+        \a value, the result is @ref nothing "NOTHING", and the exception of \a masker is discarded (qore#9668).
+
+        A masked value has the type of the value: a block assigns it where the value was, such as to a hash that holds
+        the information of a request, and an assignment of a value of another type would raise an exception in the
+        block itself, before it raises its own exception.
+
+        @param value the value to mask
+        @param masker the code that returns the masked form of \a value
+
+        @return the masked value, or @ref nothing "NOTHING" if it could not be masked or if \a masker returned a value
+        of another type than \a value (also a value for a \a value of @ref nothing "NOTHING")
+
+        @since Logger 1.8
+    */
+    static auto maskHandledValue(auto value, code masker) {
+        auto rv;
+        try {
+            rv = masker(value);
+        } catch () {
+            # the value is not given out
+            return;
+        }
+        # a result of another type is not given out
+        if (exists rv && rv.typeCode() != value.typeCode()) {
+            return;
+        }
+        return rv;
     }
 
     #! Applies masks to the description and argument of an exception and of the exceptions chained to it

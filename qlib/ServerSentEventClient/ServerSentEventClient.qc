@@ -2412,23 +2412,38 @@ sse.setEventQueue();
         {
             on_error {
                 *hash<auto> req_hdrs = info.headers ?? hdr;
-                hash<string, bool> req_set = getRequestHeaderSet();
                 # the request headers can hold credentials, such as an Authorization header made from the URL
                 # or credential-derived header options (qore#9536)
-                auto safe_info = RestClient::RestDiagnostics::redact(info, req_hdrs, sensitive_headers,
-                    redacted_value_headers);
-                if (safe_info.typeCode() == NT_HASH && safe_info.headers.typeCode() == NT_HASH && req_set) {
-                    safe_info.headers = RestClient::RestDiagnostics::headers(safe_info.headers, req_set);
+                auto safe_info = MaskingLoggerWrapper::maskHandledValue(info, auto sub (auto i) {
+                    hash<string, bool> req_set = getRequestHeaderSet();
+                    auto rv = RestClient::RestDiagnostics::redact(i, req_hdrs, sensitive_headers,
+                        redacted_value_headers);
+                    if (rv.typeCode() == NT_HASH && rv.headers.typeCode() == NT_HASH && req_set) {
+                        rv.headers = RestClient::RestDiagnostics::headers(rv.headers, req_set);
+                    }
+                    return rv;
+                });
+                # a failure of the log message does not stop the exception, which is raised masked below
+                try {
+                    logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
+                        (http_mask_url(get_masked_url(url)), maskConnectInfo(safe_info)));
+                } catch () {
+                    # the message is not logged
                 }
-                logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
-                    (http_mask_url(get_masked_url(url)), maskConnectInfo(safe_info)));
                 # the argument of the HTTP client's exception can hold the raw response headers and URLs (qore#8885)
                 # and echoed credential-derived header values (qore#9536)
-                hash<auto> safe_ex = RestClient::RestDiagnostics::redact($1, req_hdrs, sensitive_headers,
-                    redacted_value_headers);
+                *hash<auto> safe_ex = MaskingLoggerWrapper::maskHandledException($1,
+                    auto sub (hash<ExceptionInfo> ex) {
+                        hash<auto> rv = RestClient::RestDiagnostics::redact(ex, req_hdrs, sensitive_headers,
+                            redacted_value_headers);
+                        return rv + {
+                            "desc": sprintf("%s: info: %y", http_mask_data(rv.desc),
+                                maskConnectInfo(safe_info{"request-uri", "response-uri"})),
+                            "arg": maskConnectInfo(rv.arg),
+                        };
+                    });
                 ServerSentEventClient::setMaskedChain(safe_ex.next);
-                rethrow safe_ex.err, sprintf("%s: info: %y", http_mask_data(safe_ex.desc),
-                    maskConnectInfo(safe_info{"request-uri", "response-uri"})), maskConnectInfo(safe_ex.arg);
+                rethrow safe_ex.err, safe_ex.desc, safe_ex.arg;
             }
             # Use sendAndStream so the response body stays on the connection
             # for incremental reads via readServerSentEvent / readHTTPChunk.

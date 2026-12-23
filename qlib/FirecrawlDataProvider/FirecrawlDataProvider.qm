@@ -36,11 +36,12 @@
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 %requires json
+%requires Logger >= 1.8
 
 module FirecrawlDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "User module providing a data provider API for Firecrawl web scraping and crawling";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -557,6 +558,12 @@ sub set_masked_chain(*hash<auto> next) {
       the data provider factory for Firecrawl
 
     @section firecrawldataproviderrelnotes Release Notes
+
+    @subsection firecrawldataproviderv1_1 FirecrawlDataProvider v1.1
+    - an exception that the client cannot mask is raised with its error code and a fixed description,
+      without its argument or chained exceptions; requires Logger 1.8 (see
+      @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
 
     @subsection firecrawldataproviderv1_0 FirecrawlDataProvider v1.0
     - initial release

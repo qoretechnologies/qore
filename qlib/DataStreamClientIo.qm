@@ -34,11 +34,12 @@
 %requires yaml
 %requires json
 %requires Mime >= 1.7
+%requires Logger >= 1.8
 
 %modern
 
 module DataStreamClientIo {
-    version = "1.4";
+    version = "1.5";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -124,6 +125,12 @@ ds.recvDataStream(
     the answer has no error.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_5 DataStreamClientIo v1.5
+    - an exception that the client cannot mask is raised with its error code and a fixed description,
+      without its argument or chained exceptions; requires Logger 1.8 (see
+      @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
 
     @subsection datastreamclientiov1_4 DataStreamClientIo v1.4
     - when the source of a streamed request fails, the caller gets the source's exception, and the server never gets
@@ -394,8 +401,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             *hash<auto> hdr, *hash<RestClient::RestRequestContext> request_context) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -538,8 +547,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             *reference<hash<auto>> info, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -610,8 +621,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -685,8 +698,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -759,8 +774,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             *reference<hash<auto>> info, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -880,8 +897,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -1076,8 +1095,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
         on_error {
-            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
-            if (mex) {
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return maskDiagnosticException(ex);
+            });
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -1259,8 +1280,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             extractFinalHeaders(stream));
         # redact echoed sensitive and credential-derived request header values from streaming/Connect errors (qore#9536)
         on_error {
-            hash<auto> safe = RestClient::RestDiagnostics::redact($1, merged_hdr,
-                getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
             set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
@@ -1353,8 +1376,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_exit populateInfo(\info, method, effective_path, merged_hdr, rhdr);
         # redact echoed sensitive and credential-derived request header values from streaming/Connect errors (qore#9536)
         on_error {
-            hash<auto> safe = RestClient::RestDiagnostics::redact($1, merged_hdr,
-                getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
             set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
@@ -1440,8 +1465,10 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             extractFinalHeaders(stream));
         # redact echoed sensitive and credential-derived request header values from streaming/Connect errors (qore#9536)
         on_error {
-            hash<auto> safe = RestClient::RestDiagnostics::redact($1, merged_hdr,
-                getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
             set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }

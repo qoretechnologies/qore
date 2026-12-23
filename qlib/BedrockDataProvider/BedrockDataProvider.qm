@@ -32,7 +32,7 @@
 %requires RestSchemaActions
 %requires OpenApi3
 %requires json
-%requires Logger >= 1.7
+%requires Logger >= 1.8
 
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -200,6 +200,10 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
       @ref BedrockRestClient::BedrockAwsCredentialOptions "BedrockAwsCredentialOptions" list; requires
       BedrockRestClient 1.7.0
       (<a href="https://github.com/qoretechnologies/qore/issues/9924">issue 9924</a>)
+    - an exception that the client cannot mask is raised with its error code and a fixed description,
+      without its argument or chained exceptions (see
+      @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
 
     @subsection bedrockdataprovider_v1_6 BedrockDataProvider v1.6
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

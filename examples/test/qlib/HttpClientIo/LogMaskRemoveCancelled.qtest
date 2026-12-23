@@ -1,0 +1,219 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation at lock waits and in on_error blocks of a connection manager
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# HttpClientConnectionManager::removeLogMask() removes a registration also on a thread whose cancellation is
+# requested, such as in an on_error block that a cancellation runs, and the cancellation stays requested; also for a
+# caller in a Program with PO_NO_THREAD_CONTROL (qore#9668)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class LogMaskRemoveCancelledTest
+
+# an object that a mask captures; its destructor records the error of a call of the manager
+class MaskHolder {
+    private {
+        HttpClientConnectionManager mgr;
+        # records what the destructor saw
+        code record;
+    }
+
+    constructor(HttpClientConnectionManager mgr, code record) {
+        self.mgr = mgr;
+        self.record = record;
+    }
+
+    destructor() {
+        # the manager takes the lock of the masks, which the thread does not hold then
+        try {
+            mgr.removeLogMask(mgr.copyLogMask("0123456789abcdef"));
+        } catch (hash<ExceptionInfo> ex) {
+            record("mgr", ex.err);
+        }
+    }
+
+    string mask(string text) {
+        return text;
+    }
+}
+
+class LogMaskRemoveCancelledTest inherits QUnit::Test {
+    public {
+        const Marker = "MARKER-9668";
+    }
+
+    constructor() : QUnit::Test("LogMaskRemoveCancelled", "1.0", \ARGV) {
+        addTestCase("a registration is removed on a thread whose cancellation is requested", \cancelledTest());
+        addTestCase("an unknown registration on a thread whose cancellation is requested", \unknownTest());
+        addTestCase("an on_error block of a thread that is cancelled while it waits removes the registration",
+            \onErrorTest());
+        addTestCase("a caller in a Program with PO_NO_THREAD_CONTROL removes a registration, also when cancelled",
+            \noThreadControlTest());
+        addTestCase("the objects that a removed mask captured are destroyed after the deferral and the lock",
+            \releaseTest());
+        set_return_value(main());
+    }
+
+    # a mask that replaces the marker
+    private static code<string(string)> mask() {
+        return string sub (string text) {
+            return replace(text, Marker, "<masked-marker>");
+        };
+    }
+
+    # True if the manager knows the registration (copyLogMask() raises an exception for one that it does not know)
+    private static bool known(HttpClientConnectionManager mgr, string id) {
+        try {
+            mgr.removeLogMask(mgr.copyLogMask(id));
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTP-CLIENT-LOG-MASK-ERROR") {
+                return False;
+            }
+            rethrow;
+        }
+    }
+
+    # runs code in a thread whose cancellation is requested; returns the result, the error of the code, and the
+    # error of a cancellation point after the code
+    private static hash<auto> inCancelled(code c) {
+        hash<auto> rv;
+        Counter done(1);
+        Counter go(1);
+        int tid = background sub () {
+            on_exit done.dec();
+            # the wait is no cancellation point
+            defer_thread_cancel(sub () {
+                go.waitForZero();
+            });
+            try {
+                rv.value = c();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.err = ex.err;
+            }
+            # the cancellation stays requested
+            try {
+                Mutex m();
+                m.lock();
+                m.unlock();
+            } catch (hash<ExceptionInfo> ex) {
+                rv.after = ex.err;
+            }
+            clear_thread_cancel();
+        }();
+        cancel_thread(tid);
+        go.dec();
+        done.waitForZero();
+        return rv;
+    }
+
+    cancelledTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        string id = mgr.addLogMask(mask());
+        assertTrue(known(mgr, id), "premise: the registration is known");
+        hash<auto> r = inCancelled(auto sub () {
+            return mgr.removeLogMask(id);
+        });
+        assertEq(NOTHING, r.err, "removeLogMask() raises no exception");
+        assertEq(True, r.value, "the registration was removed");
+        assertEq("THREAD-CANCELLED", r.after, "the cancellation stays requested");
+        assertFalse(known(mgr, id), "the manager no longer knows the registration");
+
+    }
+
+    unknownTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        hash<auto> r = inCancelled(auto sub () {
+            return mgr.removeLogMask("0123456789abcdef");
+        });
+        assertEq(NOTHING, r.err, "removeLogMask() raises no exception");
+        assertEq(False, r.value, "an unknown registration is not removed");
+        assertEq("THREAD-CANCELLED", r.after, "the cancellation stays requested");
+    }
+
+    onErrorTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        hash<auto> result;
+        Counter waiting(1);
+        Counter never(1);
+        Counter done(1);
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                string id = mgr.addLogMask(mask());
+                result.id = id;
+                on_error mgr.removeLogMask(id);
+                waiting.dec();
+                # a cancellation point: the cancellation ends the wait
+                never.waitForZero();
+            } catch (hash<ExceptionInfo> ex) {
+                result.err = ex.err;
+                result.next = ex.next.err;
+            }
+            clear_thread_cancel();
+        }();
+        waiting.waitForZero();
+        cancel_thread(tid);
+        done.waitForZero();
+        assertEq("THREAD-CANCELLED", result.err, "the wait was cancelled");
+        assertEq(NOTHING, result.next, "the on_error block raised no exception");
+        assertFalse(known(mgr, result.id), "the on_error block removed the registration");
+    }
+
+    noThreadControlTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_THREAD_CONTROL);
+        p.parse("auto sub remove_mask(object mgr, string id) { return mgr.removeLogMask(id); }", "no-thread-control");
+        string id = mgr.addLogMask(mask());
+        assertEq(True, p.callFunction("remove_mask", mgr, id), "the registration is removed");
+        assertFalse(known(mgr, id), "the manager no longer knows the registration");
+
+        id = mgr.addLogMask(mask());
+        hash<auto> r = inCancelled(auto sub () {
+            return p.callFunction("remove_mask", mgr, id);
+        });
+        assertEq(NOTHING, r.err, "removeLogMask() raises no exception on a cancelled thread");
+        assertEq(True, r.value, "the registration is removed on a cancelled thread");
+        assertEq("THREAD-CANCELLED", r.after, "the cancellation stays requested");
+        assertFalse(known(mgr, id), "the manager no longer knows the registration after the cancelled removal");
+    }
+
+    # the destructor of an object of a trusted class runs with the cancellation of its thread deferred (see
+    # Qore::defer_thread_cancel()), so only the lock is checked here
+    releaseTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        hash<auto> seen;
+        string id;
+        {
+            MaskHolder h(mgr, sub (string key, auto value) {
+                seen{key} = value;
+            });
+            # the registration holds the last reference to the holder
+            id = mgr.addLogMask(string sub (string text) {
+                return h.mask(text);
+            });
+        }
+        assertEq(NOTHING, seen.mgr, "premise: the holder is alive");
+        hash<auto> r = inCancelled(auto sub () {
+            return mgr.removeLogMask(id);
+        });
+        assertEq(True, r.value, "the registration was removed");
+        assertEq(NOTHING, r.err, "removeLogMask() raises no exception");
+        # the destructor ran after the removal released the lock of the masks: the manager answers for the unknown
+        # registration, with no error of the lock
+        assertEq("HTTP-CLIENT-LOG-MASK-ERROR", seen.mgr, "the destructor runs without the lock of the masks held");
+        assertFalse(known(mgr, id), "the manager no longer knows the registration");
+    }
+}

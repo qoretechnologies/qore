@@ -1,0 +1,204 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# test-platform: macos - thread cancellation in the callbacks of streamed HTTP requests with sockets
+
+/*  The request information that the DataStreamClient stream methods give for a request that raises an exception has
+    the credentials of the request and the user information of the URLs of the response redacted also when the thread
+    is cancelled in a callback of the stream; the information that cannot be redacted is not given (qore#9668)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires yaml
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires QUnit
+
+%exec-class DataStreamClientCancelledInfoTest
+
+#! Answers each request with a chunked YAML response whose headers echo the Authorization header of the request and
+#! have a URL with credentials
+class EchoServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket srv();
+        Counter running(1);
+        bool stop;
+    }
+
+    constructor() {
+        srv.bind("127.0.0.1:0");
+        srv.listen();
+        port = srv.getSocketInfo().port;
+        background run();
+    }
+
+    destructor() {
+        stop = True;
+        # wakes the accept
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 5s);
+            s.close();
+        } catch () {
+            # the server is gone
+        }
+        running.waitForZero();
+        srv.close();
+    }
+
+    private run() {
+        on_exit running.dec();
+        while (True) {
+            *Socket s = srv.accept(30s);
+            if (stop || !s) {
+                break;
+            }
+            try {
+                hash<auto> hdr = s.readHTTPHeader(10s);
+                s.send("HTTP/1.1 200 OK\r\nContent-Type: text/x-yaml\r\nX-Echo: " + hdr.authorization
+                    + "\r\nLocation: http://user:UrlSecret9668@example.com/\r\nTransfer-Encoding: chunked\r\n\r\n"
+                    "6\r\n--- 1\n\r\n0\r\n\r\n");
+            } catch () {
+                # the connection of the destructor, or one that the client closed
+            }
+            s.close();
+        }
+    }
+}
+
+# a client whose redaction of the diagnostics raises an exception
+class FailingRedactionClient inherits DataStreamClient {
+    constructor(hash<auto> opts) : DataStreamClient(opts, True) {
+    }
+
+    auto getSafeDiagnostic(auto value, *hash<auto> request_headers) {
+        throw "SUBCLASS-REDACTION", "the redaction failed";
+    }
+}
+
+# a client whose redaction of the diagnostics returns a value of another type
+class StringRedactionClient inherits DataStreamClient {
+    constructor(hash<auto> opts) : DataStreamClient(opts, True) {
+    }
+
+    auto getSafeDiagnostic(auto value, *hash<auto> request_headers) {
+        return "redacted as a string";
+    }
+}
+
+class DataStreamClientCancelledInfoTest inherits QUnit::Test {
+    private {
+        EchoServer server;
+
+        const Token = "HdrSecret9668Token";
+        const Hdr = {"Authorization": "Bearer " + Token};
+    }
+
+    constructor() : QUnit::Test("DataStreamClientCancelledInfo", "1.0", \ARGV) {
+        foreach string method in (("recvDataStream", "getRawStream", "sendDataStream", "sendRawStream")) {
+            foreach string how in (("raise", "cancel", "basic", "redaction", "string")) {
+                string what;
+                switch (how) {
+                    case "raise": what = "whose callback raises an exception"; break;
+                    case "cancel": what = "whose callback is cancelled"; break;
+                    case "basic": what = "with the user and password of the URL whose callback is cancelled"; break;
+                    case "redaction": what = "whose redaction raises an exception"; break;
+                    case "string": what = "whose redaction returns a value of another type"; break;
+                }
+                addTestCase(sprintf("%s: the information of a request %s", method, what), \infoTest(),
+                    (method, how));
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new EchoServer();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    # has another thread cancel this one, as a thread cannot cancel itself, then reaches a cancellation point
+    private static cancelHere() {
+        int tid = gettid();
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            cancel_thread(tid);
+        }();
+        # the wait is no cancellation point
+        defer_thread_cancel(sub () {
+            c.waitForZero();
+        });
+        Mutex m();
+        m.lock();
+        m.unlock();
+    }
+
+    infoTest(string method, string how) {
+        # the Basic credential that the client sends for the user and password of its URL
+        string basic = make_base64_string("user9668:BasicPass9668");
+        DataStreamClient dc = how == "redaction"
+            ? new FailingRedactionClient({"url": "http://127.0.0.1:" + server.port})
+            : how == "string"
+            ? new StringRedactionClient({"url": "http://127.0.0.1:" + server.port})
+            : new DataStreamClient({"url": how == "basic"
+                ? "http://user9668:BasicPass9668@127.0.0.1:" + server.port
+                : "http://127.0.0.1:" + server.port}, True);
+        # the request headers: the Basic credential is the client's own
+        *hash<auto> req_hdr = how == "basic" ? NOTHING : Hdr;
+        hash<auto> result;
+        Counter done(1);
+        code cb = sub () {
+            if (how == "cancel" || how == "basic") {
+                DataStreamClientCancelledInfoTest::cancelHere();
+            }
+            throw "CALLBACK-ERROR", "the callback failed";
+        };
+        background sub () {
+            on_exit done.dec();
+            hash<auto> info;
+            try {
+                switch (method) {
+                    case "recvDataStream":
+                        dc.recvDataStream(sub (auto v) { cb(); }, sub (*string e) {}, "GET", "/x", NOTHING, 0,
+                            \info, req_hdr);
+                        break;
+                    case "getRawStream":
+                        dc.getRawStream(sub (auto v) { cb(); }, "GET", "/x", NOTHING, 0, \info, req_hdr);
+                        break;
+                    case "sendDataStream":
+                        dc.sendDataStream(auto sub () { cb(); }, "POST", "/x", 0, \info, req_hdr);
+                        break;
+                    case "sendRawStream":
+                        dc.sendRawStream(auto sub () { cb(); }, "POST", "/x", 0, \info, req_hdr);
+                        break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                result.ex = ex;
+            }
+            result.info = info;
+            result.cancelled = thread_cancelled();
+            clear_thread_cancel();
+        }();
+        done.waitForZero();
+        assertTrue(exists result.ex, "the request raised an exception");
+        assertEq(-1, sprintf("%y", result.ex).find("RUNTIME-TYPE-ERROR"), "the block raises no exception of its own");
+        assertEq(how == "cancel" || how == "basic", result.cancelled, "the cancellation stays requested");
+        string info = sprintf("%y", result.info);
+        assertEq(-1, info.find(Token), "the token of the request is not in the information");
+        assertEq(-1, info.find("UrlSecret9668"), "the password of a URL of the response is not in the information");
+        assertEq(-1, info.find(basic), "the Basic credential of the client is not in the information");
+        assertEq(-1, info.find("BasicPass9668"), "the password of the client is not in the information");
+    }
+}

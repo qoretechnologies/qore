@@ -342,6 +342,9 @@ if (state == HttpClientConnectionState::Draining) {
     - a request whose caller is interrupted or cancelled while it waits for the response is cancelled as well, and it no
       longer keeps its place on the connection
       (<a href="https://github.com/qoretechnologies/qore/issues/9806">issue 9806</a>)
+    - @ref HttpClientIo::HttpClientConnectionManager::removeLogMask() "HttpClientConnectionManager::removeLogMask()"
+      removes the registration also on a thread that is cancelled, which left the mask registered
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
 
     @subsection httpclientio_v1_15 Version 1.15
     - the origins that TLS client credentials are bound to and the URLs checked against them are read strictly in

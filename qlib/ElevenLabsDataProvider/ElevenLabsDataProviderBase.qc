@@ -268,8 +268,12 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         # its request through the connection manager rather than through the request methods of the client
         # (qore#8799)
         on_error {
-            *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
-            if (mex) {
+            *hash<auto> mex = rest
+                ? MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return rest.maskDiagnosticException(ex);
+                })
+                : NOTHING;
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
@@ -348,8 +352,12 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         # its request through the connection manager rather than through the request methods of the client
         # (qore#8799)
         on_error {
-            *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
-            if (mex) {
+            *hash<auto> mex = rest
+                ? MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    return rest.maskDiagnosticException(ex);
+                })
+                : NOTHING;
+            if (exists mex) {
                 # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                 set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
