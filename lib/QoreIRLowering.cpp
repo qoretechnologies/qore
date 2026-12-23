@@ -1221,8 +1221,16 @@ static bool qoreIrGetSinglePositionalCallArgNoHoles(const FunctionCallBase* call
     return true;
 }
 
+//! Returns true if only code that names a variable can change it or the container that it holds
+/** Functions, methods and destructors can change a variable of the top-level code without a reference to it, and a weak
+    reference, on either side, shares the container (qore#9879)
+*/
+static bool qoreIrIsChangedByNameOnly(const LocalVar* local) {
+    return !local->closureUse() && !local->isTopLevel() && !local->isWeakSource() && !local->isWeakAssigned();
+}
+
 static bool qoreIrIsAssignedPlainListLocal(LocalVar* local) {
-    if (!local || local->closureUse() || !local->isAssigned()) {
+    if (!local || !qoreIrIsChangedByNameOnly(local) || !local->isAssigned()) {
         return false;
     }
     const QoreTypeInfo* type_info = local->parseGetTypeInfo();
@@ -1230,7 +1238,7 @@ static bool qoreIrIsAssignedPlainListLocal(LocalVar* local) {
 }
 
 static bool qoreIrIsAssignedPlainStringLocal(LocalVar* local) {
-    if (!local || local->closureUse() || !local->isAssigned()) {
+    if (!local || !qoreIrIsChangedByNameOnly(local) || !local->isAssigned()) {
         return false;
     }
     const QoreTypeInfo* type_info = local->parseGetTypeInfo();
@@ -1325,21 +1333,31 @@ static LocalVar* qoreIrGetHoistableGlobalStringLengthLocal(const QoreValue& expr
     return qoreIrIsAssignedPlainStringLocal(local) ? local : nullptr;
 }
 
-static bool qoreIrStatementBlockInvalidatesListSizeHoist(const StatementBlock* block,
-        const std::unordered_set<LocalVar*>& candidates);
-
 static bool qoreIrListSizeHoistAnalysisCancelled(size_t count) {
     return count && count % 100 == 0 && qore_check_cancel(nullptr, "IR list-size hoist analysis");
 }
 
+//! Local variables that code must not change: those that the stable selectors of a list of selectors read (see
+//! qore_ir_selector_is_stable()), or those whose sizes are read once before a loop
+typedef std::vector<const LocalVar*> qore_ir_selector_locals_t;
+
+static bool qoreIrStatementBlockInvalidatesListSizeHoist(const StatementBlock* block,
+        const qore_ir_selector_locals_t& candidates);
+static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_selector_locals_t& locals);
+static bool qore_ir_stmt_may_write_locals(const AbstractStatement* stmt, const qore_ir_selector_locals_t& locals);
+
 static bool qoreIrIsDirectNonCandidateLocalLValue(const QoreValue& expr,
-        const std::unordered_set<LocalVar*>& candidates) {
+        const qore_ir_selector_locals_t& candidates) {
     const VarRefNode* var = qoreIrGetDirectLocalVarRef(expr);
-    return var && candidates.find(var->ref.id) == candidates.end();
+    return var && std::find(candidates.begin(), candidates.end(), var->ref.id) == candidates.end();
 }
 
+//! Returns true if evaluating \a expr can change one of \a candidates, or if it runs code that rules the hoist out
+/** Any kind of expression that is not handled here is left to qore_ir_expr_may_write_locals(), which returns true for a
+    kind that it does not know (qore#9879)
+*/
 static bool qoreIrExpressionInvalidatesListSizeHoist(const QoreValue& expr,
-        const std::unordered_set<LocalVar*>& candidates) {
+        const qore_ir_selector_locals_t& candidates) {
     if (!expr.hasNode()) {
         return false;
     }
@@ -1391,9 +1409,10 @@ static bool qoreIrExpressionInvalidatesListSizeHoist(const QoreValue& expr,
             || qoreIrExpressionInvalidatesListSizeHoist(sub->getRight(), candidates);
     }
     if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
-        return qoreIrExpressionInvalidatesListSizeHoist(hd->getLeft(), candidates);
+        return qoreIrExpressionInvalidatesListSizeHoist(hd->getLeft(), candidates)
+            || qoreIrExpressionInvalidatesListSizeHoist(hd->getRight(), candidates);
     }
-    return false;
+    return qore_ir_expr_may_write_locals(expr, candidates);
 }
 
 static void qoreIrCollectListSizeHoistCandidates(const QoreValue& expr,
@@ -1568,8 +1587,12 @@ static void qoreIrCollectListSizeHoistCandidates(const QoreValue& expr,
     }
 }
 
+//! Returns true if executing \a stmt can change one of \a candidates, or if it runs code that rules the hoist out
+/** Any kind of statement that is not handled here (a nested block, a switch or context statement, a block exit handler)
+    is left to qore_ir_stmt_may_write_locals(), which returns true for a kind that it does not know (qore#9879)
+*/
 static bool qoreIrStatementInvalidatesListSizeHoist(const AbstractStatement* stmt,
-        const std::unordered_set<LocalVar*>& candidates) {
+        const qore_ir_selector_locals_t& candidates) {
     if (!stmt) {
         return false;
     }
@@ -1593,11 +1616,11 @@ static bool qoreIrStatementInvalidatesListSizeHoist(const AbstractStatement* stm
             || dynamic_cast<const TryStatement*>(stmt)) {
         return true;
     }
-    return false;
+    return qore_ir_stmt_may_write_locals(stmt, candidates);
 }
 
 static bool qoreIrStatementBlockInvalidatesListSizeHoist(const StatementBlock* block,
-        const std::unordered_set<LocalVar*>& candidates) {
+        const qore_ir_selector_locals_t& candidates) {
     if (!block) {
         return false;
     }
@@ -1675,9 +1698,10 @@ static QoreIRLoopInvariantHoists qoreIrHoistLoopInvariantValues(QoreIRLowering& 
     if (cancelled || (list_candidates.empty() && value_candidates.empty())) {
         return {};
     }
-    if (qoreIrExpressionInvalidatesListSizeHoist(cond, invalidation_candidates)
-            || qoreIrExpressionInvalidatesListSizeHoist(iter, invalidation_candidates)
-            || qoreIrStatementBlockInvalidatesListSizeHoist(body, invalidation_candidates)) {
+    const qore_ir_selector_locals_t invalidation_locals(invalidation_candidates.begin(), invalidation_candidates.end());
+    if (qoreIrExpressionInvalidatesListSizeHoist(cond, invalidation_locals)
+            || qoreIrExpressionInvalidatesListSizeHoist(iter, invalidation_locals)
+            || qoreIrStatementBlockInvalidatesListSizeHoist(body, invalidation_locals)) {
         return {};
     }
 
@@ -7844,6 +7868,24 @@ struct ClearInlineHandlerUnwindMark {
 bool QoreIRLowering::lowerHandlerAtExit(const InlineHandler& handler, size_t keep_handlers, std::string& error,
         size_t barrier_depth, uint32_t scope_id, const QoreProgramLocation* scope_loc, bool set_exception_target,
         QoreIRBasicBlock* handler_exception_target, bool last_run) {
+    // the sizes and values read before a loop are those of the loop's code: a handler of a block around the loop, which
+    // is lowered here for a return in the loop, can change the variables before it reads them (qore#9879)
+    struct LoopInvariantSuspension {
+        QoreIRLowering& lowering;
+        decltype(QoreIRLowering::loop_invariant_list_sizes) list_sizes;
+        decltype(QoreIRLowering::loop_invariant_values) values;
+
+        explicit LoopInvariantSuspension(QoreIRLowering& lowering) : lowering(lowering) {
+            list_sizes.swap(lowering.loop_invariant_list_sizes);
+            values.swap(lowering.loop_invariant_values);
+        }
+
+        ~LoopInvariantSuspension() {
+            list_sizes.swap(lowering.loop_invariant_list_sizes);
+            values.swap(lowering.loop_invariant_values);
+        }
+    } loop_invariant_suspension(*this);
+
     if (scope_id) {
         // The handler and the handlers registered after it are dropped from the scope at runtime: the
         // handler's code follows inline, so a non-local exit in it cannot fire it again, and the later ones
@@ -14203,8 +14245,6 @@ QoreIRValue QoreIRLowering::lowerShiftRightEquals(const QoreValue& expr, std::st
     selector of a list of selectors, and the end of a range, only after the code before it has run without an
     exception (qore#5665).
 */
-//! The locals that the stable selectors of a list of selectors read; see qore_ir_selector_is_stable()
-typedef std::vector<const LocalVar*> qore_ir_selector_locals_t;
 
 //! Where a stable selector expression is used; see qore_ir_selector_is_stable()
 enum class qore_ir_selector_use_e {
@@ -14250,7 +14290,7 @@ static bool qore_ir_selector_is_stable(const QoreValue& expr, qore_ir_selector_u
         return !(use == qore_ir_selector_use_e::RangeBound && expr.isNothing());
     }
     if (auto* var = dynamic_cast<const VarRefNode*>(node)) {
-        if (var->getType() != VT_LOCAL || !var->ref.id || var->ref.id->closureUse()) {
+        if (var->getType() != VT_LOCAL || !var->ref.id || !qoreIrIsChangedByNameOnly(var->ref.id)) {
             return false;
         }
         const QoreTypeInfo* ti = var->ref.id->getTypeInfo();
@@ -14700,7 +14740,8 @@ QoreIRValue QoreIRLowering::lowerListSelectorSteps(const QoreSquareBracketsOpera
     return result;
 }
 
-//! Returns true if \a locals holds the root variable of the lvalue \a lvalue, or if the root is not known
+//! Returns true if \a locals holds the root variable of the lvalue \a lvalue, or if the root is not known, or if an
+//! index or key of the lvalue can write one of \a locals
 static bool qore_ir_lvalue_root_in(const QoreValue& lvalue, const qore_ir_selector_locals_t& locals) {
     QoreValue n = lvalue;
     for (unsigned depth = 0; depth < 1000; ++depth) {
@@ -14715,10 +14756,16 @@ static bool qore_ir_lvalue_root_in(const QoreValue& lvalue, const qore_ir_select
             return false;
         }
         if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+            if (qore_ir_expr_may_write_locals(sb->getRight(), locals)) {
+                return true;
+            }
             n = sb->getLeft();
             continue;
         }
         if (auto* hd = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+            if (qore_ir_expr_may_write_locals(hd->getRight(), locals)) {
+                return true;
+            }
             n = hd->getLeft();
             continue;
         }
@@ -14735,7 +14782,10 @@ static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_s
         return false;
     }
     const AbstractQoreNode* node = expr.getInternalNode();
-    if (node->is_value() || dynamic_cast<const VarRefNode*>(node) || dynamic_cast<const SelfVarrefNode*>(node)
+    // a declaration with arguments (ex: T x(args)) is a variable reference also, and it evaluates the arguments
+    auto* new_object = dynamic_cast<const VarRefNewObjectNode*>(node);
+    if (node->is_value() || (!new_object && dynamic_cast<const VarRefNode*>(node))
+            || dynamic_cast<const SelfVarrefNode*>(node) || dynamic_cast<const StaticClassVarRefNode*>(node)
             || dynamic_cast<const QoreImplicitArgumentNode*>(node)
             || dynamic_cast<const QoreImplicitElementNode*>(node)) {
         return false;
@@ -14761,6 +14811,14 @@ static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_s
         }
         return false;
     };
+    if (new_object) {
+        if (std::find(locals.begin(), locals.end(), new_object->ref.id) != locals.end()) {
+            return true;
+        }
+        // the elements of a list with a complex type are kept apart from the arguments
+        return args_may_write(new_object->getParseArgs(), new_object->getArgs())
+            || qore_ir_expr_may_write_locals(new_object->getNewArgs(), locals);
+    }
     // an operator that writes an lvalue writes one of the locals if the lvalue's root is one
     if (dynamic_cast<const LValueOperatorNode*>(node)) {
         if (auto* binop = dynamic_cast<const QoreBinaryOperatorNode<LValueOperatorNode>*>(node)) {
@@ -14791,6 +14849,9 @@ static bool qore_ir_expr_may_write_locals(const QoreValue& expr, const qore_ir_s
     }
     if (auto* unop = dynamic_cast<const QoreSingleExpressionOperatorNode<>*>(node)) {
         return qore_ir_expr_may_write_locals(unop->getExp(), locals);
+    }
+    if (auto* ex = dynamic_cast<const QoreExistsOperatorNode*>(node)) {
+        return qore_ir_expr_may_write_locals(ex->getExp(), locals);
     }
     if (auto* top = dynamic_cast<const QoreNOperatorNodeBase<3>*>(node)) {
         for (unsigned i = 0; i < 3; ++i) {
@@ -14855,6 +14916,14 @@ static bool qore_ir_stmt_may_write_locals(const AbstractStatement* stmt, const q
     if (dynamic_cast<const BreakStatement*>(stmt) || dynamic_cast<const ContinueStatement*>(stmt)) {
         return false;
     }
+    if (auto* s = dynamic_cast<const AssertStatement*>(stmt)) {
+        return qore_ir_expr_may_write_locals(s->getCondition(), locals)
+            || qore_ir_expr_may_write_locals(s->getMessage(), locals);
+    }
+    if (auto* s = dynamic_cast<const DebugStatement*>(stmt)) {
+        return qore_ir_expr_may_write_locals(s->getExpression(), locals)
+            || qore_ir_block_may_write_locals(s->getBlock(), locals);
+    }
     if (auto* s = dynamic_cast<const IfStatement*>(stmt)) {
         return qore_ir_expr_may_write_locals(s->getCond(), locals)
             || qore_ir_block_may_write_locals(s->getIfCode(), locals)
@@ -14873,6 +14942,20 @@ static bool qore_ir_stmt_may_write_locals(const AbstractStatement* stmt, const q
             || qore_ir_expr_may_write_locals(s->getCond(), locals)
             || qore_ir_expr_may_write_locals(s->getIterator(), locals)
             || qore_ir_block_may_write_locals(s->getCode(), locals);
+    }
+    if (auto* s = dynamic_cast<const SwitchStatement*>(stmt)) {
+        if (qore_ir_expr_may_write_locals(s->getSwitchExp(), locals)) {
+            return true;
+        }
+        for (const CaseNode* c = s->getCases(); c; c = c->next) {
+            if (qore_ir_expr_may_write_locals(c->val, locals) || qore_ir_block_may_write_locals(c->code, locals)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if (auto* s = dynamic_cast<const OnBlockExitStatement*>(stmt)) {
+        return qore_ir_block_may_write_locals(s->getCode(), locals);
     }
     if (auto* s = dynamic_cast<const ForEachStatement*>(stmt)) {
         return qore_ir_lvalue_root_in(s->getVar(), locals)
