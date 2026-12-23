@@ -1,0 +1,303 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires BackgroundCalledLib
+
+#! a library module for BackgroundCallingProgram.qc: threads that the code of the module starts in each form of a call
+#! (qore#9827)
+module BackgroundCallingLib {
+    version = "1.0";
+    desc = "test library module that starts threads with each form of a call";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+}
+
+public namespace BackgroundCallingLib {
+#! Starts threads, and captures the context of its callers for them
+public class Starter {
+    private:internal {
+        Queue tasks();
+        Queue replies();
+        code<nothing()> member = sub () { look(tasks, replies); };
+    }
+
+    public {
+        const Forms = ("function", "function, closure argument", "public function", "static method",
+            "static method, closure argument", "method", "method, closure argument", "closure", "closure, closure argument",
+            "function reference", "function reference, closure argument", "static method reference", "method reference",
+            "variable in a hash", "member", "call_function()", "call_object_method()", "expression", "on_exit handler",
+            "on_error handler", "on_error handler in the thread's function", "on_success handler");
+    }
+
+    #! starts a thread with the form of a call and returns what its code sees
+    hash<auto> check(string form) {
+        start(form);
+        tasks.push(get_call_context());
+        return replies.get(60s);
+    }
+
+    private:internal start(string form) {
+        Queue t = tasks;
+        Queue r = replies;
+        Starter s = self;
+        switch (form) {
+            case "function": background look(t, r); break;
+            case "function, closure argument": background call(sub () { look(t, r); }); break;
+            case "public function": background public_look(t, r); break;
+            case "static method": background Starter::staticLook(t, r); break;
+            case "static method, closure argument": background Starter::staticCall(sub () { look(t, r); }); break;
+            case "method": background s.methodLook(); break;
+            case "method, closure argument": background s.methodCall(sub () { look(t, r); }); break;
+            case "closure": background sub () { look(t, r); }(); break;
+            case "closure, closure argument":
+                background sub (code<nothing()> c) { c(); }(sub () { look(t, r); });
+                break;
+            case "function reference": { code f = \look(); background f(t, r); break; }
+            case "function reference, closure argument": {
+                code f = \call();
+                background f(sub () { look(t, r); });
+                break;
+            }
+            case "static method reference": { code f = \Starter::staticLook(); background f(t, r); break; }
+            case "method reference": { code f = \s.methodLook(); background f(); break; }
+            case "variable in a hash": {
+                hash<string, code> h = {"f": \call()};
+                background h.f(sub () { look(t, r); });
+                break;
+            }
+            case "member": { code f = member; background f(); break; }
+            case "call_function()": { code f = \call(); background call_function(f, sub () { look(t, r); }); break; }
+            case "call_object_method()": background call_object_method(s, "methodLook"); break;
+            # a call in an argument, whose value the thread computes, and a call after it
+            case "expression": background take(give(t), call(sub () {}), r); break;
+            case "on_exit handler": background exit_handler(t, r); break;
+            case "on_error handler": background error_handler(t, r); break;
+            case "on_error handler in the thread's function": background catch_errors(\failing(), t, r); break;
+            case "on_success handler": background success_handler(t, r); break;
+        }
+    }
+
+    static staticLook(Queue t, Queue r) {
+        look(t, r);
+    }
+
+    static staticCall(code<nothing()> c) {
+        c();
+    }
+
+    methodLook() {
+        look(tasks, replies);
+    }
+
+    methodCall(code<nothing()> c) {
+        c();
+    }
+}
+
+#! returns whether the module code runs for an application, and whether a module that it calls can use the domain
+public string sub calling_domain(string domain) {
+    return (exists get_call_context().applicationId() ? "application, " : "no application, ") + use_domain(domain);
+}
+
+#! the forms of a call in the code of this module; see in_module()
+public const ModuleForms = ("on_exit", "on_exit with an exception", "on_success", "on_error", "on_error in a method",
+    "on_error in a static method", "on_error in a closure", "closure in on_error", "map in on_error", "sort() in on_error",
+    "destructor", "destructor with an exception", "catch", "background", "background argument", "background with on_error",
+    "background with thread_exit");
+
+#! holds the result of a form
+class Result {
+    public {
+        Queue q();
+    }
+    method(string domain) { on_error q.push(calling_domain(domain)); throw "TEST-ERROR"; }
+    static staticMethod(Result r, string domain) { on_error r.q.push(calling_domain(domain)); throw "TEST-ERROR"; }
+}
+
+#! calls the other module in its destructor
+class Destroyed {
+    private {
+        Result r;
+        string domain;
+    }
+    constructor(Result r, string domain) { self.r = r; self.domain = domain; }
+    destructor() { r.q.push(calling_domain(domain)); }
+}
+
+sub module_on_exit(Result r, string domain, bool error) {
+    on_exit r.q.push(calling_domain(domain));
+    if (error) {
+        throw "TEST-ERROR";
+    }
+}
+
+sub module_on_success(Result r, string domain) {
+    on_success r.q.push(calling_domain(domain));
+}
+
+sub module_on_error(Result r, string domain) {
+    on_error r.q.push(calling_domain(domain));
+    throw "TEST-ERROR";
+}
+
+sub module_closure_in_on_error(Result r, string domain) {
+    code c = sub () { r.q.push(calling_domain(domain)); };
+    on_error c();
+    throw "TEST-ERROR";
+}
+
+sub module_map_in_on_error(Result r, string domain) {
+    on_error map r.q.push(calling_domain($1)), (domain,);
+    throw "TEST-ERROR";
+}
+
+sub module_sort_in_on_error(Result r, string domain) {
+    on_error sort((2, 1), int sub (int a, int b) { r.q.push(calling_domain(domain)); return a <=> b; });
+    throw "TEST-ERROR";
+}
+
+sub module_destructor(Result r, string domain, bool error) {
+    Destroyed d(r, domain);
+    if (error) {
+        throw "TEST-ERROR";
+    }
+}
+
+sub module_caught(Result r, string domain) {
+    try {
+        module_on_error(r, domain);
+    } catch () {
+    }
+}
+
+sub module_thread_exit(Result r, string domain) {
+    on_exit r.q.push(calling_domain(domain));
+    thread_exit;
+}
+
+#! calls the other module in the form of a call in the code of this module, and returns the state as calling_domain() does
+public string sub in_module(string form, string domain) {
+    Result r();
+    try {
+        switch (form) {
+            case "on_exit": module_on_exit(r, domain, False); break;
+            case "on_exit with an exception": module_on_exit(r, domain, True); break;
+            case "on_success": module_on_success(r, domain); break;
+            case "on_error": module_on_error(r, domain); break;
+            case "on_error in a method": r.method(domain); break;
+            case "on_error in a static method": Result::staticMethod(r, domain); break;
+            case "on_error in a closure": {
+                code c = sub () { on_error r.q.push(calling_domain(domain)); throw "TEST-ERROR"; };
+                c();
+                break;
+            }
+            case "closure in on_error": module_closure_in_on_error(r, domain); break;
+            case "map in on_error": module_map_in_on_error(r, domain); break;
+            case "sort() in on_error": module_sort_in_on_error(r, domain); break;
+            case "destructor": module_destructor(r, domain, False); break;
+            case "destructor with an exception": module_destructor(r, domain, True); break;
+            case "catch": {
+                try {
+                    throw "TEST-ERROR";
+                } catch () {
+                    r.q.push(calling_domain(domain));
+                }
+                break;
+            }
+            case "background": background module_on_success(r, domain); break;
+            case "background argument": background r.q.push(calling_domain(domain)); break;
+            case "background with on_error": background module_caught(r, domain); break;
+            case "background with thread_exit": background module_thread_exit(r, domain); break;
+        }
+    } catch () {
+    }
+    return r.q.get(60s);
+}
+
+#! returns whether the module code runs for an application, and the state of a module that it calls
+public string sub application() {
+    return (exists get_call_context().applicationId() ? "application" : "none") + "/" + external_info();
+}
+
+#! returns the context of the call
+public CallContext sub get_context() {
+    return get_call_context();
+}
+
+#! runs code in the context; returns the error if it is refused
+public string sub run_in_context(CallContext ctx) {
+    try {
+        return with_call_context(ctx, string sub () { return "ran"; });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! adds a timer for the caller
+public int sub add_timer() {
+    return AsyncIoController::addTimerDelay(1D, True);
+}
+
+#! cancels a timer for the caller
+public bool sub cancel_timer(int id) {
+    return AsyncIoController::cancelTimer(id);
+}
+
+public sub public_look(Queue t, Queue r) {
+    look(t, r);
+}
+
+#! runs work in the context of the call that started the thread, and reports the state of the thread
+sub look(Queue t, Queue r) {
+    CallContext ctx = t.get();
+    hash<auto> h = {"started for": get_call_context().applicationId() ?? 0, "restricted": SandboxManager::isRestricted()};
+    try {
+        h.work = with_call_context(ctx, string sub () { return "ran"; });
+    } catch (hash<ExceptionInfo> ex) {
+        h.work = ex.err;
+    }
+    r.push(h);
+}
+
+nothing sub call(code<nothing()> c) {
+    c();
+}
+
+Queue sub give(Queue q) {
+    return q;
+}
+
+sub take(Queue t, nothing n, Queue r) {
+    look(t, r);
+}
+
+sub exit_handler(Queue t, Queue r) {
+    on_exit look(t, r);
+}
+
+sub success_handler(Queue t, Queue r) {
+    on_success look(t, r);
+}
+
+sub error_handler(Queue t, Queue r) {
+    try {
+        on_error look(t, r);
+        throw "TEST-ERROR";
+    } catch () {
+    }
+}
+
+sub failing(Queue t, Queue r) {
+    on_error look(t, r);
+    throw "TEST-ERROR";
+}
+
+sub catch_errors(code c, Queue t, Queue r) {
+    try {
+        c(t, r);
+    } catch () {
+    }
+}
+}

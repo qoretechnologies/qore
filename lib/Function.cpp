@@ -12522,7 +12522,7 @@ QORE_INTERN_NOINLINE QoreValue UserVariantBase::evalSpecializedIR(const char* na
                 }
                 if (use_jit) {
                     std::string error;
-                    ok = QoreJIT::instance().executeWithFallback(*ir, ir_return_value, xsink, error,
+                    ok = QoreJIT::instance().executeWithFallback(*ir, ir_return_value, xsink, error, pgm,
                         ir->cached_pre_instantiated);
                     // the check is also taken while a debugger has native frames to report, whose returns make their
                     // exit events here (issue #6602)

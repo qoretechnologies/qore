@@ -1,0 +1,22 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - all checks run in child processes that set their own execution mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%include BackgroundCallingProgram.qc
+
+%exec-class BackgroundCallingProgramPart2
+
+#! runs part 2 of 6 of the cases of BackgroundCallingProgramBase
+class BackgroundCallingProgramPart2 inherits BackgroundCallingProgramBase {
+    constructor() : BackgroundCallingProgramBase("BackgroundCallingProgramPart2", 2) {
+    }
+}

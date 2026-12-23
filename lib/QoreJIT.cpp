@@ -4296,7 +4296,8 @@ JitFunctionPtr QoreJIT::lookupFunction(const std::string& name) const {
 }
 
 bool QoreJIT::executeWithFallback(const QoreIRFunction& func, QoreValue& return_value, ExceptionSink* xsink,
-        std::string& error, const std::unordered_set<const LocalVar*>* pre_instantiated) {
+        std::string& error, QoreProgram* pgm, const std::unordered_set<const LocalVar*>* pre_instantiated) {
+    assert(pgm && pgm == getProgram());
     // Pre-copy name before compileFunction() — LLVM 21 corrupts adjacent heap on Linux
     const std::string func_name = func.name;
     if (compileFunction(func, error)) {
@@ -4326,8 +4327,9 @@ bool QoreJIT::executeWithFallback(const QoreIRFunction& func, QoreValue& return_
     if (deopt_policy == DeoptPolicy::DisableJit) {
         return false;
     }
+    // with the Program of the function, as the callers run it with the IR interpreter (qore#9827)
     return QoreIRInterpreter::execute(func, return_value, xsink, nullptr, nullptr, nullptr,
-        pre_instantiated);
+        pre_instantiated, nullptr, nullptr, pgm);
 }
 
 void QoreJIT::setDeoptPolicy(DeoptPolicy policy) {

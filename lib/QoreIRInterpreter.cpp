@@ -12371,9 +12371,11 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
     // with the AST interpreter, but not those of a function (see QoreIRInterpreter::execute())
     // the request of a handler that the handler runs is taken by it
     int outer_flow = qore_ir_take_handler_flow();
+    // without a debugger, the handler has the current Program, from which its calls are made, but no block, so that it
+    // makes no debugger events (qore#9827)
     QoreIRInterpreter::execute(*handler.handler_ir, rv, obe_xsink, nullptr, nullptr, nullptr,
-                               &handler.handler_ir->pre_instantiated_cache, nullptr, dbg_statements, dbg_pgm,
-                               false, nullptr, parent_slot_cache, true);
+                               &handler.handler_ir->pre_instantiated_cache, nullptr, dbg_statements,
+                               dbg_pgm ? dbg_pgm : getProgram(), false, nullptr, parent_slot_cache, true);
     int flow = qore_ir_take_handler_flow();
     // the request of the handler that ran this one goes on, unless a value that this run handed over to the same
     // function replaced it (see qore_ir_handler_return(), qore#7625)
