@@ -337,7 +337,8 @@ const char* HttpAcceptPollOperationPriv::getStateImpl() const {
 }
 
 QoreHashNode* HttpAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink* xsink) {
-    // Get the accepted socket from the inner accept operation
+    // Get the accepted socket from the inner accept operation; it is created without a creation scope, as this
+    // operation keeps it and returns it from getOutput(): it is this operation's (internal-shared; qore#9565)
     QoreValue output = current_op->getOutput();
     if (output.isNullOrNothing()) {
         // Listener was closed — operation aborted
@@ -835,6 +836,11 @@ nothing HttpAcceptPollOperationBase::abort() {
 //! Returns the output of the operation
 /** @return a hash with keys: sock, ssl, secure, is_http2, peer_info, socket_info, negotiated_protocol, http_version
     and connection_accepted (see connectionAccepted())
+
+    @note the @ref Qore::Socket "Socket" of the accepted connection (\c "sock") is created when the operation accepts
+    the connection, which can be in a step of the operation on another thread, and kept by the operation: it has the
+    sandbox provenance and the owner of the code that created the operation, not of the code that calls this method
+    (see @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()")
 */
 hash<auto> HttpAcceptPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
     return priv->getOutput();

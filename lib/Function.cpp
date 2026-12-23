@@ -2723,6 +2723,19 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
 
     // add call to call stack; push builtin location on the stack if executing builtin c++ code
     if (ct == CT_BUILTIN) {
+        // a builtin variant that a method of a user class inherits, for a receiver with provenance (qore#9565)
+        if (getContext()) [[unlikely]] {
+            qore_mark_builtin_variant_receiver_frame(static_cast<const QoreSandboxProvenanceHelper&>(*this),
+                static_cast<const QoreStackLocation*>(this));
+        }
+        // the creator of the call reference that the call is made through (qore#9565): call_ref_po is read before its
+        // storage is taken for the frame of a foreign call reference call below, and the names of the arguments, whose
+        // storage the creator takes, are not read any more
+        if (call_ref_po && call_ref_po->creator_pgm) [[unlikely]] {
+            assert(!(call_flags & QCEF_REFERENCE_CREATOR));
+            reference_creator = call_ref_po;
+            call_flags |= QCEF_REFERENCE_CREATOR;
+        }
         stack_loc = update_get_runtime_stack_builtin_location(td, this, stmt, pgm, old_runtime_loc, frame_pgm);
     } else {
         stack_loc = update_get_runtime_stack_location(td, this, stmt, pgm, frame_pgm);
@@ -2732,8 +2745,8 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     // code or of a builtin function or method: the frame of a builtin that the reference names (a reference to
     // Datasource::exec()) records the Program of the library code that runs the reference, which did not make the
     // call (qore#9135); the destructor restores the previous frame when call_ref_foreign and restore_stack are set.
-    // call_ref_po, which shares its storage, is read only by the variant search, which is done before the frame is
-    // pushed
+    // call_ref_po, which shares its storage, is read only by the variant search and for the reference's creator above,
+    // both done by now
     if (call_ref_foreign) [[unlikely]] {
         old_foreign_call_ref_frame = qore_enter_foreign_call_reference_frame(this);
     }

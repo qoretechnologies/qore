@@ -35,6 +35,7 @@
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/SqlMutationContext.h"
 
 #include <new>
@@ -473,6 +474,8 @@ foreach auto val in (ch.iterator()) {
 ChannelIterator<T> Channel::iterator() {
     const QoreParameterizedClassTypeInfo* channel_type
         = QoreTypeInfo::getParameterizedClassType(self->getInstantiatedTypeInfo());
+    // the iterator is created for the code that calls this method (qore#9565)
+    QoreReceiverCallerCreationScope creation_scope(self);
     if (channel_type && channel_type->getArgCount()) {
         return qore_new_channel_iterator_object(getProgram(), ch, channel_type->getTypeArgs());
     }

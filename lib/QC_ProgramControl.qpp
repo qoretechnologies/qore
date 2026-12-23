@@ -42,6 +42,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/LocalVar.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <set>
 #include <string>
@@ -314,6 +315,16 @@ Program ProgramControl::createEvalProgram(softint parse_options = PO_DEFAULT) [f
         qore_program_private::deleteFailedChild(pgm, xsink);
         return QoreValue();
     }
+    // the Program is deleted as Program::destructor() does it if an exception is thrown before the object owns it
+    struct ProgramHolder {
+        QoreProgram* pgm;
+        ExceptionSink* xsink;
+        ~ProgramHolder() {
+            if (pgm) {
+                pgm->waitForTerminationAndDeref(xsink);
+            }
+        }
+    } pgm_holder{pgm, xsink};
     if (restricted) {
         qore_program_private::lockCreatorRestrictions(*pgm, restrictions);
     }
@@ -323,7 +334,10 @@ Program ProgramControl::createEvalProgram(softint parse_options = PO_DEFAULT) [f
     if (creator) {
         qore_program_private::addCreator(*pgm, *creator);
     }
-    QoreObject* rv = new QoreObject(QC_PROGRAM, getProgram(), pgm);
+    // the Program object is created for the code that calls this method (qore#9565)
+    QoreObject* rv = qore_new_caller_object(self, QC_PROGRAM, getProgram(), pgm);
+    // the object's now
+    pgm_holder.pgm = nullptr;
     // the object reports the Program's code to the garbage collector (issue #5590)
     qore_program_private::setScanHolder(*pgm, *rv);
     return rv;
@@ -408,7 +422,11 @@ TimeZone ProgramControl::getTimeZone() {
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   return new QoreObject(QC_TIMEZONE, 0, new TimeZoneData(p->currentTZ()));
+   ReferenceHolder<TimeZoneData> tz(new TimeZoneData(p->currentTZ()), xsink);
+   QoreObject* rv = qore_new_caller_object(self, QC_TIMEZONE, nullptr, *tz);
+   // the object's now
+   tz.release();
+   return rv;
 }
 
 //! Returns @ref True if the given @ref conditional_parsing "parse define" is defined in the current Program (does not have to have a value defined to return @ref True), @ref False if not
@@ -850,8 +868,14 @@ list<Breakpoint> ProgramControl::getBreakpoints() {
     p->getBreakpoints(bl);
     ReferenceHolder<QoreListNode> l(new QoreListNode(QC_BREAKPOINT->getTypeInfo()), xsink);
     for (QoreBreakpointList_t::iterator it = bl.begin(); it != bl.end(); ++it) {
-        // each object takes its own reference; the list releases the ones that getBreakpoints() took
-        l->push((*it)->getQoreObject(), nullptr);
+        QoreObject* bo;
+        {
+            // the objects are created for the code that calls this method (qore#9565)
+            QoreReceiverCallerCreationScope creation_scope(self);
+            // each object takes its own reference; the list releases the ones that getBreakpoints() took
+            bo = (*it)->getQoreObject();
+        }
+        l->push(bo, nullptr);
     }
     return l.release();
 }
@@ -956,8 +980,14 @@ hash<StatementInfo> ProgramControl::getStatementIdInfo(int statement_id, bool li
       p->getStatementBreakpoints(s, bl);
       ReferenceHolder<QoreListNode> l(new QoreListNode(QC_BREAKPOINT->getTypeInfo()), xsink);
       for (QoreBreakpointList_t::iterator it = bl.begin(); it != bl.end(); ++it) {
-         // each object takes its own reference; the list releases the ones that getStatementBreakpoints() took
-         l->push((*it)->getQoreObject(), xsink);
+         QoreObject* bo;
+         {
+            // the objects are created for the code that calls this method (qore#9565)
+            QoreReceiverCallerCreationScope creation_scope(self);
+            // each object takes its own reference; the list releases the ones that getStatementBreakpoints() took
+            bo = (*it)->getQoreObject();
+         }
+         l->push(bo, xsink);
       }
       ph->setKeyValueIntern("breakpoints", l.release());
    }

@@ -3519,8 +3519,19 @@ struct QoreCallRefCreatorOptions {
         generic path then does
     */
     QoreCallerCode code;
+    //! the Program that a reference to a method of an object was created in, whatever its code; nullptr if there was
+    //! none, and for the other references (qore#9565)
+    /** A builtin method that a call of the reference runs creates the objects that it returns for the code of this
+        Program, see QoreReceiverCallerCreationScope.  Not \c code, which has no Program for code that is not a
+        module's own.  The reference holds it with a weak reference (QoreProgram::depRef()), as a closure does: the
+        Program can be deleted, but not freed; see ResolvedCallReferenceNodeIntern::captureCreatorView()
+    */
+    QoreProgram* creator_pgm = nullptr;
+    //! the object of the code that created the reference, held with a weak reference (QoreObject::tRef()), or nullptr
+    //! if that code has none; set only with \c creator_pgm (qore#9565)
+    QoreObject* creator_self = nullptr;
 
-    //! compares the options only, not \c code
+    //! compares the options only, not \c code, \c creator_pgm or \c creator_self
     /** The fast-path predicate compares \c code itself, and only when the decision read domains
         (ResolvedCallReferenceNodeIntern::creatorContextIsCurrent()): a decision that read none relieves nothing
     */
@@ -4704,6 +4715,15 @@ private:
     the call, is the innermost one (the builtin's own code makes the check; qore#8570)
 */
 DLLLOCAL void qore_mark_builtin_receiver_frame(const QoreSandboxProvenanceHelper& frame,
+        const QoreStackLocation* call_loc);
+
+//! Marks the provenance frame that \a frame applied for the receiver of a call that runs a builtin variant, if the
+//! called method is not a builtin class's: a user class that overloads the method inherits the variant (qore#9565)
+/** Called once the variant is known.  Such a frame does not count for an object that the builtin code creates for the
+    calling code (QoreReceiverCallerCreationScope); the owner checks and qore_caller_no_host_dirs() do not look at the
+    mark.  Does nothing for a frame that qore_mark_builtin_receiver_frame() marked
+*/
+DLLLOCAL void qore_mark_builtin_variant_receiver_frame(const QoreSandboxProvenanceHelper& frame,
         const QoreStackLocation* call_loc);
 
 //! Returns true if \a func is a builtin method of Serializable that serializes its receiver (Serializable::serialize(),
@@ -7493,6 +7513,25 @@ public:
     DLLLOCAL const ProgramThreadCountContextHelper* getOldContext() const {
         return old_ctx;
     }
+
+    //! returns the thread's data in the Program active before this context was entered; only for a context that
+    //! switched the Program (one on the thread's chain)
+    DLLLOCAL ThreadLocalProgramData* getOldThreadData() const {
+        return old_tlpd;
+    }
+
+    //! makes the context the record of a Program that is made current, but not entered, while an object is created
+    //! (QoreReceiverCallerCreationScope; qore#9565)
+    /** The lookups of the calling code then find the thread's current Program behind the new one, as after an entry.
+        Nothing that an entry does is done: no thread count, call budget, thread entry handler, thread initialization or
+        debugger notification; no code of the Program may run.  The destructor does nothing: the caller switches the
+        thread and restores it.
+
+        @param td the current thread's data, before the switch
+        @param provenance see getOldProvenance(): the innermost frame that was applied before the Program would have
+        been entered
+    */
+    DLLLOCAL void setCreationRecord(const ThreadData* td, const QoreSandboxProvenanceHelper* provenance);
 
     //! returns the innermost sandbox provenance frame of the thread when the context switched the Program (qore#7302)
     /** The provenance frames applied since were applied while the code of this context's Program, or of code that it

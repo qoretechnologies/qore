@@ -2301,7 +2301,8 @@ SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
 */
 SandboxNetworkLease SandboxManager::leaseNetworkFixture(hash<SandboxNetworkFixture> fixture, timeout timeout)
         [flags=NAMED_ARGS] {
-    return qore_sandbox_grant_network_lease(sm, fixture, timeout, xsink);
+    // the lease object is created for the code that calls this method (qore#9565)
+    return qore_sandbox_grant_network_lease(self, sm, fixture, timeout, xsink);
 }
 
 //! Revokes every network fixture lease that was granted on this manager

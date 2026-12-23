@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2016 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2016 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -130,6 +130,10 @@ StreamPipe::constructor(bool sync_close = True, timeout timeout_ms = -1, int buf
 //! Returns the input stream connected to the pipe.
 /**
     @return the input stream connected to the pipe
+
+    @note the stream is created with the pipe and kept by it, so it has the sandbox provenance and the owner of the
+    code that created the pipe, also when other code calls this method (see
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()")
  */
 PipeInputStream StreamPipe::getInputStream() {
     return self->getReferencedMemberNoMethod("is", xsink);
@@ -138,6 +142,10 @@ PipeInputStream StreamPipe::getInputStream() {
 //! Returns the output stream connected to the pipe.
 /**
     @return the output stream connected to the pipe
+
+    @note the stream is created with the pipe and kept by it, so it has the sandbox provenance and the owner of the
+    code that created the pipe, also when other code calls this method (see
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()")
  */
 PipeOutputStream StreamPipe::getOutputStream() {
     return self->getReferencedMemberNoMethod("os", xsink);

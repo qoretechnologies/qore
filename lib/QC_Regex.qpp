@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_Regex.h"
 #include "qore/intern/QC_RegexMatchIterator.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 //! The Regex class provides a way to compile a regular expression pattern once and apply it to multiple strings efficiently
 /** The class allows for pre-compilation of regular expression patterns, which is useful when the same pattern
@@ -268,5 +269,8 @@ auto Regex::matchIterator(string subject) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (*xsink) {
         return QoreValue();
     }
-    return new QoreObject(QC_REGEXMATCHITERATOR, getProgram(), iterator.release());
+    QoreObject* rv = qore_new_caller_object(self, QC_REGEXMATCHITERATOR, getProgram(), *iterator);
+    // the object's now
+    iterator.release();
+    return rv;
 }

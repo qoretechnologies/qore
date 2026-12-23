@@ -457,12 +457,13 @@ BASES = {}
 
 
 def base_names(rest):
-    """Returns the base classes in the rest of a class header ("inherits A, B" or ": public A, private B").
+    """Returns the base classes in the rest of a class header ("inherits A, B" or ": public A, private B", also after
+    the "final" of a C++ class).
 
     A name is a word or words joined by "::": the single colon of a Qore access modifier (private:internal,
     private:hierarchy) separates two words, which are dropped with the other access modifiers, so that the modifier is
     not taken for the base class."""
-    m = re.match(r"\s*(?:inherits\b|:(?!:))(.*)$", rest, re.S)
+    m = re.match(r"\s*(?:final\b\s*)?(?:inherits\b|:(?!:))(.*)$", rest, re.S)
     if not m:
         return set()
     names = set()
@@ -1559,6 +1560,12 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                                    lambda: [(rel, root / rel) for rel in sorted(files)]):
                 found = scan_helpers(frozenset({("lib/a.cpp", "H::helpA")}))
         self.assertIn(("lib/b_derived.cpp", "D::setX"), found)
+
+    def test_bases_of_final_classes(self):
+        # the "final" of a C++ class comes before its base classes (qore#9565)
+        self.assertEqual({"A", "B"}, base_names(" final : public A, private B "))
+        self.assertEqual({"A"}, base_names(" : public A "))
+        self.assertEqual(set(), base_names(" final "))
 
     def test_unchecked_without_reason(self):
         lines = ["entry data-only a.qc A::set r",

@@ -258,7 +258,9 @@ DLLLOCAL extern std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference
 
 //! called once a thread that runs code of another Program holds a Program for a call of its code, before the code
 //! runs: by ProgramThreadCountContextHelper::set() once the thread is counted in the Program, and by
-//! QoreNativeCallProgramPin::pin(); called with no lock held; set by dbg_hold_program_entry()
+//! QoreNativeCallProgramPin::pin(); also by QoreReceiverCallerCreationScope once it holds the Program whose code
+//! created a method reference, for the object that a builtin method creates; called with no lock held; set by
+//! dbg_hold_program_entry()
 typedef void (*qore_dbg_program_entry_hook_t)(QoreProgram* pgm);
 DLLLOCAL extern std::atomic<qore_dbg_program_entry_hook_t> qore_dbg_program_entry_hook;
 

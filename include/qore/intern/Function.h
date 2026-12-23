@@ -1001,6 +1001,11 @@ DLLLOCAL QoreCallMatch qore_match_default_call(const AbstractQoreFunctionVariant
 DLLLOCAL QoreCallMatch qore_match_lexical_user_call(const AbstractQoreFunctionVariant* variant,
     const UserSignature* signature, const QoreCallMatchInput& input);
 
+//! call flag that CodeEvaluationHelper::initImplTd() sets, never a caller (qore#9565): the call of a builtin is made
+//! through a call reference that recorded its creator (QoreCallRefCreatorOptions::creator_pgm); outside QRFV_MASK, and
+//! not QCEF_DEFER_DOMAIN_PO (see there)
+#define QCEF_REFERENCE_CREATOR (1u << 9)
+
 //! Evaluates a call
 /** The provenance of the receiver (QoreSandboxProvenanceHelper) is applied before the Program of the call is entered
     (ProgramThreadCountContextHelper), so it is a base listed before that one: bases are destroyed in the reverse order,
@@ -1336,6 +1341,14 @@ public:
         return stmt;
     }
 
+    //! returns the creator of the call reference that a call of a builtin method is made through, or nullptr if it is
+    //! not made through one (qore#9565)
+    /** The creator belongs to the reference, which its caller keeps for the call; see QoreReceiverCallerCreationScope
+    */
+    DLLLOCAL const QoreCallRefCreatorOptions* getReferenceCreator() const {
+        return call_flags & QCEF_REFERENCE_CREATOR ? reference_creator : nullptr;
+    }
+
     //! Returns the Program that compiled/executes the called code (the entered Program for cross-Program calls,
     //! or the caller's Program for same-Program / builtin calls; qore#9219).
     DLLLOCAL const QoreProgram* getCodeProgram() const override {
@@ -1395,7 +1408,13 @@ protected:
     /** set only by the constructors for named calls and read only by initImpl<..., true>() / findVariantNamed(); the
         constructors for other calls leave it unset, as initializing it would cost every call (see M4 phase 1 perf)
     */
-    const name_vec_t* arg_names;
+    // The names are read only by the variant search, before the frame is pushed; the creator is set when the frame of
+    // a builtin is pushed (qore#9565).  Share the storage rather than enlarge every frame.
+    union {
+        const name_vec_t* arg_names;
+        //! see getReferenceCreator(); set, and read, only with QCEF_REFERENCE_CREATOR
+        const QoreCallRefCreatorOptions* reference_creator;
+    };
     QoreListNodeEvalOptionalRefHolder tmp;
     const QoreTypeInfo* returnTypeInfo; // saved return type info
     //! The explicit receiver type, or the object's type after init(); no separate copy is needed.

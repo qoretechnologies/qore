@@ -39,10 +39,12 @@
 #include "qore/intern/SendRateWindow.h"
 #include "qore/intern/SocketPollEventsOps.h"
 #include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <atomic>
 #include <limits>
 #include <mutex>
+#include <typeinfo>
 
 /** @cond INTERNAL */
 // Kept only by a delegate configured to bound an HTTP/1 response send.
@@ -189,6 +191,7 @@ DLLLOCAL QoreListNode* qore_dbg_http_send_bound_steps(int64 stall_ms, int64 min_
 }
 #endif
 
+// final: qore_poll_output_creator_for_caller() compares the exact type of an operation with this class (qore#9565)
 class DelegatingPollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     QoreObject* inner_obj;
@@ -437,6 +440,23 @@ SocketPollOperationBase* qore_delegating_poll_op_inner_base(SocketPollOperationB
     return dop ? dop->inner_base : nullptr;
 }
 
+SocketPollOperationBase* qore_poll_output_creator_for_caller(SocketPollOperationBase* op) {
+    // each delegating level whose inner operation is native returns that operation's output with no Qore call
+    // (DelegatingPollOperationPriv::getOutput()); the inner operations are referenced by their wrappers, which the
+    // caller references, so the chain cannot change here
+    while (op) {
+        const std::type_info& type = typeid(*op);
+        if (type == typeid(SocketAcceptPollOperation)) {
+            return op;
+        }
+        if (type != typeid(DelegatingPollOperationPriv)) {
+            return nullptr;
+        }
+        op = static_cast<DelegatingPollOperationPriv*>(op)->inner_base;
+    }
+    return nullptr;
+}
+
 static bool qore_delegating_poll_op_has_override(const QoreClass* cls, const char* method) {
     const QoreMethod* meth = cls->findMethod(method);
     return meth && meth->getClass()->getID() != CID_ABSTRACTPOLLOPERATION;
@@ -655,6 +675,14 @@ nothing DelegatingPollOperation::abort() {
 /** @return any output data from the inner operation
 */
 auto DelegatingPollOperation::getOutput() [flags=RET_VALUE_ONLY] {
+    // the Socket of a native accept operation, directly inside this one or inside a chain of native delegating
+    // operations, is created for the code that calls this method, not for the code that created the operation
+    // (qore#9565); only that accept operation's getOutput(), which runs no Qore code, is called in the scope (an inner
+    // operation implemented in Qore is not followed: its getOutput() is a method call)
+    if (SocketPollOperationBase* creator = qore_poll_output_creator_for_caller(poll)) {
+        QoreReceiverCallerCreationScope creation_scope(self);
+        return creator->getOutput();
+    }
     return poll->getOutput();
 }
 

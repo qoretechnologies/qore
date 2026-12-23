@@ -89,6 +89,7 @@
 #include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/qore_url_authority.h"
+#include "qore/intern/QoreSandboxProvenance.h"
 
 #include <algorithm>
 #include <atomic>
@@ -3193,7 +3194,11 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         event_sink->set(xsink, sink_q, sink_arg, with_data);
     }
 
-    QoreHashNode* getConfig(my_socket_priv& priv) const {
+    //! Returns the configuration of the client; called with the socket's lock held
+    /** @param receiver the object whose method returns the configuration, to create the trust store object in it for
+        the calling code (qore#9565), or nullptr for a configuration that is not returned to Qore code
+    */
+    QoreHashNode* getConfig(my_socket_priv& priv, const QoreObject* receiver = nullptr) const {
         qore_socket_private& sock = *qore_socket_private::get(*priv.socket);
         ReferenceHolder<QoreHashNode> rv(new QoreHashNode, nullptr);
 
@@ -3370,9 +3375,12 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         // the trust store object, which cannot be serialized: a client that uses one is not serialized without it
         // (qoretechnologies/qore#7248)
         if (sock.ssl_trust_store) {
+            QoreObject* ts = receiver
+                ? qore_new_caller_object(receiver, QC_SSLTRUSTSTORE, getProgram(), sock.ssl_trust_store)
+                : new QoreObject(QC_SSLTRUSTSTORE, getProgram(), sock.ssl_trust_store);
+            // the object's reference: taken once the object exists
             sock.ssl_trust_store->ref();
-            h->setKeyValueIntern("ssl_trust_store", new QoreObject(QC_SSLTRUSTSTORE, getProgram(),
-                sock.ssl_trust_store));
+            h->setKeyValueIntern("ssl_trust_store", ts);
         }
         if (timeout != HTTPCLIENT_DEFAULT_TIMEOUT) {
             h->setKeyValueIntern("timeout", timeout);
@@ -12299,10 +12307,13 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         return nullptr;
     }
 
-    // Wrap EventNotifier in a QoreObject for the "sock" member
-    notifier_raw->ref();
+    // Wrap EventNotifier in a QoreObject for the "sock" member, which the caller gets from the operation: it is created
+    // for the code that calls the method (qore#9565).  The connection signals the notifier's private data and holds the
+    // object only so that its descriptor stays open; if the caller deletes it, the signals do nothing
     ReferenceHolder<QoreObject> notifier_obj(
-        new QoreObject(QC_EVENTNOTIFIER, getProgram(), notifier_raw), xsink);
+        qore_new_caller_object(self, QC_EVENTNOTIFIER, getProgram(), notifier_raw), xsink);
+    // the object's reference: taken once the object exists
+    notifier_raw->ref();
 
     ReferenceHolder<HttpClientConnMgrPollOp> poller(xsink);
     QoreFuture* future_raw = *future_holder;
@@ -12329,7 +12340,9 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 
         SocketPollOperationBase* p = *poller;
         ReferenceHolder<QoreObject> rv(
-            new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
+            qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+        // the object's now
+        poller.release();
         if (!*xsink) {
             p->setSelf(*rv);
             qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
@@ -12601,7 +12614,9 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // Wrap in SocketPollOperation QoreObject
     SocketPollOperationBase* p = *poller;
     ReferenceHolder<QoreObject> rv(
-        new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
+        qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    // the object's now
+    poller.release();
     if (!*xsink) {
         p->setSelf(*rv);
         qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
@@ -12643,9 +12658,10 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
     notifier_holder->notify();
 
     QoreEventNotifier* notifier_raw = *notifier_holder;
-    notifier_raw->ref();
     ReferenceHolder<QoreObject> notifier_obj(
-        new QoreObject(QC_EVENTNOTIFIER, getProgram(), notifier_raw), xsink);
+        qore_new_caller_object(self, QC_EVENTNOTIFIER, getProgram(), notifier_raw), xsink);
+    // the object's reference: taken once the object exists
+    notifier_raw->ref();
 
     // Create poll op with deferred error — constructor refs notifier,
     // holder will deref its own ref on scope exit
@@ -12657,7 +12673,9 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
 
     SocketPollOperationBase* p = *poller;
     ReferenceHolder<QoreObject> rv(
-        new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
+        qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    // the object's now
+    poller.release();
     if (!*xsink) {
         p->setSelf(*rv);
         qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
@@ -12755,9 +12773,10 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
             return nullptr;
         }
         QoreEventNotifier* notifier_raw = *notifier_holder;
-        notifier_raw->ref();
         ReferenceHolder<QoreObject> notifier_obj(
-            new QoreObject(QC_EVENTNOTIFIER, getProgram(), notifier_raw), xsink);
+            qore_new_caller_object(self, QC_EVENTNOTIFIER, getProgram(), notifier_raw), xsink);
+        // the object's reference: taken once the object exists
+        notifier_raw->ref();
 
         QoreEventNotifier* notifier_for_op = *notifier_holder;
         ReferenceHolder<HttpClientConnMgrPollOp> poller(
@@ -12765,7 +12784,9 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         poller->setDisconnectGen(disconnect_gen);
         SocketPollOperationBase* p = *poller;
         ReferenceHolder<QoreObject> rv(
-            new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
+            qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+        // the object's now
+        poller.release();
         if (!*xsink) {
             p->setSelf(*rv);
             qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
@@ -12784,9 +12805,10 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
     QoreEventNotifier* notifier_raw = *notifier_holder;
 
     // Wrap in QoreObject
-    notifier_raw->ref();
     ReferenceHolder<QoreObject> notifier_obj(
-        new QoreObject(QC_EVENTNOTIFIER, getProgram(), notifier_raw), xsink);
+        qore_new_caller_object(self, QC_EVENTNOTIFIER, getProgram(), notifier_raw), xsink);
+    // the object's reference: taken once the object exists
+    notifier_raw->ref();
 
     // Register notifier on the connection's ready_notifiers
     notifier_raw->ref();
@@ -12809,9 +12831,10 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
                 return nullptr;
             }
             QoreEventNotifier* n2_raw = *n2_holder;
-            n2_raw->ref();
             ReferenceHolder<QoreObject> n2_obj(
-                new QoreObject(QC_EVENTNOTIFIER, getProgram(), n2_raw), xsink);
+                qore_new_caller_object(self, QC_EVENTNOTIFIER, getProgram(), n2_raw), xsink);
+            // the object's reference: taken once the object exists
+            n2_raw->ref();
 
             QoreEventNotifier* n2_for_op = *n2_holder;
             ReferenceHolder<HttpClientConnMgrPollOp> poller(
@@ -12819,7 +12842,9 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
             poller->setDisconnectGen(disconnect_gen);
             SocketPollOperationBase* p = *poller;
             ReferenceHolder<QoreObject> rv(
-                new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
+                qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+            // the object's now
+            poller.release();
             if (!*xsink) {
                 p->setSelf(*rv);
                 qore_poll_op_set_member(rv, "sock", n2_obj.release(), xsink);
@@ -12863,9 +12888,10 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         err_notifier_holder->notify();
 
         QoreEventNotifier* err_notifier_raw = *err_notifier_holder;
-        err_notifier_raw->ref();
         ReferenceHolder<QoreObject> err_notifier_obj(
-            new QoreObject(QC_EVENTNOTIFIER, getProgram(), err_notifier_raw), xsink);
+            qore_new_caller_object(self, QC_EVENTNOTIFIER, getProgram(), err_notifier_raw), xsink);
+        // the object's reference: taken once the object exists
+        err_notifier_raw->ref();
 
         // the constructor refs the notifier; the holder derefs its own ref on
         // scope exit
@@ -12876,7 +12902,9 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         err_poller->setDisconnectGen(disconnect_gen);
         SocketPollOperationBase* err_p = *err_poller;
         ReferenceHolder<QoreObject> err_rv(
-            new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), err_poller.release()), xsink);
+            qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *err_poller), xsink);
+        // the object's now
+        err_poller.release();
         if (!*xsink) {
             err_p->setSelf(*err_rv);
             qore_poll_op_set_member(err_rv, "sock", err_notifier_obj.release(), xsink);
@@ -12899,7 +12927,9 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
 
     SocketPollOperationBase* p = *poller;
     ReferenceHolder<QoreObject> rv(
-        new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
+        qore_new_caller_object(self, QC_SOCKETPOLLOPERATION, getProgram(), *poller), xsink);
+    // the object's now
+    poller.release();
     if (!*xsink) {
         p->setSelf(*rv);
         qore_poll_op_set_member(rv, "sock", notifier_obj.release(), xsink);
@@ -13630,6 +13660,11 @@ void qore_http_client_object_ops::addSensitiveHeadersImpl(QoreHttpClientObject* 
         return;
     }
     b->http_priv->addSensitiveHeaderNames(parsed);
+}
+
+QoreHashNode* qore_http_client_object_ops::getConfigImpl(const QoreHttpClientObject* b, const QoreObject* receiver) {
+    AutoLocker al(b->priv->m);
+    return b->http_priv->getConfig(*b->priv, receiver);
 }
 
 QoreListNode* qore_http_client_object_ops::getSensitiveHeadersImpl(const QoreHttpClientObject* b) {

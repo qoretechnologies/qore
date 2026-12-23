@@ -1743,7 +1743,35 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     \c Class::newObjectArgs(), \c Class::callConstructor(), \c ConstructorMethod::call(), and
     \c ConstructorMethod::callArgs()) attributes ownership to the calling code and receiver object just as a direct
     \c new expression does; in particular, host code instantiating a sandboxed class through reflection creates a
-    host-owned object, not a sandbox-owned one.  The host code of a
+    host-owned object, not a sandbox-owned one.  An object that a method of a builtin class creates and returns to
+    its caller (directly or in a returned list or hash) is created for the calling code as well, not for the code that
+    created the object whose method it is: a \c File from \c Dir::openFile(), a \c Dir from \c Dir::openDir(), the
+    poll operations of the \c startPoll*() methods of \c Socket and \c HTTPClient (and the \c EventNotifier that an
+    operation of an \c HTTPClient waits on), an iterator, a \c Future of \c Promise::getFuture(), a \c ParseOptions
+    or \c ColumnarResult object, and the datasources and pools of the factories of \c Datasource and
+    \c DatasourcePool, for example, have the provenance and the owner of the calling code
+    (<a href="https://github.com/qoretechnologies/qore/issues/9565">issue 9565</a>).  The calling code is the code that
+    calls the method of the builtin class: if a method of a %Qore class that inherits the builtin class calls it on its
+    own object, that method is the calling code, and the new object has the provenance and the owner of an object that
+    the method creates with \c new, also when other code called the method.  A call reference to a method of an object
+    creates for the code that created the reference, whoever calls it, as a closure does; if the %Program of that code
+    was deleted, no code owns the object.  Two methods return an object that shares its changeable state with the object
+    whose method it is: \c Socket::getServerAlias() and \c InputStreamLineIterator::getStreamReader(); if a sandbox
+    governs that object, the new object has its provenance and its owner, whoever calls the method, and otherwise those
+    of the calling code.  An object that the receiver keeps
+    for itself and also hands out (the streams of a \c StreamPipe, the certificate of
+    \c Socket::getRemoteCertificate(), the \c "sock" output of an \c HttpAcceptPollOperationBase, the \c Socket of an
+    \c FtpPortAcceptPollOperation) keeps the receiver's, as the reference documentation of these methods notes.  This
+    does not cover yet the methods of the classes of binary modules (such as \c reflection, \c DataFrame or \c krb5:
+    <a href="https://github.com/qoretechnologies/qore/issues/9646">issue 9646</a>), whose objects still have the
+    provenance and the owner of the code that created the receiver, nor the objects created on the I/O thread or while
+    a TLS handshake runs, such as the \c Socket of \c Socket::acceptSSL() and the peer certificate of a QUIC
+    connection, and the objects that a method creates while %Qore code runs
+    (\c AbstractDatasource::newDatasource() and \c newPool(), and \c Program::deserialize())
+    (<a href="https://github.com/qoretechnologies/qore/issues/9647">issue 9647</a>); host code that decides
+    with @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" on such an object must
+    allow for this.
+    The host code of a
     @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()" call (and the module code that it
     calls) creates its objects for the governed %Program's sandbox, which owns them as it owns those of its own code,
     except in a method of an object that another sandbox owns; so does a
