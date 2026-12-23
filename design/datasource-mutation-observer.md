@@ -261,6 +261,10 @@ the driver `commit` call.  No error text is examined.
 | connection lost or aborted with no commit in flight | `SQL_MUTATION_OUTCOME_LOST_CONNECTION` | `True` |
 | admission rejected the operation or the stream | `SQL_MUTATION_OUTCOME_NOT_EXECUTED` | `True` |
 
+An exception of an observer at the end of a stream does not make the statement fail: the driver has completed it.  In
+autocommit mode its outcome is then `COMMIT_AMBIGUOUS`, not `ROLLBACK`, and if the connection is lost there and the
+server commits by itself, `replay_safe` is `False`.
+
 A commit that raises is **always** ambiguous.  It is never reported as a rollback, because the core
 cannot know whether the server applied it.  This is the single most important rule in this design: a
 consumer that released a reservation on a false rollback would undercount storage permanently.

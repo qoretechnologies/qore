@@ -720,6 +720,11 @@ struct qore_ds_private : public QoreDbiForkObject {
         design/datasource-mutation-observer.md
     */
     bool stream_rejected = false;
+    //! set when the driver has reported the end of a stream that it has completed, until the next statement
+    /** An exception that is raised after that, such as one of a mutation observer, does not tell that the statement has
+        failed: its work can be stored.
+    */
+    bool stream_completed = false;
 
     // interface for the parent class
     DatasourceStatementHelper* dsh;

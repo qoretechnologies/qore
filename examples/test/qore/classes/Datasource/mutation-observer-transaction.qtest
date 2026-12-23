@@ -61,6 +61,7 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
             addTestCase("a bulk load that is ended by close(): " + driver, \bulkCloseTest(), (driver,));
             addTestCase("work of the observer after a loss in autocommit mode: " + driver, \autocommitLossTest(),
                 (driver,));
+            addTestCase("a completed stream: " + driver, \completedStreamTest(), (driver,));
             # for a pool, see also pool-release-once.qtest
             addTestCase("a lost connection: " + driver, \lostTest(), (driver,));
         }
@@ -947,6 +948,88 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
             ds.setAutoCommit(False);
             checkNextUser(ds, info);
         }
+    }
+
+    #! work that the driver has completed is not reported as work that can be done again
+    completedStreamTest(string driver) {
+        foreach string act in (("throw", "lose", "copy, then throw", "nothing")) {
+            Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+            ds.setAutoCommit(True);
+            list<hash<auto>> events = ();
+            bool done = False;
+            ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+                if (ev.event == SQL_MUTATION_EVENT_POST_EXEC || ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+                    push events, ev{"event", "outcome", "replay_safe"};
+                }
+                if (!done && ev.event == SQL_MUTATION_EVENT_STREAM_END) {
+                    done = True;
+                    if (act == "lose") {
+                        ds.setOption("fault", "abort-on-exec");
+                        getErrs(sub () { ds.exec("tx:lost"); });
+                        ds.setOption("fault", "");
+                    } else if (act != "nothing") {
+                        if (act != "throw") {
+                            ds.exec("dbitest-copy 10");
+                        }
+                        throw "OBSERVER-ERROR";
+                    }
+                }
+                return NOTHING;
+            }, SQL_MUTATION_MASK_ALL);
+            int commits = Qore::DbiTest::get_call_stats().commits;
+            list<string> errs = getErrs(sub () { ds.exec("dbitest-copy 10000"); });
+            commits = Qore::DbiTest::get_call_stats().commits - commits;
+            assertEq(act == "nothing", !errs, act);
+            assertGt(0, events.size(), act);
+            # the library has committed the work, or the server has done it
+            bool stored = commits > 0 || driver == "dbitesttx";
+            assertEq(act == "lose" && driver == "dbitest", !stored, act);
+            foreach hash<auto> ev in (events) {
+                if (stored) {
+                    assertNeq(True, ev.replay_safe, act + sprintf(": %y", ev));
+                    assertNeq(SQL_MUTATION_OUTCOME_ROLLBACK, ev.outcome, act + sprintf(": %y", ev));
+                }
+            }
+            if (act != "lose") {
+                assertEq(act == "nothing" ? SQL_MUTATION_OUTCOME_COMMIT : SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS,
+                    events.last().outcome, act);
+            }
+            Qore::DbiTest::take_committed();
+            ds.setAutoCommit(False);
+            checkNextUser(ds, act);
+        }
+
+        # a stream that the driver could not complete can be sent again
+        Datasource ds = cast<Datasource>(getDs(driver, "Datasource", "stream"));
+        ds.setAutoCommit(True);
+        *hash<auto> outcome;
+        ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+                outcome = ev;
+            } else if (ev.event == SQL_MUTATION_EVENT_STREAM_END) {
+                throw "OBSERVER-ERROR";
+            }
+            return NOTHING;
+        }, SQL_MUTATION_MASK_ALL);
+        assertTrue(inlist("DBI-TEST-STREAM-ERROR", getErrs(sub () { ds.exec("dbitest-copy 10000"); })));
+        assertEq((SQL_MUTATION_OUTCOME_ROLLBACK, True), (outcome.outcome, outcome.replay_safe));
+
+        # the end of a bulk load says nothing about a statement that fails after it
+        ds = cast<Datasource>(getDs(driver, "Datasource"));
+        ds.setAutoCommit(True);
+        ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_OUTCOME) {
+                outcome = ev;
+            }
+            return NOTHING;
+        }, SQL_MUTATION_MASK_ALL);
+        ds.bulkLoadBegin("tx:bulk", ("a",));
+        ds.bulkLoadRows({"a": (1,)});
+        ds.bulkLoadEnd(True);
+        ds.setOption("fault", "exec");
+        outcome = NOTHING;
+        assertGt(0, getErrs(sub () { ds.exec("tx:1"); }).size());
+        assertEq((SQL_MUTATION_OUTCOME_ROLLBACK, True), (outcome.outcome, outcome.replay_safe));
     }
 
     #! in autocommit mode, what the observer does after the work of the observed call was lost is committed at once

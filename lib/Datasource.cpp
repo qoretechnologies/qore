@@ -2150,6 +2150,7 @@ void qore_ds_private::abandon() {
     tx_seq = 0;
     stream_declared_bytes = -1;
     stream_rejected = false;
+    stream_completed = false;
     clearTypedResultHashDeclCache();
 }
 
@@ -2724,8 +2725,12 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
 
     assert(b->priv->isopen && b->priv->private_data);
 
+    b->priv->stream_completed = false;
     QoreValue rv = doBind ? qore_dbi_private::get(*b->priv->dsl)->execSQL(b, query_str, args, xsink)
-        : qore_dbi_private::get(*b->priv->dsl)->execRawSQL(b, query_str, xsink);;
+        : qore_dbi_private::get(*b->priv->dsl)->execRawSQL(b, query_str, xsink);
+    // the driver has executed the statement, also if an exception was raised afterwards
+    const bool completed = b->priv->stream_completed;
+    b->priv->stream_completed = false;
     //printd(5, "Datasource::exec_internal() this=%p, autocommit=%d, in_transaction=%d, xsink=%d\n", this,
     //    priv->getAutoCommit(), priv->inTransaction(), xsink->isException());
 
@@ -2746,8 +2751,10 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
             if (b->priv->observes(SQL_MUTATION_MASK_EXEC)) {
                 SqlMutationEvent ev(SQL_MUTATION_EVENT_POST_EXEC, SQL_STMT_CLASS_EXEC);
                 ev.outcome = SQL_MUTATION_OUTCOME_LOST_CONNECTION;
-                // no commit was in flight, so the operation can be replayed
-                ev.replay_safe = 1;
+                // no commit was in flight, so the operation can be replayed, unless the server has committed a
+                // statement that it had completed before
+                ev.replay_safe = !completed || !b->priv->getAutoCommit()
+                    || qore_dbi_private::get(*b->priv->dsl)->commitsInLibrary();
                 ev.driver_xsink = xsink;
                 b->priv->dispatchMutationEvent(ev, xsink);
             }
@@ -2776,13 +2783,14 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
             b->priv->commit_in_progress = false;
             int outcome;
             int replay_safe;
-            if (!stmt_ok) {
+            if (!stmt_ok && !completed) {
                 // the statement itself failed, so in autocommit mode nothing can have been
                 // committed; this is structural, not derived from the error
                 outcome = SQL_MUTATION_OUTCOME_ROLLBACK;
                 replay_safe = 1;
             } else if (*xsink || b->priv->connection_aborted) {
-                // the commit did not demonstrably succeed; the server may still have applied it
+                // the commit did not demonstrably succeed; the server may still have applied it.  This is also the
+                // outcome if an exception was raised after the driver had completed the stream of the statement
                 outcome = SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS;
                 replay_safe = 0;
             } else {
@@ -3546,6 +3554,8 @@ int Datasource::reportMutationStreamEnd(int64 consumed_bytes, bool ok, Exception
     ev.driver_xsink = xsink;
     // stream end is a notification: it cannot reject anything that has already been streamed
     priv->dispatchMutationEvent(ev, xsink);
+    // set after the event, in which the observer can have executed a statement of its own
+    priv->stream_completed = ok;
     return 0;
 }
 
