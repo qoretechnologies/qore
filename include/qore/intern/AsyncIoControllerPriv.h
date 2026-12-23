@@ -3300,6 +3300,12 @@ private:
     /** Queues the cancel without allocating memory.  If the I/O thread of the operation is stopping and reads no
         commands any more, waits until it has canceled the operations that it held.
 
+        A submission that was kept for a thread whose start failed never runs after this call, but another thread that
+        drops it at the same moment (stop() or setMaxIoThreads()) can still be releasing it when the call returns: the
+        socket is then busy until that is done.  This call does not wait for it, as the release can run the code of
+        destructors, which can wait for the calling thread.  Each side holds its own references, so nothing is used
+        after it was freed.
+
         @param c the prepared cancel, with the key of the operation
         @param spop_obj the object of the operation, which the caller holds; only the operation of this object is
         canceled, as another one can have taken its key once it completed

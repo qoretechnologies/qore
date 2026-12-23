@@ -10152,8 +10152,9 @@ void AsyncIoControllerPriv::setMaxIoThreads(int num_threads, ExceptionSink* xsin
     obj_to_sock_hash.clear();
     sl.unlock();
     // the submissions kept for a replaced thread, whose start failed, are canceled as in stop(): no thread admits them
-    // any more, and exec() relies on it that they are gone (qore#9678); the cleanup takes the lock itself where it
-    // needs it (see cleanupAbandonedCommand())
+    // any more, so none of them runs after an exec() that has given it up (qore#9678; see cancelSyncExec() for what
+    // such a call does not wait for); the cleanup takes the lock itself where it needs it (see
+    // cleanupAbandonedCommand())
     for (auto& tp : new_threads) {
         for (auto& cmd : tp->preserved_submits) {
             cleanupAbandonedCommand(cmd, xsink);

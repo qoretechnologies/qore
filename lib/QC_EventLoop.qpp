@@ -218,6 +218,8 @@ public:
         if (deleted || loop.empty()) {
             return 0;
         }
+        // the first wait is for the whole time: the clock is read again only after a wait
+        bool waited = false;
         while (true) {
             if (takeEvents(rv, xsink)) {
                 return -1;
@@ -227,11 +229,12 @@ public:
             }
             int64_t wait_us = -1;
             if (timeout_ms > 0) {
-                wait_us = deadline_us - q_get_monotonic_us();
+                wait_us = waited ? deadline_us - q_get_monotonic_us() : static_cast<int64_t>(timeout_ms) * 1000;
                 if (wait_us <= 0) {
                     return 0;
                 }
             }
+            waited = true;
             const int64_t timer_us = loop.getTimerWaitUs();
             if (timer_us >= 0 && (wait_us < 0 || timer_us < wait_us)) {
                 wait_us = timer_us;
