@@ -12019,7 +12019,9 @@ static AOTModuleInitRunResult runAOTModuleInitForProgram(const std::string& mod_
         }
 
         aotClaimModuleInitIntern(target_pp, mod_name);
-        if (publish_merged && aotTestInitClaimBarrierModule() && mod_name == aotTestInitClaimBarrierModule()) {
+        // not for the initialization in the module's own Program before the merge (qore#9747): no import passes there
+        if (publish_merged && it->second.pgm != tpgm && aotTestInitClaimBarrierModule()
+                && mod_name == aotTestInitClaimBarrierModule()) {
             test_claim_barrier = true;
             test_passes_at_claim = aot_test_foreign_init_passes[target_pp];
         }
