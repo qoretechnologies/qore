@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class MapKeyOffsetObjectsTest
+
+#! qore#9866: map $1.key + n reads the member of an object in a list whose elements can be of any type
+/** The instruction for such maps read only hashes, and gave n for every object.  The script also has elements where the
+    same expression gives an error or the value n, and a list of hashes, whose results did not change.
+*/
+class MapKeyOffsetObjectsTest inherits QUnit::Test {
+    private {
+        #! the script; each map is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class A {
+    public { auto a; }
+    constructor(auto v) { a = v; }
+}
+class GatedMember {
+    private { int calls = 0; }
+    auto memberGate(string n) { return n + ++calls; }
+}
+class PrivateMember {
+    private { int a = 5; }
+}
+hashdecl H { int b; }
+typedef HashOrObject = union<hash<auto>, A>;
+
+auto sub any(list<auto> l) { return map $1.a + 1, l; }
+auto sub negative(list<auto> l) { return map $1.a + -2, l; }
+auto sub declared(list<HashOrObject> l) { return map $1.a + 1, l; }
+
+sub show(string label, code c, auto arg) {
+    # more than one call: a function that is not native yet can be so in the next call
+    string rv;
+    for (int i = 0; i < 3; ++i) {
+        try {
+            auto v = c(arg);
+            rv = sprintf("%y", v);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+    }
+    printf("%s: %s\n", label, rv);
+}
+
+A deleted(1);
+delete deleted;
+show("objects", \any(), (new A(5), new A(7)));
+show("hash and object", \any(), ({"a": 3}, new A(5)));
+show("object and hash", \any(), (new A(5), {"a": 3}));
+show("negative", \negative(), (new A(5), {"a": 3}));
+show("declared", \declared(), (new A(5), {"a": 3}));
+show("member values", \any(), (new A(1.5), new A("x"), new A(5n), new A(NOTHING), new A((1, 2))));
+show("member gate", \any(), (new GatedMember(),));
+show("private member", \any(), ({"a": 3}, new PrivateMember()));
+show("deleted object", \any(), (deleted,));
+show("other values", \any(), (NOTHING, 5, "abc", (1, 2), NULL, 2020-01-01Z));
+show("unknown member", \any(), (<H>{"b": 1},));
+show("hashes", \any(), ({"a": 3}, {"b": 4}));
+';
+
+        const Expected = 'objects: [6, 8]
+hash and object: [4, 6]
+object and hash: [6, 4]
+negative: [3, 1]
+declared: [6, 4]
+member values: [2.5, "x1", 6, 1, [1, 2, 1]]
+member gate: ["a31"]
+private member: PRIVATE-MEMBER
+deleted object: [1]
+other values: [1, 1, 1, 1, 1, 1]
+unknown member: INVALID-MEMBER
+hashes: [4, 1]
+';
+
+        #! the default thresholds of the execution modes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("map-key-offset-objects-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("MapKeyOffsetObjectsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/map-key-offset-objects.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/map-key-offset-objects-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

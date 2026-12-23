@@ -13191,9 +13191,13 @@ static uint64_t qore_rt_map_hash_key_offset_any_impl(uint64_t list_val,
         if (element.getType() == NT_HASH) {
             key_value = fromBits(qore_rt_hash_key_access_hash_impl(toBits(element), key,
                 key_hash, prehashed, xsink));
-            if (*xsink) {
-                return toBits(QoreValue());
-            }
+        } else if (element.hasNode()) {
+            // an element of a list of any type can be an object as well: the key is read as
+            // qore_rt_map_hash_key_value() reads it
+            key_value = fromBits(qore_rt_hash_key_access_impl(toBits(element), key, 0, false, xsink, false));
+        }
+        if (*xsink) {
+            return toBits(QoreValue());
         }
 
         qore_type_t key_type = key_value->getType();
