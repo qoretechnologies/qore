@@ -4056,8 +4056,8 @@ SandboxManager::checkPublishedObjects({"entry": h});
     calling code past the code of modules.  The rules:
     - only unrestricted code sets or clears the directory (sandboxed code and code whose functional domains are
       restricted get \c SANDBOX-ACCESS-ERROR, also through a %Program object lent to them); it is an absolute path of
-      an existing directory and is kept as given: symbolic links are not resolved, so the code of the %Program learns
-      no other path of the host from it
+      an existing directory, converted to the default encoding if necessary and otherwise kept as given: symbolic links
+      are not resolved, so the code of the %Program learns no other path of the host from it
     - a %Program created by the code of the %Program takes its directory when it is created, so that code cannot go
       back to the platform default by creating a %Program; a %Program created by module code takes none, as the module
       may keep it for all of its callers (it takes the restrictions of the restricted code on the call stack when it
