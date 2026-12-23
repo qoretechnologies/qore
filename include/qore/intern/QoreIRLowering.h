@@ -1465,6 +1465,10 @@ private:
             encloses the block, and the exception leaves the frame, running them on the way.
         */
         QoreIRBasicBlock* handler_exception_target = nullptr;
+        //! For Scope entries of a block with an exception path of its own that releases the locals of the block, or that
+        //! nothing encloses: the part of the path after its ScopeExit, where an exception goes that the handlers raise
+        //! when a ScopeExit runs them (qore#9860); otherwise nullptr
+        QoreIRBasicBlock* after_scope_exit_target = nullptr;
     };
     //! Unified cleanup stack tracking scope exits, block-scoped locals, and ref foreach state
     /** Entries are pushed in nesting order. Reverse iteration gives correct cleanup ordering.

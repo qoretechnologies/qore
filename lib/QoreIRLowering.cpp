@@ -5461,6 +5461,11 @@ bool QoreIRLowering::lowerStatementBlock(const StatementBlock* block, std::strin
         // where an exception raised by a handler of this block lowered inline goes; see
         // BlockCleanupEntry::handler_exception_target
         cleanup_stack[scope_entry_index].handler_exception_target = getCurrentExceptionTarget();
+        // where an exception raised by a handler of this block goes that a ScopeExit runs: the scope is closed already;
+        // see BlockCleanupEntry::after_scope_exit_target
+        if (lvars || !saved_exception_target) {
+            cleanup_stack[scope_entry_index].after_scope_exit_target = lvar_exception_cleanup_continue_block;
+        }
     }
 
     // the lowering state that this block pushed, which a failure drops
@@ -6807,8 +6812,10 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                             /*inline_lowered=*/false);
                         // the ScopeExit closes the scope before it runs the handlers: an exception that one of them
                         // raises goes to the handler outside the scope, as at the end of the block (qore#6658), not
-                        // to the scope's own cleanup, which would close it again
-                        se_inst->exception_target = entry.outer_exception_target;
+                        // to the scope's own cleanup, which would close it again; the locals of the block are
+                        // released on the way (qore#9860)
+                        se_inst->exception_target = entry.after_scope_exit_target ? entry.after_scope_exit_target
+                            : entry.outer_exception_target;
                         // in the code of a debugger's request (a return request in a handler that is not the last of
                         // its exit), a request in the handlers that have not run is that of the block (qore#7008)
                         if (flags & CF_HANDLERS_OUT_OF_LINE) {
@@ -6859,7 +6866,8 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                         auto* se_inst = builder.createScopeExit(entry.scope_id, is_error, entry.loc,
                             /*inline_lowered=*/false);
                         // the handlers run after the scope is closed (see above, qore#6658)
-                        se_inst->exception_target = entry.outer_exception_target;
+                        se_inst->exception_target = entry.after_scope_exit_target ? entry.after_scope_exit_target
+                            : entry.outer_exception_target;
                         if (!setScopeExitFlowTargets(se_inst, i - 1, error)) {
                             return false;
                         }
@@ -7042,7 +7050,9 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                     if (entry.catch_result_id) {
                         builder.getFunction()->catch_cleanup_results[cleanup] = entry.catch_result_id;
                     }
-                    if (!is_error && entry.try_outer_target) {
+                    // without an enclosing try, an exception of a destructor leaves the function here, as at the end of
+                    // the catch block (qore#9860)
+                    if (!is_error) {
                         builder.createCheckException(entry.loc)->exception_target = entry.try_outer_target;
                     }
                 }

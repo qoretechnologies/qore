@@ -29,6 +29,7 @@ class HandlerExceptionLeavesFunctionTest inherits QUnit::Test {
             "rows-lock.q": "c6(1): T: lock free",
             "rows-locals.q": "a5(1): err ~h outer ~a !T",
             "rows-destructors.q": "a2: c ~x outer !Dx",
+            "rows-catch.q": "l1(1): ~a !Da null, lock free",
             "rows-limit.q": "1: err loop1 h69 h68 h67 ",
         };
     }
