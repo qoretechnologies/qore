@@ -1,0 +1,776 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A list as a compared value (qore#9758) is refused with the column and the operator, for each operator, driver and
+# number of elements; op_in() is the operator for a list of values.  What takes a list (op_in(), the array columns of
+# PostgreSQL, bind hashes) works as before.  The SQL and the arguments are recorded; the last test case runs the
+# statements for array columns on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+%requires PgsqlSqlUtilBase
+%requires ./ListValueTables.qm
+%requires ./PgsqlTestIsolation.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class SqlUtilListAsComparedValueTest
+
+class SqlUtilListAsComparedValueTest inherits QUnit::Test {
+    private {
+        #! the driver -> its table and datasource
+        hash<string, hash<auto>> tables;
+
+        #! values that appear in no other text of an error
+        const V0 = 71001;
+        const V1 = 71002;
+
+        #! lists of zero, one and two elements, and a list in a list
+        const Lists = ((), (V0,), (V0, V1), ((V0, V1),));
+
+        #! the value of a second condition
+        const Next = 90003;
+
+        const Hint = "use op_in() to compare with each value of a list";
+    }
+
+    constructor() : QUnit::Test("SqlUtilListAsComparedValue", "1.0", \ARGV) {
+        addTestCase("operators of a where hash", \whereOperators());
+        addTestCase("driver operators with several values", \substrOperator());
+        addTestCase("expressions", \expressions());
+        addTestCase("values of an in expression", \inExpressions());
+        addTestCase("an in expression without values", \inWithoutValues());
+        addTestCase("DPQL", \dpql());
+        addTestCase("DbDataProvider", \dbDataProvider());
+        addTestCase("join, having, subquery, union, or", \selectClauses());
+        addTestCase("delete, find and update conditions", \statements());
+        addTestCase("values of an update", \updateValues());
+        addTestCase("array columns of PostgreSQL", \arrayColumns());
+        addTestCase("array columns with a driver without array binds", \arrayColumnsJdbc());
+        addTestCase("what takes a list", \takesList());
+        addTestCase("an expression with a list before a list", \nestedList());
+        addTestCase("exact names of columns", \exactNames());
+        addTestCase("a bind hash for a vector column", \vectorBindHash());
+        addTestCase("sqlutil_bind_value()", \bindValue());
+        addTestCase("sqlutil_list_argument()", \listArgument());
+        addTestCase("array columns on PostgreSQL", \live());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tables = get_list_value_tables();
+    }
+
+    #! runs a check for the table of each driver
+    private eachTable(code check, *list<string> only) {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            if (!only || inlist(i.key, only)) {
+                check(i.key, i.value.table, i.value.ds);
+            }
+        }
+    }
+
+    #! returns the SQL and the arguments of a select
+    private hash<auto> selectSql(AbstractTable t, hash<auto> q) {
+        list<auto> args;
+        string sql = t.getSelectSql(q, \args);
+        return {"sql": sql, "args": args};
+    }
+
+    private hash<auto> whereSql(AbstractTable t, auto cond) {
+        return selectSql(t, {"columns": ("id",), "where": cond});
+    }
+
+    private int placeholders(string sql) {
+        return (sql + " ").split("%v").size() - 1;
+    }
+
+    #! checks the arguments of an in expression with V0 and V1 that Next follows
+    private checkIn(string drv, hash<auto> h, string label) {
+        assertEq(placeholders(h.sql), h.args.size(), label + ": number of arguments");
+        if (drv == "oracle" && h.args[0].typeCode() == NT_HASH) {
+            # the values of "in" are one collection
+            assertEq(((V0, V1), Next), (h.args[0]."^values^", h.args[1]), label + ": arguments");
+        } else {
+            assertEq((V0, V1, Next), h.args, label + ": arguments");
+        }
+    }
+
+    #! checks a refusal: its code, its column and its operator, and that no value of the list is in it
+    private refused(string err, *string column, string op, string text, string label, code call) {
+        *hash<ExceptionInfo> ex;
+        try {
+            auto rv = call();
+            fail(sprintf("%s: not refused: %y", label, rv));
+            return;
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertEq(err, ex.err, label + ": code");
+        string prefix = exists column ? sprintf("column \"%s\": ", column) : "";
+        assertRegex(regexEscape(prefix + sprintf("operator \"%s\" ", op)), ex.desc, label + ": column and operator");
+        assertRegex(regexEscape(text), ex.desc, label + ": text");
+        assertEq(NOTHING, (ex.desc =~ x/(7100[12])/), label + ": no value in the text");
+    }
+
+    private string regexEscape(string s) {
+        s =~ s/([.*+?^$(){}|\[\]\\])/\\$1/g;
+        return s;
+    }
+
+    private string listText(list<auto> l) {
+        return sprintf("a list with %d element%s was given", l.size(), l.size() == 1 ? "" : "s");
+    }
+
+    private hash<DataProviderExpression> ex(string op, list<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args};
+    }
+
+    private hash<DataProviderFieldReference> f(string name) {
+        return <DataProviderFieldReference>{"field": name};
+    }
+
+    whereOperators() {
+        # operator -> the operator info with a value; "" is a value without an operator
+        hash<string, code> ops = {
+            "": auto sub (auto v) { return v; },
+            OP_EQ: auto sub (auto v) { return op_eq(v); },
+            OP_NE: auto sub (auto v) { return op_ne(v); },
+            OP_LT: auto sub (auto v) { return op_lt(v); },
+            OP_LE: auto sub (auto v) { return op_le(v); },
+            OP_GT: auto sub (auto v) { return op_gt(v); },
+            OP_GE: auto sub (auto v) { return op_ge(v); },
+            OP_LIKE: auto sub (auto v) { return make_op(OP_LIKE, v); },
+            OP_NOT: auto sub (auto v) { return op_not(op_eq(v)); },
+        };
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            foreach hash<auto> i in (ops.pairIterator()) {
+                string label = sprintf("%s: %y", drv, i.key);
+                # single values
+                hash<auto> h = whereSql(t, {"a": i.value(V0), "b": Next});
+                assertEq((V0, Next), h.args, label + ": arguments");
+                assertEq(2, placeholders(h.sql), label + ": number of arguments");
+
+                string op = i.key == "" || i.key == OP_NOT ? OP_EQ : i.key;
+                foreach list<auto> l in (Lists) {
+                    refused("WHERE-ERROR", "a", op, "takes a single value; " + listText(l) + "; " + Hint,
+                        sprintf("%s with %d", label, l.size()), auto sub () {
+                            return whereSql(t, {"a": i.value(l), "b": Next});
+                        });
+                }
+            }
+
+            # each bound of between
+            hash<auto> h = whereSql(t, {"a": op_between(V0, V1), "b": Next});
+            assertEq((V0, V1, Next), h.args, drv + ": between: arguments");
+            foreach list<auto> l in (Lists) {
+                foreach hash<auto> c in ({"a": op_between(l, V1)}, {"a": op_between(V0, l)}) {
+                    refused("WHERE-ERROR", "a", OP_BETWEEN, listText(l) + "; " + Hint,
+                        sprintf("%s: between with %d", drv, l.size()), auto sub () {
+                            return whereSql(t, c + {"b": Next});
+                        });
+                }
+            }
+
+            # a condition on a part of a date, which SQLite does not support
+            if (drv == "sqlite3") {
+                return;
+            }
+            refused("WHERE-ERROR", NOTHING, OP_GT, listText((1, 2)), drv + ": trunc_date", auto sub () {
+                return whereSql(t, {"d": op_trunc_date(DT_DAY, op_gt((2024-01-01, 2025-01-01))), "b": Next});
+            });
+        });
+    }
+
+    substrOperator() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            hash<auto> h = whereSql(t, {"s": op_substr(1, 2, "x"), "b": Next});
+            assertEq(placeholders(h.sql), h.args.size(), drv + ": start, count and text");
+            assertEq(Next, h.args.last(), drv + ": start, count and text: next argument");
+            h = whereSql(t, {"s": op_substr(1, "x"), "b": Next});
+            assertEq(placeholders(h.sql), h.args.size(), drv + ": start and text");
+            foreach list<auto> l in (Lists) {
+                foreach list<auto> args in (((l, 2, "x"), (1, l, "x"), (1, 2, l), (l, NOTHING, "x"), (1, NOTHING, l))) {
+                    refused("WHERE-ERROR", "s", OP_SUBSTR, "takes a single value; " + listText(l),
+                        sprintf("%s: %d in argument %d of %d", drv, l.size(), (map $#, args, $1 === l)[0] ?? -1,
+                            args.size()),
+                        auto sub () { return whereSql(t, {"s": make_op(OP_SUBSTR, args), "b": Next}); });
+                }
+            }
+        });
+    }
+
+    expressions() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            hash<DataProviderExpression> next = ex(DP_SEARCH_OP_EQ, (f("b"), Next));
+            foreach string op in ("==", "!=", "<", "<=", ">", ">=") {
+                hash<auto> h = whereSql(t, ex(DP_OP_AND, (ex(op, (f("a"), V0)), next)));
+                assertEq((V0, Next), h.args, sprintf("%s: %s: arguments", drv, op));
+                foreach list<auto> l in (Lists) {
+                    # the list on the right and on the left side of the operator
+                    foreach list<auto> args in (((f("a"), l), (l, f("a")))) {
+                        refused("WHERE-ERROR", "a", op, "takes a single value; " + listText(l) + "; " + Hint,
+                            sprintf("%s: %s with %d", drv, op, l.size()), auto sub () {
+                                return whereSql(t, ex(DP_OP_AND, (ex(op, args), next)));
+                            });
+                    }
+                }
+            }
+            refused("WHERE-ERROR", "a", "between", listText((V0, V1)), drv + ": between", auto sub () {
+                return whereSql(t, ex(DP_OP_AND, (ex("between", (f("a"), (V0, V1), 9)), next)));
+            });
+            # an expression without a column is given with its name, and op_in() is no replacement for a function
+            refused("WHERE-ERROR", NOTHING, "upper", listText((V0, V1)), drv + ": upper", auto sub () {
+                return whereSql(t, ex(DP_OP_AND, (ex("==", (f("s"), ex("upper", ((V0, V1),)))), next)));
+            });
+            try {
+                whereSql(t, ex("==", (f("s"), ex("upper", ((V0, V1),)))));
+            } catch (hash<ExceptionInfo> e) {
+                assertEq(-1, e.desc.find("op_in()"), drv + ": no hint for a function");
+            }
+            # in a select list and in the values of an update
+            refused("EXPRESSION-ERROR", "a", "coalesce", listText((V0, V1)), drv + ": select list", auto sub () {
+                return selectSql(t, {"columns": ("id", ex("as", (ex("coalesce", (f("a"), (V0, V1))), "v"))),
+                    "where": {"b": Next}});
+            });
+            refused("EXPRESSION-ERROR", "b", "+", listText((V0, V1)), drv + ": update", auto sub () {
+                return t.getUpdateSql({"a": ex("+", (f("b"), (V0, V1)))}, {"id": Next});
+            });
+        });
+    }
+
+    inExpressions() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            hash<DataProviderExpression> next = ex(DP_SEARCH_OP_EQ, (f("b"), Next));
+            foreach string op in (DP_SEARCH_OP_IN, DP_OP_NOT_IN) {
+                foreach list<auto> args in (((f("a"), (V0, V1)), (f("a"), V0, V1))) {
+                    if (drv == "firebird" && args.size() > 2) {
+                        # the driver takes the values as a list only
+                        continue;
+                    }
+                    hash<auto> h = whereSql(t, ex(DP_OP_AND, (ex(op, args), next)));
+                    checkIn(drv, h, sprintf("%s: %s", drv, op));
+                }
+                assertEq((Next,), whereSql(t, ex(DP_OP_AND, (ex(op, (f("a"), ())), next))).args,
+                    sprintf("%s: %s: no values", drv, op));
+                foreach list<auto> l in (Lists) {
+                    if (op == DP_SEARCH_OP_IN && drv =~ /^oracle/) {
+                        # the driver refuses the type of the value itself
+                        foreach list<auto> values in (((l, 9), (9, l), (NULL, l))) {
+                            assertThrows("ORACLE-IN-OPERATOR-ERROR", "unexpected list element type", sub () {
+                                whereSql(t, ex(DP_OP_AND, (ex(op, (f("a"), values)), next)));
+                            });
+                        }
+                        continue;
+                    }
+                    foreach list<auto> args in (((f("a"), (l, 9)), (f("a"), l, 9))) {
+                        if (drv == "firebird" && args.size() > 2) {
+                            continue;
+                        }
+                        refused("WHERE-ERROR", "a", op, "takes a list of single values; " + listText(l),
+                            sprintf("%s: %s: %d in the values", drv, op, l.size()), auto sub () {
+                                return whereSql(t, ex(DP_OP_AND, (ex(op, args), next)));
+                            });
+                    }
+                }
+            }
+        });
+    }
+
+    #! an in expression without values takes no value, also with a value in its first argument
+    inWithoutValues() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            hash<DataProviderExpression> next = ex(DP_SEARCH_OP_EQ, (f("b"), Next));
+            hash<DataProviderExpression> plus = ex(DP_OP_PLUS, (f("a"), V0));
+            foreach hash<auto> i in ({DP_SEARCH_OP_IN: "1 != 1", DP_OP_NOT_IN: "1 = 1"}.pairIterator()) {
+                foreach auto first in ((f("a"), plus, V0)) {
+                    # firebird takes the values of "in" as a list only
+                    foreach list<auto> args in (((first, ()), (first,))) {
+                        if (drv == "firebird" && i.key == DP_SEARCH_OP_IN && args.size() == 1) {
+                            continue;
+                        }
+                        string label = sprintf("%s: %s: %d arguments, the first one: %y", drv, i.key, args.size(),
+                            first.typeCode());
+                        hash<auto> h = whereSql(t, ex(DP_OP_AND, (ex(i.key, args), next)));
+                        assertEq((Next,), h.args, label + ": arguments");
+                        assertEq(1, placeholders(h.sql), label + ": placeholders");
+                        assertGt(0, h.sql.find(i.value), label + ": SQL");
+                        h = whereSql(t, ex(DP_OP_AND, (ex(DP_SEARCH_OP_EQ, (f("id"), 7)), ex(i.key, args), next)));
+                        assertEq((7, Next), h.args, label + ": arguments with a condition before");
+                    }
+                }
+                # the first argument is checked all the same
+                refused("WHERE-ERROR", NOTHING, i.key, listText((V0, V1)), drv + ": a list as the first argument",
+                    auto sub () { return whereSql(t, ex(i.key, ((V0, V1), ()))); });
+                assertThrows("COLUMN-ERROR", sub () { whereSql(t, ex(i.key, (f("nope"), ()))); });
+            }
+        });
+    }
+
+    dpql() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            hash<auto> h = whereSql(t, DataProvider::parseDpqlExpression("@a == 1 && @b == 90003"));
+            assertEq((1, Next), h.args, drv + ": a value");
+            if (drv != "firebird") {
+                h = whereSql(t, DataProvider::parseDpqlExpression("@a in (71001, 71002) && @b == 90003"));
+                checkIn(drv, h, drv + ": in");
+            }
+            foreach string op in ("==", "!=", "<", ">") {
+                refused("WHERE-ERROR", "a", op, listText((V0, V1)), drv + ": " + op, auto sub () {
+                    return whereSql(t, DataProvider::parseDpqlExpression(sprintf("@a %s (71001, 71002) && @b == 90003",
+                        op)));
+                });
+            }
+            ds.take();
+            refused("WHERE-ERROR", "a", "==", listText((V0, V1)), drv + ": delDpql()", auto sub () {
+                return t.delDpql("@a == (71001, 71002) && @b == 90003");
+            });
+            # the value to set is an expression in DPQL
+            refused("EXPRESSION-ERROR", NOTHING, "value", listText((V0, V1)), drv + ": updateDpql()", auto sub () {
+                return t.updateDpql({"a": "(71001, 71002)"}, "@b == 90003");
+            });
+            assertEq((), ds.take(), drv + ": no statement");
+        });
+    }
+
+    dbDataProvider() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            DbTableDataProvider p(t);
+            ds.take();
+            p.deleteRecords({"a": dp_op_in(V0, V1), "b": Next});
+            checkIn(drv, ds.take()[0], drv + ": in");
+            p.deleteRecords({"a": dp_op_eq(V0), "b": Next});
+            assertEq((V0, Next), ds.take()[0].args, drv + ": a value");
+            hash<string, hash<auto>> conds = {
+                "==": {"a": dp_op_eq((V0, V1)), "b": Next},
+                ">": {"a": dp_op_gt((V0, V1)), "b": Next},
+                "between": {"a": dp_op_between((V0, V1), 9), "b": Next},
+            };
+            foreach hash<auto> i in (conds.pairIterator()) {
+                # the data provider gives the code of its method and the original code in the description
+                refused("DELETE-RECORDS-ERROR", "a", i.key, listText((V0, V1)), drv + ": " + i.key, auto sub () {
+                    return p.deleteRecords(i.value);
+                });
+            }
+            assertEq((), ds.take(), drv + ": no statement");
+            # a list as a plain value is refused by the type of the field, as before
+            assertThrows("DELETE-RECORDS-ERROR", "TYPE-VALUE-ERROR", sub () {
+                p.deleteRecords({"a": (V0, V1), "b": Next});
+            });
+        });
+    }
+
+    selectClauses() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            # clause -> the select with a value in the clause
+            hash<string, code> q = {
+                "join": hash<auto> sub (auto v) {
+                    return {"columns": ("id",), "join": join_inner(t, "o", {"id": "id"}, {"a": v}),
+                        "where": {"b": Next}};
+                },
+                "subquery": hash<auto> sub (auto v) {
+                    return {"columns": ("id",),
+                        "where": {"a": op_in_select(t, {"columns": ("id",), "where": {"a": v}}), "b": Next}};
+                },
+                "union": hash<auto> sub (auto v) {
+                    return {"columns": ("id",), "where": {"a": v},
+                        "union": {"columns": ("id",), "where": {"b": Next}}};
+                },
+                "or": hash<auto> sub (auto v) {
+                    return {"columns": ("id",), "where": wop_or({"a": v}, {"a": 7}) + {"b": Next}};
+                },
+                "list of conditions": hash<auto> sub (auto v) {
+                    return {"columns": ("id",), "where": ({"a": v}, {"b": Next})};
+                },
+            };
+            foreach hash<auto> i in (q.pairIterator()) {
+                string label = drv + ": " + i.key;
+                hash<auto> h = selectSql(t, i.value(V0));
+                assertEq(placeholders(h.sql), h.args.size(), label + ": number of arguments");
+                assertEq((V0, Next), (select h.args, $1 != 7), label + ": arguments");
+                if (i.key != "join") {
+                    h = selectSql(t, i.value(op_in(V0, V1)));
+                    assertEq(placeholders(h.sql), h.args.size(), label + ": op_in()");
+                }
+                foreach list<auto> l in (Lists) {
+                    foreach auto v in ((<ListHolder>{"v": l}, <ListHolder>{"v": op_ge(l)})) {
+                        refused("WHERE-ERROR", "a", v.v.typeCode() == NT_LIST ? OP_EQ : OP_GE,
+                            listText(l) + "; " + (i.key == "join" ? "give one value" : Hint),
+                            sprintf("%s with %d", label, l.size()), auto sub () { return selectSql(t, i.value(v.v)); });
+                    }
+                }
+            }
+            # having
+            code having = hash<auto> sub (auto v) {
+                return {"columns": ("a", cop_as(cop_count(), "n")), "where": {"b": Next}, "groupby": "a",
+                    "having": {"a": (COP_COUNT, v)}};
+            };
+            assertEq((Next, V0), selectSql(t, having(op_gt(V0))).args, drv + ": having");
+            foreach list<auto> l in (Lists) {
+                refused("WHERE-ERROR", NOTHING, OP_GT, listText(l), sprintf("%s: having with %d", drv, l.size()),
+                    auto sub () { return selectSql(t, having(op_gt(l))); });
+            }
+        });
+    }
+
+    statements() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            ds.take();
+            t.del({"a": V0, "b": Next});
+            assertEq((V0, Next), ds.take()[0].args, drv + ": del()");
+            t.update({"s": "x"}, {"a": V0, "b": Next});
+            assertEq(("x", V0, Next), ds.take()[0].args, drv + ": update()");
+            t.find({"id": V0});
+            assertEq((V0,), ds.take()[0].args, drv + ": find()");
+            foreach list<auto> l in (Lists) {
+                string label = sprintf("%s with %d", drv, l.size());
+                refused("WHERE-ERROR", "a", OP_EQ, listText(l), label + ": del()", auto sub () {
+                    return t.del({"a": l, "b": Next});
+                });
+                refused("WHERE-ERROR", "a", OP_EQ, listText(l), label + ": update()", auto sub () {
+                    return t.update({"s": "x"}, {"a": l, "b": Next});
+                });
+                refused("WHERE-ERROR", "id", OP_EQ, listText(l), label + ": find()", auto sub () {
+                    return t.find({"id": l});
+                });
+            }
+            assertEq((), ds.take(), drv + ": no statement");
+            # a list of keys is a search for each of them
+            t.find((V0, V1));
+            hash<auto> h = ds.take()[0];
+            assertEq(placeholders(h.sql), h.args.size(), drv + ": find() with keys");
+        });
+    }
+
+    updateValues() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            hash<SqlCommandInfo> cmd = t.getUpdateSql({"a": V0, "s": "x"}, {"id": Next});
+            assertEq((V0, "x", Next), cmd.args, drv + ": a value");
+            foreach list<auto> l in (Lists) {
+                refused("UPDATE-ERROR", "a", "=", "assigns one value to the column; " + listText(l),
+                    sprintf("%s with %d", drv, l.size()), auto sub () {
+                        return t.getUpdateSql({"a": l, "s": "x"}, {"id": Next});
+                    });
+            }
+        });
+    }
+
+    arrayColumns() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            string cast_sql = "tags = %v::integer[]";
+            hash<auto> bound = {"^pgarray^": True, "^value^": (V0, V1)};
+            foreach auto v in (((V0, V1), op_eq((V0, V1)), op_not(op_eq((V0, V1))))) {
+                hash<auto> h = whereSql(t, {"tags": v, "b": Next});
+                assertEq((bound, Next), h.args, "equality: arguments");
+                assertTrue(h.sql.find(cast_sql) > 0, "equality: SQL: " + h.sql);
+            }
+            assertEq(("{}", Next), whereSql(t, {"tags": (), "b": Next}).args, "an empty array");
+            assertEq(({"^pgarray^": True, "^value^": (V0,)}, Next), whereSql(t, {"tags": (V0,), "b": Next}).args,
+                "an array with one element");
+
+            # the operators that take no array: the text does not suggest op_in()
+            hash<string, code> ops = {
+                OP_NE: auto sub (auto v) { return op_ne(v); },
+                OP_LT: auto sub (auto v) { return op_lt(v); },
+                OP_LE: auto sub (auto v) { return op_le(v); },
+                OP_GT: auto sub (auto v) { return op_gt(v); },
+                OP_GE: auto sub (auto v) { return op_ge(v); },
+                OP_BETWEEN: auto sub (auto v) { return op_between(v, v); },
+            };
+            foreach hash<auto> i in (ops.pairIterator()) {
+                foreach list<auto> l in (((), (V0,), (V0, V1))) {
+                    refused("WHERE-ERROR", "tags", i.key, "does not take an array column; " + listText(l),
+                        sprintf("%s with %d", i.key, l.size()), auto sub () {
+                            return whereSql(t, {"tags": i.value(l), "b": Next});
+                        });
+                    try {
+                        whereSql(t, {"tags": i.value(l), "b": Next});
+                    } catch (hash<ExceptionInfo> e) {
+                        assertEq(-1, e.desc.find("op_in()"), i.key + ": no hint for an array column");
+                    }
+                }
+                # the list in a list is the array
+                hash<auto> h = whereSql(t, {"tags": i.value(((V0, V1),)), "b": Next});
+                assertEq((i.key == OP_BETWEEN ? ((V0, V1), (V0, V1), Next) : ((V0, V1), Next)), h.args,
+                    i.key + ": a list in a list");
+                assertEq(placeholders(h.sql), h.args.size(), i.key + ": a list in a list: number of arguments");
+            }
+            refused("WHERE-ERROR", "tags", "==", "does not take an array column; " + listText((V0, V1)), "expression",
+                auto sub () { return whereSql(t, ex("==", (f("tags"), (V0, V1)))); });
+            assertEq(((V0, V1),), whereSql(t, ex("==", (f("tags"), ((V0, V1),)))).args, "expression: a list in a list");
+            # in a join condition the column is one of the joined table
+            assertEq((bound, Next), selectSql(t, {"columns": ("id",), "join": join_inner(t, "o", {"id": "id"},
+                {"tags": (V0, V1)}), "where": {"b": Next}}).args, "join");
+            refused("WHERE-ERROR", "tags", OP_GT, "does not take an array column", "join: operator", auto sub () {
+                return selectSql(t, {"columns": ("id",), "join": join_inner(t, "o", {"id": "id"},
+                    {"tags": op_gt((V0, V1))}), "where": {"b": Next}});
+            });
+
+            # values to set
+            assertEq((bound, "x", Next), t.getUpdateSql({"tags": (V0, V1), "s": "x"}, {"id": Next}).args, "update");
+            assertEq(("{}", Next), t.getUpdateSql({"tags": ()}, {"id": Next}).args, "update: an empty array");
+            ds.take();
+            t.find({"id": 1, "tags": (V0, V1)});
+            assertEq((1, (V0, V1)), ds.take()[0].args, "find()");
+            t.find({"id": 1, "tags": ()});
+            assertEq((1, ()), ds.take()[0].args, "find() with an empty array");
+            # the list is the value of the column, as in a where clause
+            hash<auto> cond = {"id": 1, "tags": (V0, V1), "b": Next};
+            assertEq((1, bound, Next), whereSql(t, cond).args, "where: a list and another value");
+            t.find(cond);
+            assertEq((1, bound."^value^", Next), ds.take()[0].args, "find(): a list and another value");
+            # the driver binds no list of lists: find() refuses it, with one row and with two; a where clause leaves it
+            # to the driver, which refuses it (see the test case with a database)
+            foreach list<auto> l in ((((V0, V1),), ((V0, V1), (V1, V0)), ((),), (V0, (V1,)))) {
+                refused("WHERE-ERROR", "tags", OP_EQ, listText(l), sprintf("find(): lists in a list: %d", $#),
+                    auto sub () { return t.find({"id": 1, "tags": l, "b": Next}); });
+                assertEq((), ds.take(), sprintf("find(): lists in a list: %d: no statement", $#));
+            }
+            t.insert({"id": 1, "tags": (V0, V1), "b": Next});
+            assertEq((1, bound, Next), ds.take()[0].args, "insert");
+        }, ("pgsql",));
+    }
+
+    #! find() and update() take the exact name of a column: a dot or a number before a colon is a part of it
+    exactNames() {
+        ListValueDatasource ds("pgsql", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000);
+        AbstractTable t = new PgsqlTable(ds, "t");
+        t.setupTable({
+            "columns": (map {$1: {"qore_type": "integer"}}, ("id", "t.b", "1:b", "tags", "t.tags", "1:tags")),
+            "primary_key": {"name": "pk_t", "columns": ("id",)},
+        });
+        foreach string k in ("tags", "t.tags", "1:tags") {
+            PgsqlColumn col = cast<PgsqlColumn>(t.describe(){k});
+            col.native_type = "ARRAY";
+            col.array_bind_type = "integer[]";
+        }
+        foreach string k in ("t.b", "1:b") {
+            foreach list<auto> l in (((), (V0,), (V0, V1), ((V0, V1),))) {
+                ds.take();
+                refused("WHERE-ERROR", k, OP_EQ, listText(l) + "; " + Hint, k + ": find()", auto sub () {
+                    return t.find({"id": 1, k: l});
+                });
+                assertEq((), ds.take(), k + ": no statement");
+                refused("UPDATE-ERROR", k, "=", listText(l), k + ": update", auto sub () {
+                    return t.getUpdateSql({k: l}, {"id": 1});
+                });
+            }
+            code c = t.getBulkUpdateClosure({k: 1}, {"id": 1});
+            refused("UPDATE-ERROR", k, "=", listText((V0, V1)), k + ": closure", auto sub () {
+                return c({k: (1, (V0, V1))}, {"id": (1, 2)});
+            });
+        }
+        foreach string k in ("tags", "t.tags", "1:tags") {
+            ds.take();
+            t.find({"id": 1, k: (V0, V1)});
+            hash<auto> h = ds.take()[0];
+            assertEq((1, (V0, V1)), h.args, k + ": find(): arguments");
+            assertEq(sprintf("select * from public.t where id = %%v and %s = %%v",
+                k == "tags" ? k : sprintf("\"%s\"", k)), h.sql, k + ": find(): SQL");
+            h = t.getUpdateSql({k: (V0, V1)}, {"id": 1});
+            assertEq(({"^pgarray^": True, "^value^": (V0, V1)}, 1), h.args, k + ": update");
+        }
+        # in a where clause, the name before the dot is the alias of the table
+        list<auto> args;
+        assertEq("select * from public.t x where x.tags > %v",
+            t.getSelectSql({"alias": "x", "where": {"x.tags": op_gt(((V0, V1),))}}, \args), "alias: SQL");
+        assertEq(((V0, V1),), args, "alias: arguments");
+    }
+
+    arrayColumnsJdbc() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            foreach list<auto> l in (Lists) {
+                refused("WHERE-ERROR", "tags", OP_EQ, "does not take an array column; " + listText(l),
+                    sprintf("where with %d", l.size()), auto sub () { return whereSql(t, {"tags": l, "b": Next}); });
+                refused("UPDATE-ERROR", "tags", "=", listText(l), sprintf("update with %d", l.size()), auto sub () {
+                    return t.getUpdateSql({"tags": l}, {"id": Next});
+                });
+                ds.take();
+                refused("WHERE-ERROR", "tags", OP_EQ, "does not take an array column; " + listText(l),
+                    sprintf("find() with %d", l.size()), auto sub () { return t.find({"id": 1, "tags": l}); });
+                assertEq((), ds.take(), sprintf("find() with %d: no statement", l.size()));
+            }
+        }, ("pgsql-jdbc",));
+    }
+
+    takesList() {
+        eachTable(sub (string drv, AbstractTable t, ListValueDatasource ds) {
+            foreach auto cond in ((op_in(V0, V1), op_in((V0, V1)))) {
+                hash<auto> h = whereSql(t, {"a": cond, "b": Next});
+                assertEq(placeholders(h.sql), h.args.size(), drv + ": op_in(): number of arguments");
+                assertEq(Next, h.args.last(), drv + ": op_in(): next argument");
+            }
+            foreach list<auto> values in (((V0, (V1, 1)), ((V1, 1), V0))) {
+                # a list among the values has no SQL
+                assertThrows(drv =~ /^oracle/ ? "ORACLE-DRIVER-ERROR" : "VALUE-ERROR", sub () {
+                    whereSql(t, {"a": op_in(values), "b": Next});
+                });
+                assertThrows(drv =~ /^oracle/ ? "ORACLE-DRIVER-ERROR" : "VALUE-ERROR", sub () { t.find(values); });
+            }
+            # a hash is one argument, also with a list in it, and so are NULL and no value where they are bound
+            foreach hash<auto> v in (({"^type^": "integer", "^value^": (V0, V1)}, {"x": (V0, V1)})) {
+                assertEq((v, Next), whereSql(t, {"a": op_eq(v), "b": Next}).args, drv + ": a hash");
+                assertEq((v, Next), t.getUpdateSql({"a": v}, {"id": Next}).args, drv + ": a hash to set");
+            }
+            assertEq((NULL, Next), t.getUpdateSql({"a": NULL}, {"id": Next}).args, drv + ": NULL to set");
+            foreach string op in (OP_GT, OP_LIKE) {
+                assertEq((NULL, Next), whereSql(t, {"a": make_op(op, NULL), "b": Next}).args, drv + ": NULL: " + op);
+            }
+            hash<auto> h = selectSql(t, {"columns": ("id",), "where": {"b": Next}, "orderby": "id", "limit": 7,
+                "offset": 8});
+            assertEq(placeholders(h.sql), h.args.size(), drv + ": limit and offset");
+            # insert: a hash of lists is a bulk insert, whose lists are no compared values
+            ds.take();
+            t.insert({"id": (1, 2), "a": (V0, V1)});
+            assertGt(0, ds.take().size(), drv + ": bulk insert");
+        });
+    }
+
+    #! the error of an expression names its own operator after an argument that is an expression with a list
+    nestedList() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            *hash<ExceptionInfo> err;
+            try {
+                whereSql(i.value.table, ex("==", (ex(DP_SEARCH_OP_IN, (f("a"), (V0, V1))), (V0, V1))));
+            } catch (hash<ExceptionInfo> e) {
+                err = e;
+            }
+            assertEq("WHERE-ERROR", err.err, i.key);
+            assertRegex("operator \"==\" ", err.desc, i.key + ": the operator");
+            assertNRegex("column \"a\"|\"in\"", err.desc, i.key + ": not the inner expression");
+        }
+    }
+
+    #! the bind hash that is documented for the value of a vector column
+    vectorBindHash() {
+        AbstractTable t = get_list_value_tables().pgsql.table;
+        PgsqlColumn col = cast<PgsqlColumn>(t.describe().tags);
+        col.native_type = "vector(2)";
+        remove col.array_bind_type;
+        hash<auto> v = {"^pgtype^": "vector", "^value^": (1.0, 2.0)};
+        hash<auto> h = whereSql(t, {"tags": op_eq(v), "b": Next});
+        assertEq((v, Next), h.args, "where: arguments");
+        assertRegex("where tags = %v and b = %v", h.sql, "where: SQL");
+        hash<SqlCommandInfo> u = t.getUpdateSql({"tags": v, "a": 5}, {"id": 1});
+        assertEq((v, 5, 1), u.args, "update: arguments");
+        assertEq("update public.t set tags = %v, a = %v where id = %v", u.sql, "update: SQL");
+        refused("WHERE-ERROR", "tags", "==", "does not take an array column; " + listText((1.0, 2.0)), "where: a list",
+            auto sub () { return whereSql(t, {"tags": (1.0, 2.0)}); });
+        refused("UPDATE-ERROR", "tags", "=", listText((1.0, 2.0)), "update: a list",
+            auto sub () { return t.getUpdateSql({"tags": (1.0, 2.0)}, {"id": 1}); });
+    }
+
+    bindValue() {
+        AbstractTable t = tables.mysql.table;
+        hash<QueryInfo> info(<QueryInfo>{"table": t});
+        foreach auto v in ((1, "x", NULL, {"^value^": (1, 2)}, 2.5)) {
+            sqlutil_bind_value(\info, "a", v);
+        }
+        sqlutil_bind_value(\info, "a", NOTHING);
+        assertEq((1, "x", NULL, {"^value^": (1, 2)}, 2.5, NOTHING), info.args, "each value is one argument");
+        refused("WHERE-ERROR", "a", "==", listText((V0, V1)) + "; " + Hint, "default code", auto sub () {
+            sqlutil_bind_value(\info, "a", (V0, V1));
+        });
+        refused("MY-ERROR", "a", "==", listText(()), "given code", auto sub () {
+            sqlutil_bind_value(\info, "a", (), "MY-ERROR");
+        });
+        assertEq(6, info.args.size(), "a refused list adds no argument");
+        t = tables.pgsql.table;
+        info = <QueryInfo>{"table": t, "list_context": <ListValueContext>{"table": t, "op": OP_EQ, "column": "tags"}};
+        sqlutil_bind_value(\info, "tags", ((V0, V1),));
+        assertEq(((V0, V1),), info.args, "a list in a list for an array column is one argument");
+    }
+
+    listArgument() {
+        AbstractTable t = tables.mysql.table;
+        hash<QueryInfo> info(<QueryInfo>{"table": t});
+        refused("WHERE-ERROR", "a", "==", listText((V0, V1)) + "; " + Hint, "default code", auto sub () {
+            return sqlutil_list_argument(info, "a", (V0, V1));
+        });
+        refused("MY-ERROR", "a", "==", listText(()), "given code", auto sub () {
+            return sqlutil_list_argument(info, "a", (), "MY-ERROR");
+        });
+        info.list_context = <ListValueContext>{"table": t, "op": "myop", "column": "s"};
+        refused("WHERE-ERROR", "s", "myop", "takes a single value; " + listText((V0,)), "context", auto sub () {
+            return sqlutil_list_argument(info, "a", (V0,));
+        });
+        t = tables.pgsql.table;
+        info = <QueryInfo>{"table": t, "list_context": <ListValueContext>{"table": t, "op": OP_EQ, "column": "tags"}};
+        assertEq((V0, V1), sqlutil_list_argument(info, "tags", ((V0, V1),)), "a list in a list for an array column");
+        refused("WHERE-ERROR", "tags", "==", "does not take an array column; " + listText((V0, V1)), "array column",
+            auto sub () { return sqlutil_list_argument(info, "tags", (V0, V1)); });
+    }
+
+    live() {
+%ifdef NoPgsql
+        testSkip("no pgsql module");
+%else
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilListAsComparedValue");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.close();
+        on_exit ds.rollback();
+        ds.exec("create temporary table list_values (id integer primary key, b integer, tags integer[], names text[]) "
+            "on commit drop");
+        string name = ds.selectRow("select nspname from pg_namespace where oid = pg_my_temp_schema()").nspname
+            + ".list_values";
+        # a table whose columns have not been read yet, as the joined table
+        assertThrows("WHERE-ERROR", "column \"tags\": operator \">\" does not take an array column", sub () {
+            AbstractTable joined = (new Table(ds, name)).getTable();
+            list<auto> args;
+            (new Table(ds, name)).getTable().getSelectSql({"columns": ("id",),
+                "join": join_inner(joined, "o", {"id": "id"}, {"tags": op_gt((1, 2))})}, \args);
+        });
+        AbstractTable t = (new Table(ds, name)).getTable();
+        t.insert({"id": 1, "b": 3, "tags": (1, 2), "names": ("x", "y")});
+        t.insert({"id": 2, "b": 3, "tags": (1,), "names": ("x",)});
+        t.insert({"id": 3, "b": 9, "tags": (), "names": ()});
+        code ids = list<auto> sub (hash<auto> cond) {
+            return (map $1.id, t.selectRows({"columns": ("id",), "where": cond, "orderby": "id"})) ?? ();
+        };
+        assertEq((1,), ids({"tags": (1, 2), "b": 3}), "a list");
+        assertEq((), ids({"tags": (1, 2), "b": 9}), "a list and another value");
+        assertEq((2,), ids({"tags": op_eq((1,))}), "op_eq()");
+        assertEq((3,), ids({"tags": ()}), "an empty list");
+        assertEq((2, 3), ids({"tags": op_not(op_eq((1, 2)))}), "op_not()");
+        assertEq((1,), ids({"names": ("x", "y")}), "strings");
+        assertEq(1, t.find({"id": 1, "names": ("x", "y")}).id, "find(): strings");
+        assertEq(NOTHING, t.find({"id": 2, "names": ("x", "y")}), "find(): strings that are not in the row");
+        # lists in a list, with one row and with two, match in neither
+        foreach list<auto> l in (((("x", "y"),), (("x", "y"), ("z", "w")))) {
+            assertThrows("WHERE-ERROR", "column \"names\"", sub () { t.find({"id": 1, "names": l}); });
+            assertThrows("DBI:PGSQL:ARRAY-ERROR", ids, {"names": l});
+            assertThrows("DBI:PGSQL:ARRAY-ERROR", ids, {"names": op_eq(l)});
+        }
+        assertEq((2, 3), ids({"names": op_ne((("x", "y"),))}), "op_ne() with a list in a list");
+        assertEq((2,), ids({"names": op_ne((("x", "y"),)), "b": 3}), "op_ne() and another value");
+        assertEq((2, 3), ids({"tags": op_ne({"^pgtype^": "integer[]", "^value^": (1, 2)})}), "op_ne(): a bind hash");
+        assertEq((1, 2), ids({"id": op_in((1, 2)), "b": 3}), "op_in() and another value");
+        assertThrows("WHERE-ERROR", "does not take an array column", ids, {"tags": op_ne((1, 2))});
+        assertEq(1, t.update({"tags": (7, 8), "b": 4}, {"tags": (1,), "b": 3}), "update: rows");
+        assertEq((7, 8), t.find(2).tags, "update: an array");
+        assertThrows("UPDATE-ERROR", "column \"b\"", sub () { t.update({"b": (5,)}, {"id": 1}); });
+        assertEq(3, t.find(1).b, "a refused update changes nothing");
+        t.upsert({"id": 2, "b": 4, "tags": (9,), "names": ("z",)});
+        assertEq((9,), t.find(2).tags, "upsert: an array");
+%endif
+    }
+}
+
+#! keeps a list as one element in a list literal
+hashdecl ListHolder {
+    auto v;
+}

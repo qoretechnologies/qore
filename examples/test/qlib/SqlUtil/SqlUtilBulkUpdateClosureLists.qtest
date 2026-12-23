@@ -1,0 +1,334 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The lists of a bulk update are lists of rows and no compared values: the SQL, the arguments and the number of
+# executions of AbstractTable::getBulkUpdateClosure() for each driver, with and without array binds.  A list given for
+# one row is refused as in an update, before any row is updated (qore#9758).  The statements are recorded; the last
+# test case runs them on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires SqlUtil
+%requires ./ListValueTables.qm
+%requires ./PgsqlTestIsolation.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class SqlUtilBulkUpdateClosureListsTest
+
+class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
+    private {
+        #! the driver -> its table and datasource
+        hash<string, hash<auto>> tables;
+
+        #! the driver -> the table in its SQL
+        const SqlNames = {
+            "pgsql": "public.t",
+            "pgsql-jdbc": "public.t",
+            "oracle": "u.t",
+            "oracle-jdbc": "u.t",
+            "mssql": "dbo.t",
+            "mysql": "x.t",
+            "sqlite3": "t",
+            "firebird": "t",
+        };
+
+        #! the drivers that bind the lists of all rows with one statement
+        const ArrayDrivers = ("pgsql-jdbc", "oracle", "oracle-jdbc");
+
+        const PgsqlSql = "update public.t as t set a = dq.s0::bigint, s = dq.s1::varchar(20) from (select unnest(%v) "
+            "as s0, unnest(%v) as s1, unnest(%v) as c2, unnest(%v) as c3) as dq where t.id = dq.c2::bigint and "
+            "t.b = dq.c3::bigint";
+
+        const ExampleSet = {"a": 1, "s": "x"};
+        const ExampleCond = {"id": 1, "b": 3};
+    }
+
+    constructor() : QUnit::Test("SqlUtilBulkUpdateClosureLists", "1.0", \ARGV) {
+        addTestCase("one statement per row", \perRow());
+        addTestCase("array binds", \arrayBinds());
+        addTestCase("PostgreSQL unnest", \unnest());
+        addTestCase("a list for one row", \listForOneRow());
+        addTestCase("a list in a list", \listInList());
+        addTestCase("vector columns", \vectors());
+        addTestCase("on PostgreSQL", \live());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tables = get_list_value_tables();
+    }
+
+    #! returns the statement of a driver that updates one row
+    private string rowSql(string drv, string b = "b = %v") {
+        return sprintf("update %s set a = %%v, s = %%v where id = %%v and %s", SqlNames{drv}, b);
+    }
+
+    #! returns the statements of rows that are updated one by one: the first one, and a prepared one for the others
+    private list<hash<auto>> rowStatements(string sql, list<auto> first, *list<auto> others) {
+        list<hash<auto>> rv = (
+            {"method": "vexec", "args": first, "sql": sql},
+            {"method": "prepare", "args": (), "sql": sql},
+        );
+        map (push rv, {"method": "execArgs", "args": $1}), others;
+        return rv;
+    }
+
+    private check(string drv, code closure, hash<auto> set, hash<auto> cond, int count, list<auto> statements,
+            string label) {
+        ListValueDatasource ds = tables{drv}.ds;
+        ds.take();
+        assertEq(count, closure(set, cond), sprintf("%s: %s: rows", drv, label));
+        assertEq(statements, ds.take(), sprintf("%s: %s: statements", drv, label));
+    }
+
+    perRow() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            string drv = i.key;
+            if (drv == "pgsql") {
+                continue;
+            }
+            # with array binds, an example with a list is not bound as arrays
+            bool arrays = inlist(drv, ArrayDrivers);
+            list<hash<auto>> examples = ({"set": {"a": (1, 2), "s": ("x", "y")}, "cond": {"id": (1, 2), "b": (3, 4)}},
+                {"set": ExampleSet, "cond": {"id": 1, "b": NULL}});
+            if (!arrays) {
+                push examples, {"set": ExampleSet, "cond": ExampleCond};
+            }
+            foreach hash<auto> ex in (examples) {
+                i.value.ds.take();
+                code c = i.value.table.getBulkUpdateClosure(ex.set, ex.cond);
+                assertEq((), i.value.ds.take(), drv + ": no statement when the closure is made");
+                string sql = rowSql(drv);
+                check(drv, c, {"a": (1, 2), "s": ("x", "y")}, {"id": (1, 2), "b": (3, 4)}, 2,
+                    rowStatements(sql, (1, "x", 1, 3), ((2, "y", 2, 4),)), "lists");
+                check(drv, c, {"a": (1,), "s": ("x",)}, {"id": (1,), "b": (3,)}, 1,
+                    rowStatements(sql, (1, "x", 1, 3)), "lists with one row");
+                check(drv, c, {"a": (1, 2), "s": "x"}, {"id": (1, 2), "b": (3, 4)}, 2,
+                    rowStatements(sql, (1, "x", 1, 3), ((2, "x", 2, 4),)), "a value beside a list to set");
+                check(drv, c, {"a": (), "s": ()}, {"id": (), "b": ()}, 0, (), "empty lists");
+                check(drv, c, ExampleSet, ExampleCond, 1,
+                    ({"method": "vexec", "args": (1, "x", 1, 3), "sql": sql},), "single values");
+            }
+        }
+    }
+
+    arrayBinds() {
+        foreach string drv in (ArrayDrivers) {
+            if (!tables{drv}) {
+                continue;
+            }
+            code c = tables{drv}.table.getBulkUpdateClosure(ExampleSet, ExampleCond);
+            string sql = rowSql(drv);
+            code one = list<auto> sub (list<auto> args) {
+                return ({"method": "vexec", "args": args, "sql": sql},);
+            };
+            check(drv, c, {"a": (1, 2), "s": ("x", "y")}, {"id": (1, 2), "b": (3, 4)}, 1,
+                one(((1, 2), ("x", "y"), (1, 2), (3, 4))), "lists");
+            check(drv, c, {"a": (1,), "s": ("x",)}, {"id": (1,), "b": (3,)}, 1,
+                one(((1,), ("x",), (1,), (3,))), "lists with one row");
+            check(drv, c, {"a": (1, 2), "s": "x"}, {"id": (1, 2), "b": (3, 4)}, 1,
+                one(((1, 2), "x", (1, 2), (3, 4))), "a value beside a list to set");
+            check(drv, c, {"a": (1, 2), "s": ("x", "y")}, {"id": (1, 2), "b": 3}, 1,
+                one(((1, 2), ("x", "y"), (1, 2), 3)), "a value beside a list in the condition");
+            check(drv, c, {"a": (), "s": ()}, {"id": (), "b": ()}, 0, (), "empty lists");
+            check(drv, c, ExampleSet, ExampleCond, 1, one((1, "x", 1, 3)), "single values");
+        }
+    }
+
+    unnest() {
+        code c = tables.pgsql.table.getBulkUpdateClosure(ExampleSet, ExampleCond);
+        code ints = hash<auto> sub (list<auto> l) { return {"^pgtype^": "bigint[]", "^value^": l}; };
+        code strs = hash<auto> sub (list<auto> l) { return {"^pgtype^": "varchar(20)[]", "^value^": l}; };
+        code one = list<auto> sub (list<auto> args) {
+            return ({"method": "vexec", "args": args, "sql": PgsqlSql},);
+        };
+        check("pgsql", c, {"a": (1, 2), "s": ("x", "y")}, {"id": (1, 2), "b": (3, 4)}, 2,
+            one((ints((1, 2)), strs(("x", "y")), ints((1, 2)), ints((3, 4)))), "lists");
+        check("pgsql", c, {"a": (1,), "s": ("x",)}, {"id": (1,), "b": (3,)}, 1,
+            one((ints((1,)), strs(("x",)), ints((1,)), ints((3,)))), "lists with one row");
+        check("pgsql", c, {"a": (), "s": ()}, {"id": (), "b": ()}, 0,
+            one((ints(()), strs(()), ints(()), ints(()))), "empty lists");
+        check("pgsql", c, ExampleSet, ExampleCond, 1,
+            one((ints((1,)), strs(("x",)), ints((1,)), ints((3,)))), "single values");
+    }
+
+    listForOneRow() {
+        foreach hash<auto> i in (tables.pairIterator()) {
+            string drv = i.key;
+            foreach hash<auto> cond in ((ExampleCond, {"id": 1, "b": NULL})) {
+                if (cond.b && inlist(drv, ArrayDrivers)) {
+                    # with array binds, the single value is one argument for all the rows
+                    check(drv, i.value.table.getBulkUpdateClosure(ExampleSet, cond), {"a": 1, "s": "x"},
+                        {"id": (1, 2), "b": (3, 4)}, 1,
+                        ({"method": "vexec", "args": (1, "x", (1, 2), (3, 4)), "sql": rowSql(drv)},), "single values "
+                        "to set with lists in the condition");
+                    continue;
+                }
+                code c = i.value.table.getBulkUpdateClosure(ExampleSet, cond);
+                i.value.ds.take();
+                foreach list<auto> l in (((), (1,), (1, 2))) {
+                    assertThrows("WHERE-ERROR", "column \"id\": operator \"==\" takes a single value", c,
+                        ({"a": 1, "s": "x"}, {"id": l, "b": 3}));
+                    assertThrows("UPDATE-ERROR", "column \"s\": operator \"=\" in the set clause", c,
+                        ({"a": 1, "s": l}, {"id": 1, "b": 3}));
+                }
+                assertEq((), i.value.ds.take(), drv + ": nothing is executed");
+            }
+        }
+    }
+
+    listInList() {
+        # lists where the first, the last or each row has a list, as a value to set and in the condition
+        list<hash<auto>> calls = ();
+        foreach list<auto> l in (((), (1,), (1, 2))) {
+            foreach list<auto> rows in (((l, 5), (5, l), (l, l))) {
+                push calls, {"err": "UPDATE-ERROR", "text": "column \"a\": operator \"=\" in the set clause",
+                    "set": {"a": rows, "s": ("x", "y")}, "cond": {"id": (1, 2), "b": (3, 4)}};
+                push calls, {"err": "UPDATE-ERROR", "text": "column \"s\": operator \"=\" in the set clause",
+                    "set": {"a": (1, 2), "s": rows}, "cond": {"id": (1, 2), "b": (3, 4)}};
+                push calls, {"err": "WHERE-ERROR", "text": "column \"id\": operator \"==\" takes a single value",
+                    "set": {"a": (1, 2), "s": ("x", "y")}, "cond": {"id": rows, "b": (3, 4)}};
+                push calls, {"err": "WHERE-ERROR", "text": "column \"b\": operator \"==\" takes a single value",
+                    "set": {"a": (1, 2), "s": ("x", "y")}, "cond": {"id": (1, 2), "b": rows}};
+            }
+        }
+        foreach hash<auto> i in (tables.pairIterator()) {
+            # the example gives the array binds of the drivers that have them, or one statement per row
+            list<hash<auto>> examples = (ExampleCond, {"id": 1, "b": NULL});
+            foreach hash<auto> cond in (examples) {
+                code c = i.value.table.getBulkUpdateClosure(ExampleSet, cond);
+                i.value.ds.take();
+                foreach hash<auto> call in (calls) {
+                    assertThrows(call.err, call.text, c, (call.set, call.cond));
+                    assertEq((), i.value.ds.take(), sprintf("%s: nothing is executed: %y", i.key, call));
+                }
+            }
+        }
+    }
+
+    vectors() {
+        list<auto> v = (1.0, 2.0, 3.0);
+        list<auto> w = (4.0, 5.0, 6.0);
+        foreach string drv in ("pgsql", "pgsql-jdbc") {
+            if (!tables{drv}) {
+                continue;
+            }
+            foreach string type in ("vector", "vector(3)", "halfvec(3)", "sparsevec(3)", "json", "ARRAY") {
+                # tables of its own, as the type of a column is changed
+                hash<auto> i = get_list_value_tables(){drv};
+                AbstractTable t = i.table;
+                AbstractColumn col = t.describe().tags;
+                col.native_type = type;
+                bool takes = drv == "pgsql" && type =~ /^(vector|halfvec)/;
+                code by_id = t.getBulkUpdateClosure({"tags": "x"}, {"id": 1});
+                code by_tags = t.getBulkUpdateClosure({"a": 1}, {"tags": "x"});
+                code both = t.getBulkUpdateClosure({"a": 1, "tags": "x"}, {"id": 1});
+                i.ds.take();
+                code args = list<auto> sub () { return map $1.args, i.ds.take(); };
+                code arr = hash<auto> sub (string pgtype, list<auto> l) {
+                    return {"^pgtype^": pgtype + "[]", "^value^": l};
+                };
+                string label = drv + ": " + type;
+                if (takes) {
+                    assertEq(2, by_id({"tags": (v, w)}, {"id": (1, 2)}), label + ": values to set");
+                    assertEq(((arr(type, (v, w)), arr("bigint", (1, 2))),), args(), label + ": values to set");
+                    assertEq(2, by_id({"tags": (v, NULL)}, {"id": (1, 2)}), label + ": a list and NULL");
+                    assertEq(((arr(type, (v, NULL)), arr("bigint", (1, 2))),), args(), label + ": a list and NULL");
+                    assertEq(2, by_tags({"a": (5, 6)}, {"tags": (v, w)}), label + ": condition");
+                    assertEq(((arr("bigint", (5, 6)), arr(type, (v, w))),), args(), label + ": condition");
+                    assertEq(1, both({"a": 5, "tags": v}, {"id": 1}), label + ": a single row");
+                    assertEq(((arr("bigint", (5,)), arr(type, (v,)), arr("bigint", (1,))),), args(),
+                        label + ": a single row");
+                    assertEq(1, by_tags({"a": 5}, {"tags": v}), label + ": the condition of a single row");
+                    assertEq(((arr("bigint", (5,)), arr(type, (v,))),), args(),
+                        label + ": the condition of a single row");
+                    # a vector has no list
+                    foreach list<auto> bad in (((v,), (1.0, (2.0,), 3.0))) {
+                        assertThrows("UPDATE-ERROR", "column \"tags\"", by_id, ({"tags": (v, bad)}, {"id": (1, 2)}));
+                        assertThrows("WHERE-ERROR", "column \"tags\"", by_tags, ({"a": (5, 6)}, {"tags": (v, bad)}));
+                        assertThrows("UPDATE-ERROR", "column \"tags\"", both, ({"a": 5, "tags": bad}, {"id": 1}));
+                    }
+                    # the other columns take no list beside a vector column
+                    assertThrows("UPDATE-ERROR", "column \"a\"", both, ({"a": (5, (1, 2)), "tags": (v, w)},
+                        {"id": (1, 2)}));
+                    assertThrows("WHERE-ERROR", "column \"id\"", by_id, ({"tags": (v, w)}, {"id": (1, (1, 2))}));
+                } else {
+                    assertThrows("UPDATE-ERROR", "column \"tags\"", by_id, ({"tags": (v, w)}, {"id": (1, 2)}));
+                    assertThrows("WHERE-ERROR", "column \"tags\"", by_tags, ({"a": (5, 6)}, {"tags": (v, w)}));
+                }
+                assertEq((), args(), label + ": nothing is executed after a refusal");
+            }
+            # one statement per row: the first row is updated as with update(), which takes no list for a vector
+            hash<auto> i = get_list_value_tables(){drv};
+            AbstractColumn col = i.table.describe().tags;
+            col.native_type = "vector(3)";
+            code c = i.table.getBulkUpdateClosure({"tags": "x"}, {"id": 1, "b": NULL});
+            i.ds.take();
+            if (i.table.getDriverName() != "pgsql") {
+                assertThrows("UPDATE-ERROR", "column \"tags\"", c, ({"tags": ("[1,2,3]", w)}, {"id": (1, 2),
+                    "b": (NULL, NULL)}));
+                assertEq((), i.ds.take(), drv + ": one statement per row: nothing is executed");
+            }
+        }
+    }
+
+    live() {
+%ifdef NoPgsql
+        testSkip("no pgsql module");
+%else
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "SqlUtilBulkUpdateClosureLists");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit ds.close();
+        on_exit ds.rollback();
+        ds.exec("create temporary table bulk_lists (id integer primary key, a integer, s varchar(20), b integer) on "
+            "commit drop");
+        string schema = ds.selectRow("select nspname from pg_namespace where oid = pg_my_temp_schema()").nspname;
+        AbstractTable t = (new Table(ds, schema + ".bulk_lists")).getTable();
+        t.insert({"id": (1, 2, 3), "a": (0, 0, 0), "s": ("-", "-", "-"), "b": (3, 4, 5)});
+        code c = t.getBulkUpdateClosure(ExampleSet, ExampleCond);
+        code rows = list<auto> sub () {
+            return map ($1.id, $1.a, $1.s, $1.b), t.selectRows({"orderby": "id"});
+        };
+        assertEq(2, c({"a": (1, 2), "s": ("x", "y")}, {"id": (1, 2), "b": (3, 4)}), "lists");
+        assertEq(((1, 1, "x", 3), (2, 2, "y", 4), (3, 0, "-", 5)), rows(), "lists: rows");
+        assertEq(1, c({"a": (7,), "s": ("z",)}, {"id": (3,), "b": (5,)}), "lists with one row");
+        assertEq((3, 7, "z", 5), rows()[2], "lists with one row: rows");
+        # the condition is compared row by row: no row has this ID with this value of "b"
+        c({"a": (8,), "s": ("w",)}, {"id": (3,), "b": (4,)});
+        assertEq((3, 7, "z", 5), rows()[2], "no matching row: rows");
+        assertEq(0, c({"a": (), "s": ()}, {"id": (), "b": ()}), "empty lists");
+        assertEq(1, c({"a": 9, "s": "w"}, {"id": 1, "b": 3}), "single values");
+        list<auto> last = ((1, 9, "w", 3), (2, 2, "y", 4), (3, 7, "z", 5));
+        assertEq(last, rows(), "single values: rows");
+        # a list as the value of one row is refused and changes no row, with columns of integers and of strings
+        code by_text = t.getBulkUpdateClosure({"a": 1}, {"s": "x"});
+        code by_id = t.getBulkUpdateClosure({"a": 1}, {"id": 1});
+        code text_by_id = t.getBulkUpdateClosure({"s": "x"}, {"id": 1});
+        ds.exec("update " + t.getSqlName() + " set s = '' where id = 3");
+        last[2][2] = "";
+        foreach list<auto> l in ((("w",), ("w", "y"), ("w", "y", "z"))) {
+            assertThrows("WHERE-ERROR", "column \"s\"", by_text, ({"a": 5}, {"s": l}));
+        }
+        foreach list<auto> l in (((1,), (1, 2), (1, 2, 3))) {
+            assertThrows("WHERE-ERROR", "column \"id\"", by_id, ({"a": 5}, {"id": l}));
+        }
+        assertThrows("UPDATE-ERROR", "column \"s\"", text_by_id, ({"s": (("p", "q"), ("r", "t"))}, {"id": (1, 2)}));
+        assertThrows("UPDATE-ERROR", "column \"s\"", text_by_id, ({"s": ("p", ("r", "t"))}, {"id": (1, 2)}));
+        assertThrows("UPDATE-ERROR", "column \"a\"", by_id, ({"a": (5, (1, 2))}, {"id": (1, 2)}));
+        assertThrows("WHERE-ERROR", "column \"s\"", by_text, ({"a": (5, 6)}, {"s": (("w", "y"), ("y", "w"))}));
+        assertEq(last, rows(), "a list as the value of one row: rows");
+%endif
+    }
+}
