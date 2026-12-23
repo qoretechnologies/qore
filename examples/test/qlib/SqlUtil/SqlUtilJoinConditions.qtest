@@ -41,6 +41,7 @@ class SqlUtilJoinConditionsTest inherits QUnit::Test {
         addTestCase("the SQL of each operator is that of a where clause", \operators());
         addTestCase("the order of the arguments", \order());
         addTestCase("a join with a joined table", \chain());
+        addTestCase("wop_or() is refused", \orClause());
         addTestCase("SQLite", \sqlite());
         addTestCase("PostgreSQL", \pgsql());
 
@@ -136,6 +137,23 @@ class SqlUtilJoinConditionsTest inherits QUnit::Test {
             assertEq(joinSql(drv, {"a": op_in(1, 2), "b": 3}).args + joinSql(drv, {"a": op_in(4, 5), "b": 6}).args
                 + (7,), args, drv);
             assertEq(args.size(), (sql + " ").split("%v").size() - 1, drv + ": number of arguments");
+        }
+    }
+
+    #! wop_or() is not supported in the conditions of a join, but it is in the where clause of the same select
+    orClause() {
+        foreach string drv in (keys tables) {
+            foreach hash<auto> cond in (
+                wop_or({"a": 1}, {"b": 2}),
+                wop_or({"a": 1}, wop_or({"b": 2}, {"b": 3})),
+                {"a": op_in(3, 4)} + wop_or({"a": 1}, {"b": 2}),
+            ) {
+                assertThrows("WHERE-ERROR", "unknown operator \"or\"", sub () { joinSql(drv, cond); },
+                    NOTHING, sprintf("%s: %d", drv, $#));
+            }
+            hash<auto> h = joinSql(drv, {"b": op_in(3, 4)}, {"where": wop_or({"a": 5}, {"b": 6})});
+            assertEq(joinSql(drv, {"b": op_in(3, 4)}).args + (5, 6), h.args, drv + ": wop_or() in the where clause");
+            assertRegex(" or ", h.sql, drv);
         }
     }
 

@@ -8686,8 +8686,8 @@ string sql = table.getSelectSql(sh, \args);
                 # include reference data
                 "expression_map": info.expression_map,
 
-                # backwards-compatibility
-                "where_operator_map": info.where_operator_map,
+                # backwards-compatibility; wop_or() is not supported in the conditions of a join
+                "where_operator_map": info.where_operator_map - OP_OR,
                 "column_operator_map": info.column_operator_map,
 
                 "args": info.args,
