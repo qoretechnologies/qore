@@ -217,8 +217,8 @@ class TokenSignerSettingsTest inherits QUnit::Test {
         hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         own = "http://127.0.0.1:" + server.addListener(opts).port;
         other = "http://127.0.0.1:" + server.addListener(opts).port;
-        tls = "https://127.0.0.1:" + server.addListener(opts + <HttpListenerOptionInfo>{
-            "cert": cert, "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        tls = "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": cert, "key": new SSLPrivateKey(TestCertificates::KeyPem),
         }).port;
     }
 
