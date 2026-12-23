@@ -1980,6 +1980,11 @@
     of its type (ex: \c "12abc", read as \c 12 before) raises an exception when read or written; see
     @ref fixedlengthnumericvalues (<a href="https://github.com/qoretechnologies/qore/issues/300">issue 300</a>).
 
+    @par Exceptions at the End of a Thread Are Reported Separately
+    An unhandled exception of a thread's code and an exception raised when the thread's resources and data are released
+    are reported on their own, no longer as one chained exception; see @ref thread_resources
+    (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>).
+
     @par Destructors on a Cancelled or Interrupted Thread
     The destructor of a trusted class runs with cancellation and @ref sandbox_interrupt "program interrupts" deferred,
     so it completes, the destructor of a sandboxed class is skipped while a cancellation, an interrupt or a sandbox
@@ -4962,6 +4967,10 @@
       corrupt it or crash the process, as such changes are serialized with each other, except in a
       @ref sandbox_registered_objects "registered object or closure"
       (<a href="https://github.com/qoretechnologies/qore/issues/9641">issue 9641</a>)
+    - a thread that ended with an unhandled exception whose argument held an object with a destructor crashed; the
+      destructors of the values of a thread's exceptions now run before the thread's data is deleted (see also
+      @ref thread_resources for resources set at the end of a thread)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9699">issue 9699</a>)
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option

@@ -4126,6 +4126,16 @@ public:
         foreign_hold.reset();
     }
 
+    //! releases the Program that compiled the code that the options were captured for, if it is held; the options stay
+    //! in effect
+    /** For the end of a thread, before its data is released: this completes a deletion of that Program that the thread
+        made while it held it, whose destructors run Qore code and can leave data and thread resources in the thread
+        (qore#9699)
+    */
+    DLLLOCAL void releaseProgram() {
+        foreign_hold.reset();
+    }
+
     //! returns true if the options name code compiled in another Program than the one it runs in (see
     //! QoreRuntimePoState::code_pgm) whose Program could not be held (its deletion has started): the code that the
     //! options were captured for must not run (qore#7202)
@@ -5694,6 +5704,13 @@ DLLLOCAL void qore_thread_clear_failed_commit(const qore_ds_identity_t& ds);
 //! Returns true while the thread's thread-local data of the Programs is released for the last time between two tasks
 //! of a pool worker: save_thread_data() saves nothing then (qore#7398)
 DLLLOCAL bool thread_data_saves_refused();
+//! Checks that the current thread can take a thread resource whose cleanup can run Qore code
+/** An ending thread that was given resources or data again in each round of their release refuses such a resource (see
+    end_thread_data()).  To be called before the resource is taken.
+
+    @return 0 = OK, -1 = refused: an exception was raised in \a xsink
+*/
+DLLLOCAL int qore_check_set_thread_resource(ExceptionSink* xsink);
 DLLLOCAL void parse_cond_push(bool mark = false);
 DLLLOCAL bool parse_cond_else();
 DLLLOCAL bool parse_cond_can_else(const QoreProgramLocation* loc);
@@ -8895,6 +8912,14 @@ public:
    */
    DLLLOCAL bool saveProgram(bool runtime, bool* first_entry = nullptr);
    DLLLOCAL void del(ExceptionSink* xsink);
+
+#ifdef DEBUG
+   //! returns true if del() has nothing to release
+   DLLLOCAL bool empty() {
+      AutoLocker al(pslock);
+      return pgm_set.empty() && tld_map.empty();
+   }
+#endif
    DLLLOCAL bool canRunDebugCallbacks() const;
 
    //! Clears the thread's thread-local data in all Program families without unregistering the thread

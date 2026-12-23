@@ -49490,6 +49490,39 @@ static QoreValue f_dbg_run_in_foreign_thread(const QoreListNode* params, Runtime
     return new QoreStringNode(err);
 }
 
+//! runs the code given to dbg_start_foreign_code_thread() in its thread
+static void dbg_foreign_code_thread(ExceptionSink* xsink, void* arg) {
+    ReferenceHolder<ResolvedCallReferenceNode> code(static_cast<ResolvedCallReferenceNode*>(arg), xsink);
+    ValueHolder rv(code->invoke(nullptr, xsink), xsink);
+}
+
+//! starts a thread that runs the given code, as code does that the given Program compiled, but that runs in another one
+/** The thread runs with the options of such code (QoreCallParseOptionsOverride::code_pgm), without access to the file
+    system, and holds the given Program until its end.  Closures enter the Program that compiled them, so a test cannot
+    start such a thread with Qore code (qore#9699)
+*/
+static QoreValue f_dbg_start_foreign_code_thread(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    ReferenceHolder<ResolvedCallReferenceNode> code(
+        get_param_value(params, 1).get<const ResolvedCallReferenceNode>()->refRefSelf(), xsink);
+    QoreCallParseOptionsOverride o;
+    o.mask = QoreParseOptions(PO_NO_FILESYSTEM);
+    o.value = o.mask;
+    o.code_pgm = *pgm;
+    RuntimeParseOptionsOverrideHelper foreign_po(o);
+    if (q_start_thread(xsink, dbg_foreign_code_thread, *code) >= 0) {
+        // the thread has the reference
+        code.release();
+    }
+    return QoreValue();
+}
+
 //! arms a hold of the next thread that calls the code of a class of the given Program from another Program
 /** @throw DBG-ARGUMENT-ERROR a hold is already armed
 */
@@ -64880,6 +64913,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_run_in_foreign_thread", f_dbg_run_in_foreign_thread, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         stringOrNothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_start_foreign_code_thread", f_dbg_start_foreign_code_thread, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "pgm", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_hold_child_program_create", f_dbg_hold_child_program_create, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "reached",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");

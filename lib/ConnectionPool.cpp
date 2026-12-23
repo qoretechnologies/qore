@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/ConnectionPool.h"
 #include "qore/intern/QC_AbstractConnectionPool.h"
+#include "qore/intern/qore_thread_intern.h"
 
 #include <algorithm>
 
@@ -84,6 +85,12 @@ QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
         assert(resource);
         sl.unlock();
         return resource->objectRefSelf();
+    }
+
+    // the cleanup of the pool as a thread resource runs Qore code (resetResource()), which can come back here each time
+    // when the thread ends (qore#9699)
+    if (qore_check_set_thread_resource(xsink)) {
+        return nullptr;
     }
 
     int64 start_us = q_get_monotonic_us();

@@ -67,6 +67,7 @@ class ThreadLifecycleEventsTest inherits QUnit::Test {
         addTestCase("thread exit", \threadExit());
         addTestCase("start failure", \startFailure());
         addTestCase("cleanup error", \cleanupError());
+        addTestCase("cleanup error after an exception", \cleanupErrorAfterException());
         addTestCase("snapshot", \snapshot());
         addTestCase("nested threads", \nested());
         addTestCase("thread started by another Program's thread", \otherProgramParent());
@@ -440,6 +441,21 @@ class ThreadLifecycleEventsTest inherits QUnit::Test {
         assertEq("COMPLETED", end.outcome);
         assertEq(0, end.exception_count);
         assertNothing(end.error);
+        assertEq("DESTRUCTOR-ERROR", end.cleanup_error.err);
+    }
+
+    cleanupErrorAfterException() {
+        # the exception of the code and that of the thread's teardown are told apart, also if the first holds an
+        # object (qore#9699)
+        Program pgm = makeProgram("int sub run(code make) { return background sub () { "
+            "save_thread_data(\"k\", make()); throw \"TEST-ERROR\", \"test error\", new Mutex(); }(); }");
+        Queue q();
+        pgm.subscribeThreadEvents(q);
+        int tid = pgm.callFunction("run", ThrowingDestructor sub () { return new ThrowingDestructor(); });
+        hash<ProgramThreadEvent> end = finished(q, tid);
+        assertEq("EXCEPTION", end.outcome);
+        assertEq(1, end.exception_count);
+        assertEq("TEST-ERROR", end.error.err);
         assertEq("DESTRUCTOR-ERROR", end.cleanup_error.err);
     }
 

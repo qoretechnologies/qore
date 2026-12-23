@@ -1,0 +1,56 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ObserverThreadEndTest
+
+#! Mutation observers that start transactions when a thread ends do not keep it from ending (qore#9699)
+/** The end of a thread rolls its open transactions back, and that calls the mutation observers of the datasources.  The
+    observers of observer-thread-end/cases.q start a transaction in the other datasource each time.  After a number of
+    rounds the thread refuses a new transaction, so it ends, with every transaction rolled back and every lock and
+    connection released: a datasource still held then would raise an exception when it is destroyed.
+
+    A connection that the thread holds already can still be used then, and a statement can be closed.
+*/
+class ObserverThreadEndTest inherits QUnit::Test {
+    public {
+        #! the exception for a transaction that is rolled back at the end of the thread, by class
+        const RolledBack = {
+            "Datasource": "DATASOURCE-TRANSACTION-EXCEPTION",
+            "DatasourcePool": "DATASOURCEPOOL-LOCK-EXCEPTION",
+        };
+    }
+
+    constructor() : QUnit::Test("ObserverThreadEndTest", "1.0", \ARGV) {
+        foreach string cls in (keys RolledBack) {
+            # each transaction is rolled back; the last observer is refused, and the transaction before it is the last
+            addTestCase("the observers of two objects start transactions in each other: " + cls, \threadEndTest(),
+                ("observers", cls,
+                (map RolledBack{cls}, xrange(16)) + ("+refused THREAD-RESOURCE-ERROR", RolledBack{cls})));
+            # each round uses the connection that the round before it took
+            addTestCase("a held connection is used and a statement closed in the last round: " + cls, \threadEndTest(),
+                ("held", cls, (map "+held", xrange(16)) + ("+refused THREAD-RESOURCE-ERROR", "+closed")));
+        }
+        set_return_value(main());
+    }
+
+    threadEndTest(string name, string cls, list<string> expected) {
+        string script = get_script_dir() + "observer-thread-end" + DirSep + "cases.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s -b --exec-mode=%s %s %s %s", TestInterpreter::qore_interpreter(), mode, script, name, cls));
+            assertEq(0, r.rc, mode + ": exit status: " + r.stderr);
+            assertEq("end\n", r.stdout, mode + ": the main thread ended");
+            list<string> events = map $1.split(": ")[0], r.stderr.split("\n"), $1 =~ /^([+]|[A-Z-]+: )/;
+            assertEq(expected, events, mode);
+        }
+    }
+}

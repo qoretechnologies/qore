@@ -349,7 +349,18 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     If the thread is exited or one of the thread resource cleanup functions is called while the thread resource is
     set, then the @ref Qore::Thread::AbstractThreadResource::cleanup() "AbstractThreadResource::cleanup()" method is
     called, which should cleanup the thread resource and normally throw a user-friendly exception describing the
-    error, the cleanup actions takenm and how to prevent it in the future.
+    error, the cleanup actions taken, and how to prevent it in the future.  At the end of a thread, the
+    exceptions of the thread's code and those raised by the cleanup are reported separately, not as one chained
+    exception.
+
+    Thread resources that the code run at the end of a thread sets (cleanup routines, destructors) are cleaned up as
+    well, in further rounds.  The number of rounds is limited: after 15 rounds,
+    @ref Qore::set_thread_resource() "set_thread_resource()",
+    @ref Qore::Thread::AbstractConnectionPool::acquire() "AbstractConnectionPool::acquire()" and the methods of
+    @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
+    @ref Qore::SQL::SQLStatement "SQLStatement" objects that use a database connection raise a \c THREAD-RESOURCE-ERROR
+    exception in the ending thread, unless it holds the resource or the connection already, and
+    @ref Qore::save_thread_data() "save_thread_data()" saves nothing.  Statements and connections can still be closed.
 
     The thread-resource cleanup functions are:
     - @ref Qore::throw_thread_resource_exceptions() "throw_thread_resource_exceptions()": runs thread-resource cleanup
