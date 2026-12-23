@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.12
+%requires SqlUtil >= 3.23
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -36,7 +36,7 @@
 # enable all warnings
 
 module XdbcFirebirdSqlUtilBase {
-    version = "0.4";
+    version = "0.5";
     desc = "user module for working with Firebird DBs using xDBC drivers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -237,6 +237,12 @@ table.addForeignConstraint("fk_order_lines_order", "order_id", "orders", "id", {
 */
 /** @page xdbcfirebird_relnotes Release Notes
 
+
+    @section xdbcfirebirdsqlutilbasev_0_5 XdbcFirebirdSqlUtilBase Module v0.5
+    - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
+      @ref where_clauses_lists
+    - an \c "in" expression without values supports a value in its first argument, also in an expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
 
     @section xdbcfirebirdsqlutilbasev_0_4 XdbcFirebirdSqlUtilBase Module v0.4
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
@@ -1824,13 +1830,18 @@ string sql = db.getSqlIdentifier("Order Date");
                 # Firebird cannot type a bound start or count of substring(), so they are bound as integers
                 OP_SUBSTR: DefaultOpMap{OP_SUBSTR} + {
                     "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg) {
-                        info.args += arg[0]; # start
                         if (!exists arg[1]) {
-                            info.args += arg[2]; # text
+                            info.args += (
+                                arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                                arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                            );
                             return sprintf("substring(%s from cast(%%v as integer)) = %%v", cn);
                         }
-                        info.args += arg[1]; # count
-                        info.args += arg[2]; # text
+                        info.args += (
+                            arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                            arg[1] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[1]) : arg[1], # count
+                            arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                        );
                         return sprintf("substring(%s from cast(%%v as integer) for cast(%%v as integer)) = %%v", cn);
                     },
                 },
@@ -1987,11 +1998,17 @@ string sql = db.getSqlIdentifier("Order Date");
                         list<string> argl;
                         # the values in the list of a column or an expression have its type
                         bool typed = firebird_is_typed_arg(args[0]);
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."any");
                         if (args[1].typeCode() != NT_LIST) {
                             args[1] = (args[1],);
                         }
+                        if (!args[1]) {
+                            # an expression without values takes no value: the first argument is only checked
+                            hash<QueryInfo> copy = info;
+                            info.table.getExpressionArg(\copy, role, args[0], AbstractDataProviderTypeMap."any");
+                            return "1 != 1";
+                        }
+                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
+                            AbstractDataProviderTypeMap."any");
                         if (typed) {
                             args[1] = map firebird_is_bound_value($1) ? <FirebirdInferredValue>{"value": $1} : $1,
                                 args[1];
@@ -2003,9 +2020,6 @@ string sql = db.getSqlIdentifier("Order Date");
                             if (ins) {
                                 argl += ins;
                             }
-                        }
-                        if (!argl) {
-                            return "1 != 1";
                         }
                         return "(" + (foldl $1 + " or " + $2, map sprintf("%s in (%s)", exp0, $1), argl) + ")";
                     },
@@ -2552,13 +2566,13 @@ string sql = db.getSqlIdentifier("Order Date");
                 }
             }
             if (arg instanceof hash<FirebirdInferredValue>) {
-                info.args += arg.value;
+                push info.args, arg.value;
                 return "%v";
             }
             if (firebird_is_bound_value(arg)) {
                 *string type = getBindType(arg);
                 if (type) {
-                    info.args += arg;
+                    push info.args, arg;
                     return sprintf("cast(%%v as %s)", type);
                 }
             }

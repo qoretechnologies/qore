@@ -1,0 +1,213 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ListValueTables.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+*/
+
+%modern
+
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires OracleSqlUtilBase
+%requires MssqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires Sqlite3SqlUtil
+%requires XdbcFirebirdSqlUtilBase
+
+%try-module oracle
+%define NoOracle
+%endtry
+
+module ListValueTables {
+    version = "1.0";
+    desc = "tables of every SqlUtil driver on datasources that record their statements (qore#9758)";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! a datasource that records the statements that it is given and runs nothing
+public class ListValueDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        #! the statements since the last call of take()
+        list<hash<auto>> log = ();
+    }
+
+    private {
+        string driver;
+        int caps;
+        *hash<auto> row;
+        auto version;
+    }
+
+    constructor(string driver, int caps = 0, *hash<auto> row, auto version) {
+        self.driver = driver;
+        self.caps = caps;
+        self.row = row;
+        self.version = version;
+    }
+
+    #! returns the recorded statements and forgets them
+    list<hash<auto>> take() {
+        list<hash<auto>> rv = log;
+        log = ();
+        return rv;
+    }
+
+    record(string method, *string sql, *softlist<auto> args) {
+        hash<auto> h({"method": method, "args": args ?? ()});
+        if (exists sql) {
+            h.sql = sql;
+        }
+        push log, h;
+    }
+
+    auto exec(string sql, ...) { record("exec", sql, argv); return 1; }
+    auto execRaw(string sql) { record("execRaw", sql); return 1; }
+    auto vexec(string sql, *softlist<auto> args) { record("vexec", sql, args); return 1; }
+    auto select(string sql, ...) { record("select", sql, argv); return row; }
+    auto vselect(string sql, *softlist<auto> args) { record("vselect", sql, args); }
+    auto selectRow(string sql, ...) { record("selectRow", sql, argv); return row; }
+    auto vselectRow(string sql, *softlist<auto> args) { record("vselectRow", sql, args); return row; }
+    auto selectRows(string sql, ...) { record("selectRows", sql, argv); }
+    auto vselectRows(string sql, *softlist<auto> args) { record("vselectRows", sql, args); }
+    auto selectTyped(string sql, ...) {}
+    auto vselectTyped(string sql, *softlist<auto> args) {}
+    auto selectRowsTyped(string sql, ...) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> args) {}
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    string getDriverName() { return driver; }
+    int getCapabilities() { return caps; }
+    auto getServerVersion() { return version; }
+    auto getClientVersion() {}
+    hash<auto> getConfigHash() { return {}; }
+    string getConfigString() { return ""; }
+    *string getUserName() { return "u"; }
+    *string getPassword() {}
+    *string getDBName() { return "x"; }
+    *string getDBEncoding() {}
+    *string getOSEncoding() {}
+    *string getHostName() {}
+    *int getPort() {}
+    AbstractSQLStatement getSQLStatement() { return new ListValueStatement(self); }
+}
+
+#! a prepared statement that records its executions in its datasource
+public class ListValueStatement inherits Qore::SQL::AbstractSQLStatement {
+    private {
+        ListValueDatasource ds;
+        *string sql;
+    }
+
+    constructor(ListValueDatasource ds) {
+        self.ds = ds;
+    }
+
+    nothing prepare(string sql, ...) { self.sql = sql; ds.record("prepare", sql, argv); }
+    nothing prepareRaw(string sql) { self.sql = sql; ds.record("prepareRaw", sql); }
+    nothing execArgs(softlist<auto> args) { ds.record("execArgs", NOTHING, args); }
+    nothing exec(...) { ds.record("execStmt", NOTHING, argv); }
+    int affectedRows() { return 1; }
+    nothing bind(...) {}
+    nothing bindArgs(softlist<auto> args) {}
+    nothing bindPlaceholders(...) {}
+    nothing bindPlaceholdersArgs(softlist<auto> args) {}
+    nothing bindValues(...) {}
+    nothing bindValuesArgs(softlist<auto> args) {}
+    hash<auto> getOutput() { return {}; }
+    hash<auto> getOutputRows() { return {}; }
+    nothing define() {}
+    nothing close() {}
+    nothing commit() {}
+    nothing rollback() {}
+    nothing beginTransaction() {}
+    bool next() { return False; }
+    bool valid() { return False; }
+    *hash<auto> fetchRow() {}
+    *hash<auto> getValue() {}
+    list<auto> fetchRows(softint rows = -1) { return (); }
+    hash<auto> fetchColumns(softint rows = -1) { return {}; }
+    hash<auto> describe() { return {}; }
+    *string getSQL() { return sql; }
+    bool active() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    auto memberGate(string key) {}
+    auto methodGate(string method) {}
+}
+
+#! creates one table and forgets the statements of its creation
+hash<string, hash<auto>> sub add_list_value_table(string name, ListValueDatasource ds, code create) {
+    hash<auto> desc = {
+        "columns": {
+            "id": {"qore_type": "integer", "notnull": True},
+            "a": {"qore_type": "integer"},
+            "b": {"qore_type": "integer"},
+            "s": {"qore_type": "string", "size": 20},
+            "d": {"qore_type": "date"},
+            "tags": {"qore_type": "integer"},
+        },
+        "primary_key": {"name": "pk_t", "columns": ("id",)},
+    };
+    AbstractTable t = create(ds);
+    t.setupTable(desc);
+    if (t instanceof PgsqlTable) {
+        # as the column is read from the catalog
+        PgsqlColumn c = cast<PgsqlColumn>(t.describe().tags);
+        c.native_type = "ARRAY";
+        c.array_bind_type = "integer[]";
+    }
+    ds.take();
+    hash<string, hash<auto>> rv = {};
+    rv{name} = {"table": t, "ds": ds};
+    return rv;
+}
+
+#! creates a table "t" of every driver, each on a datasource of its own
+/** the tables have the integer columns id (the primary key), a and b, the string column s and the date column d;
+    "tags" is an integer[] column on PostgreSQL (the drivers "pgsql" and "jni") and an integer column elsewhere
+*/
+public hash<string, hash<auto>> sub get_list_value_tables() {
+    hash<string, hash<auto>> rv = {};
+    code pgsql = AbstractTable sub (ListValueDatasource ds) { return new PgsqlTable(ds, "t"); };
+    code oracle = AbstractTable sub (ListValueDatasource ds) { return new OracleTable(ds, "t"); };
+    rv += add_list_value_table("pgsql",
+        new ListValueDatasource("pgsql", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000), pgsql);
+    rv += add_list_value_table("pgsql-jdbc",
+        new ListValueDatasource("jni", DBI_CAP_HAS_ARRAY_BIND, NOTHING, 160000), pgsql);
+%ifndef NoOracle
+    rv += add_list_value_table("oracle",
+        new ListValueDatasource("oracle", DBI_CAP_HAS_ARRAY_BIND, {"object_name": ()}, 1900000000), oracle);
+%endif
+    rv += add_list_value_table("oracle-jdbc",
+        new ListValueDatasource("jdbc", 0, {"object_name": ()}, 1900000000), oracle);
+    rv += add_list_value_table("mssql", new ListValueDatasource("freetds", 0, {"schema": "dbo"}),
+        AbstractTable sub (ListValueDatasource ds) { return new MssqlTable(ds, "t"); });
+    rv += add_list_value_table("mysql", new ListValueDatasource("mysql", 0, NOTHING, 80000),
+        AbstractTable sub (ListValueDatasource ds) { return new MysqlTable(ds, "t"); });
+    rv += add_list_value_table("sqlite3", new ListValueDatasource("sqlite3"),
+        AbstractTable sub (ListValueDatasource ds) { return new Sqlite3Table(ds, "t"); });
+    rv += add_list_value_table("firebird", new ListValueDatasource("jni", 0, {"bpc": 4, "version": "5.0.4"}),
+        AbstractTable sub (ListValueDatasource ds) { return new XdbcFirebirdTable(ds, "t"); });
+    return rv;
+}

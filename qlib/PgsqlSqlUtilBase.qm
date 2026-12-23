@@ -72,6 +72,20 @@ module PgsqlSqlUtilBase {
     \c flags. Use \c NULL for a SQL null. Inserts, updates and upserts bind each list in the type of its column.
     A select-first upsert compares the stored array with the input converted by PostgreSQL.
 
+    In a where clause, a list without an operator or with @ref SqlUtil::op_eq() "op_eq()" is compared with the array of
+    the column: <tt>{"tags": (2, 3)}</tt>. The other operators and the \c "==" expression do not take an array column
+    and raise \c WHERE-ERROR for a list of elements. A list whose only element is a list, as in
+    <tt>{"names": op_ne((("x", "y"),))}</tt>, is bound as one array of the type that the driver gives it: this works
+    for a \c text[] column with strings, while PostgreSQL refuses it for an \c integer[] column, as the driver binds
+    integers as \c bigint[]. A bind hash gives the type:
+    <tt>{"tags": op_ne({"^pgtype^": "integer[]", "^value^": (2, 3)})}</tt>. See @ref where_clauses_lists.
+
+    A list of numbers for a \c vector or \c halfvec column is refused in a where clause and in an update; give a bind
+    hash instead: <tt>{"embedding": {"^pgtype^": "vector", "^value^": (1.0, 2.0)}}</tt> in an update and
+    <tt>{"embedding": op_eq({"^pgtype^": "vector", "^value^": (1.0, 2.0)})}</tt> in a where clause. The closure of
+    \c getBulkUpdateClosure() takes one list of numbers per row for such a column, but no list for a row of an array
+    column.
+
     @section pgsql_schema_scope Schema Scope of Object Names
 
     PostgreSQL resolves an object name without a schema against the connection's \c search_path.  This module
@@ -323,6 +337,15 @@ $function$
     - the check constraints of a table are read in the order of their names, so an alignment drops them in this order;
       before, the server chose the order (<a href="https://github.com/qoretechnologies/qore/issues/9714">issue
       9714</a>)
+
+    @section pgsqlsqlutilbasev1_25 PgsqlSqlUtilBase v1.25
+    - an operator other than equality raises \c WHERE-ERROR for a list given for an array column, which was not handled
+      as one value; see @ref pgsql_array_column_values
+    - the closure of \c getBulkUpdateClosure() refuses a list as the value of one row, also a list in the condition with
+      a single value to set, before any row is updated, except for \c vector and \c halfvec columns, whose value is a
+      list; see
+      @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
 
     @section pgsqlsqlutilbasev1_24 PgsqlSqlUtilBase v1.24
     - aligning a table whose description declares a unique index and a primary key or unique constraint that uses it
@@ -8396,7 +8419,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     }
                     string ph = cmd.placeholder ?? "%v";
                     select_exprs += ph;
-                    scalar_binds += arg;
+                    push scalar_binds, arg;
                 }
             } else if (i.value.typeCode() == NT_LIST) {
                 # regular column with list data: generate UNNEST argument
@@ -8785,12 +8808,23 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # capture column keys for building bind args in the closure
         list<string> set_keys = keys example_set;
         list<string> cond_keys = keys example_cond;
+        # the columns whose value in a row is a list, which the driver binds in an array of the column's type
+        list<string> vector_set_keys = map $1, set_keys, isListVectorColumn(columns{$1});
+        list<string> vector_cond_keys = map $1, cond_keys, isListVectorColumn(columns{$1});
 
         return int sub (hash<auto> set_data, hash<auto> cond_data) {
             # detect single-row input and convert to hash-of-lists
             if (set_data.firstValue().typeCode() != NT_LIST) {
                 set_data = map {$1.key: ($1.value,)}, set_data.pairIterator();
                 cond_data = map {$1.key: ($1.value,)}, cond_data.pairIterator();
+            }
+            checkBulkUpdateLists(set_data - vector_set_keys, cond_data - vector_cond_keys);
+            # the value of a vector column has numbers and no lists
+            foreach string k in (vector_set_keys) {
+                map checkBulkUpdateLists({k: $1}, {}), set_data{k}, $1.typeCode() == NT_LIST;
+            }
+            foreach string k in (vector_cond_keys) {
+                map checkBulkUpdateLists({}, {k: $1}), cond_data{k}, $1.typeCode() == NT_LIST;
             }
             # build bind args: set columns then cond columns
             hash<auto> combined;
@@ -8969,6 +9003,23 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 return cn + " = " + getArrayPlaceholder(col);
             }
         }
+    }
+
+    #! Returns @ref True "True" if the column is an array column, or a column of a vector type of pgvector
+    private bool columnTakesListImpl(AbstractColumn col) {
+        return col.native_type == "ARRAY" || col.native_type =~ /^"?(vector|halfvec|sparsevec)\b/i;
+    }
+
+    #! Returns @ref True "True" if the value of the column is a list of numbers: a \c vector or \c halfvec column
+    /** The value of a \c sparsevec column is a hash
+    */
+    private:internal static bool isListVectorColumn(AbstractColumn col) {
+        return col.native_type =~ /^"?(vector|halfvec)\b/i;
+    }
+
+    #! Returns @ref True "True" if the driver binds a list as one array argument
+    private bool bindsListArgumentImpl() {
+        return ds.getDriverName() == "pgsql";
     }
 
     #! returns @ref True "True" if the row has a value of an array column (issue #6695)

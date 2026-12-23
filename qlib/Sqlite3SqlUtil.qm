@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.12
+%requires SqlUtil >= 3.23
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -253,6 +253,11 @@ hash<auto> desc = {
 */
 /** @page sqlite3_relnotes Release Notes
 
+
+    @section sqlite3sqlutilv15 Sqlite3SqlUtil_1_5 Sqlite3SqlUtil Module v1.5
+    - a list as a compared value of \c substr was not handled as one value and is refused with \c WHERE-ERROR; see
+      @ref where_clauses_lists
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
 
     @section sqlite3sqlutilv14 Sqlite3SqlUtil_1_4 Sqlite3SqlUtil Module v1.4
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
@@ -1465,7 +1470,7 @@ string sql = pk.getTableConstraintSql();
                         foreach auto v in (arg) {
                             # a binary value is bound, as with "="
                             if (v.typeCode() == NT_BINARY) {
-                                info.args += v;
+                                push info.args, v;
                                 in_exprs += "%v";
                                 continue;
                             }
@@ -1481,13 +1486,18 @@ string sql = pk.getTableConstraintSql();
                 },
                 OP_SUBSTR: {
                     "code": string sub (reference<hash<QueryInfo>> info, string cn, softlist<auto> arg) {
-                        info.args += arg[0]; # start
                         if (!exists arg[1]) {
-                            info.args += arg[2]; # text
+                            info.args += (
+                                arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                                arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                            );
                             return sprintf("substr(%s, %v) = %v", cn);
                         }
-                        info.args += arg[1]; # count
-                        info.args += arg[2]; # text
+                        info.args += (
+                            arg[0] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[0]) : arg[0], # start
+                            arg[1] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[1]) : arg[1], # count
+                            arg[2] instanceof list<auto> ? sqlutil_list_argument(info, cn, arg[2]) : arg[2], # text
+                        );
                         return sprintf("substr(%s, %v, %v) = %v", cn);
                     },
                 },
