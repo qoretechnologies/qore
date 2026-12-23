@@ -61,6 +61,17 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
     transaction.  Therefore end it in the block that executes the statement, for example with \c on_exit, as the
     following example does.
 
+    Code that executes statements without autocommit with a driver whose server needs an explicit \c BEGIN
+    (\c pgsql), and that was written for %Qore before 3.0, must take the following into account:
+    - what a statement writes is permanent only after a commit
+    - a statement that fails, the first of the transaction too, leaves the server's transaction aborted: roll it back
+      before the connection is used for anything else
+    - a session that waits with an open transaction, after a mere read too, is subject to the server's limit for such
+      sessions (\c pgsql: \c idle_in_transaction_session_timeout)
+    - SQL commands that the server does not allow in a transaction (\c pgsql: <tt>VACUUM</tt>,
+      <tt>CREATE INDEX CONCURRENTLY</tt> and <tt>DROP INDEX CONCURRENTLY</tt>, for example) need a datasource with
+      autocommit enabled
+
     Here is an example executing a select statement:
     @code{.py}
 {

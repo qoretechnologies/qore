@@ -102,9 +102,16 @@
     before sandbox checks and syscalls; callers using a non-default tag for raw bytes may open a different file (<a href="https://github.com/qoretechnologies/qore/issues/9474">issue 9474</a>).
 
     @par SQLStatement Executions Start a Server Transaction
+    @parblock
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
     transaction with the driver, so with PostgreSQL a rollback undoes the statement and later operations instead of
     nothing (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
+
+    With PostgreSQL, writes made through a statement now need a commit and a failed first statement a rollback; a read
+    leaves the session in a transaction until then, which \c idle_in_transaction_session_timeout can end; and
+    \c VACUUM and <tt>CREATE</tt> or <tt>DROP INDEX CONCURRENTLY</tt> need autocommit; see
+    @ref Qore::SQL::SQLStatement "SQLStatement".
+    @endparblock
 
     @par Registering Capabilities That Enter a Sandboxed Program
     Code governed by a sandbox can no longer register a capability that enters a sandboxed Program in a
