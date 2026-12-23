@@ -396,7 +396,7 @@ class LentClientCodeLibraryPathsTest inherits QUnit::Test {
         code signer = string sub (hash<auto> h) { return "planted"; };
         foreach object lent in ((new RestClientIo({"url": url}), new RestClient({"url": url}, True))) {
             assertEq("PERMISSION-DENIED", p.callFunction("useReserved", lent, "setAltTokenSignerFor",
-                (signer, "X-Sig")), lent.className());
+                (signer, "X-Sig", {})), lent.className());
             if (lent instanceof RestClientIo) {
                 assertEq("PERMISSION-DENIED", p.callFunction("useReserved", lent, "setValidatorFor",
                     (new NullRestSchemaValidator(),)));

@@ -3405,8 +3405,10 @@ SandboxManager::checkPublishedObjects({"entry": h});
       borrower uses a validator of its own in a copy (see
       @ref RestClientIo::RestClientIo::copyWithValidator() "RestClientIo::copyWithValidator()"), which has the current
       headers, credentials and other settings of the client; a copy of a client, also one for another URL, signs its
-      token requests with the client's token signer.  A borrower cannot read or replace the signer, but it can read the
-      signatures of the token requests, so a signature must be valid only for one request and a short time (see
+      token requests with the client's token signer.  A borrower cannot read or replace the signer or read
+      its signatures.  It can change the token URL, the proxy or the TLS verification of the client, but then token
+      requests raise an exception until the owner sets the signer again, which accepts the settings of that time: the
+      owner first checks or restores them, or makes a new client (see
       @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()").
       Host code that sandboxed code calls is refused by these methods
       as well, also for an object that the host code itself created: it takes the object over with

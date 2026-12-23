@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.12";
+    version = "1.13";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -316,6 +316,11 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_13 Version 1.13
+    - added
+      @ref HttpClientIo::HttpClientConnectionManager::hasOtherProxy() "HttpClientConnectionManager::hasOtherProxy()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
 
     @subsection httpclientio_v1_12 Version 1.12
     - added @ref HttpClientIo::http_client_http_manager_options() "http_client_http_manager_options()" and
