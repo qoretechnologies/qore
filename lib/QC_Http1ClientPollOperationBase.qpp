@@ -4951,6 +4951,8 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     // released after stream_lock, as releasing an action can run code that uses this operation again
     ReferenceHolder<ChannelAction> old_completed_channel_action(xsink);
     H1EndedSendData ended_send_data(xsink);
+    // the connection of a request in flight; released after stream_lock, as its destructor takes other locks
+    ReferenceHolder<AbstractHttpPollConnectionPriv> draining_conn(xsink);
 
     {
         AutoLocker al(stream_lock);
@@ -4992,8 +4994,17 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             // the connection takes no request of another thread in between,
             // which the close would end with the error of this one (qore#9723)
             in_flight = true;
+            // The connection is draining from here on, so that HttpClientIo does not count it against its connection
+            // limit until it is closed.  This is done under stream_lock, as another thread can look for a connection,
+            // and the I/O thread can report the cancel (handed_off), as soon as that is released.  setDraining()
+            // takes the private lock of the connection's state, and no code that holds that one takes stream_lock
+            draining_conn = connection_link ? connection_link->getRef() : nullptr;
+            if (draining_conn) {
+                draining_conn->setDraining();
+            }
         }
     }
+    draining_conn = nullptr;
     ended_send_data.release();
 
     if (action && !handed_off && (cancel_send_bytes > 0 || cancel_recv_bytes > 0)) {
