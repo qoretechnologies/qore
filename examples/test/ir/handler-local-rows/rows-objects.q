@@ -16,10 +16,11 @@ sub o1(int x) { P1 v(x); int k = v.getN(); on_exit { printf("o1 %y\n", v.getN() 
 sub o2(int x) { P2 v(x, x + 1); int k = v.getN(); on_exit { printf("o2 %y\n", v.getM() + k); } thr(x); }
 sub o3(int x) { P2 v(x, x + 1); int k = v.getN(); on_error { printf("o3 %y\n", v.getM() + k); } on_exit { printf("o3 e %y\n", v.getN()); } thr(x); }
 sub o4(int x) { P3 v(x); int k = v.getN(); on_exit { v.setN(k + 5); } thr(x); }
+sub o5(int x) { P2 v(x, x + 1); int s = 0; for (int i = 0; i < 3; ++i) { try { on_error { v = new P2(v.getN() + 10, 1); } thr(x); } catch () { } s += v.getN(); } printf("o5 %y\n", s); }
 sub o6(int x) { P4 v("a" + x); int k = v.getS().size(); on_exit { printf("o6 %y\n", v.getS()); } thr(x); }
 sub o7(int x) { P3 v(x); int s = 0; for (int i = 0; i < 3; ++i) { try { on_error { v = new P3(v.getN() + 10); } thr(x); } catch () { } s += v.getN(); } printf("o7 %y\n", s); }
 sub o8(int x) { P1 v(x); on_exit { printf("o8 %y\n", v.getN()); } thr(v.getN()); }
 sub o9(int x) { P2 v = new P2(x, x + 1); int k = v.getN() + v.getM(); { on_exit { v = new P2(k, 77); } k = v.getM(); } printf("o9 %y %y\n", v.getN(), v.getM()); thr(x); }
 int nn = (ARGV[0] ?? "1").toInt();
-list<code> l = (\o1(), \o2(), \o3(), \o4(), \o6(), \o7(), \o8(), \o9());
+list<code> l = (\o1(), \o2(), \o3(), \o4(), \o5(), \o6(), \o7(), \o8(), \o9());
 for (int i = 0; i < nn; ++i) { foreach code c in (l) { foreach int x in (0, 5) { try { c(x); } catch (hash<ExceptionInfo> ex) { string s = ""; hash<auto> e = ex; while (e) { s += e.err + ";"; e = e.next ?? {}; } printf("x=%d: %s\n", x, s); } } } }

@@ -25238,6 +25238,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     || readsThroughReference(local)
                     || func.has_opaque_ast_local_access
                     || func.isAstVisibleLocal(local_key)
+                    // a block exit handler can assign the local out of line (qore#9875)
+                    || func.handler_ir_locals.count(local_key)
                     // a remove of the local writes it too, which the stores of the local do not show (qore#7791)
                     || func.remove_slot_locals.count(local_key)
                     || !assigned_non_nothing_locals.count(local_key)) {
@@ -25332,7 +25334,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     || readsThroughReference(local)
                     || readsTopLevelFromRuntime(local)
                     || stored_locals.count(local)
-                    || func.isAstVisibleLocal(key)) {
+                    || func.isAstVisibleLocal(key)
+                    // a block exit handler can assign the local out of line (qore#9875)
+                    || func.handler_ir_locals.count(key)) {
                 continue;
             }
             const QoreTypeInfo* value_type =
