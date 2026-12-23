@@ -293,6 +293,9 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         #! the output, if a path was given
         *ProviderOutputStream path_output;
 
+        #! the writer of the output; if a derived class has replaced the inherited one, an unused output is not opened
+        *AbstractCsvWriter path_writer;
+
         #! whether the file path was given as an argument, not with the \c path option
         bool literal_path = False;
     }
@@ -309,7 +312,9 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         check_creator_file_access("the path of a CSV write data provider");
         path_output = new ProviderOutputStream(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
         literal_path = True;
-        writer = new CsvProviderWriter("FILE", path_output, opts);
+        writer = path_writer = new CsvProviderWriter("FILE", path_output, opts);
+        # only the headers written until now wait for the first record
+        path_output.start();
     }
 
     #! Creates the CsvWriteDataProvider with the output data stream where data will be writeen and an option hash
@@ -338,7 +343,9 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
             }
             object_name = copts.path;
             location_stream = path_output = new ProviderOutputStream(copts.path);
-            writer = new CsvProviderWriter("STREAM", path_output, copts{CsvGenerationOptionList});
+            writer = path_writer = new CsvProviderWriter("STREAM", path_output, copts{CsvGenerationOptionList});
+            # only the headers written until now wait for the first record
+            path_output.start();
             return;
         }
         if (copts.stream) {
@@ -362,9 +369,6 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-        if (path_output) {
-            path_output.start();
-        }
         writer.writeLine(rec);
         ++created;
         return rec;
@@ -390,8 +394,16 @@ public class CsvWriteDataProvider inherits DataProvider::AbstractDataProvider {
                 "record_count": created,
             };
         }
-        if (path_output) {
-            remove location_stream;
+        *OutputStream stream = remove location_stream;
+        if (stream && stream != path_output) {
+            # a derived class has set its own stream
+            stream.close();
+            # an output location with background I/O reports its errors when the I/O is complete
+            if (stream instanceof FileLocationHandler::OutputStreamWrapper) {
+                cast<FileLocationHandler::OutputStreamWrapper>(stream).waitForIo();
+            }
+        }
+        if (path_output && (writer == path_writer || path_output.isOpened())) {
             # after a path given as an argument, more records can follow
             path_output.finish(literal_path);
         }
