@@ -59018,7 +59018,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "stream-read-failed": a read of the whole body of a streamed response of an HTTPClient failed and has not decided
     yet whether the data that it received is kept for the next read, and \c "stream-part-taken": a read of the whole
     body or of the events of such a response took a part of it and has not used it yet (both the reading thread, with no
-    lock held; qore#9718);
+    lock held; qore#9718); \c "stream-read-wait": a read of such a response is about to wait for its next part (the
+    reading thread, with no lock held; qore#9828); \c "stream-given-up": such a response was given up, its channel is
+    closed and the client still holds it (with the client's lock held; qore#9828);
     \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
@@ -59289,6 +59291,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamReadFailed);
     } else if (!strcmp(name->c_str(), "stream-part-taken")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamPartTaken);
+    } else if (!strcmp(name->c_str(), "stream-read-wait")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamReadWait);
+    } else if (!strcmp(name->c_str(), "stream-given-up")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamGivenUp);
     } else if (!strcmp(name->c_str(), "idle-held")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
     } else {

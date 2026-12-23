@@ -3997,8 +3997,8 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
 
     //! Reads the next part of a streamed response from its channel; must be called without the client lock held
     /** @param expected the channel of the response that the caller reads, or nullptr for the one held; if another
-        channel, or none, is held in its place, the response was given up, and its read ends as if its channel had been
-        closed (qore#9718)
+        channel, or none, is held in its place, no part of another response is read (qore#9718), and an exception is
+        raised if the response was given up (qore#9828)
         @param timeout_ms the limit of the wait for data; no limit if it is not positive
         @param xsink exception sink
 
@@ -4006,6 +4006,17 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         raised, or if \a expected is nullptr and there is no channel
     */
     DLLLOCAL QoreHashNode* readStreamingChunk(QoreChannel* expected, int timeout_ms, ExceptionSink* xsink);
+
+    //! Raises the error that a streamed response ended with; the caller has checked that \a h has one
+    DLLLOCAL static void raiseStreamError(const QoreHashNode& h, ExceptionSink* xsink);
+
+    //! Raises an exception for a read of a streamed response that is cut before its end (qore#9828)
+    /** The error that the response ended with, if any, is raised, also if another read has reported it already;
+        otherwise an exception is raised if the response was given up.  Must be called without the client lock held.
+
+        @return true if an exception was raised, false if the response had neither
+    */
+    DLLLOCAL static bool raiseIfCut(QoreChannel* channel, ExceptionSink* xsink);
 
     //! Returns the end of the body read from the streaming receive channel and clears the channel
     /** @return an empty hash, or one with the trailer fields of the response under \c "trailers" (qore#6811)
@@ -4021,7 +4032,7 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
             streaming_trailers = nullptr;
             rv->setKeyValue("trailers", trailers, nullptr);
         }
-        clearStreamingChannel(expected);
+        clearStreamingChannel(expected, true);
         return rv.release();
     }
 
@@ -4046,12 +4057,26 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
     }
 
     //! Clears the streaming receive channel, closing it if open, with everything that belongs to its response
-    DLLLOCAL void clearStreamingChannel(QoreChannel* expected = nullptr) {
+    /** @param expected if not nullptr, nothing is done if another channel, or none, is held
+        @param ended true if the end of the response was read; otherwise the response is given up, and another thread
+        that reads it gets an exception (qore#9828)
+
+        Must be called with the client lock held.
+    */
+    DLLLOCAL void clearStreamingChannel(QoreChannel* expected = nullptr, bool ended = false) {
         if (expected && streaming_recv_channel != expected) {
             return;
         }
         if (streaming_recv_channel) {
-            streaming_recv_channel->close();
+            if (ended) {
+                streaming_recv_channel->close();
+            } else {
+                streaming_recv_channel->giveUp();
+#ifdef DEBUG
+                // tests let a waiting reader see the closed channel here (qore#9828)
+                qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamGivenUp);
+#endif
+            }
             ExceptionSink xsink;
             streaming_recv_channel->deref(&xsink);
             streaming_recv_channel = nullptr;
@@ -14068,12 +14093,12 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
 
 QoreHashNode* qore_httpclient_priv::readStreamingChunk(QoreChannel* expected, int timeout_ms, ExceptionSink* xsink) {
     QoreChannel* ch_raw = nullptr;
+    bool replaced = false;
     {
         SafeLocker sl(msock->m);
         if (expected && streaming_recv_channel != expected) {
-            return new QoreHashNode(autoTypeInfo);
-        }
-        if (streaming_recv_channel) {
+            replaced = true;
+        } else if (streaming_recv_channel) {
             // the data that came with the response header (qore#9718), or that a read of the whole body received before
             // it timed out (qore#8991), comes first
             if (streaming_pending_body) {
@@ -14089,11 +14114,23 @@ QoreHashNode* qore_httpclient_priv::readStreamingChunk(QoreChannel* expected, in
             ch_raw->ref();
         }
     }
+    if (replaced) {
+        // data that is still in the channel is not read: what came before it can have been released with the response
+        if (raiseIfCut(expected, xsink)) {
+            return nullptr;
+        }
+        // another read of the response has read its end
+        return new QoreHashNode(autoTypeInfo);
+    }
     if (!ch_raw) {
         // No channel — not in conn_mgr streaming mode
         return nullptr;
     }
     ReferenceHolder<QoreChannel> ch(ch_raw, xsink);
+#ifdef DEBUG
+    // tests give up the response here, as while the read waits (qore#9828)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamReadWait);
+#endif
 
     HttpClientEventSink* event_sink = getEventSink();
     int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
@@ -14115,6 +14152,10 @@ QoreHashNode* qore_httpclient_priv::readStreamingChunk(QoreChannel* expected, in
         return nullptr;
     }
     if (!has_value) {
+        // the response was given up before its end was received, or another read has taken its error (qore#9828)
+        if (ch->isCut() && raiseIfCut(*ch, xsink)) {
+            return nullptr;
+        }
         // Channel closed = EOF
         SafeLocker sl(msock->m);
         return takeStreamingEnd(*ch);
@@ -14129,22 +14170,11 @@ QoreHashNode* qore_httpclient_priv::readStreamingChunk(QoreChannel* expected, in
     // Check for error
     QoreValue err_val = h->getKeyValue("err");
     if (!err_val.isNullOrNothing()) {
-        SafeLocker sl(msock->m);
-        clearStreamingChannel(*ch);
-        std::string err_str = "HTTP-CLIENT-RECEIVE-ERROR";
-        if (err_val.getType() == NT_STRING) {
-            QoreStringValueHelper err(err_val);
-            err_str = err->c_str();
+        {
+            SafeLocker sl(msock->m);
+            clearStreamingChannel(*ch);
         }
-        QoreValue desc_val = h->getKeyValue("desc");
-        std::string desc_str = "streaming request failed";
-        if (desc_val.getType() == NT_STRING) {
-            QoreStringValueHelper desc(desc_val);
-            desc_str = desc->c_str();
-        }
-        xsink->raiseExceptionArg(err_str.c_str(), h->getKeyValue("arg").refSelf(), "%s", desc_str.c_str());
-        // a cancellation of this thread that ended the stream first is reported as such
-        qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+        raiseStreamError(*h, xsink);
         return nullptr;
     }
 
@@ -14174,12 +14204,57 @@ QoreHashNode* qore_httpclient_priv::readStreamingChunk(QoreChannel* expected, in
 
     // Check for end_stream
     if (!end_val.isNullOrNothing()) {
-        SafeLocker sl(msock->m);
-        return takeStreamingEnd(*ch);  // EOF: empty, or with the trailer fields
+        ReferenceHolder<QoreHashNode> result(xsink);
+        {
+            SafeLocker sl(msock->m);
+            result = takeStreamingEnd(*ch);  // EOF: empty, or with the trailer fields
+        }
+        // the trailer fields of a response that was given up after its end was received (qore#9828)
+        QoreValue tv = h->getKeyValue("trailers");
+        if (tv.getType() == NT_HASH && !tv.get<const QoreHashNode>()->empty()
+                && result->getKeyValue("trailers").isNothing()) {
+            result->setKeyValue("trailers", tv.refSelf(), xsink);
+        }
+        return result.release();
     }
 
     // Unknown message type — skip (recurse)
     return readStreamingChunk(*ch, timeout_ms, xsink);
+}
+
+void qore_httpclient_priv::raiseStreamError(const QoreHashNode& h, ExceptionSink* xsink) {
+    std::string err_str = "HTTP-CLIENT-RECEIVE-ERROR";
+    QoreValue err_val = h.getKeyValue("err");
+    if (err_val.getType() == NT_STRING) {
+        QoreStringValueHelper err(err_val);
+        err_str = err->c_str();
+    }
+    QoreValue desc_val = h.getKeyValue("desc");
+    std::string desc_str = "streaming request failed";
+    if (desc_val.getType() == NT_STRING) {
+        QoreStringValueHelper desc(desc_val);
+        desc_str = desc->c_str();
+    }
+    xsink->raiseExceptionArg(err_str.c_str(), h.getKeyValue("arg").refSelf(), "%s", desc_str.c_str());
+    // a cancellation of this thread that ended the stream first is reported as such
+    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+}
+
+bool qore_httpclient_priv::raiseIfCut(QoreChannel* channel, ExceptionSink* xsink) {
+    {
+        ReferenceHolder<QoreHashNode> failure(channel->refFailure(), xsink);
+        if (failure) {
+            raiseStreamError(**failure, xsink);
+            return true;
+        }
+    }
+    if (!channel->isGivenUp()) {
+        return false;
+    }
+    xsink->raiseException("HTTPCLIENT-STREAM-CLOSED", "the streamed response was given up before its end was read: "
+        "the client was disconnected, connected again or deleted, or another response took its place");
+    qore_http_manager_ops::replaceErrorWithPendingCancel(*xsink);
+    return true;
 }
 
 QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringNode* content_encoding,
@@ -14192,8 +14267,8 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
 
     const char* alg = CompressionTransforms::getContentCodingAlgorithm(content_encoding
         ? content_encoding->c_str() : nullptr);
-    // the stream is read from this channel; once it is not held any more, the stream has ended, also if another request
-    // of the client has put its own channel in its place meanwhile (qore#9718)
+    // the stream is read from this channel only, also if another request of the client has put its own channel in its
+    // place meanwhile (qore#9718); a stream that was given up raises an exception (qore#9828)
     ReferenceHolder<QoreChannel> ch(http_priv->refStreamingChannel(), xsink);
     if (!ch) {
         return nullptr;
@@ -14204,7 +14279,8 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
         {
             SafeLocker sl(priv->m);
             if (http_priv->streaming_recv_channel != *ch) {
-                eof = true;
+                sl.unlock();
+                eof = !qore_httpclient_priv::raiseIfCut(*ch, xsink);
                 return nullptr;
             }
             int rc = http_priv->setupSseDecoder(alg, xsink);
@@ -14283,9 +14359,8 @@ QoreHashNode* QoreHttpClientObject::readServerSentEventConnMgr(const QoreStringN
         if (len) {
             SafeLocker sl(priv->m);
             if (http_priv->streaming_recv_channel != *ch) {
-                // the channel was closed while reading
-                eof = true;
-                return nullptr;
+                // the channel was closed while reading: the check at the beginning of the loop ends the read
+                continue;
             }
             http_priv->sse_recv_buffer.append(ptr, len);
         }
@@ -14303,8 +14378,8 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyConnMgr(int timeout_ms, E
         return nullptr;
     }
 
-    // only this channel is read: when it is not held any more, the read ends, also if another request of the client has
-    // put its own channel in its place meanwhile (qore#9718)
+    // only this channel is read, also if another request of the client has put its own channel in its place meanwhile
+    // (qore#9718); the read of a response that was given up raises an exception (qore#9828)
     std::string content_type;
     ReferenceHolder<QoreChannel> ch(http_priv->refStreamingChannel(&content_type), xsink);
     if (!ch) {

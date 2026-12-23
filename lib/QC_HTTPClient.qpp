@@ -2441,6 +2441,10 @@ if (resp.status_code == 200) {
     @note
     - The response body is NOT read by this method; use @ref readHTTPChunk() or @ref readServerSentEvent()
       to read the body incrementally
+    - If the response is given up before its end was read (by disconnect() or another call that closes the client's
+      connections, by the next streamed request, or by the deletion of the client), another thread that is reading it
+      gets a \c HTTPCLIENT-STREAM-CLOSED exception, so that an incomplete body is never taken for a complete one; if
+      the response ends with an error while more than one thread is reading it, each of them gets the error
     - Body data and trailer fields that arrive together with the response header are given by the reads of the body like
       the rest of the response; the hash returned and \a info have neither.  The argument of the exception for an
       error status holds the body data that arrived with the header, if any
@@ -2511,6 +2515,8 @@ bool HTTPClient::isDataAvailable(timeout timeout_ms = 0) [flags=NAMED_ARGS] {
     hash with only the trailer fields of the response (with lower-case names) under the \c "trailers" key when it has
     any (see @ref httpclient_response_fields)
 
+    @throw HTTPCLIENT-STREAM-CLOSED the streamed response was given up before its end was read (see sendAndStream())
+
     @since %Qore 3.0
 */
 hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS] {
@@ -2547,6 +2553,8 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     read, so the connections of the client are closed as by disconnect(), but
     a persistent client stays persistent (see setPersistent())
 
+    @throw HTTPCLIENT-STREAM-CLOSED the streamed response was given up before its end was read (see sendAndStream())
+
     @since %Qore 3.0
 */
 *hash<SseMessageInfo> HTTPClient::readServerSentEvent(*string content_encoding, timeout timeout_ms = -1,
@@ -2576,6 +2584,8 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     @throw SSE-EVENT-TOO-LARGE the event exceeds the maximum event size; the rest of a streamed response cannot be
     read, so the connections of the client are closed as by disconnect(), but
     a persistent client stays persistent (see setPersistent())
+
+    @throw HTTPCLIENT-STREAM-CLOSED the streamed response was given up before its end was read (see sendAndStream())
 
     @since %Qore 3.0
 */
@@ -2608,6 +2618,8 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     setMaxResponseBodySize()); the connections of the client are closed as by disconnect(), but
     a persistent client stays persistent (see setPersistent())
 
+    @throw HTTPCLIENT-STREAM-CLOSED the streamed response was given up before its end was read (see sendAndStream())
+
     @since %Qore 3.0
 */
 hash<auto> HTTPClient::readHTTPChunkedBody(timeout timeout_ms = -1) [flags=NAMED_ARGS] {
@@ -2634,6 +2646,8 @@ hash<auto> HTTPClient::readHTTPChunkedBody(timeout timeout_ms = -1) [flags=NAMED
     @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a streamed response body exceeds the maximum response body size (see
     setMaxResponseBodySize()); the connections of the client are closed as by disconnect(), but
     a persistent client stays persistent (see setPersistent())
+
+    @throw HTTPCLIENT-STREAM-CLOSED the streamed response was given up before its end was read (see sendAndStream())
 
     @since %Qore 3.0
 */
@@ -2665,6 +2679,8 @@ hash<auto> HTTPClient::readHTTPChunkedBodyBinary(timeout timeout_ms = -1) [flags
     @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a streamed response body read at once exceeds the maximum response
     body size (see setMaxResponseBodySize()); the connections of the client are closed as by disconnect(), but
     a persistent client stays persistent (see setPersistent())
+
+    @throw HTTPCLIENT-STREAM-CLOSED the streamed response was given up before its end was read (see sendAndStream())
 
     @since %Qore 3.0
 */

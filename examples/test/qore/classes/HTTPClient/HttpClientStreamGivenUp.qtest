@@ -1,0 +1,754 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# HttpClientStreamGivenUp.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A read of a streamed response that another thread gives up before its end raises an exception, so that an incomplete
+    body is never taken for a complete one (qore#9828)
+
+    The reader is held at a point of the library, so no case depends on the timing of the threads or of the peer.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpStreamClient
+%requires ../../../RawHttp2TestServer.qm
+%requires ../../../TestConnectionCount.qm
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientStreamGivenUpTest
+
+#! The limit of every wait; no case waits for it when it passes
+const Guard = 60s;
+
+#! The error of a read whose response was given up
+const GivenUp = "HTTPCLIENT-STREAM-CLOSED";
+
+#! The hold points: before the wait for the next part of a response, after a part was taken, and after the give-up
+const ReadWait = "stream-read-wait";
+const PartTaken = "stream-part-taken";
+const AfterGiveUp = "stream-given-up";
+
+const FrameData = RawHttp2TestServer::FrameData;
+const FrameHeaders = RawHttp2TestServer::FrameHeaders;
+const EndStream = RawHttp2TestServer::FlagEndStream;
+const EndHeaders = RawHttp2TestServer::FlagEndHeaders;
+
+#! HPACK: ":status: 200", and the trailer field "x-t: 1" (a literal field without indexing)
+const Status200 = <88>;
+const Trailer = <0003782d740131>;
+
+#! The body of a streamed response: the test gives the parts to send
+class PartStream inherits InputStream {
+    public {
+        #! Resets the HTTP/3 stream of the response
+        *code reset;
+    }
+
+    private {
+        Queue q();
+        binary buf = binary();
+        bool done = False;
+    }
+
+    send(string data) {
+        q.push(binary(data));
+    }
+
+    end() {
+        q.push();
+    }
+
+    int peek() {
+        return fill() ? buf[0] : -1;
+    }
+
+    *binary read(int limit) {
+        if (!fill()) {
+            return;
+        }
+        binary rv = buf.substr(0, min(limit, buf.size()));
+        splice buf, 0, rv.size();
+        return rv;
+    }
+
+    #! Returns False at the end of the body
+    private bool fill() {
+        if (!buf.size() && !done) {
+            *binary b = q.get(Guard);
+            if (b) {
+                buf = b;
+            } else {
+                done = True;
+            }
+        }
+        return buf.size() > 0;
+    }
+}
+
+class PartHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! The body of each streamed response, in the order of the requests
+        Queue streams();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /whole/) {
+            return makeResponse(200, "whole", {"Content-Type": "text/plain"});
+        }
+        PartStream stream();
+        *hash<auto> info = cx."header-info";
+        if (info.session_id) {
+            stream.reset = sub () { info.sock.cancelQuicStream(info.session_id, info.stream_id); };
+        }
+        streams.push(stream);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": hdr.path =~ /events/ ? "text/event-stream" : "text/plain",
+                "Transfer-Encoding": "chunked",
+            },
+            "chunked_body": stream,
+        };
+    }
+}
+
+#! A hold point that is reached once
+class Hold {
+    private {
+        Counter reached(1);
+        Counter release(1);
+        string point;
+    }
+
+    constructor(string point) {
+        self.point = point;
+        # debug-builtin-guard: every test case that makes a Hold calls checkHolds() first
+        call_function("dbg_http_hold_at", point, reached, release);
+    }
+
+    waitReached() {
+        if (reached.waitForZero(Guard)) {
+            throw "TEST-TIMEOUT", "no thread reached the hold point " + point;
+        }
+    }
+
+    open() {
+        if (release.getCount()) {
+            release.dec();
+        }
+    }
+}
+
+binary sub frame(int type, int flags, int stream_id, binary payload = binary()) {
+    return binary(chr((payload.size() >> 16) & 0xff, "ISO-8859-1")) + parse_hex_string(sprintf("%04x%02x%02x%08x",
+        payload.size() & 0xffff, type, flags, stream_id)) + payload;
+}
+
+class HttpClientStreamGivenUpTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        PartHandler handler();
+        hash<string, string> urls;
+
+        const Protocols = ("HTTP/1.1", "HTTP/2", "HTTP/3");
+
+        #! The reads; each gets the client, and "path" is the response that it reads
+        const Readers = {
+            "readHTTPChunk": {
+                "path": "/text", "first": "old",
+                "read": auto sub (HTTPClient c) { return c.readHTTPChunk(Guard); },
+            },
+            "readHTTPChunkedBody": {
+                "path": "/text", "first": "old",
+                "read": auto sub (HTTPClient c) { return c.readHTTPChunkedBody(Guard); },
+            },
+            "readHTTPChunkedBodyBinary": {
+                "path": "/text", "first": "old",
+                "read": auto sub (HTTPClient c) { return c.readHTTPChunkedBodyBinary(Guard); },
+            },
+            "recvBinary": {
+                "path": "/text", "first": "old",
+                "read": auto sub (HTTPClient c) { return c.recvBinary(0, Guard); },
+            },
+            "readServerSentEvent": {
+                "path": "/events", "first": "data: old",
+                "read": auto sub (HTTPClient c) { return c.readServerSentEvent(Guard); },
+            },
+        };
+
+        #! What gives up the response
+        const GiveUps = {
+            "disconnect()": sub (HTTPClient c) { c.disconnect(); },
+            "closeConnections()": sub (HTTPClient c) { c.closeConnections(); },
+            "connect()": sub (HTTPClient c) { c.connect(); },
+            "setURL()": sub (HTTPClient c) { c.setURL(c.getURL()); },
+            "setProxyURL()": sub (HTTPClient c) { c.setProxyURL(); },
+            "clearProxyURL()": sub (HTTPClient c) { c.clearProxyURL(); },
+            "delete": sub (HTTPClient c) { delete c; },
+        };
+    }
+
+    constructor() : QUnit::Test("HttpClientStreamGivenUp", "1.0") {
+        foreach string proto in (Protocols) {
+            addTestCase(proto + ": every way to give up a response ends a waiting read with an error",
+                \giveUpsTest(), (proto,));
+            addTestCase(proto + ": every read that waits gets an error", \waitingReadsTest(), (proto,));
+            addTestCase(proto + ": every read between two parts gets an error", \betweenPartsTest(), (proto,));
+            addTestCase(proto + ": the next request ends the read of the response before it", \nextRequestTest(),
+                (proto,));
+            addTestCase(proto + ": an end that was received is a normal end", \queuedEndTest(), (proto,));
+            addTestCase(proto + ": data that was received and not read is not an end", \unreadDataTest(), (proto,));
+            addTestCase(proto + ": readHTTPChunk() returns data that was received, then an error", \chunkDataTest(),
+                (proto,));
+            addTestCase(proto + ": the mark of the response is set with the close", \markTest(), (proto,));
+            addTestCase(proto + ": two reads of a response that fails get its error", \twoReadsTest(), (proto,));
+            addTestCase(proto + ": a response read to its end", \completeTest(), (proto,));
+        }
+        addTestCase("HTTP/2: an end that was received keeps its trailer fields", \trailersTest());
+        addTestCase("HTTP/2: the error of the stream stays", \h2ErrorTest());
+        addTestCase("HTTP/1.1: the error of the connection stays", \h1ErrorTest());
+        addTestCase("HTTP/1.1: a body that ends with the connection", \h1CloseTest());
+        addTestCase("HTTPResponseStream: closed by another thread during a read", \responseStreamTest());
+        addTestCase("HTTPResponseStream: closed by the thread that reads", \responseStreamOwnTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("given-up", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("parts", handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        # HTTP/2 without TLS needs a listener of its own
+        int h2_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "http_version": "h2c",
+        }).port;
+        int h3_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        urls = {
+            "HTTP/1.1": sprintf("http://127.0.0.1:%d", port),
+            "HTTP/2": sprintf("http://127.0.0.1:%d", h2_port),
+            "HTTP/3": sprintf("https://127.0.0.1:%d", h3_port),
+        };
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private checkHolds() {
+        # the debug hooks are registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+    }
+
+    private static clearHolds() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_http_hold_clear");
+        }
+    }
+
+    private HTTPClient getClient(string proto) {
+        hash<auto> opts = {"url": urls{proto}, "timeout": Guard, "connect_timeout": Guard};
+        if (proto == "HTTP/3") {
+            opts += {"http3_mode": "required", "ssl_verify_cert": False};
+        }
+        HTTPClient rv(opts);
+        if (proto == "HTTP/2") {
+            rv.setHttp2Mode("h2c");
+        }
+        return rv;
+    }
+
+    #! Starts a streamed response with a first part; returns its body, which the caller ends
+    private PartStream start(HTTPClient client, string path, string first, string label) {
+        # the server sends the header when it has the first part, so the request is answered after it is given
+        Queue result();
+        background sub () {
+            try {
+                PartStream stream = handler.streams.get(Guard);
+                stream.send(first);
+                result.push({"stream": stream});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"err": ex.err});
+            }
+        }();
+        assertEq(200, client.sendAndStream("GET", path).status_code, label);
+        hash<auto> h = result.get(Guard);
+        assertNothing(h.err, label);
+        return h.stream;
+    }
+
+    #! Runs a read in another thread; the queue gets "rv": its result, or "err": the code of its exception
+    private static Queue inThread(code read) {
+        Queue rv();
+        background sub () {
+            try {
+                rv.push({"rv": read()});
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push({"err": ex.err});
+            }
+        }();
+        return rv;
+    }
+
+    #! Starts a read that has the first part of the response and is held before it waits for the next one
+    /** @return "result": see inThread(); "hold": the hold of the read
+    */
+    private static hash<auto> heldRead(string name, HTTPClient client, code read) {
+        if (name == "readHTTPChunk") {
+            # this read returns each part
+            client.readHTTPChunk(Guard);
+            Hold wait(ReadWait);
+            Queue result = HttpClientStreamGivenUpTest::inThread(read);
+            wait.waitReached();
+            return {"result": result, "hold": wait};
+        }
+        Hold taken(PartTaken);
+        on_exit taken.open();
+        Queue result = HttpClientStreamGivenUpTest::inThread(read);
+        taken.waitReached();
+        Hold wait(ReadWait);
+        taken.open();
+        wait.waitReached();
+        return {"result": result, "hold": wait};
+    }
+
+    giveUpsTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        foreach hash<auto> i in (GiveUps.pairIterator()) {
+            string label = proto + ", " + i.key;
+            HTTPClient client = getClient(proto);
+            PartStream stream = start(client, "/text", "old", label);
+            on_exit stream.end();
+            hash<auto> r = HttpClientStreamGivenUpTest::heldRead("readHTTPChunkedBody", client,
+                auto sub () { return client.readHTTPChunkedBody(Guard); });
+            on_exit r.hold.open();
+            i.value(client);
+            r.hold.open();
+            assertEq({"err": GivenUp}, r.result.get(Guard), label);
+        }
+    }
+
+    waitingReadsTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        foreach hash<auto> i in (Readers.pairIterator()) {
+            foreach string giveup in ("disconnect()", "delete") {
+                string label = sprintf("%s, %s, %s", proto, i.key, giveup);
+                HTTPClient client = getClient(proto);
+                PartStream stream = start(client, i.value.path, i.value.first, label);
+                on_exit stream.end();
+                code read = i.value.read;
+                hash<auto> r = HttpClientStreamGivenUpTest::heldRead(i.key, client,
+                    auto sub () { return read(client); });
+                on_exit r.hold.open();
+                GiveUps{giveup}(client);
+                r.hold.open();
+                assertEq({"err": GivenUp}, r.result.get(Guard), label);
+            }
+        }
+    }
+
+    betweenPartsTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        # readHTTPChunk() has returned between two parts: a later call finds no response
+        foreach hash<auto> i in ((Readers - "readHTTPChunk").pairIterator()) {
+            foreach string giveup in ("disconnect()", "delete") {
+                string label = sprintf("%s, %s, %s", proto, i.key, giveup);
+                HTTPClient client = getClient(proto);
+                PartStream stream = start(client, i.value.path, i.value.first, label);
+                on_exit stream.end();
+                code read = i.value.read;
+                Hold taken(PartTaken);
+                on_exit taken.open();
+                Queue result = HttpClientStreamGivenUpTest::inThread(auto sub () { return read(client); });
+                taken.waitReached();
+                GiveUps{giveup}(client);
+                taken.open();
+                assertEq({"err": GivenUp}, result.get(Guard), label);
+            }
+        }
+    }
+
+    nextRequestTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        foreach hash<auto> i in (Readers.pairIterator()) {
+            string label = proto + ", " + i.key;
+            HTTPClient client = getClient(proto);
+            on_exit client.disconnect();
+            PartStream stream = start(client, i.value.path, i.value.first, label);
+            on_exit stream.end();
+            code read = i.value.read;
+            hash<auto> r = HttpClientStreamGivenUpTest::heldRead(i.key, client, auto sub () { return read(client); });
+            on_exit r.hold.open();
+            PartStream next = start(client, "/text", "second", label);
+            on_exit next.end();
+            r.hold.open();
+            assertEq({"err": GivenUp}, r.result.get(Guard), label);
+            # the next response is whole
+            next.end();
+            assertEq("second", client.readHTTPChunkedBody(Guard).body, label);
+        }
+    }
+
+    queuedEndTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        hash<string, auto> exp = {
+            "readHTTPChunk": {},
+            "readHTTPChunkedBody": {"body": "old"},
+            "readHTTPChunkedBodyBinary": {"body": binary("old")},
+            "recvBinary": binary("old"),
+        };
+        foreach hash<auto> i in (exp.pairIterator()) {
+            string label = proto + ", " + i.key;
+            HTTPClient client = getClient(proto);
+            PartStream stream = start(client, "/text", "old", label);
+            on_exit stream.end();
+            code read = Readers{i.key}.read;
+            hash<auto> r = HttpClientStreamGivenUpTest::heldRead(i.key, client, auto sub () { return read(client); });
+            on_exit r.hold.open();
+            stream.end();
+            assertTrue(client.isDataAvailable(Guard), label + ": the client has the end");
+            client.disconnect();
+            r.hold.open();
+            assertEq({"rv": i.value}, r.result.get(Guard), label);
+        }
+    }
+
+    unreadDataTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        foreach string name in ("readHTTPChunkedBody", "readHTTPChunkedBodyBinary", "recvBinary") {
+            string label = proto + ", " + name;
+            code read = Readers{name}.read;
+            {
+                HTTPClient client = getClient(proto);
+                PartStream stream = start(client, "/text", "old", label);
+                on_exit stream.end();
+                hash<auto> r = HttpClientStreamGivenUpTest::heldRead(name, client,
+                    auto sub () { return read(client); });
+                on_exit r.hold.open();
+                # the end can be received or not, alone or together with the data (HTTP/3): the result is the same
+                stream.send("new");
+                stream.end();
+                assertTrue(client.isDataAvailable(Guard), label + ": the client has more data");
+                client.disconnect();
+                r.hold.open();
+                assertEq({"err": GivenUp}, r.result.get(Guard), label);
+            }
+
+            # a response that the server sends at once
+            HTTPClient client = getClient(proto);
+            assertEq(200, client.sendAndStream("GET", "/whole").status_code, label);
+            Hold taken(PartTaken);
+            on_exit taken.open();
+            Queue result = HttpClientStreamGivenUpTest::inThread(auto sub () { return read(client); });
+            taken.waitReached();
+            assertTrue(client.isDataAvailable(Guard), label + ": the client has the end");
+            client.disconnect();
+            taken.open();
+            assertEq({"err": GivenUp}, result.get(Guard), label + ": sent at once");
+        }
+    }
+
+    chunkDataTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        HTTPClient client = getClient(proto);
+        PartStream stream = start(client, "/text", "old", proto);
+        on_exit stream.end();
+        hash<auto> r = HttpClientStreamGivenUpTest::heldRead("readHTTPChunk", client,
+            auto sub () { return client.readHTTPChunk(Guard); });
+        on_exit r.hold.open();
+        stream.send("new");
+        assertTrue(client.isDataAvailable(Guard), "the client has more data");
+        client.disconnect();
+        r.hold.open();
+        assertEq({"rv": {"body": binary("new")}}, r.result.get(Guard), proto);
+        # the client has no response any more
+        assertThrows("SOCKET-NOT-OPEN", \client.readHTTPChunk(), Guard, proto);
+    }
+
+    #! The thread that gives up the response is held right after the close: the reader must not see a normal end
+    markTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        HTTPClient client = getClient(proto);
+        PartStream stream = start(client, "/text", "old", proto);
+        on_exit stream.end();
+        hash<auto> r = HttpClientStreamGivenUpTest::heldRead("readHTTPChunk", client,
+            auto sub () { return client.readHTTPChunk(Guard); });
+        on_exit r.hold.open();
+        Hold closed(AfterGiveUp);
+        on_exit closed.open();
+        Queue done = HttpClientStreamGivenUpTest::inThread(auto sub () { client.disconnect(); return True; });
+        closed.waitReached();
+        r.hold.open();
+        assertEq({"err": GivenUp}, r.result.get(Guard), proto);
+        closed.open();
+        assertEq({"rv": True}, done.get(Guard), proto);
+    }
+
+    completeTest(string proto) {
+        foreach hash<auto> i in ((Readers - ("readHTTPChunk", "readServerSentEvent")).pairIterator()) {
+            string label = proto + ", " + i.key;
+            HTTPClient client = getClient(proto);
+            on_exit client.disconnect();
+            PartStream stream = start(client, "/text", "old", label);
+            stream.send("new");
+            stream.end();
+            code read = i.value.read;
+            auto rv = read(client);
+            assertEq(binary("oldnew"), binary(rv.typeCode() == NT_HASH ? rv.body : rv), label);
+        }
+        HTTPClient client = getClient(proto);
+        on_exit client.disconnect();
+        PartStream stream = start(client, "/text", "old", proto);
+        stream.end();
+        assertEq({"body": binary("old")}, client.readHTTPChunk(Guard), proto);
+        assertEq({}, client.readHTTPChunk(Guard), proto);
+        stream = start(client, "/events", "data: one\n\n", proto);
+        stream.end();
+        assertEq("one", client.readServerSentEvent(Guard).data, proto);
+        assertNothing(client.readServerSentEvent(Guard), proto);
+    }
+
+    #! Returns an HTTP/2 client with a response that has started, and the server's side
+    private hash<auto> startRaw() {
+        RawHttp2TestServer::RawHttp2Listener listener();
+        HTTPClient client({"url": listener.getUrl(), "timeout": Guard, "connect_timeout": Guard});
+        client.setHttp2Mode("h2c");
+        Queue result = HttpClientStreamGivenUpTest::inThread(auto sub () {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            int id = conn.readRequest(Guard);
+            conn.sendFrames((frame(FrameHeaders, EndHeaders, id, Status200), frame(FrameData, 0, id, binary("old"))));
+            return {"conn": conn, "id": id};
+        });
+        assertEq(200, client.sendAndStream("GET", "/").status_code);
+        hash<auto> h = result.get(Guard);
+        assertNothing(h.err);
+        return h.rv + {"client": client, "listener": listener};
+    }
+
+    trailersTest() {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        hash<string, auto> exp = {
+            "readHTTPChunk": {"trailers": {"x-t": "1"}},
+            "readHTTPChunkedBody": {"body": "old", "trailers": {"x-t": "1"}},
+            "readHTTPChunkedBodyBinary": {"body": binary("old"), "trailers": {"x-t": "1"}},
+        };
+        foreach hash<auto> i in (exp.pairIterator()) {
+            hash<auto> h = startRaw();
+            HTTPClient client = h.client;
+            code read = Readers{i.key}.read;
+            hash<auto> r = HttpClientStreamGivenUpTest::heldRead(i.key, client, auto sub () { return read(client); });
+            on_exit r.hold.open();
+            h.conn.sendFrames((frame(FrameHeaders, EndHeaders | EndStream, h.id, Trailer),));
+            assertTrue(client.isDataAvailable(Guard), i.key + ": the client has the end");
+            client.disconnect();
+            r.hold.open();
+            assertEq({"rv": i.value}, r.result.get(Guard), i.key);
+        }
+    }
+
+    #! Checks that a read gets the error that the client received before the response was given up
+    /** @param begin starts a response; returns "client", and "fail": code that makes the response fail
+    */
+    private checkErrorStays(code begin) {
+        # the error without a give-up
+        hash<auto> h = begin();
+        Queue result = HttpClientStreamGivenUpTest::inThread(auto sub () {
+            return h.client.readHTTPChunkedBody(Guard);
+        });
+        h.fail();
+        hash<auto> exp = result.get(Guard);
+        assertTrue(exp.err.val(), "the read fails");
+        assertNeq(GivenUp, exp.err);
+
+        foreach string point in (ReadWait, PartTaken) {
+            h = begin();
+            HTTPClient client = h.client;
+            code read = auto sub () { return client.readHTTPChunkedBody(Guard); };
+            hash<auto> r;
+            if (point == ReadWait) {
+                r = HttpClientStreamGivenUpTest::heldRead("readHTTPChunkedBody", client, read);
+            } else {
+                Hold taken(PartTaken);
+                r = {"hold": taken, "result": HttpClientStreamGivenUpTest::inThread(read)};
+                taken.waitReached();
+            }
+            on_exit r.hold.open();
+            h.fail();
+            assertTrue(client.isDataAvailable(Guard), point + ": the client has the error");
+            client.disconnect();
+            r.hold.open();
+            assertEq(exp, r.result.get(Guard), point);
+        }
+    }
+
+    #! Returns a client with a response that has started, and "fail": code that makes the response fail
+    private hash<auto> startFailing(string proto) {
+        switch (proto) {
+            case "HTTP/1.1":
+                return startH1("Content-Length: 100");
+            case "HTTP/2": {
+                hash<auto> h = startRaw();
+                return h + {"fail": sub () { h.conn.rstStream(h.id, RawHttp2TestServer::Cancel); }};
+            }
+        }
+        HTTPClient client = getClient(proto);
+        PartStream stream = start(client, "/text", "old", proto);
+        return {"client": client, "fail": stream.reset, "stream": stream};
+    }
+
+    #! Two threads read when the response fails: one takes the error, the other finds the response closed
+    twoReadsTest(string proto) {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        hash<auto> h = startFailing(proto);
+        # the server's thread ends
+        on_exit if (h.stream) {
+            h.stream.end();
+        }
+        HTTPClient client = h.client;
+        code error = hash<auto> sub (code read) {
+            try {
+                return {"result": read()};
+            } catch (hash<ExceptionInfo> ex) {
+                return {"err": ex.err, "desc": ex.desc};
+            }
+        };
+        hash<auto> first = HttpClientStreamGivenUpTest::heldRead("readHTTPChunk", client,
+            auto sub () { return error(auto sub () { return client.readHTTPChunk(Guard); }); });
+        on_exit first.hold.open();
+        Hold wait(ReadWait);
+        on_exit wait.open();
+        Queue second = HttpClientStreamGivenUpTest::inThread(auto sub () {
+            return error(auto sub () { return client.readHTTPChunkedBody(Guard); });
+        });
+        wait.waitReached();
+        h.fail();
+        assertTrue(client.isDataAvailable(Guard), "the client has the error");
+        first.hold.open();
+        hash<auto> exp = first.result.get(Guard);
+        assertTrue(exp.rv.err.val(), "the first read fails");
+        assertNeq(GivenUp, exp.rv.err);
+        wait.open();
+        assertEq(exp, second.get(Guard), "the second read gets the same error");
+    }
+
+    h2ErrorTest() {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        checkErrorStays(hash<auto> sub () { return startFailing("HTTP/2"); });
+    }
+
+    #! Returns an HTTP/1.1 client with a response that has started, and the server's socket
+    private hash<auto> startH1(string header) {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        HTTPClient client({
+            "url": sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port),
+            "timeout": Guard,
+            "connect_timeout": Guard,
+        });
+        Queue result = HttpClientStreamGivenUpTest::inThread(auto sub () {
+            Socket s = TestConnectionCount::acceptOwn(listener, Guard);
+            s.readHTTPHeader(Guard);
+            s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n" + header + "\r\n\r\nold");
+            return s;
+        });
+        assertEq(200, client.sendAndStream("GET", "/").status_code);
+        hash<auto> h = result.get(Guard);
+        assertNothing(h.err);
+        Socket s = h.rv;
+        return {"client": client, "fail": sub () { s.close(); }};
+    }
+
+    h1ErrorTest() {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        checkErrorStays(hash<auto> sub () { return startFailing("HTTP/1.1"); });
+    }
+
+    h1CloseTest() {
+        hash<auto> h = startH1("Connection: close");
+        h.fail();
+        assertEq({"body": "old"}, h.client.readHTTPChunkedBody(Guard));
+    }
+
+    responseStreamTest() {
+        checkHolds();
+        on_exit HttpClientStreamGivenUpTest::clearHolds();
+        foreach string path in ("/text", "/events") {
+            HTTPClient client = getClient("HTTP/1.1");
+            Queue sent = HttpClientStreamGivenUpTest::inThread(auto sub () {
+                PartStream s = handler.streams.get(Guard);
+                s.send("data: old\n\n");
+                return s;
+            });
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", path);
+            hash<auto> h = sent.get(Guard);
+            assertNothing(h.err, path);
+            PartStream s = h.rv;
+            on_exit s.end();
+            code read = path == "/text"
+                ? auto sub () { return stream.readChunk(Guard); }
+                : auto sub () { return stream.readServerSentEvent(Guard); };
+            assertTrue(read().val(), path);
+            Hold wait(ReadWait);
+            on_exit wait.open();
+            Queue result = HttpClientStreamGivenUpTest::inThread(read);
+            wait.waitReached();
+            stream.close();
+            wait.open();
+            assertEq({"err": GivenUp}, result.get(Guard), path);
+        }
+    }
+
+    responseStreamOwnTest() {
+        foreach string path in ("/text", "/events") {
+            HTTPClient client = getClient("HTTP/1.1");
+            Queue sent = HttpClientStreamGivenUpTest::inThread(auto sub () {
+                PartStream s = handler.streams.get(Guard);
+                s.send("data: old\n\n");
+                return s;
+            });
+            HTTPResponseStream stream = HttpStreamClient::sendAndStream(client, "GET", path);
+            hash<auto> h = sent.get(Guard);
+            assertNothing(h.err, path);
+            PartStream s = h.rv;
+            on_exit s.end();
+            stream.close();
+            assertNothing(stream.readChunk(Guard), path);
+            assertNothing(stream.readServerSentEvent(Guard), path);
+        }
+    }
+}

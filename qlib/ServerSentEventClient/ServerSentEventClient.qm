@@ -55,7 +55,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.10";
+    version = "1.10.1";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -177,6 +177,11 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_10_1 Version 1.10.1
+    - a requested stop or reconnect that ends a read of the event stream is logged as information; it could be logged as
+      an error or as a stream closed by the server
+      (<a href="https://github.com/qoretechnologies/qore/issues/9828">issue 9828</a>)
 
     @subsection serversenteventclient_v1_10 Version 1.10
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

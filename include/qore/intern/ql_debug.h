@@ -1018,6 +1018,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a read of the whole body or of the events of a streamed response of an HTTPClient took a part of the response,
     //! and has not used it yet (the reading thread, with no lock held; qore#9718)
     StreamPartTaken,
+    //! a read of a streamed response of an HTTPClient is about to wait for the next part of the response (the reading
+    //! thread, with no lock held; qore#9828)
+    StreamReadWait,
+    //! a streamed response of an HTTPClient was given up: its channel is closed and marked, and the client still holds
+    //! it (the thread that gives up the response, with the client's lock held; qore#9828)
+    StreamGivenUp,
     //! the number of hold points
     Count,
 };

@@ -853,6 +853,7 @@ gate - qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetEventHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetLoopHook
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetReadHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetReconnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetThreadEndHook
 gate - qlib/ServerSentEventClient/ServerSentEventClientDataProviderBase.qc ServerSentEventClientDataProviderBase::copy  # refuses a copy by code that a sandbox restricts (qore#9608)

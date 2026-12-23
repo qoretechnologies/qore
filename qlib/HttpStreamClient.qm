@@ -31,7 +31,7 @@
 %requires HttpUtil
 
 module HttpStreamClient {
-    version = "1.0";
+    version = "1.0.1";
     desc = "user module for HTTP streaming support";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -101,6 +101,13 @@ stream.close();
 
     @subsection httpstreamclient_v1_0 HttpStreamClient v1.0
     - initial release
+
+    @section httpstreamclient_relnotes HttpStreamClient Release History
+
+    @subsection httpstreamclient_v1_0_1 Version 1.0.1
+    - a read of an @ref HttpStreamClient::HTTPResponseStream "HTTPResponseStream" that another thread closes raises
+      \c HTTPCLIENT-STREAM-CLOSED; it returned as at the end of the response
+      (<a href="https://github.com/qoretechnologies/qore/issues/9828">issue 9828</a>)
 */
 
 #! The HttpStreamClient namespace contains all the public definitions in the HttpStreamClient module
@@ -339,6 +346,7 @@ stream.close();
 
             @throw COMPRESS-ERROR if content encoding is not supported
             @throw SSE-EVENT-TOO-LARGE the event exceeds the maximum event size
+            @throw HTTPCLIENT-STREAM-CLOSED the response was given up in another thread during the read (see close())
         */
         *hash<SseMessageInfo> readServerSentEvent(*timeout to) {
             if (closed || eof) {
@@ -393,6 +401,7 @@ stream.close();
             as when it was read at once (a chunked body is not); the stream is closed when a limit is exceeded.
 
             @throw ENCODING-ERROR if content encoding is not supported and decompress is True
+            @throw HTTPCLIENT-STREAM-CLOSED the response was given up in another thread during the read (see close())
             @throw DECOMPRESSION-LIMIT-EXCEEDED the data decompressed from one chunk exceeds its limit
             @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a body read at once, or a body without a \c Content-Length
             that is not chunked, exceeds the maximum response body size
@@ -534,6 +543,9 @@ stream.close();
             HTTPClient::clearPersistent(), HTTPClient::connect() or HTTPClient::disconnect().  The same applies when
             the stream is closed because a limit is exceeded or the body cannot be decoded, and when the stream is
             destroyed.
+
+            If another thread is reading the stream and has not read its end, its read raises
+            \c HTTPCLIENT-STREAM-CLOSED; a read that is made after close() returns @ref nothing.
         */
         close() {
             if (!closed) {

@@ -1,0 +1,288 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# ServerSentEventClientStopLog.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A stop or a reconnect that is requested while the event thread reads is logged as information, whatever the thread
+    does at that time; an error without such a request is logged as an error (qore#9828)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires Logger
+%requires ServerSentEventClient
+%requires ../../TestConnectionCount.qm
+
+%exec-class ServerSentEventClientStopLogTest
+
+#! The limit of every wait; no case waits for it when it passes
+const Guard = 60s;
+
+#! Records the level and the text of each message
+class RecordingLogger inherits Logger {
+    public {
+        #! gets an entry when the client has ended with an error
+        Queue errors();
+    }
+
+    private {
+        Mutex lck();
+        list<hash<auto>> messages = ();
+    }
+
+    constructor() : Logger("client", LoggerLevel::getLevelAll()) {
+    }
+
+    private add(int level, string message, *softlist<auto> args) {
+        string text = args ? vsprintf(message, args) : message;
+        bool error = level >= LoggerLevel::getLevelError().getValue();
+        {
+            AutoLock al(lck);
+            messages += {"error": error, "text": text};
+        }
+        if (error) {
+            errors.push(text);
+        }
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        add(level.getValue(), message, args);
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        add(level, message, args);
+    }
+
+    list<string> getErrors() {
+        AutoLock al(lck);
+        return map $1.text, messages, $1.error;
+    }
+
+    #! Returns the messages of the event thread about a stop on request, with or without the error of a read
+    list<string> getStops() {
+        AutoLock al(lck);
+        return map $1.text, messages, !$1.error && $1.text =~ /thread stopping on (user )?request/;
+    }
+}
+
+#! A client that reports when disconnect() or reconnect() has requested the end of the event thread and waits for it
+class StopClient inherits ServerSentEventClient {
+    public {
+        Counter waiting(1);
+    }
+
+    constructor(hash<auto> opts) : ServerSentEventClient(opts) {
+    }
+
+    private waitTidCleared(int old_tid) {
+        if (old_tid && waiting.getCount()) {
+            waiting.dec();
+        }
+        ServerSentEventClient::waitTidCleared(old_tid);
+    }
+}
+
+#! Sends event streams over HTTP/1.1; the test sends the events
+class EventPeer {
+    private {
+        Socket listener();
+        list<Socket> socks = ();
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+    }
+
+    string getUrl() {
+        return sprintf("sse://127.0.0.1:%d/", listener.getSocketInfo().port);
+    }
+
+    #! Accepts a connection and answers its request with an event stream that does not end
+    accept() {
+        Socket s = TestConnectionCount::acceptOwn(listener, Guard);
+        socks += s;
+        s.readHTTPHeader(Guard);
+        s.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+    }
+
+    send(string data) {
+        socks.last().send(sprintf("%x\r\n%s\r\n", data.size(), data));
+    }
+
+    #! Closes the connection without the end of the response
+    drop() {
+        socks.last().close();
+    }
+
+    close() {
+        map $1.close(), socks;
+        listener.close();
+    }
+}
+
+class ServerSentEventClientStopLogTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ServerSentEventClientStopLog", "1.0") {
+        addTestCase("a stop while the event thread waits in a read", \waitingTest());
+        addTestCase("a stop before the event thread waits for data", \hookTest(), ("before-wait",));
+        addTestCase("a stop between the check for data and the read", \hookTest(), ("before-read",));
+        addTestCase("a stop after the read has raised an error", \errorRaisedTest(), (False,));
+        addTestCase("a reconnect that is requested after the read has raised an error", \errorRaisedTest(), (True,));
+        addTestCase("an error without a stop is logged as an error", \controlTest());
+        set_return_value(main());
+    }
+
+    private checkDebug() {
+        # the hooks exist only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for the test hooks");
+        }
+    }
+
+    private static setHook(*code<nothing(string)> hook) {
+        # called by name: only a debug build of the library has the method
+        call_static_method("ServerSentEventClient::ServerSentEventClient", "dbgSetReadHook", hook);
+    }
+
+    #! Returns a connected client
+    private StopClient connect(EventPeer peer, RecordingLogger logger) {
+        StopClient client({"url": peer.getUrl(), "logger": logger});
+        Queue accepted = ServerSentEventClientStopLogTest::inThread(sub () { peer.accept(); });
+        client.connect();
+        assertEq("done", accepted.get(Guard), "the server has answered");
+        return client;
+    }
+
+    private static Queue inThread(code c) {
+        Queue rv();
+        background sub () {
+            try {
+                c();
+                rv.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                rv.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        return rv;
+    }
+
+    private checkStop(RecordingLogger logger) {
+        assertEq((), logger.getErrors(), "no error is logged");
+        assertEq(1, logger.getStops().size(), "the stop is logged as information");
+    }
+
+    waitingTest() {
+        checkDebug();
+        EventPeer peer();
+        on_exit peer.close();
+        RecordingLogger logger();
+        StopClient client = connect(peer, logger);
+        on_exit client.disconnect();
+        on_exit call_function("dbg_http_hold_clear");
+
+        # a part of an event: the read takes it, and waits for the rest
+        Counter taken(1);
+        Counter take(1);
+        call_function("dbg_http_hold_at", "stream-part-taken", taken, take);
+        peer.send("data: unfinished");
+        assertEq(0, taken.waitForZero(Guard));
+        Counter waits(1);
+        Counter go(1);
+        call_function("dbg_http_hold_at", "stream-read-wait", waits, go);
+        take.dec();
+        assertEq(0, waits.waitForZero(Guard));
+
+        Queue done = ServerSentEventClientStopLogTest::inThread(sub () { client.disconnect(); });
+        assertEq(0, client.waiting.waitForZero(Guard), "the connection is closed");
+        go.dec();
+        assertEq("done", done.get(Guard));
+        checkStop(logger);
+    }
+
+    hookTest(string point) {
+        checkDebug();
+        EventPeer peer();
+        on_exit peer.close();
+        RecordingLogger logger();
+        Counter reached(1);
+        Counter go(1);
+        ServerSentEventClientStopLogTest::setHook(sub (string p) {
+            if (p == point && reached.getCount()) {
+                reached.dec();
+                go.waitForZero(Guard);
+            }
+        });
+        on_exit ServerSentEventClientStopLogTest::setHook();
+        StopClient client = connect(peer, logger);
+        on_exit client.disconnect();
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        peer.send("data: one\n\n");
+        assertEq(0, reached.waitForZero(Guard));
+
+        Queue done = ServerSentEventClientStopLogTest::inThread(sub () { client.disconnect(); });
+        assertEq(0, client.waiting.waitForZero(Guard), "the connection is closed");
+        go.dec();
+        assertEq("done", done.get(Guard));
+        checkStop(logger);
+    }
+
+    errorRaisedTest(bool reconnect) {
+        checkDebug();
+        EventPeer peer();
+        on_exit peer.close();
+        RecordingLogger logger();
+        Counter reached(1);
+        Counter go(1);
+        ServerSentEventClientStopLogTest::setHook(sub (string p) {
+            if (p == "error-raised" && reached.getCount()) {
+                reached.dec();
+                go.waitForZero(Guard);
+            }
+        });
+        on_exit ServerSentEventClientStopLogTest::setHook();
+        StopClient client = connect(peer, logger);
+        on_exit client.disconnect();
+        on_exit if (go.getCount()) {
+            go.dec();
+        }
+        peer.drop();
+        assertEq(0, reached.waitForZero(Guard));
+
+        # the reconnect finds a server
+        *Queue accepted;
+        if (reconnect) {
+            accepted = ServerSentEventClientStopLogTest::inThread(sub () { peer.accept(); });
+        }
+        Queue done = ServerSentEventClientStopLogTest::inThread(sub () {
+            if (reconnect) {
+                client.reconnect();
+            } else {
+                client.disconnect();
+            }
+        });
+        assertEq(0, client.waiting.waitForZero(Guard), "the stop is requested");
+        go.dec();
+        assertEq("done", done.get(Guard));
+        if (accepted) {
+            assertEq("done", accepted.get(Guard), "the client has connected again");
+        }
+        checkStop(logger);
+    }
+
+    controlTest() {
+        EventPeer peer();
+        on_exit peer.close();
+        RecordingLogger logger();
+        StopClient client = connect(peer, logger);
+        on_exit client.disconnect();
+        peer.drop();
+        assertTrue(logger.errors.get(Guard).val(), "the error is logged");
+        assertEq((), logger.getStops());
+    }
+}

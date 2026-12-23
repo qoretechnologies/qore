@@ -717,27 +717,17 @@ class HttpClientStreamFirstEventTest inherits QUnit::Test {
         H2Peer peer();
         on_exit peer.close();
         HTTPClient client = peer.client;
-        hash<string, hash<auto>> readers = {
-            "readHTTPChunkedBody": {
-                "read": auto sub () { return client.readHTTPChunkedBody(Guard); },
-                "exp": {"body": "old"},
-            },
-            "readHTTPChunkedBodyBinary": {
-                "read": auto sub () { return client.readHTTPChunkedBodyBinary(Guard); },
-                "exp": {"body": binary("old")},
-            },
-            "recvBinary": {
-                "read": auto sub () { return client.recvBinary(0, Guard); },
-                "exp": binary("old"),
-            },
+        hash<string, code> readers = {
+            "readHTTPChunkedBody": auto sub () { return client.readHTTPChunkedBody(Guard); },
+            "readHTTPChunkedBodyBinary": auto sub () { return client.readHTTPChunkedBodyBinary(Guard); },
+            "recvBinary": auto sub () { return client.recvBinary(0, Guard); },
         };
         foreach hash<auto> i in (readers.pairIterator()) {
             peer.answer(unfinished("old"));
             start(client, "GET", "/1", i.key);
             peer.wait();
-            # the read ends as when the client is disconnected meanwhile: with the data received, and without anything
-            # of the next response
-            assertEq({"rv": i.value.exp}, overtake(peer, "stream-part-taken", i.value.read,
+            # the data received is not returned as a complete body (qore#9828)
+            assertEq({"err": "HTTPCLIENT-STREAM-CLOSED"}, overtake(peer, "stream-part-taken", i.value,
                 list<binary> sub (int id) {
                     return response(id, header_block(Status200), ("sec", "ond"), True);
                 }), i.key);
@@ -781,8 +771,8 @@ class HttpClientStreamFirstEventTest inherits QUnit::Test {
         peer.answer(unfinished("data: old\n\ndata: unfinished", "text/event-stream"));
         start(client, "GET", "/1", "events");
         peer.wait();
-        # the stream has ended for the read, as when the client is disconnected meanwhile
-        assertEq({"rv": NOTHING}, overtake(peer, "stream-part-taken",
+        # the stream has not ended for the read, but was given up (qore#9828)
+        assertEq({"err": "HTTPCLIENT-STREAM-CLOSED"}, overtake(peer, "stream-part-taken",
             auto sub () { return client.readServerSentEvent(Guard); },
             list<binary> sub (int id) {
                 return response(id, header_block(Status200, "text/event-stream"),
