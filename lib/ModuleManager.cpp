@@ -4831,6 +4831,12 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             if (wi != module_load_map.end() && wi->second.owner_tid == owner_tid) {
                 assert(wi->second.waiters);
                 --wi->second.waiters;
+                // if this interrupted waiter was the last waiter on an already-terminal entry,
+                // clean up the entry so later loads do not observe a stale MLS_FAILED/MLS_LOADED state
+                if (wait_rc == QORE_COND_RESULT_INTERRUPTED && wi->second.waiters == 0
+                        && (wi->second.state == MLS_FAILED || wi->second.state == MLS_LOADED)) {
+                    module_load_map.erase(wi);
+                }
             }
             clearModuleLoadWaitEdge(q_gettid());
             if (wait_rc == QORE_COND_RESULT_INTERRUPTED) {
