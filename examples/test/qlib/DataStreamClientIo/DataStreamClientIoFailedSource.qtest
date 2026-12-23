@@ -591,10 +591,12 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                 results.push(err);
             }();
             int tid = tids.get(Guard);
+%ifdef QoreDebug
             if (cancelled) {
                 assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test", Guard.durationMilliseconds()),
                     method);
             }
+%endif
             assertEq(cancelled ? "THREAD-CANCELLED" : (h3 ? "HTTP3-FLOW-CONTROL" : "HTTP2-FLOW-CONTROL"),
                 results.get(Guard * 2), method);
             # the client has given the request up: now the server reads it
@@ -680,12 +682,14 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                 answered);
             # DataStream v1 looks for an answer before each part: the read after the failed send waits for the answer
             int reads = protocol == "connect" ? 0 : 3;
+%ifdef QoreDebug
             HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook(sub () {
                 if (!reads--) {
                     answered.waitForZero(Guard);
                 }
             });
             on_exit HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook();
+%endif
             DataStreamClientIo client = getClient(listener.getUrl(), protocol, "2.0",
                 cancelled ? ClientTimeout : SendLimit);
             on_exit delete client;

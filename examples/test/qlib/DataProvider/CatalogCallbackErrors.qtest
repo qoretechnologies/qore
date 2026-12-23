@@ -916,8 +916,9 @@ hash<auto> sub readListenerFailures(int id) {
         for (int i = 0; i < 1000000; ++i) {
             push long_list, i;
         }
+        # each entry is the hash itself, so that a few entries reach the bound; each call with it copies its entries
         hash<auto> self_ref = {};
-        for (int i = 0; i < 20000; ++i) {
+        for (int i = 0; i < 1000; ++i) {
             self_ref{"k" + i} = i;
         }
         foreach string k in (keys self_ref) {
@@ -1121,10 +1122,12 @@ hash<auto> sub readListenerFailures(int id) {
         };
     }
 
-    #! the number of catalog workers
+%ifdef QoreDebug
+    #! the number of catalog workers (getLazyWorkers() exists only in debug builds)
     private static int workers() {
         return DataProviderActionCatalog::getLazyWorkers().size();
     }
+%endif
 
     #! The error of a dynamic-options callback holds the last reference to an object whose destructor raises: the
     #! failure is retained, the callback runs once for the sandboxed readers, the worker lives on, and the host gets
@@ -1148,7 +1151,9 @@ hash<auto> sub readListenerFailures(int id) {
         });
         assertEq(1, runs, "the callback ran once for the sandboxed readers");
         assertReleaseReported(diag, "dynamic options");
+%ifdef QoreDebug
         assertTrue(workers() > 0, "the worker did not end");
+%endif
         # the next job of the worker, the options of another app, is served
         string other = newApp();
         DataProviderActionCatalog::registerAction(action(other, "opts", {
@@ -1201,7 +1206,9 @@ hash<auto> sub readListenerFailures(int id) {
         assertEq(1, runs, "the callback ran once for the sandboxed readers");
 %endif
         assertReleaseReported(diag, "output type");
+%ifdef QoreDebug
         assertTrue(workers() > 0, "the worker did not end");
+%endif
         assertEq(("THROWER-TYPE-ERROR",), map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
             "the failure is retained");
         # the host reader runs the callback itself, and gets the failure with its error; the original, which this

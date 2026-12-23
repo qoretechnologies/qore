@@ -317,6 +317,7 @@ public class DataStreamClientIoEarlyAnswerTest inherits QUnit::Test {
                 }).port;
                 h3.waitForAsyncIo();
         }
+%ifdef QoreDebug
         on_exit if (plan.look) {
             HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook();
             call_function("dbg_http_hold_clear");
@@ -331,6 +332,7 @@ public class DataStreamClientIoEarlyAnswerTest inherits QUnit::Test {
                 }
             });
         }
+%endif
         hash<auto!> rv;
         list<auto!> items = ();
         list<string> ends = ();
