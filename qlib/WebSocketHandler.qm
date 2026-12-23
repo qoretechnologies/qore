@@ -143,6 +143,8 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - on HTTP/3, a broadcast (@ref WebSocketHandler::WebSocketHandler::sendAll() "WebSocketHandler::sendAll()") goes on
       to the other connections after a connection whose client reset its stream, and that connection is closed
       (<a href="https://github.com/qoretechnologies/qore/issues/9740">issue 9740</a>)
+    - an HTTP/2 or HTTP/3 connection that the server closes while it is being set up, for example for its first message,
+      waits for the client's close frame up to the close timeout, as at any other time
 
     @section websockethandler_v2_12 Version 2.12
     - on HTTP/2 and HTTP/3, the minimum rate of a send that waits for the client (the \c send_min_rate option) applies
@@ -4207,6 +4209,8 @@ handler.setCloseTimeout(2s);
         *code<nothing()> accept_end = server_info.ws_accept_end;
         Counter stream_done(1);
         WebSocketStreamProcessor stream_proc(wsc, self, stream_done, server_started, ws_stream_ctx);
+        # set before the listener is registered: a message can stop the connection from then on
+        stream_proc.setCloseTimeout(get_duration_milliseconds(close_timeout));
         wsc.setStreamProcessor(stream_proc);
         on_exit if (!deferred) {
             wsc.setStreamProcessor();
@@ -4237,7 +4241,6 @@ handler.setCloseTimeout(2s);
         # Heartbeat is handled by AsyncSocketIoController timers in the stream
         # processor. PINGs are sent only when no inbound WebSocket frame has
         # arrived within the configured heartbeat interval.
-        stream_proc.setCloseTimeout(get_duration_milliseconds(close_timeout));
         stream_proc.startHeartbeat(heartbeat, heartbeat_msg, idle_timeout);
 
         if (server_end && submit_end && accept_end) {
