@@ -5448,9 +5448,15 @@ void LValueHelper::finishRegisteredCellWrite() {
         if (nv.isNothing() && rw.cell->val.fixed_type) {
             // remove or delete of a variable of a fixed scalar type (int, float or bool): the variable is left with no
             // value, as without the registered cell; assign() would store 0, 0.0 or False (qore#7937).  The value
-            // removed is a scalar, so there is nothing to release
+            // removed is a scalar, but one that does not fit in a QoreValue is returned in a new node, which is
+            // released here: nothing else has it (qore#9804)
+            const valtype_t type = rw.cell->val.type;
+            assert(type == QV_Int || type == QV_Float || type == QV_Bool);
             bool was_static_assignment = false;
-            rw.cell->val.remove(was_static_assignment);
+            QoreValue removed = rw.cell->val.remove(was_static_assignment);
+            if (type == QV_Int || type == QV_Float) {
+                removed.discard(nullptr);
+            }
         } else if (AbstractQoreNode* old = rw.cell->val.assign(nv)) {
             // the value replaced is released after the scan, as any value that a write replaced
             tvec.push_back(old);
@@ -5474,21 +5480,19 @@ void LValueHelper::finishRegisteredCellWrite() {
 
 //! Returns true if the variable, whose lock the caller holds, still holds \a value, which was read from it
 /** A natively stored scalar that does not fit in a QoreValue is returned in a new node each time, so its value is
-    compared, not its address (qore#9804)
+    compared, not its address (qore#9804).  A node is only borrowed: releasing a reference to an object, also when it is
+    not the last one, can scan its recursive set, which waits for the locks of other threads
 */
 static bool qore_registered_cell_holds(const QoreLValueGeneric& val, const QoreValue& value) {
-    // never the last reference: the variable holds the value too, or it is a new scalar
-    ValueHolder cur(val.getReferencedValue(), nullptr);
-    if (cur->rawBits() == value.rawBits()) {
-        return true;
+    if (val.assigned && val.type == QV_Int) {
+        // an enum value has the type of its base value, but is another value
+        return value.getType() == NT_INT && !value.isEnum() && value.getAsBigInt() == val.v.i;
     }
-    const qore_type_t t = cur->getType();
-    if (t != value.getType()) {
-        return false;
+    if (val.assigned && val.type == QV_Float) {
+        return value.getType() == NT_FLOAT && !value.isEnum()
+            && std::bit_cast<uint64_t>(value.getAsFloat()) == std::bit_cast<uint64_t>(val.v.f);
     }
-    return t == NT_INT ? cur->getAsBigInt() == value.getAsBigInt()
-        : (t == NT_FLOAT
-            && std::bit_cast<uint64_t>(cur->getAsFloat()) == std::bit_cast<uint64_t>(value.getAsFloat()));
+    return val.getValue().rawBits() == value.rawBits();
 }
 
 int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
@@ -10118,9 +10122,11 @@ void ClosureVarValue::remove(LValueRemoveHelper& lvrh) {
     // domain changes no registered variable; trusted (governed) code removes plain data only.  The flag is read with
     // the lock held, as in getLValue()
     if (registered.load(std::memory_order_acquire)) [[unlikely]] {
-        // referenced: a natively stored scalar can be returned in a new node (qore#9804)
-        ValueHolder cur(val.getReferencedValue(), lvrh.getExceptionSink());
-        if (!qore_registered_cell_removal_allowed(id, *cur, lvrh.getExceptionSink())) {
+        // a natively stored scalar can be returned in a new node, which is released (qore#9804); a node that the
+        // variable holds is only borrowed: releasing a reference to an object can wait for locks of other threads
+        ValueHolder scalar(val.type == QV_Node ? QoreValue() : val.getReferencedValue(), lvrh.getExceptionSink());
+        if (!qore_registered_cell_removal_allowed(id, val.type == QV_Node ? val.getValue() : *scalar,
+                lvrh.getExceptionSink())) {
             return;
         }
     }

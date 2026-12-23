@@ -305,11 +305,16 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
         });
     }
 
-    #! numbers that a variable stores natively but that are read in a node of their own: a write releases it
+    #! numbers that a variable stores natively but that are read in a node of their own
+    /** The loop shows a node that is not released only under valgrind
+    */
     numberTest() {
         auto iv = 1;
         auto fv = 1.0;
-        code c = list<auto> sub () { return (iv, fv); };
+        # a variable of a fixed type is left without a value by a removal, which goes another way
+        int ti = 1;
+        float tf = 1.0;
+        code c = list<auto> sub () { return (iv, fv, ti, tf); };
         string key = Key + "-numbers";
         set_app_registry(key, c);
         on_exit set_app_registry(key, NOTHING);
@@ -321,7 +326,16 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
             assertEq(Big + i + 1, c()[0]);
             assertEq(Big + i + 1, remove iv);
             remove fv;
-            assertEq((NOTHING, NOTHING), c());
+            ti = Big + i;
+            assertEq(Big + i, c()[2]);
+            if (i % 2) {
+                assertEq(Big + i, remove ti);
+            } else {
+                delete ti;
+            }
+            tf = -@nan@;
+            remove tf;
+            assertEq((NOTHING, NOTHING, NOTHING, NOTHING), c());
         }
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             return;
@@ -350,6 +364,12 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
         call_function("dbg_registered_write_wait_hook", sub () { in_thread(sub () { iv = Big + 1; }); });
         assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { iv = b; });
         assertEq(Big + 1, c()[0]);
+        # also from an enum value to its base value
+        iv = Count::One;
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { in_thread(sub () { iv = 1; }); });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { iv = b; });
+        assertEq(1, c()[0]);
     }
 
     #! runs the code in a thread of its own
