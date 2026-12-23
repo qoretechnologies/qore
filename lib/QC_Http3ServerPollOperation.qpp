@@ -262,8 +262,11 @@ public:
     H3QueueObjects(const H3QueueObjects&) = delete;
     H3QueueObjects& operator=(const H3QueueObjects&) = delete;
 
-    //! reads the member; returns -1 if it cannot be read
-    DLLLOCAL int read(const QoreObject* self, const char* member) {
+    //! reads the member and adds its objects to the values; returns -1 if it cannot be read
+    /** All its objects are added, as one that is stored before its queue is registered can be missing from the members
+        that the caller read before
+    */
+    DLLLOCAL int read(const QoreObject* self, const char* member, QoreListNode& values) {
         objs = const_cast<QoreObject*>(self)->getReferencedMemberNoMethod(member, xsink);
         if (*xsink) {
             return -1;
@@ -280,25 +283,24 @@ public:
             // the entry first, so that a failed allocation leaves no reference behind
             AbstractPrivateData*& q = queues[i.getKey()];
             assert(!q);
-            // none for a Queue that has been deleted (see add())
+            // none for a Queue that has been deleted (see matches())
             q = v.get<const QoreObject>()->getReferencedPrivateDataIfExists(CID_QUEUE);
+            values.push(v.refSelf(), nullptr);
         }
         return 0;
     }
 
-    //! adds the object of the queue registered with the key; returns -1 if the member has another object or none
-    DLLLOCAL int add(const std::string& key, const Queue* q, QoreListNode& values) const {
-        // a Queue that has been deleted holds no values and refuses new ones; it stays registered until its stream or
-        // session ends
+    //! returns true if the member has the object of the queue registered with the key
+    /** A Queue that has been deleted holds no values and refuses new ones; it stays registered until its stream or
+        session ends, or until another one is registered with its key, and the member can have the object of the new one
+        already
+    */
+    DLLLOCAL bool matches(const std::string& key, const Queue* q) const {
         if (q && static_cast<int>(q->size()) < 0) {
-            return 0;
+            return true;
         }
         auto i = queues.find(key);
-        if (i == queues.end() || !i->second || i->second != static_cast<const AbstractPrivateData*>(q)) {
-            return -1;
-        }
-        values.push(objs->get<const QoreHashNode>()->getKeyValue(key.c_str()).refSelf(), nullptr);
-        return 0;
+        return i != queues.end() && i->second && i->second == static_cast<const AbstractPrivateData*>(q);
     }
 
 private:
@@ -328,8 +330,8 @@ int Http3ServerPollOperationPriv::getValuesForCheck(QoreListNode& values) const 
         }
         // reading the members takes the lock of the object, which a check that must not wait can hold already
         bool waits = qore_private_data_visit_waits();
-        if (waits && (stream_objs.read(*self, "stream_queue_objs")
-                || session_objs.read(*self, "persistent_session_queue_objs"))) {
+        if (waits && (stream_objs.read(*self, "stream_queue_objs", values)
+                || session_objs.read(*self, "persistent_session_queue_objs", values))) {
             return -1;
         }
         QorePollOperationValueLock ol(op_lock);
@@ -341,13 +343,13 @@ int Http3ServerPollOperationPriv::getValuesForCheck(QoreListNode& values) const 
             return -1;
         }
         for (const auto& i : stream_queues) {
-            if (stream_objs.add(i.first, i.second.get(), values)) {
+            if (!stream_objs.matches(i.first, i.second.get())) {
                 qore_private_data_values_busy();
                 return -1;
             }
         }
         for (const auto& i : persistent_session_queues_) {
-            if (session_objs.add(std::to_string(i.first), i.second.get(), values)) {
+            if (!session_objs.matches(std::to_string(i.first), i.second.get())) {
                 qore_private_data_values_busy();
                 return -1;
             }
@@ -1876,6 +1878,9 @@ nothing Http3ServerPollOperation::registerStreamQueue(int session_id, int stream
         }
     }
 
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3QueueObjectStored, self);
+#endif
     // Register the Queue's private data, with a reference of its own, in the priv class; a Queue of a stream whose
     // session has closed is not registered (its end is pushed to it), and its object is then not kept either
     // (qore#7836)

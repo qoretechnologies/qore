@@ -13,6 +13,7 @@
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
 %requires ../../RawHttp2TestClient.qm
+%requires ../../PendingHttp3Request.qm
 
 %exec-class HttpServerPollDeletedQueueTest
 
@@ -24,84 +25,6 @@ class StreamListener {
 
     notifyIo() {
         ++calls;
-    }
-}
-
-#! an HTTP/3 server operation that has read the request of a client that waits for its response
-class PendingRequest {
-    public {
-        Http3ServerPollOperation op;
-        int session_id;
-        int port;
-    }
-
-    private {
-        Socket udp();
-        list<HttpClientIo::HttpClientConnectionManager> mgrs();
-        Counter clients();
-    }
-
-    constructor() {
-        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
-        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
-        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
-        port = udp.getSocketInfo(False).port;
-        op = new Http3ServerPollOperation(udp, 1s);
-        startClient();
-        run(bool sub () { return op.goalReached(); });
-        # the operation reads the next request then
-        session_id = op.getOutput().session_id;
-    }
-
-    #! starts a client on a connection of its own; its request gets no response
-    startClient() {
-        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "protocol": "h3",
-            "accept_all_certs": True,
-            "request_timeout": 60s,
-            "connect_timeout": 60s,
-            "max_request_retries": 0,
-        });
-        mgrs += mgr;
-        clients.inc();
-        background sub () {
-            on_exit clients.dec();
-            try {
-                mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
-            } catch (hash<ExceptionInfo> ex) {
-                # the request ends with the connection
-            }
-        }();
-    }
-
-    #! closes the connection of the first client
-    closeFirstClient() {
-        mgrs[0].closeAll();
-    }
-
-    #! runs the steps of the operation until \a stop returns True
-    run(code<bool()> stop) {
-        int deadline = clock_get_monotonic_us() + 60000000;
-        while (!stop()) {
-            if (clock_get_monotonic_us() > deadline) {
-                throw "TEST-TIMEOUT", sprintf("state: %s", op.getState());
-            }
-            *hash<SocketPollInfo> info = op.continuePoll();
-            if (info && !stop()) {
-                Socket::poll((info,), 100ms);
-            }
-        }
-    }
-
-    #! ends the operation, if it still exists, and the clients
-    end() {
-        map $1.closeAll(), mgrs;
-        # there is no operation in the member after it was deleted
-        if (op) {
-            op.abort();
-        }
-        clients.waitForZero(60s);
-        udp.close();
     }
 }
 
@@ -329,7 +252,8 @@ class HttpServerPollDeletedQueueTest inherits QUnit::Test {
                 assertNothing(stream_queue.get(), "which is the end of the stream");
                 assertEq(0, session_queue.size(), "an abort does not report the close of the session");
             }
-            assertEq(0, req.op.getStreamRegistrationInfo().queues, sprintf("no Queue is registered (deleted: %y)", del));
+            assertEq(0, req.op.getStreamRegistrationInfo().queues,
+                sprintf("no Queue is registered (deleted: %y)", del));
         }
     }
 

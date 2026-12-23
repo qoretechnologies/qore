@@ -58488,6 +58488,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     shutdown and claim the dispatched timer before invoking its callback (worker thread, no lock held; qore#8925);
     \c "timer-after-claim": a callback worker claimed a dispatched timer work item (claimDispatchedTimer() returned
     true) and is about to invoke its callback (worker thread, no lock held; qore#8925);
+    \c "h3-queue-object-stored": the registration of a stream queue with an HTTP/3 server poll operation stored the
+    queue's object in the operation and has not registered the queue yet (the registering thread, with no lock held;
+    armed for the operation; qore#9678);
     \c "h3-fast-read": a read pass of an HTTP/3 client poll operation sent its pending packets and is about to read
     once more before it waits for its socket (the thread that drives the operation; after the release, it waits until
     the socket is readable, as the test releases it once the peer sent a datagram); \c "h3-pre-flush": the read
@@ -58634,6 +58637,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3FastRead);
     } else if (!strcmp(name->c_str(), "h3-drain-close")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3DrainClose);
+    } else if (!strcmp(name->c_str(), "h3-queue-object-stored")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3QueueObjectStored);
     } else if (!strcmp(name->c_str(), "h3-pre-flush")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3PreFlush);
     } else if (!strcmp(name->c_str(), "on-complete-before-call")) {

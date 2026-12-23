@@ -54,9 +54,9 @@ class QoreSSLCertificate;
 class QoreSSLPrivateKey;
 
 //! A counted reference to the private data of a Queue registered with an HTTP/3 server poll operation (qore#9678)
-/** The reference to the Queue object that the QPP layer holds does not keep the private data: the destructor of a Queue
-    that is deleted releases it while the object is still referenced.  A deleted Queue whose private data is held refuses
-    the values pushed to it.
+/** The reference to the Queue object that the QPP layer holds does not keep the private data: the destructor of a
+    Queue that is deleted releases it while the object is still referenced.  A deleted Queue whose private data is held
+    refuses the values pushed to it.
 
     The reference must be released without the lock of the operation; see Http3QueueRefList
 */

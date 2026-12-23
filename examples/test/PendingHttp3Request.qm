@@ -1,0 +1,114 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file PendingHttp3Request.qm an HTTP/3 server operation of a live QUIC session for tests
+
+/*  PendingHttp3Request.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires HttpClientIo
+%requires ./TestCertificates.qm
+
+module PendingHttp3Request {
+    version = "1.0";
+    desc    = "an HTTP/3 server operation of a live QUIC session for tests";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+#! an HTTP/3 server operation that has read the request of a client that waits for its response
+public class PendingRequest {
+    public {
+        Http3ServerPollOperation op;
+        int session_id;
+        int port;
+    }
+
+    private {
+        Socket udp();
+        list<HttpClientIo::HttpClientConnectionManager> mgrs();
+        Counter clients();
+    }
+
+    constructor() {
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        port = udp.getSocketInfo(False).port;
+        op = new Http3ServerPollOperation(udp, 1s);
+        startClient();
+        run(bool sub () { return op.goalReached(); });
+        # the operation reads the next request then
+        session_id = op.getOutput().session_id;
+    }
+
+    #! starts a client on a connection of its own; its request gets no response
+    startClient() {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": 60s,
+            "connect_timeout": 60s,
+            "max_request_retries": 0,
+        });
+        mgrs += mgr;
+        clients.inc();
+        background sub () {
+            on_exit clients.dec();
+            try {
+                mgr.request("https://127.0.0.1:" + port, "GET", "/", NOTHING, NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                # the request ends with the connection
+            }
+        }();
+    }
+
+    #! closes the connection of the first client
+    closeFirstClient() {
+        mgrs[0].closeAll();
+    }
+
+    #! runs the steps of the operation until \a stop returns True
+    run(code<bool()> stop) {
+        int deadline = clock_get_monotonic_us() + 60000000;
+        while (!stop()) {
+            if (clock_get_monotonic_us() > deadline) {
+                throw "TEST-TIMEOUT", sprintf("state: %s", op.getState());
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !stop()) {
+                Socket::poll((info,), 100ms);
+            }
+        }
+    }
+
+    #! ends the operation, if it still exists, and the clients
+    end() {
+        map $1.closeAll(), mgrs;
+        # there is no operation in the member after it was deleted
+        if (op) {
+            op.abort();
+        }
+        clients.waitForZero(60s);
+        udp.close();
+    }
+}

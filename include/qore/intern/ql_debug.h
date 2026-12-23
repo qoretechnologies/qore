@@ -864,6 +864,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
     //! left (the thread that drives the operation, with the socket's lock held; qore#9267)
     Http3DrainClose,
+    //! Http3ServerPollOperation::registerStreamQueue() stored the object of the queue in its member and is about to
+    //! register the queue (the registering thread, with no lock held; armed for the operation's object; qore#9678)
+    Http3QueueObjectStored,
     //! an HTTP/3 client poll operation's read pass read again after its send, found the session open, and is about to
     //! send what that read left to send; only a pass of a connection with a request that waits for the peer's
     //! acknowledgement reaches it (the thread that drives the operation, with the socket's lock held; qore#9267)

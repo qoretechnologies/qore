@@ -16,6 +16,7 @@
 %requires WebSocketClient
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
+%requires ../../PendingHttp3Request.qm
 
 %exec-class SandboxRegisteredPollOperationsTest
 
@@ -228,6 +229,9 @@ string sub register(string key) {
         addTestCase("Http2PollOperationBase: pending stream queue", \h2ServerPendingQueueTest());
         addTestCase("Http2PollOperationBase: persistent session queue", \h2ServerSessionQueueTest());
         addTestCase("Http3ServerPollOperation: persistent session queue", \h3ServerSessionQueueTest());
+        addTestCase("Http3ServerPollOperation: deleted session queue", \h3ServerDeletedSessionQueueTest());
+        addTestCase("Http3ServerPollOperation: deleted stream queue", \h3ServerDeletedStreamQueueTest());
+        addTestCase("Http3ServerPollOperation: queue registered during a check", \h3ServerQueueDuringCheckTest());
         addTestCase("HttpWebSocketPollOperationBase: frame callback", \wsServerCallbackTest());
 
         # the callers and creators that stay refused
@@ -501,6 +505,112 @@ string sub register(string key) {
         assertRefused(env.op, "persistent session queue");
     }
 
+    h3ServerDeletedSessionQueueTest() {
+        hash<auto> env = h3ServerOperation();
+        on_exit env.udp.close();
+        on_exit env.op.abort();
+        checkDeletedQueue(env.op, sub (int n, Queue q) {
+            env.op.registerPersistentSessionQueue(n, q);
+        });
+    }
+
+    h3ServerDeletedStreamQueueTest() {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        # the queue of a stream is registered only while its session is open
+        checkDeletedQueue(req.op, sub (int n, Queue q) {
+            req.op.registerStreamQueue(req.session_id, n * 4, q);
+        });
+        assertEq(2, req.op.getStreamRegistrationInfo().queues, "the queues are registered");
+    }
+
+    #! a deleted queue stays registered and has no values (qore#9678)
+    private checkDeletedQueue(Http3ServerPollOperation op, code reg) {
+        Queue q1();
+        reg(0, q1);
+        assertAccepted(op, "an empty queue");
+        q1.push(closure());
+        assertRefused(op, "a value in the queue");
+        delete q1;
+        assertAccepted(op, "the queue was deleted with its value");
+
+        # it does not hide the values of another queue
+        Queue q2();
+        reg(1, q2);
+        assertAccepted(op, "a deleted queue and an empty one");
+        q2.push(closure());
+        assertRefused(op, "a value beside the deleted queue");
+        q2.clear();
+        assertAccepted(op, "the value is gone");
+
+        # nor of the queue that replaces it
+        Queue q3();
+        reg(0, q3);
+        q3.push(closure());
+        assertRefused(op, "a value in the queue that replaced the deleted one");
+        q3.clear();
+    }
+
+    #! the operation stores the object of a new queue before it registers the queue (qore#9678)
+    /** The object is stored after the check has read the operation's members, so only the values that the operation gives
+        the check have it.
+    */
+    h3ServerQueueDuringCheckTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_registration_check_hook(), dbg_http_hold_at())");
+        }
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        checkQueueDuringCheck(req, "the first queue");
+        Queue q();
+        req.op.registerStreamQueue(req.session_id, 0, q);
+        delete q;
+        assertAccepted(req.op, "a deleted queue");
+        checkQueueDuringCheck(req, "a queue that replaces a deleted one");
+    }
+
+    private checkQueueDuringCheck(PendingRequest req, string label) {
+        Queue q();
+        q.push(closure());
+        Counter reached(1);
+        Counter release(1);
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        bool started;
+        int rc;
+        code hook = sub (object obj) {
+            if (started || !(obj instanceof Http3ServerPollOperation)) {
+                return;
+            }
+            started = True;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    req.op.registerStreamQueue(req.session_id, 0, q);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+            }();
+            rc = reached.waitForZero(HangGuard);
+        };
+        {
+            # run in reverse order: the thread ends also if an assertion fails
+            on_exit if (started) { done.waitForZero(); }
+            on_exit call_function("dbg_http_hold_clear");
+            on_exit if (release.getCount()) { release.dec(); }
+            call_function("dbg_http_hold_at", "h3-queue-object-stored", reached, release, req.op);
+            call_function("dbg_registration_check_hook", hook);
+            on_exit call_function("dbg_registration_check_hook", NOTHING);
+            assertRefused(req.op, label + ": stored during the check");
+            assertTrue(started, label + ": the check read the members first");
+            assertEq(0, rc, label + ": the object is stored");
+        }
+        assertNothing(err);
+        assertRefused(req.op, label + ": registered");
+        q.clear();
+        assertAccepted(req.op, label + ": without values");
+    }
+
     wsServerCallbackTest() {
         SocketPair p();
         on_exit p.close();
@@ -667,6 +777,14 @@ string sub register(string key) {
     #! returns an operation that reads from the server side of the pair
     private Http2PollOperationBase h2ServerOperation(SocketPair p) {
         return new Http2PollOperationBase(p.server, new DelegatingPollOperation(p.server.startPollRecvData()), False);
+    }
+
+    #! returns a pending request on a live QUIC session, or skips the test case where QUIC is not available
+    private PendingRequest pendingRequest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        return new PendingRequest();
     }
 
     #! returns an operation on a new QUIC socket, or skips the test case where QUIC is not available

@@ -6882,8 +6882,8 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
     // the operation is held until exec() returns, so that it can be canceled by its object (see below)
     spop_obj->ref();
     ReferenceHolder<QoreObject> spop_holder(spop_obj, xsink);
-    // what the cancel of the operation needs is allocated here, before the operation is submitted; the thread keeps it for
-    // its next call.  A call that this one makes meanwhile (the code of a logger, for example) uses one of its own.
+    // what the cancel of the operation needs is allocated here, before the operation is submitted; the thread keeps it
+    // for its next call.  A call that this one makes meanwhile (the code of a logger, for example) uses one of its own.
     std::unique_ptr<SyncExecCancel> exec_cancel = std::move(syncExecCancelSlot());
     if (!exec_cancel) {
         exec_cancel = std::make_unique<SyncExecCancel>();
