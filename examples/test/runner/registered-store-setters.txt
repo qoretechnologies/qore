@@ -2,6 +2,11 @@
 # check, and why; see test_registered_store_setters.py (qore#6948).  Format: <category> <path> <Class::method(types)> - <reason>
 # Methods whose parameters hold only plain data, or none, are listed too (one by one for Program and Expression,
 # whose methods can attach code by name; by a class entry, "class <path> <Class> - <reason>", for the others).
+class lib/QC_AbstractConnectionPool.qpp AbstractConnectionPool - its methods with plain data create and remove objects of the pool with the methods of its class, shut it down, wait or read the statistics: they take no code
+open lib/QC_AbstractConnectionPool.qpp AbstractConnectionPool::acquire() - qore#9746: the pool stores the object that createResource() returns without a mark if the pool is registered
+open lib/QC_AbstractConnectionPool.qpp AbstractConnectionPool::init() - qore#9746: the pool stores the object that createResource() returns without a mark if the pool is registered
+uses lib/QC_AbstractConnectionPool.qpp AbstractConnectionPool::destroyResource(AbstractPoolableResource) - calls close() of the object given and stores nothing in the pool
+uses lib/QC_AbstractConnectionPool.qpp AbstractConnectionPool::resetResource(AbstractPoolableResource) - calls reset() of the object given and stores nothing in the pool
 class lib/QC_AbstractHttpPollConnection.qpp AbstractHttpPollConnection - its methods with plain data wait for or read the state, or mark the connection as draining: they store nothing
 open lib/QC_AbstractHttpPollConnection.qpp AbstractHttpPollConnection::onConnectionReady() - qore#9746: removes the notifiers without a check that the object is registered
 open lib/QC_AbstractHttpPollConnection.qpp AbstractHttpPollConnection::registerReadyNotifier(EventNotifier[QoreEventNotifier]) - qore#9746: stores its argument without a check that the object is registered

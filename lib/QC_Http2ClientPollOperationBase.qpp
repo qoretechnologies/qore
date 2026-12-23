@@ -192,7 +192,8 @@ int Http2ClientPollOperationPriv::getValuesForCheck(QoreListNode& values) const 
     }
     QoreAsyncActionCheckRefs actions;
     {
-        // an action stays here while the I/O thread executes it
+        // the last delivery of a request takes its action out of the containers first: the operation does not hold it
+        // then
         QorePollOperationValueLock sl(stream_lock);
         if (!sl) {
             return -1;

@@ -199,8 +199,9 @@ int Http3ClientPollOperationPriv::getValuesForCheck(QoreListNode& values) const 
     // the last references to the actions are released by a callback worker, after the lock
     QoreAsyncActionCheckRefs actions;
     {
-        // an action stays here while the I/O thread executes it; the responses that wait for the registration of their
-        // stream are made of data received from the network
+        // the last delivery of a request takes its action out of the containers first: the operation does not hold it
+        // then.  The responses that wait for the registration of their stream are made of data
+        // received from the network
         QorePollOperationValueLock sl(stream_lock);
         if (!sl) {
             return -1;

@@ -247,7 +247,8 @@ int Http1ClientPollOperationPriv::getValuesForCheck(QoreListNode& values) const 
     }
     QoreAsyncActionCheckRefs actions;
     {
-        // an action stays here while the I/O thread executes it.  The trailers to send are strings
+        // the last delivery of a request takes its action out of the containers first: the operation does not hold it
+        // then.  The trailers to send are strings
         // (Http1ClientPollOperationBase::setTrailers()), the data to send are strings and binary data, and the response
         // in progress, which only the I/O thread uses, is made of data received from the network
         QorePollOperationValueLock sl(stream_lock);

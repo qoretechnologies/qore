@@ -725,6 +725,9 @@ sends its events over HTTP:
   are recorded in the connection's link under a lock under which nothing else is locked and no code runs
 - `HttpClientConnectionManagerBase` and `EventNotifier` hold no Qore values (`noQoreValues`); what a connection manager
   keeps in Qore members is checked with the members
+- `AbstractConnectionPool`, the base of the REST client pools, gives the objects of the pool, the warning callback and
+  its argument (`qore_connection_pool_check_values()`).  The pool creates, resets and destroys its objects without its
+  lock, and releases replaced values after it, so the lock is held only for changes of the fields
 
 A registration by host code waits for these locks, which are held only for the change of a field, so a request in
 progress does not refuse it.  A publication, such as `AsyncIoController::setLogger()`, waits for no lock: it can be

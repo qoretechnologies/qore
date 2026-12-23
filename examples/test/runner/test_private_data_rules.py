@@ -48,7 +48,7 @@ CLASSES_WITHOUT_RULE = {
         """,
     "holds objects, a callback or a value, and has no visitor yet":
         """
-        AbstractConnectionPool AvroSchema DatasourceCreatorSnapshot EventLoop JsonSaxParser MLPipeline YamlSaxParser
+        AvroSchema DatasourceCreatorSnapshot EventLoop JsonSaxParser MLPipeline YamlSaxParser
         """,
     "holds a statement and its datasource, which belong to the transaction of a thread":
         """
@@ -150,7 +150,7 @@ class PrivateDataRulesTest(unittest.TestCase):
         kinds = {name: classify(props) for f, name, props in qpp_classes(ROOT)}
         for name in ("EventNotifier", "HttpClientConnectionManagerBase"):
             self.assertEqual("value-free", kinds.get(name), name)
-        for name in ("AbstractHttpPollConnection", "HttpClientConnectionBase",
+        for name in ("AbstractConnectionPool", "AbstractHttpPollConnection", "HttpClientConnectionBase",
                      "Http1ClientPollOperationBase", "Http2ClientPollOperationBase", "Http3ClientPollOperationBase",
                      "HttpClientPingPollOperationBase", "WebSocketClientPollOperationBase"):
             self.assertEqual("check-only visitor", kinds.get(name), name)
