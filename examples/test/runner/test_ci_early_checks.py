@@ -3,7 +3,7 @@
 
 Verifies:
 1. .gitlab-ci.yml defines the early-checks stage between build and test.
-2. The early-checks job runs on build-perf's Release build, once, in the default execution mode,
+2. The early-checks job runs on build-ubuntu-amd64's Debug build, once, in the default execution mode,
    extends .not-nightly, uses the resolved Ubuntu amd64 digest image, and is
    gated into pipeline-passed.
 3. Every non-nightly test job in the test stage depends on early-checks via
@@ -90,7 +90,12 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
         self.assertIn("test/docker_test/test-early-checks.sh", block)
         job_needs = needs(block)
         self.assertIn("resolve-qore-test-base-images", job_needs)
-        self.assertIn("build-perf", job_needs)
+        self.assertIn("build-ubuntu-amd64", job_needs)
+        self.assertTrue(job_needs["build-ubuntu-amd64"]["artifacts"])
+        self.assertNotIn("build-perf", job_needs)
+        perf_needs = needs(self.blocks["test-perf"])
+        self.assertIn("build-perf", perf_needs)
+        self.assertTrue(perf_needs["build-perf"]["artifacts"])
         self.assertIn("tree-already-tested", job_needs)
         self.assertTrue(job_needs["tree-already-tested"]["optional"])
 
@@ -141,7 +146,7 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
         (root / "tools").mkdir()
         (root / "build" / "qlib-qmod").mkdir(parents=True)
         (root / "build" / "modules" / "i18n").mkdir(parents=True)
-        (root / "build" / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n")
+        (root / "build" / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Debug\n")
         (root / "build" / "qore-ci-build-artifact-info").write_text("qore_ci_build_artifact_info_version=1\n")
 
         # copy real script and ci-suites.sh / ci-job-processes.sh / ci-core-capture.sh

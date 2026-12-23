@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # Early fail-fast CI stage (qore#9395): runs the whole-tree check list in
-# examples/test/docker_test/whole-tree-checks.txt on the Release build from build-perf (once, default mode), plus the
+# examples/test/docker_test/whole-tree-checks.txt on the Debug build from build-ubuntu-amd64 (once, default mode), plus the
 # data-provider i18n catalog check and the language release-notes check.  No database services are required.
 
 set -e
@@ -35,7 +35,7 @@ CHECKS_FILE=${QORE_EARLY_CHECKS_FILE:-${QORE_SRC_DIR}/examples/test/docker_test/
 "${QORE_SRC_DIR}/test/docker_test/print-ci-provenance.sh" || true
 
 if [ ! -f "${BUILD_DIR}/CMakeCache.txt" ]; then
-    echo "no Qore Release build in ${BUILD_DIR}: early-checks runs against build-perf's build/ artifact" >&2
+    echo "no Qore Debug build in ${BUILD_DIR}: early-checks runs against build-ubuntu-amd64's build/ artifact" >&2
     exit 1
 fi
 
@@ -70,7 +70,7 @@ if [ "$(id -u)" = "0" ] && command -v gosu > /dev/null 2>&1; then
     RUN_AS="gosu qore:qore"
 fi
 
-# Build module search path for the Release build tree: built qmods, built binary modules, then source qlib
+# Build module search path for the Debug build tree: built qmods, built binary modules, then source qlib
 EARLY_MODULE_DIR="${BUILD_DIR}/qlib-qmod"
 for mod_dir in "${BUILD_DIR}"/modules/*; do
     if [ -d "${mod_dir}" ]; then
