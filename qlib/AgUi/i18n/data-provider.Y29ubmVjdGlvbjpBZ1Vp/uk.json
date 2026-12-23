@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "locales": {
+    "uk": {
+      "messages": {
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.desc": {
+          "source": "A connection to an agent that speaks the AG-UI (Agent User Interaction) protocol: a POST of a run input returns a Server-Sent Events stream of agent events",
+          "message": "З'єднання з агентом, який використовує протокол AG-UI (Agent User Interaction): запит POST із вхідними даними запуску повертає потік Server-Sent Events із подіями агента"
+        },
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.display_name": {
+          "source": "AG-UI connection",
+          "message": "З'єднання AG-UI"
+        },
+        "connection.QWdVaQ.scheme.QWdVaUNvbm5lY3Rpb24.short_desc": {
+          "source": "A connection to an AG-UI agent endpoint",
+          "message": "З'єднання з кінцевою точкою агента AG-UI"
+        }
+      }
+    }
+  }
+}
