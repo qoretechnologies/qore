@@ -7958,13 +7958,39 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
 }
 
+// A private:internal edge hides a base from the receiver's ordinary lookup. On a miss only,
+// code of that base can still call its own public method on self (#9773). Do not grant the caller
+// private access to the receiver or change which override wins (#7220).
+static QORE_INTERN_NOINLINE const QoreMethod* find_hidden_self_method(const qore_class_private& receiver,
+        const char* name, ClassAccess& access, const qore_class_private* class_ctx) {
+    // A dot call can have dropped the class context because a parent of the receiver
+    // inherited the calling class as private:internal.
+    const qore_class_private* caller = class_ctx ? class_ctx : runtime_get_class_if_any();
+    if (!caller || caller == &receiver) {
+        return nullptr;
+    }
+    // A reference can be invoked after its creator returns. Use its saved class context,
+    // not the object on the current stack, to check membership as for A::method() (#9344).
+    if (!caller->runtimeCheckSelfClassMembership(&receiver)) {
+        return nullptr;
+    }
+    const QoreMethod* method = caller->findLocalCommittedMethod(name);
+    // The private-method negative in SelfCallPrivateInternalParent.qtest (#8359) still applies.
+    if (!method || method->getAccess() != Public || qore_method_private::get(*method)->isAbstract()) {
+        return nullptr;
+    }
+    access = Public;
+    return method;
+}
+
 const QoreMethod* QoreClass::findMethod(const char* nme) const {
     const qore_class_private* class_ctx = runtime_get_class_if_any();
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
     ClassAccess access = Public;
-    return priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    const QoreMethod* method = priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    return method ? method : find_hidden_self_method(*priv, nme, access, class_ctx);
 }
 
 const QoreMethod* QoreClass::findMethod(const char* nme, ClassAccess& access) const {
@@ -7972,7 +7998,8 @@ const QoreMethod* QoreClass::findMethod(const char* nme, ClassAccess& access) co
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
-    return priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    const QoreMethod* method = priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    return method ? method : find_hidden_self_method(*priv, nme, access, class_ctx);
 }
 
 const QoreMethod* QoreClass::findLocalStaticMethod(const char* nme) const {
@@ -13435,7 +13462,8 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         ns_pgm_helper.lockRootOf(n);
 
         if (!(w = runtimeFindCommittedMethodForEval(nme, access, class_ctx))
-            && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))) {
+            && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))
+            && !(w = find_hidden_self_method(*this, nme, access, class_ctx))) {
             failed_lookup_release.set(entry);
             if (isolation_refused) {
                 return raiseIsolatedMethodLookup(nme, entry_pgm, class_ctx, false, xsink);

@@ -105,3 +105,72 @@ check("SB untyped", string sub () { return SB::u(pbs); });
 check("SB call reference", string sub () { return SB::r(pbs); });
 check("SB untyped call reference", string sub () { return SB::ru(pbs); });
 check("SB call reference, named argument", string sub () { return SB::rn(pbs); });
+
+# A normal lookup from the receiver cannot see HiddenBase through the private:internal edge.
+# Its own code can still call its methods. Existing overrides on the receiver take precedence (#9773).
+class HiddenBase {
+    public {string value = "member";}
+    string pub() {return "A";}
+    private string priv() {return "Ap";}
+    private:internal string pi() {return "Ai";}
+    string plain() {return pub() + self.pub();}
+    string viaPrivate() {return priv() + self.priv();}
+    string nonPublic() {return pi();}
+    code plainRef() {return \pub();}
+    code dotRef() {return \self.pub();}
+    string refs() {
+        code first = \pub();
+        code second = \self.pub();
+        return first() + second();
+    }
+    string control() {return self.value + HiddenBase::pub();}
+}
+class HiddenMid inherits private:internal HiddenBase {
+    code takePlain() {return plainRef();}
+    code takeDot() {return dotRef();}
+    string privateCalls() {return viaPrivate();}
+    string calls() {return plain() + "/" + nonPublic() + "/" + refs() + "/" + control();}
+}
+class HiddenLeaf inherits HiddenMid {}
+class HiddenOverride inherits HiddenMid {
+    string pub() {return "C";}
+    string priv() {return "Cp";}
+}
+class HiddenDirectOverride inherits private:internal HiddenBase {
+    string pub() {return "B";}
+    string priv() {return "Bp";}
+    string pi() {return "Bi";}
+    string privateCalls() {return viaPrivate();}
+    string calls() {return plain() + "/" + nonPublic() + "/" + refs() + "/" + control();}
+}
+
+class HiddenAbstract {
+    abstract string implementation();
+    string forward() {return implementation() + self.implementation();}
+}
+class HiddenConcrete inherits private:internal HiddenAbstract {
+    string implementation() {return "concrete";}
+    string calls() {return forward();}
+}
+
+HiddenMid mid();
+HiddenLeaf leaf();
+HiddenDirectOverride direct();
+HiddenOverride derived();
+HiddenConcrete concrete();
+check("direct parent", string sub () {return mid.calls();});
+check("indirect parent", string sub () {return leaf.calls();});
+check("direct override", string sub () {return direct.calls();});
+check("indirect override", string sub () {return derived.calls();});
+check("abstract override", string sub () {return concrete.calls();});
+check("outside hidden", string sub () {auto obj = leaf; return obj.pub();});
+check("private direct", string sub () {return mid.privateCalls();});
+check("private indirect", string sub () {return leaf.privateCalls();});
+check("private direct override", string sub () {return direct.privateCalls();});
+check("private indirect override", string sub () {return derived.privateCalls();});
+# The caller of the reference has no class context.
+check("saved direct plain", mid.takePlain());
+check("saved direct dot", mid.takeDot());
+check("saved indirect plain", leaf.takePlain());
+check("saved indirect dot", leaf.takeDot());
+check("saved override", derived.takeDot());
