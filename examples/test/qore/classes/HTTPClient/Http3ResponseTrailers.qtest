@@ -1,0 +1,396 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 response trailers via QUIC/nghttp3
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../../TestCertificates.qm
+
+%exec-class Http3ResponseTrailersTest
+
+#! Standalone local QUIC/HTTP/3 server that sends responses with trailers (body + trailers, empty body + trailers,
+#! split body + delayed trailers, and no-trailer baseline)
+class QuicTrailerServer {
+    private {
+        Socket srv();
+        int port;
+        bool stop = False;
+        Counter done(1);
+        *int delayed_stid;
+        Mutex delayed_lock();
+        bool send_delayed = False;
+    }
+
+    releaseDelayedTrailers() {
+        AutoLock al(delayed_lock);
+        send_delayed = True;
+    }
+
+    constructor() {
+        srv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        srv.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        srv.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
+        port = srv.getSocketInfo().port;
+        background run();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    shutdown() {
+        stop = True;
+        done.waitForZero(10s);
+        srv.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        AbstractPollOperation op = srv.startPollQuicAccept();
+        while (!stop) {
+            {
+                AutoLock al(delayed_lock);
+                if (send_delayed && exists delayed_stid) {
+                    int dstid = delayed_stid;
+                    remove delayed_stid;
+                    send_delayed = False;
+                    srv.sendQuicClientTrailers(dstid, {
+                        "x-delayed": "after-body",
+                    });
+                }
+            }
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached()) {
+                *hash<auto> req = op.getOutput();
+                if (req && req.stream_id >= 0) {
+                    handleRequest(req);
+                }
+                continue;
+            }
+            if (pi) {
+                Socket::poll((pi,), 20ms);
+            }
+        }
+    }
+
+    private handleRequest(hash<auto> req) {
+        int sid = req.session_id;
+        int stid = req.stream_id;
+        switch (req.path) {
+            case "/trailers": {
+                srv.submitQuicResponseStreaming(sid, stid, 200, {"content-type": "text/plain"});
+                srv.submitQuicStreamData(sid, stid, binary("hello-h3"), False);
+                srv.sendQuicClientTrailers(stid, {
+                    "x-trailer": "val-h3",
+                    "x-checksum": "abc123",
+                });
+                break;
+            }
+            case "/empty-body-trailers": {
+                srv.submitQuicResponseStreaming(sid, stid, 200, {"content-type": "text/plain"});
+                srv.sendQuicClientTrailers(stid, {
+                    "grpc-status": "0",
+                    "grpc-message": "ok",
+                });
+                break;
+            }
+            case "/reserved-trailer": {
+                srv.submitQuicResponseStreaming(sid, stid, 200, {"content-type": "text/plain"});
+                srv.submitQuicStreamData(sid, stid, binary("payload"), False);
+                srv.sendQuicClientTrailers(stid, {
+                    "body": "from-trailer",
+                    "x-tag": "reserved-check",
+                });
+                break;
+            }
+            case "/repeated-trailers": {
+                srv.submitQuicResponseStreaming(sid, stid, 200, {"content-type": "text/plain"});
+                srv.submitQuicStreamData(sid, stid, binary("rep-body"), False);
+                srv.sendQuicClientTrailers(stid, {
+                    "x-multi": "one",
+                    "X-Multi": "two",
+                    "x-single": "solo",
+                });
+                break;
+            }
+            case "/delayed-trailers": {
+                srv.submitQuicResponseStreaming(sid, stid, 200, {"content-type": "text/plain"});
+                srv.submitQuicStreamData(sid, stid, binary("part1"), False);
+                AutoLock al(delayed_lock);
+                delayed_stid = stid;
+                break;
+            }
+            case "/no-trailers": {
+                srv.submitQuicResponse(sid, stid, 200, {"content-type": "text/plain"}, binary("plain"));
+                break;
+            }
+            default: {
+                srv.submitQuicResponse(sid, stid, 404, {"content-type": "text/plain"}, binary("not found"));
+                break;
+            }
+        }
+    }
+}
+
+public class Http3ResponseTrailersTest inherits QUnit::Test {
+    constructor() : Test("Http3ResponseTrailersTest", "1.0") {
+        addTestCase("HTTPClient::send() returns HTTP/3 trailers", \sendTrailersTest());
+        addTestCase("HTTPClient::send() with empty body and HTTP/3 trailers", \emptyBodyTrailersTest());
+        addTestCase("HTTPClient::send() reserved trailer name does not overwrite body", \reservedTrailerNameTest());
+        addTestCase("HTTPClient::send() without trailers has no trailers key", \noTrailersTest());
+        addTestCase("HTTPClient::sendWithRecvCallback() delivers HTTP/3 trailers", \recvCallbackTrailersTest());
+        addTestCase("HTTPClient::sendAndStream() delivers HTTP/3 trailers", \sendAndStreamTrailersTest());
+        addTestCase("HttpClientIo HTTP/3 stream getTrailers() returns trailers", \httpClientIoTrailersTest());
+        addTestCase("Repeated HTTP/3 trailers on HTTPClient and HttpClientIo getTrailers()", \repeatedTrailersTest());
+        addTestCase("HttpClientIo HTTP/3 delayed trailers arriving after body read", \delayedTrailersTest());
+
+        set_return_value(main());
+    }
+
+    private HTTPClient makeClient(QuicTrailerServer srv, *hash<auto> extra) {
+        return new HTTPClient({
+            "url": sprintf("https://127.0.0.1:%d", srv.getPort()),
+            "http_version": "3.0",
+            "ssl_verify_cert": False,
+            "timeout": 15s,
+        } + (extra ?? {}));
+    }
+
+    sendTrailersTest() {
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+        HTTPClient hc = makeClient(srv);
+        on_exit hc.disconnect();
+        hash<auto> info;
+        hash<auto> resp = hc.send(NOTHING, "GET", "/trailers", NOTHING, True, \info);
+        assertEq(200, resp.status_code);
+        assertEq("hello-h3", resp.body);
+        assertEq({"x-trailer": "val-h3", "x-checksum": "abc123"}, resp.trailers,
+            "HTTP/3 trailers returned under resp.trailers");
+    }
+
+    emptyBodyTrailersTest() {
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+        HTTPClient hc = makeClient(srv);
+        on_exit hc.disconnect();
+        hash<auto> resp = hc.send(NOTHING, "GET", "/empty-body-trailers", NOTHING, True);
+        assertEq(200, resp.status_code);
+        assertEq({"grpc-status": "0", "grpc-message": "ok"}, resp.trailers,
+            "HTTP/3 trailers returned when body is empty");
+    }
+
+    reservedTrailerNameTest() {
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+        HTTPClient hc = makeClient(srv, {"http_fields_at_top_level": False});
+        on_exit hc.disconnect();
+        hash<auto> resp = hc.send(NOTHING, "GET", "/reserved-trailer", NOTHING, True);
+        assertEq(200, resp.status_code);
+        assertEq("payload", resp.body, "reserved trailer named 'body' does not replace response body");
+        assertEq({"body": "from-trailer", "x-tag": "reserved-check"}, resp.trailers,
+            "reserved trailer field is preserved under resp.trailers");
+    }
+
+    noTrailersTest() {
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+        HTTPClient hc = makeClient(srv);
+        on_exit hc.disconnect();
+        hash<auto> resp = hc.send(NOTHING, "GET", "/no-trailers", NOTHING, True);
+        assertEq(200, resp.status_code);
+        assertEq("plain", resp.body);
+        assertFalse(resp.hasKey("trailers"), "response without trailers has no trailers key");
+    }
+
+    recvCallbackTrailersTest() {
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+        HTTPClient hc = makeClient(srv);
+        on_exit hc.disconnect();
+        string body = "";
+        *hash<auto> received_trailers;
+        bool saw_eod = False;
+        code cb = sub(hash<auto> h) {
+            if (h.hasKey("data")) {
+                body += h.data.typeCode() == NT_BINARY ? h.data.toString() : h.data;
+            }
+            if (h.hasKey("hdr") && h.hasKey("send_aborted")) {
+                saw_eod = True;
+                received_trailers = h.hdr;
+            }
+        };
+        hc.sendWithRecvCallback(cb, NOTHING, "GET", "/trailers");
+        assertEq("hello-h3", body, "recv_callback received full body");
+        assertTrue(saw_eod, "recv_callback received terminal EOD callback");
+        assertEq({"x-trailer": "val-h3", "x-checksum": "abc123"}, received_trailers,
+            "recv_callback received HTTP/3 trailers in terminal hdr");
+    }
+
+    sendAndStreamTrailersTest() {
+        # readHTTPChunkedBody()
+        {
+            QuicTrailerServer srv();
+            on_exit srv.shutdown();
+            HTTPClient hc = makeClient(srv);
+            on_exit hc.disconnect();
+            hash<auto> hdr = hc.sendAndStream("GET", "/trailers");
+            assertEq(200, hdr.status_code);
+            hash<auto> rv = hc.readHTTPChunkedBody(15s);
+            assertEq("hello-h3", rv.body, "readHTTPChunkedBody() body");
+            assertEq({"x-trailer": "val-h3", "x-checksum": "abc123"}, rv.trailers,
+                "readHTTPChunkedBody() trailers");
+        }
+
+        # readHTTPChunkedBodyBinary()
+        {
+            QuicTrailerServer srv();
+            on_exit srv.shutdown();
+            HTTPClient hc = makeClient(srv);
+            on_exit hc.disconnect();
+            hash<auto> hdr = hc.sendAndStream("GET", "/trailers");
+            assertEq(200, hdr.status_code);
+            hash<auto> rv = hc.readHTTPChunkedBodyBinary(15s);
+            assertEq(binary("hello-h3"), rv.body, "readHTTPChunkedBodyBinary() body");
+            assertEq({"x-trailer": "val-h3", "x-checksum": "abc123"}, rv.trailers,
+                "readHTTPChunkedBodyBinary() trailers");
+        }
+
+        # readHTTPChunk()
+        {
+            QuicTrailerServer srv();
+            on_exit srv.shutdown();
+            HTTPClient hc = makeClient(srv);
+            on_exit hc.disconnect();
+            hash<auto> hdr = hc.sendAndStream("GET", "/trailers");
+            assertEq(200, hdr.status_code);
+            binary body;
+            hash<auto> end_rv;
+            while (True) {
+                hash<auto> chunk = hc.readHTTPChunk(15s);
+                if (!chunk.hasKey("body")) {
+                    end_rv = chunk;
+                    break;
+                }
+                body += chunk.body;
+            }
+            assertEq(binary("hello-h3"), body, "readHTTPChunk() body");
+            assertEq({"x-trailer": "val-h3", "x-checksum": "abc123"}, end_rv.trailers,
+                "readHTTPChunk() EOF trailers");
+        }
+    }
+
+    httpClientIoTrailersTest() {
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", srv.getPort()));
+        stream.startStreaming("GET", "/trailers", NOTHING, False);
+        binary body;
+        while (True) {
+            auto item = stream.readData(15s);
+            if (!exists item) {
+                break;
+            }
+            if (item.typeCode() == NT_BINARY) {
+                body += item;
+            } else if (item.typeCode() == NT_HASH && item.end_stream) {
+                break;
+            }
+        }
+        assertEq(binary("hello-h3"), body, "HttpClientIo H3 stream body");
+        assertEq({"x-trailer": "val-h3", "x-checksum": "abc123"}, stream.getTrailers(),
+            "HttpClientIo H3 stream getTrailers()");
+    }
+
+    repeatedTrailersTest() {
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+
+        # HTTPClient::send() preserves repeated trailers as a list (or joined per HTTP header rules)
+        {
+            HTTPClient hc = makeClient(srv);
+            on_exit hc.disconnect();
+            hash<auto> resp = hc.send(NOTHING, "GET", "/repeated-trailers", NOTHING, True);
+            assertEq(200, resp.status_code);
+            assertEq("rep-body", resp.body);
+            assertEq("solo", resp.trailers."x-single");
+            assertEq(("one", "two"), resp.trailers."x-multi",
+                "HTTPClient::send() preserves repeated HTTP/3 trailer as list");
+        }
+
+        # HttpClientIo H3 stream getTrailers() joins repeated trailer values with ", " (RFC 9110 §5.3)
+        {
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": "h3",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr.closeAll();
+            HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", srv.getPort()));
+            stream.startStreaming("GET", "/repeated-trailers", NOTHING, False);
+            binary body;
+            while (True) {
+                auto item = stream.readData(15s);
+                if (!exists item) {
+                    break;
+                }
+                if (item.typeCode() == NT_BINARY) {
+                    body += item;
+                } else if (item.typeCode() == NT_HASH && item.end_stream) {
+                    break;
+                }
+            }
+            assertEq(binary("rep-body"), body, "HttpClientIo H3 repeated-trailer body");
+            *hash<string, string> tr = stream.getTrailers();
+            assertEq("solo", tr."x-single", "HttpClientIo H3 single trailer");
+            assertEq("one, two", tr."x-multi", "HttpClientIo H3 repeated trailer joined with ', '");
+        }
+    }
+
+    delayedTrailersTest() {
+        QuicTrailerServer srv();
+        on_exit srv.shutdown();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", srv.getPort()));
+        stream.startStreaming("GET", "/delayed-trailers", NOTHING, False);
+
+        # Read the body chunk BEFORE the server submits trailers
+        binary body;
+        while (body.size() < 5) {
+            auto item = stream.readData(15s);
+            assertTrue(exists item, "received body chunk before delayed trailers");
+            if (item.typeCode() == NT_BINARY) {
+                body += item;
+            }
+        }
+        assertEq(binary("part1"), body, "body read before trailers submitted");
+        assertNothing(stream.getTrailers(), "no trailers before server submits them");
+
+        # Now let the server submit trailers + END_STREAM
+        srv.releaseDelayedTrailers();
+        while (True) {
+            auto item = stream.readData(15s);
+            if (!exists item) {
+                break;
+            }
+            if (item.typeCode() == NT_HASH && item.end_stream) {
+                break;
+            }
+        }
+        assertEq({"x-delayed": "after-body"}, stream.getTrailers(),
+            "delayed trailers delivered via readData() after body was read");
+    }
+}

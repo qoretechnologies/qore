@@ -1621,6 +1621,29 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
         h->setKeyValue("body", body.release(), nullptr);
     }
 
+    // Trailers (RFC 9114 section 4.1; qore#9721)
+    if (!cached_stream->trailers.empty()) {
+        ReferenceHolder<QoreHashNode> trailers(new QoreHashNode(autoTypeInfo), nullptr);
+        for (const auto& t : cached_stream->trailers) {
+            if (t.second.empty()) {
+                continue;
+            }
+            if (t.second.size() == 1) {
+                trailers->setKeyValue(t.first.c_str(), qore_http_field_value_string(t.second[0].data(),
+                    t.second[0].size()), nullptr);
+            } else {
+                ReferenceHolder<QoreListNode> values(new QoreListNode(autoTypeInfo), nullptr);
+                for (const auto& v : t.second) {
+                    values->push(qore_http_field_value_string(v.data(), v.size()), nullptr);
+                }
+                trailers->setKeyValue(t.first.c_str(), values.release(), nullptr);
+            }
+        }
+        if (!trailers->empty()) {
+            h->setKeyValue("trailers", trailers.release(), nullptr);
+        }
+    }
+
     // Flag whether response is complete.  Currently always true for client
     // poll operations because takeCompletedStream() only returns streams
     // after markStreamComplete() sets body_complete=true.  Kept as a
