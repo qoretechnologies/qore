@@ -1,0 +1,40 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the worker runs in four execution modes and compiled programs
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%requires FsUtil
+%exec-class ListDateSubtypeTest
+
+#! Typed list writes must check the subtype or convert through a union member (qore#9775).
+class ListDateSubtypeTest inherits QUnit::Test {
+    constructor() : Test("ListDateSubtype", "1.0", \ARGV) {
+        addTestCase("date subtype checks on list writes", \checkModes());
+        set_return_value(main());
+    }
+
+    checkModes() {
+        string bin = TestInterpreter::qore_interpreter();
+        string lib = ENV.QORE_LIBDIR ?? dirname(bin);
+        string prefix = sprintf("LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s'", lib, lib);
+        string worker = get_script_dir() + "/worker.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq("OK\n", ExecModeHarness::run(sprintf("%s '%s' -b --enable-debug --exec-mode=%s '%s'",
+                prefix, bin, mode, worker), ExecModeHarness::NativeCheck::None), mode);
+        }
+        TmpDir dir("qore-date-subtype-");
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach int opt in (0, 3) {
+            string target = join_paths(dir.path, "dates" + opt);
+            ExecModeHarness::run_any(sprintf("%s '%s' -O%d -o '%s' '%s'", prefix, qcc, opt, target, worker),
+                ExecModeHarness::NativeCheck::None);
+            assertEq("OK\n", ExecModeHarness::run_any(sprintf("%s '%s'", prefix, target),
+                ExecModeHarness::NativeCheck::None), "O" + opt);
+        }
+    }
+}
