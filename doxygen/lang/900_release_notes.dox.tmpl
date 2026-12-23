@@ -4940,6 +4940,11 @@
       longer overflows the allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR without modifying
       the list in all execution modes (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
 
+    - @ref Util::substitute_env_vars() "Util::substitute_env_vars()" now raises an exception instead of not ending or
+      using all memory for variables that refer to each other in a cycle or grow without limit, and replaces \c $A only
+      as a whole name, no longer inside \c $AB
+      (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
+
     - @ref Qore::sort() "sort()" and @ref Qore::sort_descending() "sort_descending()" now use a stable merge sort
       with O(n log n) comparisons for any input; the quicksort used for lists of up to 1000 elements took about
       500,000 comparisons for a sorted, reverse-sorted or all-equal list of 1000; equal elements now keep their order

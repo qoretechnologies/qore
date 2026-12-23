@@ -58,7 +58,9 @@ public namespace ConnectionProvider {
     connection that is made from what it is given (getUrl(), getConfigHash()) has the root directory of the file
     system as its directory, not the connection's; code that makes connections for it uses the connection itself.
 
-    @note the path will be subject to environment variable substitutions
+    @note the path is subject to environment variable substitution via @ref Util::substitute_env_vars()
+    (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>); an undefined variable becomes an empty string, and \c $ has no escape
+    syntax
 */
 public class FilesystemConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients use the file system (qore#6981)

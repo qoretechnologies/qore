@@ -197,7 +197,10 @@ public class UrlDownloader {
 
         @param url the URL to download: an \c http, \c https, \c ftp, or \c ftps URL, a URL with a scheme supported
         by @ref FileLocationHandler::FileLocationHandler "FileLocationHandler" (see @ref getSupportedSchemes()), or
-        the name of a connection of a supported type, optionally followed by a path (\c "name/path")
+        the name of a connection of a supported type, optionally followed by a path (\c "name/path"); for local
+        \c file:// URLs, environment variables (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>) in the path are substituted via
+        @ref Util::substitute_env_vars(), where an undefined variable becomes an empty string and \c $ has no escape
+        syntax
         @param listener receives the events of the download, if any
         @param output the stream to write the data to when the \c output option is \c "-"
 

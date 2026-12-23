@@ -1,21 +1,98 @@
 #!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
 
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires Util
-%requires QUnit
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 %enable-all-warnings
 
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires json
+%requires ../../TestInterpreter.qm
+
 %exec-class SubstituteEnvVarsTest
 
 public class SubstituteEnvVarsTest inherits QUnit::Test {
-    constructor() : Test ("SubstituteEnvVarsTest", "1.0") {
+    private {
+        string qlib_dir;
+
+        #! The description of the exception for each limit
+        const StepLimit = "exceeded the maximum of 4096 steps";
+        const GrowthLimit = "exceeded the maximum of 4194304 bytes added to the string";
+    }
+
+    constructor() : Test("SubstituteEnvVarsTest", "1.0") {
+        qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
         addTestCase("Basic substitution", \test_basic());
         addTestCase("Multiple variables", \test_multiple());
         addTestCase("Missing variables", \test_missing());
         addTestCase("Edge cases", \test_edge_cases());
+        addTestCase("Nested references that terminate", \test_nested_ending());
+        addTestCase("variables that refer to themselves, in all syntaxes", \test_direct_cycles());
+        addTestCase("Mutual and dynamic cyclic references", \test_mutual_cycles());
+        addTestCase("special characters in values", \test_special_values());
+        addTestCase("growth limit", \test_growth_limit());
+        addTestCase("step limit", \test_step_limit());
+        addTestCase("Joined-text, large inputs, and deep chains on small stack", \test_joined_large_and_chains());
+        addTestCase("Deterministic comparison against legacy algorithm", \test_legacy_comparison());
         set_return_value(main());
+    }
+
+    #! Runs substitute_env_vars() in a child interpreter that starts with the given environment variables
+    /** Qore populates the ENV hash at process startup, so testing arbitrary variable definitions requires a child
+        process started with those variables in its environment.
+    */
+    private list<hash<auto>> runChild(hash<string, *string> vars, list<string> inputs) {
+        hash<string, *string> saved = {};
+        foreach hash<auto> i in (vars.pairIterator()) {
+            saved{i.key} = getenv(i.key);  # live-provider-optin: saved and restored
+            if (exists i.value) {
+                setenv(i.key, i.value);
+            } else {
+                unsetenv(i.key);
+            }
+        }
+        *string saved_mod = getenv("QORE_MODULE_DIR");
+        string mod_dir = saved_mod.val() ? qlib_dir + PathSep + saved_mod : qlib_dir;
+        setenv("QORE_MODULE_DIR", mod_dir);
+        on_exit {
+            if (exists saved_mod) {
+                setenv("QORE_MODULE_DIR", saved_mod);
+            } else {
+                unsetenv("QORE_MODULE_DIR");
+            }
+            foreach hash<auto> i in (saved.pairIterator()) {
+                if (exists i.value) {
+                    setenv(i.key, i.value);
+                } else {
+                    unsetenv(i.key);
+                }
+            }
+        }
+
+        string script = "%modern\n%requires Util\n%requires json\n"
+            + 'list<auto> inputs = parse_json(ARGV[0]);
+list<hash<auto>> out = ();
+foreach string s in (inputs) {
+    try {
+        push out, {"ok": True, "val": substitute_env_vars(s)};
+    } catch (hash<ExceptionInfo> ex) {
+        push out, {"ok": False, "err": ex.err, "desc": ex.desc};
+    }
+}
+printf("%s\n", make_json(out));';
+        string inputs_json = make_json(inputs);
+        # shell-escape single quotes
+        string sq_script = replace(script, "'", "'\\''");
+        string sq_inputs = replace(inputs_json, "'", "'\\''");
+        string cmd = sprintf("'%s' --enable-debug -ne '%s' '%s'",
+            TestInterpreter::qore_interpreter(), sq_script, sq_inputs);
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, sprintf("child process exited with %d: %s", rc, out));
+        return parse_json(out);
     }
 
     test_basic() {
@@ -34,6 +111,12 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
             assertEq(orig_home, substitute_env_vars("${HOME}"));
             assertEq(orig_home + "suffix", substitute_env_vars("${HOME}suffix"));
         }
+
+        # Test $(VAR) syntax
+        if (orig_home.val()) {
+            assertEq(orig_home, substitute_env_vars("$(HOME)"));
+            assertEq(orig_home + "/sub", substitute_env_vars("$(HOME)/sub"));
+        }
     }
 
     test_multiple() {
@@ -44,13 +127,27 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
             assertEq(home + "/" + user, substitute_env_vars("$HOME/$USER"));
             assertEq("home=" + home + " user=" + user, substitute_env_vars("home=$HOME user=$USER"));
         }
+
+        # Repeated variable and prefix-similar variable names
+        list<hash<auto>> res = runChild({
+            "Q9667_A": "one",
+            "Q9667_AB": "two",
+        }, (
+            "$Q9667_A/$Q9667_A",
+            "$Q9667_A $Q9667_AB",
+            "$Q9667_AB $Q9667_A",
+        ));
+        assertEq({"ok": True, "val": "one/one"}, res[0]);
+        assertEq({"ok": True, "val": "one two"}, res[1]);
+        assertEq({"ok": True, "val": "two one"}, res[2]);
     }
 
     test_missing() {
-        # Missing variable should remain as-is or be empty
-        string result = substitute_env_vars("$NONEXISTENT_VAR_12345");
-        # The function should either keep the original or replace with empty
-        assertTrue(result == "$NONEXISTENT_VAR_12345" || result == "");
+        # Documented behaviour: undefined variables become empty strings
+        assertEq("", substitute_env_vars("$NONEXISTENT_VAR_12345"));
+        assertEq("", substitute_env_vars("${NONEXISTENT_VAR_12345}"));
+        assertEq("", substitute_env_vars("$(NONEXISTENT_VAR_12345)"));
+        assertEq("/data/price.csv", substitute_env_vars("/data/price$NONEXISTENT_VAR_12345.csv"));
     }
 
     test_edge_cases() {
@@ -64,5 +161,397 @@ public class SubstituteEnvVarsTest inherits QUnit::Test {
         # Dollar sign without variable
         assertEq("$", substitute_env_vars("$"));
         assertEq("cost: $100", substitute_env_vars("cost: $100"));
+
+        # Empty braced / parenthesized reference
+        assertEq("", substitute_env_vars("${}"));
+        assertEq("", substitute_env_vars("$()"));
+    }
+
+    test_nested_ending() {
+        list<hash<auto>> res = runChild({
+            "Q9667_N1": "/root/$Q9667_N2/end",
+            "Q9667_N2": "mid/${Q9667_N3}",
+            "Q9667_N3": "$(Q9667_N4)",
+            "Q9667_N4": "leaf",
+            "Q9667_DIAM_A": "$Q9667_DIAM_B-$Q9667_DIAM_B",
+            "Q9667_DIAM_B": "${Q9667_DIAM_C}+$(Q9667_DIAM_C)",
+            "Q9667_DIAM_C": "ok",
+            "Q9667_INNER": "Q9667_N4",
+        }, (
+            "$Q9667_N1",
+            "$Q9667_DIAM_A",
+            "${${Q9667_INNER}}",
+        ));
+        assertEq({"ok": True, "val": "/root/mid/leaf/end"}, res[0]);
+        assertEq({"ok": True, "val": "ok+ok-ok+ok"}, res[1]);
+        assertEq({"ok": True, "val": "leaf"}, res[2]);
+    }
+
+    test_direct_cycles() {
+        list<hash<auto>> res = runChild({
+            "Q9667_SELF_PLAIN": "SECRET_PLAIN_$Q9667_SELF_PLAIN",
+            "Q9667_SELF_BRACE": "SECRET_BRACE_${Q9667_SELF_BRACE}_tail",
+            "Q9667_SELF_PAREN": "SECRET_PAREN_$(Q9667_SELF_PAREN)_tail",
+        }, (
+            "/data/$Q9667_SELF_PLAIN/x.csv",
+            "/data/${Q9667_SELF_BRACE}/x.csv",
+            "/data/$(Q9667_SELF_PAREN)/x.csv",
+        ));
+        list<hash<auto>> expected = (
+            {"var": "Q9667_SELF_PLAIN", "secret": "SECRET_PLAIN"},
+            {"var": "Q9667_SELF_BRACE", "secret": "SECRET_BRACE"},
+            {"var": "Q9667_SELF_PAREN", "secret": "SECRET_PAREN"},
+        );
+        for (int i = 0; i < expected.size(); ++i) {
+            assertFalse(res[i].ok, expected[i].var + " must throw");
+            assertEq("ENV-SUBSTITUTION-ERROR", res[i].err, expected[i].var);
+            assertRegex(StepLimit + "; variables replaced last: " + expected[i].var + "$", res[i].desc);
+            assertNRegex(expected[i].secret, res[i].desc, expected[i].var + " value not leaked");
+        }
+    }
+
+    test_mutual_cycles() {
+        list<hash<auto>> res = runChild({
+            "Q9667_ENTRY": "$Q9667_MA",
+            "SECRET_NAME": NOTHING,
+            "Q9667_MA": "SECRET_MA_${Q9667_MB}",
+            "Q9667_MB": "SECRET_MB_$(Q9667_MC)",
+            "Q9667_MC": "SECRET_MC_$Q9667_MA",
+            "Q9667_DYN_P": "$",
+            "Q9667_DYN_Q": "Q9667_DYN_R",
+            "Q9667_DYN_R": "SECRET_DYN_$Q9667_DYN_P$Q9667_DYN_Q",
+            "Q9667_NAME": "${SECRET_NAME}$(Q9667_NAME)",
+        }, (
+            "$Q9667_ENTRY",
+            "$Q9667_DYN_R",
+            "$(Q9667_NAME)",
+        ));
+        assertFalse(res[0].ok, "3-variable mutual cycle must throw");
+        assertEq("ENV-SUBSTITUTION-ERROR", res[0].err);
+        assertRegex(StepLimit + "; variables replaced last: (Q9667_M[ABC](, |$)){3}$", res[0].desc);
+        assertNRegex("Q9667_ENTRY", res[0].desc, "a variable that is not in the cycle is not named");
+        assertNRegex("SECRET_M", res[0].desc, "mutual cycle values not leaked");
+
+        assertFalse(res[1].ok, "dynamic cross-boundary cycle must throw");
+        assertEq("ENV-SUBSTITUTION-ERROR", res[1].err);
+        assertNRegex("SECRET_DYN", res[1].desc, "dynamic cycle value not leaked");
+
+        # the text of a reference can come from a value: it is not given as the name of a variable
+        assertEq("ENV-SUBSTITUTION-ERROR", res[2].err);
+        assertRegex("variables replaced last: Q9667_NAME$", res[2].desc);
+    }
+
+    test_special_values() {
+        # characters with a meaning in a regular expression or its replacement are text in a value
+        string val = "\\$1 $0 \\\\ \\n \\Uabc \\101 $ & é";
+        list<hash<auto>> res = runChild({"Q9667_V": val, "Q9667_VX": "."},
+            ("$Q9667_V", "${Q9667_V}", "$(Q9667_V)", "$Q9667_VX $Q9667_V $Q9667_VX"));
+        assertEq((val, val, val, ". " + val + " ."), map $1.val, res);
+    }
+
+    #! Returns variables where each has two references to the next one
+    private static hash<string, *string> getDoubling(int levels, string last) {
+        hash<string, *string> rv = {"Q9667_D_" + levels: last};
+        for (int i = 0; i < levels; ++i) {
+            rv{"Q9667_D_" + i} = strmul(sprintf("$Q9667_D_%d ", i + 1), 2);
+        }
+        return rv;
+    }
+
+    test_growth_limit() {
+        # the references multiply; the references to an empty variable before them do not raise the limit
+        list<hash<auto>> res = runChild(getDoubling(40, "") + {"Q9667_Q": ""}, (
+            "$Q9667_D_0",
+            strmul("$Q9667_Q ", 120) + "$Q9667_D_0",
+        ));
+        foreach hash<auto> h in (res) {
+            assertEq("ENV-SUBSTITUTION-ERROR", h.err);
+            assertRegex(GrowthLimit + "; variables replaced last: Q9667_D_", h.desc);
+        }
+
+        # a few steps that each add much text: 32 values of 128,000 bytes are within the limit, and 33 are not
+        res = runChild({"Q9667_BIG": strmul("SECRET_SIZE_9667", 8000)},
+            (strmul("$Q9667_BIG", 32), strmul("$Q9667_BIG", 33)));
+        assertTrue(res[0].ok);
+        assertEq(32 * 128000, res[0].val.size());
+        assertEq("ENV-SUBSTITUTION-ERROR", res[1].err);
+        assertRegex(GrowthLimit + "; variables replaced last: Q9667_BIG$", res[1].desc);
+
+        # the limit applies to the text that is added: 4096 KiB are allowed, and one byte more is not
+        string kib64 = strmul("x", 64 * 1024);
+        string name = "$Q9667_K64";
+        res = runChild({"Q9667_K64": kib64, "Q9667_ADD": strmul("y", name.size() * 64 + 10)},
+            (strmul(name, 64) + "$Q9667_ADD", strmul(name, 64) + "$Q9667_ADD."));
+        assertTrue(res[0].ok);
+        assertEq(4 * 1024 * 1024 + name.size() * 64 + 10, res[0].val.size());
+        assertTrue(res[1].ok, "text of the string itself does not count");
+        res = runChild({"Q9667_K64": kib64, "Q9667_ADD": strmul("y", name.size() * 64 + 11)},
+            (strmul(name, 64) + "$Q9667_ADD",));
+        assertRegex(GrowthLimit, res[0].desc);
+
+        # an input that ends gives its result, however often its variables are referenced (qore#9667)
+        hash<string, *string> vars = getDoubling(14, "$Q9667_X ");
+        vars.Q9667_X = "$ ";
+        res = runChild(vars, ("$Q9667_X $Q9667_D_0",));
+        assertTrue(res[0].ok);
+        assertEq(1 << 14, (res[0].val =~ x/(\$)/g).size() - 1);
+    }
+
+    #! Returns a chain of variables that takes the given number of steps and ends with "end"
+    private static hash<string, *string> getChain(int steps) {
+        hash<string, *string> rv = map {"Q9667_S_" + $1: "$Q9667_S_" + ($1 + 1)}, xrange(0, steps - 1);
+        rv{"Q9667_S_" + (steps - 1)} = "end";
+        return rv;
+    }
+
+    test_step_limit() {
+        # the inputs start in the chain, so that they take 4096 and 4097 steps
+        list<hash<auto>> res = runChild(getChain(4097), ("$Q9667_S_1", "$Q9667_S_0"));
+        assertEq({"ok": True, "val": "end"}, res[0], "4096 steps");
+        assertEq("ENV-SUBSTITUTION-ERROR", res[1].err, "4097 steps");
+        assertRegex(StepLimit + "; variables replaced last: Q9667_S_", res[1].desc);
+
+        # one step replaces all references to a variable
+        res = runChild({"Q9667_S": "x"}, (strmul("$Q9667_S ", 5000),));
+        assertEq({"ok": True, "val": strmul("x ", 5000)}, res[0]);
+
+        # each step on a string that has grown by 64 KiB counts twice: 1 + 2 * 2047 steps, and 1 + 2 * 2048
+        res = runChild(getChain(2048) + {"Q9667_BIG": strmul("x", 100000)},
+            ("$Q9667_BIG $Q9667_S_1", "$Q9667_BIG $Q9667_S_0"));
+        assertTrue(res[0].ok);
+        assertEq(100004, res[0].val.size());
+        assertRegex(StepLimit, res[1].desc);
+        # a string that is long itself has not grown
+        res = runChild(getChain(4000), (strmul("x", 100000) + " $Q9667_S_0",));
+        assertTrue(res[0].ok);
+    }
+
+    test_joined_large_and_chains() {
+        # Value "0" preserved, S1 prefix fix ($A not replaced inside $AB), and values joined with later text
+        list<hash<auto>> res = runChild({
+            "Q9667_Z": "0",
+            "Q9667_A": "$Q9667_HOM",
+            "Q9667_HOME": "/home/u",
+            "Q9667_PA": "x",
+            "Q9667_PAB": NOTHING,
+            "Q9667_JA": "$Q9667_JA",
+            "Q9667_JB": "${Q9667_JC}",
+            "Q9667_JC": "$Q9667_JB",
+            "Q9667_RA": "$(Q9667_RB)A",
+            "Q9667_RB": "$Q9667_RA",
+            "Q9667_FC_A": "$Q9667_FC_B$(Q9667_FC_AA)$(Q9667_FC_B)",
+            "Q9667_FC_B": "B",
+            "Q9667_FC_AA": "$(Q9667_FC_B)A$Q9667_FC_A",
+            "Q9667_FC2_A": " $Q9667_FC2_B",
+            "Q9667_FC2_B": "${Q9667_FC2_AB}BB",
+            "Q9667_FC2_AB": "${Q9667_FC2_A}",
+            "Q9667_H": "/home/u",
+            "Q9667_BIG": strmul("x", 120000),
+        }, (
+            "$Q9667_Z",
+            "${Q9667_A}E",
+            "$Q9667_PA $Q9667_PAB",
+            "$(Q9667_JA)xé",
+            "$(Q9667_JB)0",
+            "$(Q9667_RB)",
+            strmul("$Q9667_H ", 5000),
+            "$Q9667_BIG" + strmul(" $Q9667_BIG", 9),
+            "$(Q9667_FC_A)$Q9667_FC_AA",
+            "$(Q9667_FC_A)",
+            "0 AB$Q9667_FC2_AB",
+        ));
+        assertEq({"ok": True, "val": "0"}, res[0], "value '0' preserved");
+        assertEq({"ok": True, "val": "/home/u"}, res[1], "${A}E with A=$HOM, HOME=/home/u");
+        assertEq({"ok": True, "val": "x "}, res[2], "$A not replaced inside $AB");
+        assertEq({"ok": True, "val": "é"}, res[3], "$(A)xé with A=$A and multibyte text");
+        assertEq({"ok": True, "val": ""}, res[4], "$(B)0 with B=${C}, C=$B");
+        assertEq({"ok": True, "val": ""}, res[5], "$(B) with A=$(B)A, B=$A terminates");
+        assertEq(True, res[6].ok, "5000 x $H succeeds");
+        assertEq(40000, res[6].val.size(), "5000 x $H length");
+        assertEq(True, res[7].ok, "10 x 120 KB succeeds");
+        assertEq(1200009, res[7].val.size(), "10 x 120 KB length");
+        assertEq({"ok": True, "val": "BBABBABA"}, res[8], "a reference joined with the text after it: $(A)$AA");
+        assertEq({"ok": True, "val": "BBABBA"}, res[9], "a reference joined with the text after it: $(A)");
+        assertEq({"ok": True, "val": "0 AB  "}, res[10], "multi-step boundary merge: 0 AB$AB terminates");
+
+        # Multibyte linear-time replacement (5000 x "$Q9667_H é" = 50000 bytes, stays within MAX_ARG_STRLEN)
+        list<hash<auto>> mb = runChild({"Q9667_H": "/home/u"}, (strmul("$Q9667_H é", 5000),));
+        assertEq(True, mb[0].ok, "5000 x '$H é' multibyte succeeds");
+        assertEq(50000, mb[0].val.size(), "5000 x '$H é' byte length");
+
+        # a chain of 4000 variables in the main thread and in a thread with a stack of 256 KiB: no recursion
+        hash<string, *string> saved = {};
+        for (int i = 0; i < 4000; ++i) {
+            string k = "Q9667_CH_" + i;
+            saved{k} = getenv(k);  # live-provider-optin: saved and restored
+            setenv(k, "$Q9667_CH_" + (i + 1));
+        }
+        saved."Q9667_CH_4000" = getenv("Q9667_CH_4000");
+        setenv("Q9667_CH_4000", "end");
+        *string saved_mod = getenv("QORE_MODULE_DIR");
+        string mod_dir = saved_mod.val() ? qlib_dir + PathSep + saved_mod : qlib_dir;
+        setenv("QORE_MODULE_DIR", mod_dir);
+        on_exit {
+            if (exists saved_mod) {
+                setenv("QORE_MODULE_DIR", saved_mod);
+            } else {
+                unsetenv("QORE_MODULE_DIR");
+            }
+            foreach hash<auto> i in (saved.pairIterator()) {
+                if (exists i.value) {
+                    setenv(i.key, i.value);
+                } else {
+                    unsetenv(i.key);
+                }
+            }
+        }
+
+        string script = "%modern\n%requires Util\n%requires json\n"
+            + 'hash<auto> res = {};
+res.main_4000 = substitute_env_vars("$Q9667_CH_0");
+try {
+    set_default_thread_stack_size(256 * 1024);
+} catch () {}
+Queue q();
+background sub () {
+    try {
+        q.push({"ok": True, "val": substitute_env_vars("$Q9667_CH_0")});
+    } catch (hash<ExceptionInfo> ex) {
+        q.push({"ok": False, "err": ex.err, "desc": ex.desc});
+    }
+}();
+res.small_stack_4000 = q.get();
+printf("%s\n", make_json(res));';
+        string sq_script = replace(script, "'", "'\\''");
+        string cmd = sprintf("'%s' --enable-debug -ne '%s'", TestInterpreter::qore_interpreter(), sq_script);
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, sprintf("chain child exited with %d: %s", rc, out));
+        hash<auto> cres = parse_json(out);
+        assertEq("end", cres.main_4000, "4000-variable chain on main thread");
+        assertEq({"ok": True, "val": "end"}, cres.small_stack_4000, "4000-variable chain on 256K thread stack");
+    }
+
+    #! Reference implementation of the legacy algorithm with the S1 whole-name fix and a step/size limit
+    private static string legacyExactSub(string str, hash<string, *string> env) {
+        int steps = 0;
+        while (True) {
+            if (++steps > 60 || str.size() > 100000) {
+                throw "ENDLESS";
+            }
+            bool is_plain = False;
+            *list<string> x = (str =~ x/(\$[A-Za-z][A-Za-z0-9_]*)/);
+            if (x) {
+                is_plain = True;
+            } else {
+                x = (str =~ x/(\${[^{}]*})/);
+            }
+            if (!x) {
+                x = (str =~ x/(\$\([^\(\)]*\))/);
+            }
+            if (!x) {
+                break;
+            }
+            string match = x[0];
+            string var = match;
+            splice var, 0, 1;
+            if (var[0] == "{") {
+                var = var.substr(1, var.length() - 2);
+            } else if (var[0] == "(") {
+                var = var.substr(1, var.length() - 2);
+            }
+            string val = env{var} ?? "";
+            int mlen = match.length();
+            int slen = str.length();
+            list<string> parts = ();
+            int prev = 0;
+            int search = 0;
+            while (search < slen) {
+                int pos = str.find(match, search);
+                if (pos < 0) {
+                    break;
+                }
+                int mend = pos + mlen;
+                if (is_plain && mend < slen && str[mend] =~ /[A-Za-z0-9_]/) {
+                    search = pos + 1;
+                    continue;
+                }
+                if (pos > prev) {
+                    push parts, str.substr(prev, pos - prev);
+                }
+                if (val.val()) {
+                    push parts, val;
+                }
+                prev = mend;
+                search = mend;
+            }
+            if (prev < slen) {
+                push parts, str.substr(prev);
+            }
+            str = parts.join("");
+        }
+        return str;
+    }
+
+    test_legacy_comparison() {
+        # Deterministic fixed-seed comparison of the real substitute_env_vars() against the legacy
+        # algorithm (with S1 whole-name replacement and a step limit) across 20 environments x 100 inputs = 2000 cases
+        const list<string> Pieces = (
+            "$", "$Q9667_FA", "$Q9667_FAB", "$Q9667_FB",
+            "${Q9667_FA}", "${Q9667_FB}", "${Q9667_FAB}",
+            "$(Q9667_FA)", "$(Q9667_FB)",
+            "${", "}", "$(", ")", "A", "B", "AB", " ", "/", "é", "0", "x",
+        );
+        srand(9667);
+        code<string(int)> gen = string sub (int n) {
+            if (n <= 0) {
+                return "";
+            }
+            list<string> out = ();
+            for (int i = 0; i < n; ++i) {
+                push out, Pieces[rand() % Pieces.size()];
+            }
+            return out.join("");
+        };
+
+        int compared = 0;
+        int endless_caught = 0;
+        for (int e = 0; e < 20; ++e) {
+            hash<string, *string> env = {
+                "Q9667_FA": gen(rand() % 4),
+                "Q9667_FB": gen(rand() % 4),
+                "Q9667_FAB": gen(rand() % 3),
+            };
+            list<string> inputs = ();
+            for (int i = 0; i < 100; ++i) {
+                push inputs, gen(1 + rand() % 5);
+            }
+            list<hash<auto>> actual = runChild(env, inputs);
+            for (int i = 0; i < inputs.size(); ++i) {
+                string s = inputs[i];
+                bool legacy_endless = False;
+                string expected;
+                try {
+                    expected = legacyExactSub(s, env);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "ENDLESS") {
+                        legacy_endless = True;
+                    } else {
+                        rethrow;
+                    }
+                }
+                if (legacy_endless) {
+                    assertFalse(actual[i].ok, sprintf("endless case must throw: %y env=%y got=%y", s, env, actual[i]));
+                    assertEq("ENV-SUBSTITUTION-ERROR", actual[i].err, sprintf("case %y env=%y", s, env));
+                    ++endless_caught;
+                } else {
+                    assertTrue(actual[i].ok, sprintf("terminating case must succeed: %y env=%y got=%y", s, env, actual[i]));
+                    assertEq(expected, actual[i].val, sprintf("mismatch on %y env=%y", s, env));
+                }
+                ++compared;
+            }
+        }
+        assertEq(2000, compared);
+        assertGt(0, endless_caught, "comparison must exercise endless inputs");
     }
 }
