@@ -1,0 +1,437 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 stream aborts and resets over loopback TLS/UDP
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http23AbortedResetStreamsTest
+
+const HangGuard = 30s;
+
+#! Minimal h2c probe server for #9816: records HEADERS ("held"), RST_STREAM ("reset"), and connection close ("closed")
+class H2RstProbeServer {
+    public {
+        int port;
+        Queue events();
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+        Mutex m();
+        bool stopping = False;
+        int conns = 0;
+    }
+
+    const Preface = binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+    const FrameHeaders = 1;
+    const FrameRstStream = 3;
+    const FrameSettings = 4;
+    const FramePing = 6;
+    const FlagEndStream = 0x1;
+    const FlagAck = 0x1;
+    const FlagEndHeaders = 0x4;
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+        }
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 10s);
+            s.close();
+        } catch () {
+        }
+        running.waitForZero(HangGuard);
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            Socket conn;
+            try {
+                conn = listener.accept(60s);
+            } catch () {
+                return;
+            }
+            int id;
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    conn.close();
+                    return;
+                }
+                id = ++conns;
+            }
+            running.inc();
+            background serve(conn, id);
+        }
+    }
+
+    private static binary frame(int type, int flags, int stream, *binary payload) {
+        int len = payload ? payload.size() : 0;
+        binary rv = parse_hex_string(sprintf("%06x%02x%02x%08x", len, type, flags, stream & 0x7fffffff));
+        if (payload) {
+            rv += payload;
+        }
+        return rv;
+    }
+
+    private serve(Socket conn, int id) {
+        on_exit {
+            conn.close();
+            running.dec();
+        }
+        try {
+            binary preface = conn.recvBinary(Preface.size(), HangGuard);
+            if (preface != Preface) {
+                return;
+            }
+            conn.send(frame(FrameSettings, 0, 0));
+            while (True) {
+                binary hdr = conn.recvBinary(9, HangGuard);
+                int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+                int type = hdr[3];
+                int flags = hdr[4];
+                int stream = ((hdr[5] & 0x7f) << 24) | (hdr[6] << 16) | (hdr[7] << 8) | hdr[8];
+                *binary payload = len ? conn.recvBinary(len, HangGuard) : NOTHING;
+                switch (type) {
+                    case FrameSettings:
+                        if (!(flags & FlagAck)) {
+                            conn.send(frame(FrameSettings, FlagAck, 0));
+                        }
+                        break;
+                    case FramePing:
+                        if (!(flags & FlagAck)) {
+                            conn.send(frame(FramePing, FlagAck, 0, payload));
+                        }
+                        break;
+                    case FrameHeaders:
+                        if (flags & FlagEndStream) {
+                            conn.send(frame(FrameHeaders, FlagEndStream | FlagEndHeaders, stream, <89>));
+                            events.push({"conn": id, "type": "answered", "stream": stream});
+                        } else {
+                            events.push({"conn": id, "type": "held", "stream": stream});
+                        }
+                        break;
+                    case FrameRstStream:
+                        events.push({"conn": id, "type": "reset", "stream": stream});
+                        break;
+                }
+            }
+        } catch () {
+            events.push({"conn": id, "type": "closed"});
+        }
+    }
+}
+
+#! Server handler for #9821 (HTTP/3 STOP_SENDING with H3_REQUEST_CANCELLED + complete response)
+class H3StopSendingResponseHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue entered();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        Socket sock = cx."header-info".sock;
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        entered.push({"path": hdr.path, "stream_id": stream_id});
+
+        if (hdr.path =~ /^\/?stop-and-answer/) {
+            # Send STOP_SENDING(H3_REQUEST_CANCELLED) on the request stream, then return a complete response
+            sock.resetQuicStream(session_id, stream_id);
+            return makeResponse(413, "early-complete-response", {"Content-Type": "text/plain"});
+        }
+        if (hdr.path =~ /^\/?cancel-no-answer/) {
+            # Reset both directions without sending a complete response
+            sock.cancelQuicStream(session_id, stream_id);
+            return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+        }
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Server handler for #9829 (HTTP/3 server writes after server-side cancelQuicStream)
+class H3ServerCancelWriteHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue results();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        try {
+            Socket sock = cx."header-info".sock;
+            int session_id = cx."header-info".session_id;
+            int stream_id = cx."header-info".stream_id;
+
+            # Start a streaming response on this HTTP/3 stream and push one chunk
+            sock.submitQuicResponseStreaming(session_id, stream_id, 200, {"content-type": "text/plain"});
+            sock.submitQuicStreamData(session_id, stream_id, binary("chunk-1"), False);
+
+            # Server cancels the stream (as send-rate enforcement does)
+            sock.cancelQuicStream(session_id, stream_id);
+
+            # Immediately after cancelQuicStream(), while streaming_body_data_ is still alive:
+            # 1. Further data writes must be refused with QUIC-STREAM-CLOSED (not silently accepted)
+            string write_err = "NONE";
+            try {
+                sock.submitQuicStreamData(session_id, stream_id, binary("chunk-after-cancel"), False);
+            } catch (hash<ExceptionInfo> ex) {
+                write_err = ex.err;
+            }
+            # 2. Drain and acked-bytes checks must return -1 immediately instead of waiting
+            int drain_rc = sock.waitForQuicStreamDrain(session_id, stream_id, 5s);
+            int acked_rc = sock.getQuicStreamAckedBytes(session_id, stream_id);
+
+            results.push({
+                "write_err": write_err,
+                "drain_rc": drain_rc,
+                "acked_rc": acked_rc,
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            results.push({"handler_err": ex.err + ": " + ex.desc});
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "reply_sent": True,
+        };
+    }
+}
+
+class Http23AbortedResetStreamsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Http23AbortedResetStreams", "1.0", \ARGV) {
+        addTestCase("HTTP/2 #9816: cancel stream then immediately close connection flushes RST_STREAM",
+            \h2CancelThenCloseTest());
+        addTestCase("HTTP/3 #9821: client keeps complete response after server STOP_SENDING with error code",
+            \h3StopSendingCompleteResponseTest());
+        addTestCase("HTTP/3 #9829: server writes after local cancelQuicStream are refused immediately",
+            \h3ServerWriteAfterLocalCancelTest());
+        set_return_value(main());
+    }
+
+    private int startTlsServer(HttpServer hs, AbstractHttpRequestHandler handler) {
+        hs.setDefaultHandler("default", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        hs.waitForAsyncIo();
+        return port;
+    }
+
+    #! #9816: cancelling an HTTP/2 streaming upload and immediately closing the connection must flush pending output
+    #! once without blocking so the peer receives RST_STREAM before the socket closes
+    h2CancelThenCloseTest() {
+        H2RstProbeServer server();
+        on_exit server.stop();
+
+        string url = sprintf("http://127.0.0.1:%d", server.port);
+        int resets_received = 0;
+        const int Iterations = 5;
+        for (int i = 0; i < Iterations; ++i) {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h2",
+                "connect_timeout": HangGuard,
+                "request_timeout": HangGuard,
+            });
+            on_exit mgr.closeAll();
+
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+            stream.startStreaming("POST", "/upload", {"content-type": "application/octet-stream"}, True);
+            stream.sendData(binary("partial-body-chunk"), False);
+
+            # Wait until the server has received the request HEADERS so the stream is open on the wire
+            int open_stream = 0;
+            while (True) {
+                hash<auto> ev = server.events.get(HangGuard);
+                if (ev.type == "held") {
+                    open_stream = ev.stream;
+                    break;
+                }
+            }
+
+            # Cancel the stream (queues RST_STREAM in nghttp2) and immediately close the connection (calls abort())
+            stream.cancel();
+            mgr.closeAll();
+
+            # Server must observe RST_STREAM for open_stream before the connection closes
+            bool saw_reset = False;
+            while (True) {
+                hash<auto> ev = server.events.get(HangGuard);
+                if (ev.type == "reset" && ev.stream == open_stream) {
+                    saw_reset = True;
+                } else if (ev.type == "closed") {
+                    break;
+                }
+            }
+            if (saw_reset) {
+                ++resets_received;
+            }
+        }
+        assertEq(Iterations, resets_received,
+            "peer received RST_STREAM before connection close on every cancel-then-close iteration");
+
+        # Verify a subsequent normal HTTP/2 request on a fresh manager succeeds cleanly
+        HttpClientIo::HttpClientConnectionManager ok_mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit ok_mgr.closeAll();
+        hash<auto> resp = ok_mgr.request(url, "GET", "/after");
+        assertEq(204, resp.status_code, "follow-up HTTP/2 request succeeded");
+    }
+
+    #! #9821: RFC 9114 §4.1 — client keeps a complete response when server sends STOP_SENDING(H3_REQUEST_CANCELLED)
+    h3StopSendingCompleteResponseTest() {
+        HttpServer hs(<HttpServerOptionInfo>{});
+        H3StopSendingResponseHandler handler();
+        int port = startTlsServer(hs, handler);
+        on_exit hs.stop();
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+
+        # 1. Positive case: server sends STOP_SENDING(H3_REQUEST_CANCELLED) on streaming POST then complete 413 response
+        for (int i = 0; i < 6; ++i) {
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+            stream.startStreaming("POST", "/stop-and-answer", {"content-type": "application/octet-stream"}, True);
+            try {
+                stream.sendData(binary("streaming-request-body"), False);
+            } catch () {
+                # Server's STOP_SENDING may arrive before sendData(); client must still read the complete response
+            }
+            # Read response headers and body — must NOT be discarded as QUIC-STREAM-RESET
+            string resp_body = "";
+            while (True) {
+                auto ev = stream.readData(HangGuard);
+                if (!exists ev) {
+                    break;
+                }
+                if (ev.typeCode() == NT_HASH) {
+                    if (ev.hasKey("error")) {
+                        throw ev.error.err, ev.error.desc;
+                    }
+                    if (ev.end_stream) {
+                        break;
+                    }
+                } else if (ev.typeCode() == NT_BINARY) {
+                    resp_body += ev.toString("UTF-8");
+                } else if (ev.typeCode() == NT_STRING) {
+                    resp_body += ev;
+                }
+            }
+            *hash<auto> resp_meta = stream.getResponse();
+            assertEq(413, resp_meta.status_code, sprintf("iter %d: client kept complete 413 response", i));
+            assertEq("early-complete-response", resp_body,
+                sprintf("iter %d: client kept complete response body", i));
+        }
+
+        # 2. Negative case: server resets both directions without a complete response -> client must still get an error
+        HttpClientIo::HttpClientStreamHandle bad_stream = mgr.acquireStream(url);
+        string err = "NONE";
+        try {
+            bad_stream.startStreaming("POST", "/cancel-no-answer", {"content-type": "application/octet-stream"}, True);
+            bad_stream.sendData(binary("streaming-request-body"), False);
+            while (True) {
+                auto ev = bad_stream.readData(HangGuard);
+                if (!exists ev) {
+                    break;
+                }
+                if (ev.typeCode() == NT_HASH && ev.hasKey("error")) {
+                    err = ev.error.err;
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertNeq("NONE", err, "incomplete response after server cancel still raises an error");
+    }
+
+    #! #9829: after server calls cancelQuicStream(), further writes raise QUIC-STREAM-CLOSED and drain/acked return -1
+    h3ServerWriteAfterLocalCancelTest() {
+        HttpServer hs(<HttpServerOptionInfo>{});
+        H3ServerCancelWriteHandler handler();
+        int port = startTlsServer(hs, handler);
+        on_exit hs.stop();
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+
+        Counter req_done(1);
+        background sub () {
+            on_exit req_done.dec();
+            try {
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+                stream.startStreaming("POST", "/stream-cancel", {"content-type": "application/octet-stream"}, True);
+                stream.sendData(binary("trigger-streaming-handler"), False);
+                while (True) {
+                    auto ev = stream.readData(HangGuard);
+                    if (!exists ev) {
+                        break;
+                    }
+                    if (ev.typeCode() == NT_HASH && (ev.end_stream || ev.hasKey("error"))) {
+                        break;
+                    }
+                }
+            } catch () {
+                # Client expects stream reset/error because the server cancelled the stream
+            }
+        }();
+
+        hash<auto> res = handler.results.get(HangGuard);
+        assertNothing(res.handler_err, "handler ran cleanly: " + (res.handler_err ?? ""));
+        assertEq("QUIC-STREAM-CLOSED", res.write_err, "write after server cancelQuicStream raises QUIC-STREAM-CLOSED");
+        assertEq(-1, res.drain_rc, "waitForQuicStreamDrain returns -1 after server cancelQuicStream");
+        assertEq(-1, res.acked_rc, "getQuicStreamAckedBytes returns -1 after server cancelQuicStream");
+        mgr.closeAll();
+        req_done.waitForZero(HangGuard);
+    }
+}
