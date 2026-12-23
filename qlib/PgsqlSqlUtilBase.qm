@@ -340,6 +340,8 @@ $function$
     @section pgsqlsqlutilbasev1_29 PgsqlSqlUtilBase v1.29
     - upsert errors keep the driver error text without appending SQL text or bind values when the datasource exception
       argument sets \c hide_sql to \c True
+    - bulk upsert and bulk update closures allocate statements through \c ds.getSQLStatement() so the datasource or
+      pool given to the table is used
 
     @section pgsqlsqlutilbasev1_28 PgsqlSqlUtilBase v1.28
     - the closure of \c getBulkUpdateClosure() supports a column that is both set and compared
@@ -8829,7 +8831,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         bool use_direct_exec = !(ds instanceof Datasource || ds instanceof DatasourcePool);
         *AbstractSQLStatement stmt;
         if (!use_direct_exec) {
-            stmt = new SQLStatement(ds);
+            stmt = ds.getSQLStatement();
             stmt.prepare(sql);
         }
 
@@ -9068,7 +9070,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         bool use_direct_exec = !(ds instanceof Datasource || ds instanceof DatasourcePool);
         *AbstractSQLStatement stmt;
         if (!use_direct_exec && !by_row) {
-            stmt = new SQLStatement(ds);
+            stmt = ds.getSQLStatement();
             stmt.prepare(sql);
         }
 
