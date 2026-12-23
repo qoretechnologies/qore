@@ -270,11 +270,12 @@ hash<LlmCompletionResult> res = complete_with_failover((
       @ref QoreLlmUtils::LlmBackend::chat() "chat()", streams, OpenAI-shaped facades, and telemetry:
       - @ref QoreLlmUtils::CallbackLlmProvider "CallbackLlmProvider" streams preserve \c stop_reason instead of
         always reporting \c "stop"
-      - streams and OpenAI-shaped facades omit \c finish_reason when the provider gave none; forced tools promote only
-        a normal end (\c "stop" / \c "end_turn") to \c "tool_calls"; \c "model_length" normalizes to \c "max_tokens" in
-        streams
-      - behavior change: streams with \c "pause_turn" or unrecognized stop reasons are no longer retried by
-        \c shouldRetryRequiredToolNoOutput() and do not promote tool calls to \c "tool_use"
+      - streams and OpenAI-shaped facades omit \c finish_reason when the provider gave none; JSON text
+        becomes a call of a forced tool only if the provider reported a normal end, not a stop sequence, although both
+        have the \c finish_reason \c "stop"; \c "model_length" normalizes to \c "max_tokens" in streams
+      - behavior change: responses with a stop sequence, \c "pause_turn" or an unrecognized stop reason are not
+        requested again when they have no call of a required tool, unless the provider reported no output tokens, and
+        do not promote tool calls to \c "tool_use"
       (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
 
     @subsection qorellmutils_1_1 QoreLlmUtils Module Version 1.1
