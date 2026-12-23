@@ -40,6 +40,7 @@
 
 #include <cassert>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -5385,11 +5386,11 @@ int LValueHelper::setRegisteredCellWrite(ClosureVarValue* cell, QoreLValueGeneri
     }
     try {
         std::unique_ptr<RegisteredCellWrite> rw(new RegisteredCellWrite(cell, decision == 1));
-        QoreValue cur = cv.getValue();
+        // referenced: for a natively stored scalar that does not fit in a QoreValue, a new node (qore#9804)
+        rw->orig = cv.getReferencedValue();
         // the lvalue changes a copy; the reference that the copy holds makes every container of the value that the
         // change reaches be copied before it is changed, so the variable is not changed until the copy is committed
-        rw->temp = cur.refSelf();
-        rw->orig = cur.refSelf();
+        rw->temp = rw->orig.refSelf();
         rw->bound_robj = robj;
         // the path went through another registered variable to this one, by a reference that its value held: the
         // write of that variable is dropped, as its value is not changed, and released with this one (qore#9043)
@@ -5471,6 +5472,25 @@ void LValueHelper::finishRegisteredCellWrite() {
     rw.temp = QoreValue();
 }
 
+//! Returns true if the variable, whose lock the caller holds, still holds \a value, which was read from it
+/** A natively stored scalar that does not fit in a QoreValue is returned in a new node each time, so its value is
+    compared, not its address (qore#9804)
+*/
+static bool qore_registered_cell_holds(const QoreLValueGeneric& val, const QoreValue& value) {
+    // never the last reference: the variable holds the value too, or it is a new scalar
+    ValueHolder cur(val.getReferencedValue(), nullptr);
+    if (cur->rawBits() == value.rawBits()) {
+        return true;
+    }
+    const qore_type_t t = cur->getType();
+    if (t != value.getType()) {
+        return false;
+    }
+    return t == NT_INT ? cur->getAsBigInt() == value.getAsBigInt()
+        : (t == NT_FLOAT
+            && std::bit_cast<uint64_t>(cur->getAsFloat()) == std::bit_cast<uint64_t>(value.getAsFloat()));
+}
+
 int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
     std::string what = std::string("change the variable '") + rw.cell->id + "' that a closure registered "
         "process-wide captured";
@@ -5515,10 +5535,18 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
         // the variable stays referenced by the write while its lock is released
         l->unlock();
         rw.walk->waitBlocked();
+#ifdef DEBUG
+        // a test runs code here, with the variable's lock released (another thread writing the variable)
+        {
+            ExceptionSink hxs;
+            qore_dbg_run_registered_write_wait_hook(&hxs);
+            hxs.clear();
+        }
+#endif
         qore_var_rwlock_ops(l).wrlock();
         // the value is the one that the copy was made from: the walk goes on; otherwise another thread changed the
         // variable meanwhile, and the change, computed from the value that it held, is refused
-        if (rw.cell->val.getValue().rawBits() == rw.orig.rawBits()) {
+        if (qore_registered_cell_holds(rw.cell->val, rw.orig)) {
             continue;
         }
         fail.reason = QRMR_CHANGED;
@@ -10090,7 +10118,9 @@ void ClosureVarValue::remove(LValueRemoveHelper& lvrh) {
     // domain changes no registered variable; trusted (governed) code removes plain data only.  The flag is read with
     // the lock held, as in getLValue()
     if (registered.load(std::memory_order_acquire)) [[unlikely]] {
-        if (!qore_registered_cell_removal_allowed(id, val.getValue(), lvrh.getExceptionSink())) {
+        // referenced: a natively stored scalar can be returned in a new node (qore#9804)
+        ValueHolder cur(val.getReferencedValue(), lvrh.getExceptionSink());
+        if (!qore_registered_cell_removal_allowed(id, *cur, lvrh.getExceptionSink())) {
             return;
         }
     }

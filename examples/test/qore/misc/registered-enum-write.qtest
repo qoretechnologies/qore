@@ -35,6 +35,13 @@ class Holder {
     }
 }
 
+#! an object that a write has to mark
+class Box {
+    public {
+        auto v = 1;
+    }
+}
+
 public class RegisteredEnumWriteTest inherits QUnit::Test {
     private {
         const Key = "registered-enum-write";
@@ -50,6 +57,9 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
         addTestCase("captured variables of a registered closure", \captureTest());
         addTestCase("writes that fail", \failedTest());
         addTestCase("writes of sandboxed code that are refused", \refusedTest());
+        addTestCase("writes that would drop an object", \droppedTest());
+        addTestCase("writes that wait", \waitTest());
+        addTestCase("large numbers in captured variables", \numberTest());
         addTestCase("concurrent writes", \concurrentTest());
         set_return_value(main());
     }
@@ -81,7 +91,10 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
         for (int i = 0; i < Passes; ++i) {
             c();
         }
-        assertEq(before, counts(), name);
+        # a release build has no counts: there the callers' own assertions are the test
+        if (before) {
+            assertEq(before, counts(), name);
+        }
     }
 
     memberTest() {
@@ -214,6 +227,139 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
         h.v = NOTHING;
         h.h = {};
         h.l = ();
+    }
+
+    droppedTest() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse("%modern\n"
+            "string sub run(code c) { try { c(); } catch (hash<ExceptionInfo> ex) { return ex.err; }"
+            " return 'changed'; }\n", "tenant");
+        # sandboxed code removes no object from a registered object or variable: the copy that holds the enum is
+        # released
+        balanced("a member", sub () {
+            Box b();
+            h.v = b;
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("run", sub () { h.v = Label::First; }));
+            assertTrue(h.v == b);
+            h.v = NOTHING;
+        });
+        auto cv;
+        code c = auto sub () { return cv; };
+        string key = Key + "-dropped";
+        set_app_registry(key, c);
+        on_exit set_app_registry(key, NOTHING);
+        balanced("a captured variable", sub () {
+            Box b();
+            cv = b;
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("run", sub () { cv = Label::First; }));
+            assertTrue(c() == b);
+            cv = NOTHING;
+        });
+    }
+
+    #! the walk of the new value finds an object busy: the write is made to a copy, and the object's lock is released
+    waitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        on_exit call_function("dbg_registered_write_wait_hook");
+        code wait = sub (code<nothing()> meanwhile, code<nothing()> write) {
+            int waits = 0;
+            call_function("dbg_registration_walk_busy");
+            call_function("dbg_registered_write_wait_hook", sub () { ++waits; meanwhile(); });
+            write();
+            assertEq(1, waits, "the write waited");
+        };
+        balanced("a key with an enum", sub () {
+            Box b();
+            h.h = {"a": Label::First, "b": 1};
+            wait(sub () { }, sub () { h.h.a = b; });
+            assertTrue(h.h.a == b);
+            h.h = {};
+        });
+        balanced("a list element with an enum", sub () {
+            Box b();
+            h.l = (Label::First, 1);
+            wait(sub () { }, sub () { h.l[0] = b; });
+            assertTrue(h.l[0] == b);
+            h.l = ();
+        });
+        balanced("a member that another thread changes", sub () {
+            Box b();
+            h.v = Label::First;
+            wait(sub () { in_thread(sub () { h.v = Count::One; }); }, sub () { h.v = b; });
+            assertTrue(h.v == b);
+            h.v = NOTHING;
+        });
+        balanced("a change that is refused", sub () {
+            Box b();
+            h.l = (Label::First, 1);
+            wait(sub () { in_thread(sub () { h.l = (1, "a"); }); }, sub () {
+                assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { h.l[0] = b; });
+            });
+            assertEq((1, "a"), h.l);
+            h.l = ();
+        });
+    }
+
+    #! numbers that a variable stores natively but that are read in a node of their own: a write releases it
+    numberTest() {
+        auto iv = 1;
+        auto fv = 1.0;
+        code c = list<auto> sub () { return (iv, fv); };
+        string key = Key + "-numbers";
+        set_app_registry(key, c);
+        on_exit set_app_registry(key, NOTHING);
+        const int Big = 1 << 50;
+        for (int i = 0; i < 20; ++i) {
+            iv = Big + i;
+            ++iv;
+            fv = -@nan@;
+            assertEq(Big + i + 1, c()[0]);
+            assertEq(Big + i + 1, remove iv);
+            remove fv;
+            assertEq((NOTHING, NOTHING), c());
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        # the variable is read again after a wait: an unchanged number is not taken for a change of another thread
+        on_exit call_function("dbg_registered_write_wait_hook");
+        Box b();
+        int waits = 0;
+        code hook = sub () { ++waits; };
+        iv = Big;
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", hook);
+        iv = b;
+        assertTrue(c()[0] == b);
+        fv = -@nan@;
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", hook);
+        fv = b;
+        assertTrue(c()[1] == b);
+        assertEq(2, waits, "both writes waited");
+        iv = NOTHING;
+        fv = NOTHING;
+        # and a changed one is
+        iv = Big;
+        call_function("dbg_registration_walk_busy");
+        call_function("dbg_registered_write_wait_hook", sub () { in_thread(sub () { iv = Big + 1; }); });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { iv = b; });
+        assertEq(Big + 1, c()[0]);
+    }
+
+    #! runs the code in a thread of its own
+    private static in_thread(code<nothing()> c) {
+        Queue done();
+        background sub () {
+            on_exit done.push(True);
+            c();
+        }();
+        done.get();
     }
 
     concurrentTest() {
