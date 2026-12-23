@@ -51,6 +51,7 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("SqlUtilBulkUpdateClosureLists", "1.0", \ARGV) {
+        addTestCase("Oracle fixtures follow native module availability", \oracleFixtures());
         addTestCase("one statement per row", \perRow());
         addTestCase("array binds", \arrayBinds());
         addTestCase("PostgreSQL unnest", \unnest());
@@ -63,7 +64,13 @@ class SqlUtilBulkUpdateClosureListsTest inherits QUnit::Test {
     }
 
     globalSetUp() {
-        tables = get_list_value_tables();
+        tables = get_list_value_tables(True);
+    }
+
+    private oracleFixtures() {
+        bool available = get_module_hash().hasKey("oracle");
+        assertEq(available, tables.hasKey("oracle"));
+        assertEq(available, tables.hasKey("oracle-jdbc"));
     }
 
     #! returns the statement of a driver that updates one row
