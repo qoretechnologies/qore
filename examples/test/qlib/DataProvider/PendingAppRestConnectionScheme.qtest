@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires ConnectionProvider
+%requires DataProvider
+%requires RestClient
+%requires MailgunRestClient
+
+%exec-class PendingAppRestConnectionSchemeTest
+
+#! Pending applications whose initialization registers a connection scheme with a class based on RestClientIo
+/** The registration checks what the class reaches, including what RestClient keeps for sealed OAuth2 credentials of
+    code that may not read external information; such credentials exist before an application is used
+*/
+class PendingAppRestConnectionSchemeTest inherits QUnit::Test {
+    private {
+        #! source of the Programs that use an application
+        const ReaderSource = "%requires DataProvider
+string sub read_app(string name) {
+    return DataProviderActionCatalog::getAppEx(name).display_name;
+}
+";
+    }
+
+    constructor() : QUnit::Test("PendingAppRestConnectionSchemeTest", "1.0", \ARGV) {
+        addTestCase("the host uses the application first", \hostTest());
+        addTestCase("a background thread uses the application first", \threadTest());
+        addTestCase("a sandboxed caller uses the application first", \sandboxTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the default CA certificates: only the one of the file, as the system may have none
+        TmpDir ca_dir("qore-sealed-ca-");
+        hash<string, string> ca_env = {
+            "SSL_CERT_FILE": normalize_dir(get_script_dir()) + "/../RestClient/sealed-oauth2-localhost.pem",
+            "SSL_CERT_DIR": ca_dir.path,
+        };
+        hash<auto> old_env = map {$1: ENV{$1}}, keys ca_env, ENV.hasKey($1);
+        on_exit map old_env.hasKey($1) ? setenv($1, old_env{$1}) : unsetenv($1), keys ca_env;
+        map setenv($1.key, $1.value), ca_env.pairIterator();
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain("tenant");
+        Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
+        p.setSandboxManager(sm);
+        p.parse("%requires RestClient
+string sub create() {
+    SealedOAuth2Credentials creds({
+        'client_id': 'id',
+        'client_secret': 'secret',
+        'token_url': 'https://auth.example.com/token',
+    });
+    return creds.getClientId();
+}", "sealed-credentials-caller");
+        assertEq("id", p.callFunction("create"));
+    }
+
+    hostTest() {
+        registerPending("RestSchemeHost", "restschemehost");
+        string result = DataProviderActionCatalog::getAppEx("RestSchemeHost").display_name;
+        checkApp("RestSchemeHost", "restschemehost", result);
+    }
+
+    threadTest() {
+        registerPending("RestSchemeThread", "restschemethread");
+        Queue q();
+        background sub () {
+            try {
+                q.push(DataProviderActionCatalog::getAppEx("RestSchemeThread").display_name);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        checkApp("RestSchemeThread", "restschemethread", q.get());
+    }
+
+    sandboxTest() {
+        registerPending("RestSchemeSandbox", "restschemesandbox");
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        Program p(PO_MODERN);
+        p.setSandboxManager(sm);
+        p.parse(ReaderSource, "app-reader");
+        checkApp("RestSchemeSandbox", "restschemesandbox", p.callFunction("read_app", "RestSchemeSandbox"));
+    }
+
+    #! checks what the first user of the application got, and what the host gets then
+    private checkApp(string name, string scheme, string first_result) {
+        assertEq("Test " + name, first_result);
+        assertEq(scheme, DataProviderActionCatalog::getAppEx(name).scheme);
+        assertEq("MailgunRestConnection", ConnectionSchemeCache::getSchemeEx(scheme).cls.getName());
+    }
+
+    private static registerPending(string name, string scheme) {
+        DataProviderActionCatalog::registerPendingApp(name, sub () {
+            ConnectionSchemeCache::registerScheme(scheme, <ConnectionSchemeInfo>{
+                "display_name": "Test " + name,
+                "short_desc": "test scheme",
+                "desc": "test scheme",
+                "cls": Class::forName("MailgunRestClient::MailgunRestConnection"),
+                "schemes": {scheme: True},
+                "base_scheme_map": {"https": scheme},
+                "options": {},
+                "required_options": "",
+                "auto_url": True,
+            });
+            DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+                "name": name,
+                "display_name": "Test " + name,
+                "short_desc": "test application",
+                "desc": "test application",
+                "scheme": scheme,
+                "groups": (DataProvider::AppGroup::ApiIntegration,),
+                "logo": "<svg/>",
+                "logo_file_name": "test.svg",
+                "logo_mime_type": "image/svg+xml",
+            });
+        }, get_script_path());
+    }
+}

@@ -29,6 +29,10 @@ Secrets that trusted code supplies are sealed: used for the client's token reque
   request reads no file, so it works under the filesystem policy of any caller (a sandboxed tenant), and code that can
   change the process environment (`SSL_CERT_FILE`) or the files cannot make another CA trusted. The object must be
   created in trusted code.
+- Code that may not read external information gets one default trust store, which the class keeps for the process
+  (`restricted_trust_store`): it is made at the first such use, from the environment and the files of that time, and a
+  failed attempt keeps nothing. Every caller gets it, so it is made in a trusted build
+  (`SandboxManager::createTrustedBuildCall()`) and belongs to the module, not to the first caller (#9865).
 - `SealedOAuth2PollOperation` wraps the non-blocking request: its output has only `code`, a JSON `response-body` with
   the token fields (or only the OAuth2 `error` code), a JSON `content-type` header and the response URIs.
 - Code that a sandbox governs cannot read the members (also not with the reflection module); trusted code can read

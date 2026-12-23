@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.21";
+    version = "2.22";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -352,6 +352,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_22 RestClient v2.22
+    - the default trust store that is kept for
+      @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" objects belongs to the module; applications
+      and connection schemes with REST client classes can be registered before and after it is made
+      (<a href="https://github.com/qoretechnologies/qore/issues/9865">issue 9865</a>)
 
     @section restclientv2_21 RestClient v2.21
     - the token signer of a client or a connection applies to the settings that it was set with: after a change of the
@@ -4920,12 +4926,14 @@ public final class SealedOAuth2Credentials {
         timeout timeout_ms;
         timeout connect_timeout_ms;
 
-        #! a capability, created when the module is loaded, that returns the CA certificates that TLS connections
-        #! trust by default; takes no arguments (qore#9153)
+        #! a capability, created when the module is loaded, that makes a trust store of the module's own with the CA
+        #! certificates that TLS connections trust by default; takes no arguments (qore#9153); the environment and the
+        #! files are read when it is called, at the first use, not when the module is loaded
         static *code default_trust_store_call = SealedOAuth2Credentials::initDefaultTrustStoreCall();
 
         #! the CA certificates that TLS connections trusted by default at the first use by code that may not read
-        #! external information; set by getDefaultTrustStore() under restricted_trust_store_lock (qore#9153)
+        #! external information; set by getDefaultTrustStore() under restricted_trust_store_lock (qore#9153); made by
+        #! default_trust_store_call only, as it is kept for every caller (qore#9865)
         static *SSLTrustStore restricted_trust_store;
 
         #! the lock of restricted_trust_store
@@ -5028,7 +5036,8 @@ public final class SealedOAuth2Credentials {
     /** the default CA locations are external information: code that may not read it gets the certificates that were
         trusted by default when such code first created an object without CA certificates; they are read then, once,
         with the capability of the module, and a failure is retried by the next such use; that code learns only
-        whether default CA certificates could be read (qore#9153)
+        whether default CA certificates could be read (qore#9153); the trust store that is kept is the module's own
+        and records nothing of the caller (qore#9865)
     */
     private:internal static SSLTrustStore getDefaultTrustStore() {
         if (SandboxManager::callerMayReadExternalInfo()) {
@@ -5053,9 +5062,10 @@ public final class SealedOAuth2Credentials {
         return restricted_trust_store;
     }
 
-    #! Returns the capability that returns the CA certificates that TLS connections trust by default
-    /** Called when the module is loaded (see
-        @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"); the module
+    #! Returns the capability that makes the trust store that is kept for code that may not read external information
+    /** Called when the module is loaded.  It is a trusted build (see
+        @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()"), as what it
+        makes is kept for every caller; an object made in a system-policy call would belong to the caller.  The module
         calls the method by name, so that it can be loaded by any Program: when it is loaded first by code that may
         not create the capability, there is none, and code that may not read external information must give the CA
         certificates of the token endpoint
@@ -5064,12 +5074,16 @@ public final class SealedOAuth2Credentials {
     */
     private:internal static *code initDefaultTrustStoreCall() {
         try {
-            return call_static_method("SandboxManager", "createSystemPolicyCall", SSLTrustStore sub () {
-                return SSLTrustStore::getDefault();
-            });
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                \SealedOAuth2Credentials::buildDefaultTrustStore());
         } catch (hash<ExceptionInfo> ex) {
             # no capability: code that may not read external information must give the CA certificates
         }
+    }
+
+    #! Makes a trust store with the CA certificates that TLS connections trust by default; see default_trust_store_call
+    private:internal static SSLTrustStore buildDefaultTrustStore() {
+        return SSLTrustStore::getDefault();
     }
 
     #! Returns the OAuth2 client ID
