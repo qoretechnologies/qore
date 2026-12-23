@@ -1,0 +1,705 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A streamed request whose body cannot be completed is ended as incomplete: the server never gets the data sent until
+    then as a whole body (qore#9734)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+%requires ../../../TestConnectionCount.qm
+%requires ../../../RawHttp2TestServer.qm
+
+%exec-class HttpClientFailedUploadTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! The timeout of the clients: longer than the guard, so that no timeout ends a wait of the test
+const ClientTimeout = 10m;
+
+#! An HTTP/1.1 server that reports each request, and how the body of the last one on a connection ended
+/** "/early" is answered before its body is read
+*/
+class UploadServer {
+    public {
+        int port;
+        #! the path and the body of each whole request; "incomplete" if the connection ended in the body
+        Queue events();
+        #! an entry for each body that has started
+        Queue started();
+    }
+
+    private {
+        Socket listener();
+        Mutex m();
+        list<Socket> socks = ();
+        bool stop = False;
+        Counter running();
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    shutdown() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection of its own wakes the accept call up
+        Socket wake();
+        wake.connect("127.0.0.1:" + port, Guard);
+        wake.close();
+        list<Socket> open;
+        {
+            AutoLock al(m);
+            open = socks;
+        }
+        map $1.close(), open;
+        if (running.waitForZero(Guard)) {
+            throw "TEST-ERROR", "the server did not stop";
+        }
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        try {
+            while (True) {
+                Socket s = listener.accept();
+                {
+                    # checked first: the connection of shutdown() can be closed already
+                    AutoLock al(m);
+                    if (stop) {
+                        break;
+                    }
+                }
+                if (TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
+                AutoLock al(m);
+                if (stop) {
+                    break;
+                }
+                socks += s;
+                running.inc();
+                background serve(s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the listener was closed
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit {
+            s.close();
+            running.dec();
+        }
+        while (True) {
+            hash<auto> req;
+            try {
+                req = s.readHTTPHeader();
+            } catch (hash<ExceptionInfo> ex) {
+                # the connection has ended between two requests
+                return;
+            }
+            bool early = req.path == "/early";
+            if (early && !answer(s)) {
+                return;
+            }
+            *string body = req."transfer-encoding" == "chunked" ? readBody(s) : "";
+            events.push(req.path + ": " + (body ?? "incomplete"));
+            if (!exists body) {
+                return;
+            }
+            if (!early && !answer(s)) {
+                return;
+            }
+        }
+    }
+
+    #! sends a whole response; returns False if the connection has ended
+    private static bool answer(Socket s) {
+        try {
+            s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain", "Connection": "keep-alive"}, "ok");
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    #! returns the body, or nothing if the connection ended before the last chunk
+    private *string readBody(Socket s) {
+        string raw;
+        while (raw !~ /(^|\r\n)0\r\n\r\n$/) {
+            binary data;
+            try {
+                data = s.recvBinary(0);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!data) {
+                return;
+            }
+            if (raw == "") {
+                started.push(True);
+            }
+            raw += data.toString();
+        }
+        # each chunk is a line with its size and a line with its data
+        list<string> lines = split("\r\n", raw);
+        string body;
+        for (int i = 1; i < lines.size(); i += 2) {
+            body += lines[i];
+        }
+        return body;
+    }
+}
+
+#! Reports the HTTP version, the client's port, the path and the body of each request passed to it
+class UploadHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue events();
+        #! how the body of "/early" ended, which is answered before
+        Queue early();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return cx.raw_path == "/early";
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/early") {
+            Socket sock = cx."header-info".sock;
+            int session_id = cx."header-info".session_id;
+            int stream_id = cx."header-info".stream_id;
+            string str = sock.readQuicStreamDataBlock(session_id, stream_id, Guard).toString();
+            # the whole response; the handler goes on reading, so that the server does not end the stream
+            sock.submitQuicResponse(session_id, stream_id, 200, {"content-type": "text/plain"}, "ok");
+            try {
+                while (*binary data = sock.readQuicStreamDataBlock(session_id, stream_id, Guard)) {
+                    str += data.toString();
+                }
+                early.push(str + ", ended");
+            } catch (hash<ExceptionInfo> ex) {
+                early.push(str + ", " + ex.err);
+            }
+            return <HttpResponseInfo>{"reply_sent": True};
+        }
+        string version = cx."header-info".http3 ? "3" : (cx."header-info".http2 ? "2" : "1");
+        events.push(sprintf("%s:%d %s: %s", version, cx."peer-info".port, cx.raw_path, string(body ?? "")));
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! The parts of a body are given by a closure
+class PartStream inherits InputStream {
+    private {
+        code get;
+    }
+
+    constructor(code get) {
+        self.get = get;
+    }
+
+    *binary read(int limit) {
+        *string str = get();
+        return str ? binary(str) : NOTHING;
+    }
+
+    int peek() {
+        return -1;
+    }
+}
+
+public class HttpClientFailedUploadTest inherits QUnit::Test {
+    private {
+        #! what keeps the body from being completed, and the error that the caller gets
+        const Failures = {
+            "send callback": "UPLOAD-ERROR",
+            "type of the callback's result": "HTTP-CLIENT-CALLBACK-ERROR",
+            "input stream": "UPLOAD-ERROR",
+            "trailer callback": "UPLOAD-ERROR",
+            "thread cancelled": "THREAD-CANCELLED",
+        };
+
+        HttpServer https;
+        UploadHandler handler();
+        int port;
+    }
+
+    constructor() : Test("HttpClientFailedUploadTest", "1.0", \ARGV) {
+        addTestCase("HTTP/1.1: the server gets no end of the body", \http1Test());
+        addTestCase("HTTP/2: the stream is reset without its end", \http2FramesTest());
+        addTestCase("HTTP/2: the response has started", \http2StartedTest());
+        addTestCase("HTTP/2: the request is not processed", \http2Test());
+        addTestCase("HTTP/3: the request is not processed", \http3Test());
+        addTestCase("the client is disconnected during the upload", \disconnectTest());
+        addTestCase("HTTP/1.1: the request was answered before", \http1EarlyTest());
+        addTestCase("HTTP/2: the request was answered before", \http2EarlyTest());
+        addTestCase("HTTP/3: the request was answered before", \http3EarlyTest());
+        addTestCase("HTTP/2: the source fails at its first call", \http2FirstCallTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        https = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        https.setDefaultHandler("upload", handler);
+        port = https.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        https.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        https.stop();
+        delete https;
+    }
+
+    private skipIfNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+    }
+
+    private static HTTPClient connected(string url, *string http2_mode) {
+        HTTPClient hc({
+            "url": url,
+            "timeout": ClientTimeout,
+            "connect_timeout": ClientTimeout,
+        });
+        if (http2_mode) {
+            hc.setHttp2Mode(http2_mode);
+        }
+        hc.connect();
+        return hc;
+    }
+
+    private HTTPClient connectedSecure(string version) {
+        HTTPClient hc({
+            "url": "https://127.0.0.1:" + port,
+            "http_version": version,
+            "timeout": ClientTimeout,
+            "connect_timeout": ClientTimeout,
+            "ssl_verify_cert": False,
+        });
+        hc.connect();
+        # all requests are made on this connection
+        hc.setPersistent();
+        return hc;
+    }
+
+    #! sends the parts with the send callback or with the input stream
+    private static upload(HTTPClient hc, string path, bool stream, code get, *code get_trailers) {
+        if (stream) {
+            hc.sendChunked(new BinaryOutputStream(), new PartStream(get), "POST", 4096, path, NOTHING, NOTHING, NOTHING,
+                NOTHING, NOTHING, get_trailers);
+        } else {
+            hc.sendWithSendCallback(get, "POST", path);
+        }
+    }
+
+    #! an upload that fails after its first part
+    /** @param hc the client
+        @param how a key of Failures
+        @param before run before the failure
+        @param path the path of the request
+        @return the error
+    */
+    private static *string failUpload(HTTPClient hc, string how, *code before, string path = "/failed") {
+        int calls = 0;
+        code failure = auto sub () {
+            if (before) {
+                before();
+            }
+            switch (how) {
+                case "type of the callback's result":
+                    return 1;
+                case "thread cancelled":
+                    {
+                        # a thread cannot cancel itself; the wait ends when the other thread has cancelled this one
+                        int tid = gettid();
+                        background cancel_thread(tid, "test");
+                        new Counter(1).waitForZero(Guard);
+                    }
+                    break;
+            }
+            throw "UPLOAD-ERROR", "the source of the body failed";
+        };
+        code get = auto sub () {
+            if (!calls++) {
+                return "first";
+            }
+            return how == "trailer callback" ? NOTHING : failure();
+        };
+        try {
+            upload(hc, path, how == "input stream" || how == "trailer callback", get, failure);
+        } catch (hash<ExceptionInfo> ex) {
+            if (how == "thread cancelled") {
+                clear_thread_cancel();
+            }
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    #! an upload that is completed
+    private static good(HTTPClient hc, bool stream) {
+        list<string> parts = ("one ", "two");
+        upload(hc, "/good", stream, *string sub () { return shift parts; });
+    }
+
+    http1Test() {
+        skipIfNoDebug();
+        UploadServer server();
+        on_exit server.shutdown();
+        # its requests are served by the same I/O thread
+        HTTPClient other = connected(server.getUrl());
+        on_exit delete other;
+        foreach string how in (keys Failures) {
+            HTTPClient hc = connected(server.getUrl());
+            on_exit delete hc;
+            Counter reached(1);
+            Counter release(1);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                call_function("dbg_http_hold_clear");
+            }
+            call_function("dbg_http_hold_at", "close", reached, release);
+            Queue results();
+            background sub () {
+                results.push(failUpload(hc, how, sub () { server.started.get(Guard); }) ?? "no error");
+            }();
+            # the client is about to close the connection: the I/O thread sends what is queued for it before that
+            assertEq(0, reached.waitForZero(Guard), how);
+            for (int i = 0; i < 2; ++i) {
+                other.get("/other");
+                assertEq("/other: ", server.events.get(Guard), how);
+            }
+            release.dec();
+            assertEq(Failures{how}, results.get(Guard), how);
+            assertEq("/failed: incomplete", server.events.get(Guard), how);
+
+            # the client can be used again
+            foreach bool stream in ((False, True)) {
+                good(hc, stream);
+                assertEq("/good: one two", server.events.get(Guard), how);
+                server.started.get(Guard);
+            }
+        }
+    }
+
+    #! returns what the server gets of the first request on a new connection until it ends or is reset
+    private static hash<auto> readUpload(RawHttp2TestServer::RawHttp2Listener listener, Counter first) {
+        hash<auto> rv = {"body": "", "ended": False, "reset": False};
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                switch (f.type) {
+                    case RawHttp2TestServer::FrameData:
+                        rv.body += f.payload.toString();
+                        if (first.getCount()) {
+                            first.dec();
+                        }
+                    # fall through to the flag, which both frames can have
+                    case RawHttp2TestServer::FrameHeaders:
+                        if (f.flags & RawHttp2TestServer::FlagEndStream) {
+                            rv.ended = True;
+                        }
+                        break;
+                    case RawHttp2TestServer::FrameRstStream:
+                        rv.reset = True;
+                        return rv;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv.closed = True;
+        }
+        return rv;
+    }
+
+    http2FramesTest() {
+        foreach string how in (keys Failures) {
+            RawHttp2TestServer::RawHttp2Listener listener();
+            on_exit listener.close();
+            Counter first(1);
+            Queue results();
+            background sub () {
+                results.push(readUpload(listener, first));
+            }();
+            HTTPClient hc = connected(listener.getUrl(), "h2c");
+            on_exit delete hc;
+            assertEq(Failures{how}, failUpload(hc, how, sub () { first.waitForZero(Guard); }), how);
+            assertEq({"body": "first", "ended": False, "reset": True}, results.get(Guard), how);
+        }
+    }
+
+    #! an HTTP/2 server that answers the first data with a response header, without the end of the response
+    /** @param listener the server
+        @param events gets the body and the end of the upload: "ended" or "reset"
+        @param started decremented when the client has read the response header
+    */
+    private static serveStarted(RawHttp2TestServer::RawHttp2Listener listener, Queue events, Counter started) {
+        string body;
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                if (f.type == RawHttp2TestServer::FrameData) {
+                    if (body == "") {
+                        conn.respondHeaders(f.stream_id);
+                        # the client reads the PING after the header, before it acknowledges it
+                        conn.sendFrame(RawHttp2TestServer::FramePing, 0, 0, binary("12345678"));
+                    }
+                    body += f.payload.toString();
+                    if (f.flags & RawHttp2TestServer::FlagEndStream) {
+                        events.push(body + ": ended");
+                    }
+                } else if (f.type == RawHttp2TestServer::FrameRstStream) {
+                    events.push(body + ": reset");
+                } else if (f.type == RawHttp2TestServer::FramePing && (f.flags & RawHttp2TestServer::FlagAck)) {
+                    started.dec();
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            events.push("closed");
+        }
+    }
+
+    http2StartedTest() {
+        foreach string how in (keys Failures) {
+            RawHttp2TestServer::RawHttp2Listener listener();
+            on_exit listener.close();
+            Counter started(1);
+            Queue events();
+            background serveStarted(listener, events, started);
+            HTTPClient hc = connected(listener.getUrl(), "h2c");
+            on_exit delete hc;
+            int rc = -1;
+            assertEq(Failures{how}, failUpload(hc, how, sub () { rc = started.waitForZero(Guard); }), how);
+            assertEq(0, rc, how + ": the client had the response header");
+            assertEq("first: reset", events.get(Guard), how);
+        }
+    }
+
+    http2Test() {
+        handlerTest("2");
+    }
+
+    http3Test() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        handlerTest("3");
+    }
+
+    #! the handler is called for the requests after the failed one, on the same connection, and not for the failed one
+    private handlerTest(string version) {
+        HTTPClient hc = connectedSecure(version);
+        on_exit delete hc;
+        hc.get("/start");
+        string start = handler.events.get(Guard);
+        string connection = start.split(" ")[0];
+        assertEq(version, start.split(":")[0]);
+        assertEq(connection + " /start: ", start);
+        foreach string how in (keys Failures) {
+            assertEq(Failures{how}, failUpload(hc, how), how);
+            foreach bool stream in ((False, True)) {
+                good(hc, stream);
+                assertEq(connection + " /good: one two", handler.events.get(Guard), how);
+            }
+        }
+        assertEq(0, handler.events.size());
+    }
+
+    #! the connection is closed while the source gives the body, which can then not be completed
+    disconnectTest() {
+        foreach bool end in ((False, True)) {
+            string label = end ? "the body ends" : "another part follows";
+            # HTTP/1.1
+            {
+                UploadServer server();
+                on_exit server.shutdown();
+                HTTPClient hc = connected(server.getUrl());
+                on_exit delete hc;
+                assertDisconnected(hc, end, label, sub () { server.started.get(Guard); });
+                good(hc, False);
+                list<string> events = (server.events.get(Guard), server.events.get(Guard));
+                # the server can see the end of the first connection after the request on the second one
+                assertEq(("/failed: incomplete", "/good: one two"), sort(events), label);
+            }
+            # HTTP/2
+            {
+                RawHttp2TestServer::RawHttp2Listener listener();
+                on_exit listener.close();
+                Counter first(1);
+                Queue results();
+                background sub () {
+                    results.push(readUpload(listener, first));
+                }();
+                HTTPClient hc = connected(listener.getUrl(), "h2c");
+                on_exit delete hc;
+                assertDisconnected(hc, end, label, sub () { first.waitForZero(Guard); });
+                hash<auto> rv = results.get(Guard);
+                assertEq("first", rv.body, label);
+                assertFalse(rv.ended, label);
+            }
+        }
+    }
+
+    private assertDisconnected(HTTPClient hc, bool end, string label, code before) {
+        int calls = 0;
+        code get = *string sub () {
+            if (!calls++) {
+                return "first";
+            }
+            before();
+            hc.disconnect();
+            return end ? NOTHING : "second";
+        };
+        *string err;
+        try {
+            upload(hc, "/failed", False, get);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertTrue(exists err, label + ": the caller gets an error");
+    }
+
+    #! an upload that fails after the client has received the whole response
+    private failAnswered(HTTPClient hc) {
+        # the I/O thread has completed the request
+        Counter answered(1);
+        on_exit call_function("dbg_http_hold_clear");
+        call_function("dbg_http_hold_at", "after-recv-accounting", answered, new Counter());
+        int rc = -1;
+        assertEq("UPLOAD-ERROR", failUpload(hc, "send callback", sub () { rc = answered.waitForZero(Guard); }, "/early"));
+        assertEq(0, rc, "the client had the response");
+    }
+
+    http1EarlyTest() {
+        skipIfNoDebug();
+        UploadServer server();
+        on_exit server.shutdown();
+        HTTPClient hc = connected(server.getUrl());
+        on_exit delete hc;
+        failAnswered(hc);
+        assertEq("/early: incomplete", server.events.get(Guard));
+        good(hc, False);
+        assertEq("/good: one two", server.events.get(Guard));
+    }
+
+    #! an HTTP/2 server that reports how each stream of its only connection ended
+    /** @param listener the server
+        @param events gets the stream ID, the body and the end of each request: "ended" or "reset"
+        @param early True to answer a request with a body when its first data arrive
+    */
+    private static serveStreams(RawHttp2TestServer::RawHttp2Listener listener, Queue events, bool early = False) {
+        hash<string, string> bodies;
+        hash<string, bool> answered;
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                string id = string(f.stream_id);
+                switch (f.type) {
+                    case RawHttp2TestServer::FrameHeaders:
+                        bodies{id} = "";
+                        break;
+                    case RawHttp2TestServer::FrameData:
+                        bodies{id} += f.payload.toString();
+                        if (early && !answered{id}) {
+                            answered{id} = True;
+                            conn.respond(f.stream_id, "ok");
+                        }
+                        break;
+                    case RawHttp2TestServer::FrameRstStream:
+                        events.push(sprintf("%d %s: reset", f.stream_id, bodies{id} ?? "no request"));
+                        continue;
+                    default:
+                        continue;
+                }
+                if (f.flags & RawHttp2TestServer::FlagEndStream) {
+                    events.push(sprintf("%d %s: ended", f.stream_id, bodies{id}));
+                    if (!answered{id}) {
+                        conn.respond(f.stream_id, "ok");
+                    }
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            events.push("closed");
+        }
+    }
+
+    http2EarlyTest() {
+        skipIfNoDebug();
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Queue events();
+        background serveStreams(listener, events, True);
+        HTTPClient hc = connected(listener.getUrl(), "h2c");
+        on_exit delete hc;
+        failAnswered(hc);
+        assertEq("1 first: reset", events.get(Guard));
+        good(hc, False);
+        assertEq("3 one two: ended", events.get(Guard), "the connection is used again");
+    }
+
+    http3EarlyTest() {
+        skipIfNoDebug();
+        if (!Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        HTTPClient hc = connectedSecure("3");
+        on_exit delete hc;
+        hc.get("/start");
+        string connection = handler.events.get(Guard).split(" ")[0];
+        failAnswered(hc);
+        assertEq("first, HTTP-BODY-INCOMPLETE", handler.early.get(Guard));
+        good(hc, False);
+        assertEq(connection + " /good: one two", handler.events.get(Guard));
+    }
+
+    #! the source fails before it gives any data: the header may have been sent or not when the request is given up
+    /** The server must not get a reset of a stream that it does not know, which ends the connection
+    */
+    http2FirstCallTest() {
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Queue events();
+        background serveStreams(listener, events);
+        HTTPClient hc = connected(listener.getUrl(), "h2c");
+        on_exit delete hc;
+        assertThrows("UPLOAD-ERROR", sub () {
+            upload(hc, "/failed", False, sub () { throw "UPLOAD-ERROR", "the source of the body failed"; });
+        });
+        good(hc, False);
+        string event = events.get(Guard);
+        if (event == "1 : reset") {
+            event = events.get(Guard);
+        }
+        assertEq("3 one two: ended", event);
+    }
+}

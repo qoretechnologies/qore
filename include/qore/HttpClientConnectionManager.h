@@ -418,6 +418,9 @@ public:
         observed a fatal error).  Closes the underlying poll op and the
         controller submission, then removes from the pool and derefs.
 
+        A cancellation of the calling thread is deferred until the connection is closed (see
+        @ref QoreCancelDeferralHelper).
+
         @param conn the connection to close and evict
         @param xsink exception sink
     */

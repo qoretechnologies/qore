@@ -786,6 +786,7 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
         return nullptr;
     }
     setup_guard.markSubmitted();
+    HttpStreamedSubmitGuard submit_guard(this, stream_id);
 
     // Wake the I/O controller
     if (sock_obj) {
@@ -821,6 +822,7 @@ QoreHashNode* Http1ClientConnection::submitRequestStreamingSend(const char* meth
             return nullptr;
         }
     }
+    submit_guard.dismiss();
     setup_guard.keepOpen();
     return result.release();
 }

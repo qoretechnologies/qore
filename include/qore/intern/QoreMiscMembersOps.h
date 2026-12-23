@@ -383,6 +383,37 @@ public:
 
 };
 
+//! Gives up a streamed request whose submission is not completed
+/** After the request was submitted, only an allocation can fail (std::bad_alloc).  The caller gets no stream ID then and
+    cannot give the request up, whose body would never end (qore#9734).
+*/
+class HttpStreamedSubmitGuard {
+public:
+    DLLLOCAL HttpStreamedSubmitGuard(HttpClientConnectionBase* conn, int64_t stream_id)
+            : conn(conn), stream_id(stream_id) {
+    }
+
+    DLLLOCAL ~HttpStreamedSubmitGuard() {
+        if (conn) {
+            ExceptionSink xsink;
+            conn->cancelRequest(stream_id, &xsink);
+            xsink.clear();
+        }
+    }
+
+    HttpStreamedSubmitGuard(const HttpStreamedSubmitGuard&) = delete;
+    HttpStreamedSubmitGuard& operator=(const HttpStreamedSubmitGuard&) = delete;
+
+    //! The caller has the stream ID and ends the request
+    DLLLOCAL void dismiss() {
+        conn = nullptr;
+    }
+
+private:
+    HttpClientConnectionBase* conn;
+    int64_t stream_id;
+};
+
 //! The library-internal operations of HttpClientConnectionBase (qore#4380)
 class qore_http_client_connection_base_ops {
 public:

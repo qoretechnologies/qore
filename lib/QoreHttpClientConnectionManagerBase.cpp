@@ -1928,6 +1928,11 @@ void HttpClientConnectionManagerBase::closeAndEvict(HttpClientConnectionBase* co
         return;
     }
 
+    // The caller can have a cancellation pending, as when the source of a streamed body was cancelled: it is deferred
+    // until the connection is closed and released, as in abandonRequest(), and raised at the caller's next
+    // cancellation point (qore#9734)
+    QoreCancelDeferralHelper cdh;
+
     // Find and remove from pool using the stashed pool key for O(1) lookup.
     {
         std::unique_lock<std::shared_mutex> wl(pool_lock_);

@@ -243,14 +243,9 @@ HttpClientConnectionBase::StreamingSendSetupGuard::~StreamingSendSetupGuard() {
     if (!conn || keep_open) {
         return;
     }
-    if (submitted) {
-        ExceptionSink xsink;
-        conn->pushSendData(nullptr, 0, &xsink);
-        xsink.clear();
-        conn->finishStreamingSend();
-    } else {
-        conn->finishStreamingSend();
-    }
+    // the regular end of the body is not sent for a request that was submitted, as the server would process it; the
+    // submitter gives the request up (HttpStreamedSubmitGuard; qore#9734)
+    conn->finishStreamingSend();
 }
 
 void HttpClientConnectionBase::StreamingSendSetupGuard::markSubmitted() {

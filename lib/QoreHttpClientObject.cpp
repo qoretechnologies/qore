@@ -8776,10 +8776,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     close_and_evict_conn();
                 }
             };
-            auto push_end_best_effort = [&]() {
-                ExceptionSink end_xsink;
-                conn->pushSendData(nullptr, 0, &end_xsink);
-                end_xsink.clear();
+            // ends the sending of a body that is not complete.  The regular end is not sent: the server would take the
+            // data that it has for the whole body.  The request is given up when the caller returns: the connection
+            // is closed (HTTP/1.1), or the stream is reset (HTTP/2 and HTTP/3; qore#9734)
+            auto end_incomplete_send = [&]() {
                 conn->finishStreamingSend();
             };
 
@@ -8857,7 +8857,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 while (true) {
                     ValueHolder res(send_callback->invoke(nullptr, xsink), xsink);
                     if (*xsink) {
-                        push_end_best_effort();
+                        end_incomplete_send();
                         close_channel_raw();
                         close_and_evict_if_unusable();
                         return nullptr;
@@ -8872,7 +8872,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             } else {
                                 conn->pushSendData(str->c_str(), str->size(), xsink);
                                 if (*xsink) {
-                                    push_end_best_effort();
+                                    end_incomplete_send();
                                     close_channel_raw();
                                     close_and_evict_if_unusable();
                                     return nullptr;
@@ -8887,7 +8887,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             } else {
                                 conn->pushSendData(b->getPtr(), b->size(), xsink);
                                 if (*xsink) {
-                                    push_end_best_effort();
+                                    end_incomplete_send();
                                     close_channel_raw();
                                     close_and_evict_if_unusable();
                                     return nullptr;
@@ -8904,7 +8904,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                                 "send_callback returned type '%s'; expected "
                                 "'string', 'binary', or NOTHING",
                                 res->getTypeName());
-                            push_end_best_effort();
+                            end_incomplete_send();
                             close_channel_raw();
                             close_and_evict_if_unusable();
                             return nullptr;
@@ -8930,7 +8930,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     int64 r = is->read(const_cast<void*>(buf->getPtr()),
                         chunk_size, xsink);
                     if (*xsink) {
-                        push_end_best_effort();
+                        end_incomplete_send();
                         close_channel_raw();
                         close_and_evict_if_unusable();
                         return nullptr;
@@ -8940,7 +8940,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     }
                     conn->pushSendData(buf->getPtr(), (size_t)r, xsink);
                     if (*xsink) {
-                        push_end_best_effort();
+                        end_incomplete_send();
                         close_channel_raw();
                         close_and_evict_if_unusable();
                         return nullptr;
@@ -8952,7 +8952,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             if (trailer_callback) {
                 ValueHolder trailer_result(trailer_callback->invoke(nullptr, xsink), xsink);
                 if (*xsink) {
-                    push_end_best_effort();
+                    end_incomplete_send();
                     close_channel_raw();
                     close_and_evict_if_unusable();
                     return nullptr;
@@ -8960,7 +8960,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 if (trailer_result->getType() == NT_HASH) {
                     conn->setTrailers(trailer_result->get<const QoreHashNode>(), xsink);
                     if (*xsink) {
-                        push_end_best_effort();
+                        end_incomplete_send();
                         close_channel_raw();
                         close_and_evict_if_unusable();
                         return nullptr;

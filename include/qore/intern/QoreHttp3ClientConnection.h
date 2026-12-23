@@ -247,7 +247,10 @@ private:
     int64_t handshake_timeout_ns_ = 0;
 
     //! Stream ID for the active streaming send request (-1 = none)
-    int64_t streaming_send_stream_id = -1;
+    /** Set and used by the thread that has the streaming-send slot; cancelRequest(), which any thread can call, clears it
+        if it is the ID of the cancelled request, and leaves that of a request submitted since (qore#9734)
+    */
+    std::atomic<int64_t> streaming_send_stream_id{-1};
 
     //! Wake the async I/O controller so pending QUIC writes are driven on the I/O thread.
     DLLLOCAL void wakeController() const;

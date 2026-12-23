@@ -2756,6 +2756,8 @@ hash<auto> msg = httpclient.sendWithSendCallback(callback, "POST", "/path", {"Co
 
     @note
     - The \c "Transfer-Encoding: chunked" header is automatically set with this method if no \c "Transfer-Encoding" header is already present
+    - If \a send_callback raises an exception, the request is ended as incomplete and the exception is
+      raised here: the server does not get the data sent until then as a whole body
     - For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
     - Over HTTP/2 and HTTP/3, the data returned by the callback waits for the server's flow control to let it go out:
       the callback is called for more data only when the stream's send buffer has room for it, so no data is dropped
@@ -3141,6 +3143,9 @@ httpclient.sendChunked(output_stream: output_stream, input_stream: input_stream,
     is received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written
     to an output stream and to a chunked body passed to a receive callback, which were previously delivered encoded
 
+    @note If \a input_stream or \a trailers_callback raises an exception, the request is ended as incomplete and the
+    exception is raised here: the server does not get the data sent until then as a whole body
+
     @note For possible exceptions when implicitly establishing a connection, see the Socket::connect() method (or Socket::connectSSL() for secure connections)
 
     @since %Qore 0.8.13
@@ -3241,6 +3246,8 @@ httpclient.sendWithCallbacks(send_callback, rcv_callback, "POST", "/path", {"Con
 
     @note
     - The \c "Transfer-Encoding: chunked" header is automatically set with this method if no \c "Transfer-Encoding" header is already present
+    - If \a send_callback raises an exception, the request is ended as incomplete and the exception is
+      raised here: the server does not get the data sent until then as a whole body
     - if a response is received while the chunked send operation is still in progress, an error is assumed, the send operation is aborted, and the response header is read immediately and the \c send_aborted flag is set in the argument to \a receive_callback
     - A response body with a content coding (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd) is decoded as it is
       received, unless the \c encoding_passthru option is set; since %Qore 3.0, this also applies to a body written

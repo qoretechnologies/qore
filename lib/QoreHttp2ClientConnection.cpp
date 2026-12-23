@@ -649,6 +649,7 @@ QoreHashNode* Http2ClientConnection::submitRequestStreamingSend(const char* meth
     // Store stream_id for subsequent pushSendData/setTrailers calls
     streaming_send_stream_id = stream_id;
     setup_guard.markSubmitted();
+    HttpStreamedSubmitGuard submit_guard(this, stream_id);
 
     // Wake the I/O controller
     wakeController();
@@ -669,6 +670,7 @@ QoreHashNode* Http2ClientConnection::submitRequestStreamingSend(const char* meth
             return nullptr;
         }
     }
+    submit_guard.dismiss();
     setup_guard.keepOpen();
     return result.release();
 }
@@ -803,6 +805,11 @@ bool Http2ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsin
         // Already closing: the poll op settles every pending stream on the
         // way out, so there is nothing left to abandon here.
         return false;
+    }
+    // no more data of the request is sent, also if its body has not ended (qore#9734)
+    {
+        int64_t sid = stream_id;
+        streaming_send_stream_id.compare_exchange_strong(sid, -1);
     }
     // Settle the request's completion action first.  A stream that already
     // completed reports false and is left alone — the connection stays in
