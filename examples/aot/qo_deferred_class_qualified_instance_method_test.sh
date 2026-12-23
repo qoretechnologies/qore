@@ -3,7 +3,8 @@
 # (Base::method() from a subclass method) is serialized as STATIC_METHOD_CALL
 # metadata until link/load time.  The AOT runtime must then resolve it with the
 # same static-first, instance-fallback semantics as the parser and reconstruct a
-# self-call for the instance method.
+# self-call for the instance method.  As in the parser, the call is refused from a class that does not inherit the
+# target class (qore issue 9344).
 
 set -euo pipefail
 
@@ -61,7 +62,12 @@ int sub main() {
     Client c();
     ExternalCaller e();
     hash<auto> h = {"a": 1};
-    printf("%y|%y|%y\n", c.run(h), c.run_ref(h), e.run(h));
+    printf("%y|%y\n", c.run(h), c.run_ref(h));
+    try {
+        printf("%y\n", e.run(h));
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s\n", ex.err, ex.desc);
+    }
     return 0;
 }
 QORE
@@ -102,8 +108,11 @@ echo ""
 echo "=== Step 4: link separate .qo files and run ==="
 "${QCC}" -o "${TMP}/app" "${TMP}/qo/provider.qo" "${TMP}/qo/consumer.qo" | tail -2
 out="$(LD_LIBRARY_PATH="${QORE_ROOT}/build${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" "${TMP}/app")"
-test "${out}" = '["base:CMD:{a: 1}"]|["base:REF:{a: 1}"]|["base:EXT:{a: 1}"]'
 printf '%s\n' "${out}"
+test "$(head -n 1 <<<"${out}")" = '["base:CMD:{a: 1}"]|["base:REF:{a: 1}"]'
+# negative: the call in a class that does not inherit BaseClient
+refused="$(tail -n +2 <<<"${out}")"
+[[ "${refused}" == *"cannot call non-static method 'BaseClient::sendCmdSerialized()' from class 'ExternalCaller': 'BaseClient' is not a base class of 'ExternalCaller'"* ]]
 
 echo ""
-echo "OK: deferred class-qualified instance method call linked and executed."
+echo "OK: deferred class-qualified instance method call linked and executed, and refused from an unrelated class."
