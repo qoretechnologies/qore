@@ -1,0 +1,119 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - AOT code generation and linking of qcc executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class StaticMethodClassTest
+
+#! a static method of a final class runs in its own class
+/** The class that code runs in decides which private members, methods and variants it can use when that is decided at
+    run time.  Each row of the program (rows.qc) is a call from a function, a static method, a method or a closure in
+    caller.qc to a static method, a method, a constructor or a function in callee.qc that uses a member, a method or a
+    variant through a value whose type is known only at run time: one of its own class must be accessible, and one of
+    the caller's class must not be.  Every mode and the qcc executables at -O0 and -O3, from one file and from an object
+    of each file, must print the expected output, and the code of the callers must call entries of the callees directly.
+*/
+class StaticMethodClassTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir();
+        string src = dir + "/static-method-class.q";
+        string env;
+
+        #! the files of the program that are compiled on their own
+        const Files = ("callee.qc", "caller.qc", "rows.qc");
+
+        #! the callees that the callers of the other file must call directly, by the start of the entry's symbol
+        const DirectCallees = ("F___static_s_member_auto__", "F___static_s_imember_auto__",
+            "F___static_s_method_auto__", "F___static_s_tl__string__", "F___static_s_tlover__string__",
+            "F___static_x_member_auto__", "F___static_x_imember_auto__", "F___static_x_method_auto__",
+            "F___static_x_tlover__string__", "f_member_auto__");
+    }
+
+    constructor() : QUnit::Test("StaticMethodClassTest", "1.0", \ARGV) {
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libdir, libdir, libdir);
+        addTestCase("every execution mode", \testModes());
+        addTestCase("qcc executables from one file", \testOneFile());
+        addTestCase("qcc executables from an object of each file", \testObjects());
+        set_return_value(main());
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(dir + "/static-method-class.expected");
+    }
+
+    private string qcc() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        return qcc_bin;
+    }
+
+    #! runs a command of the build and returns its output; a command that fails fails the test
+    private string build(string cmd, string label) {
+        int rc;
+        string out = backquote(sprintf("%s %s 2>&1", env, cmd), \rc);
+        assertEq(0, rc, sprintf("%s: %s", label, out));
+        return out;
+    }
+
+    private checkExecutable(string exe, string label) {
+        # -b must be the first argument of a compiled program
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b", env, exe));
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+        assertEq(expected(), r.stdout, label);
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -b --enable-debug "
+                "--exec-mode=%s %s", qore_bin, mode, src));
+            assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+            assertEq(expected(), r.stdout, mode);
+        }
+    }
+
+    testOneFile() {
+        string qcc_bin = qcc();
+        TmpDir tmp("qore-static-method-class-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/one-O%s", tmp.path, opt);
+            build(sprintf("%s -O%s -o %s %s", qcc_bin, opt, exe, src), "qcc -O" + opt);
+            checkExecutable(exe, "one file, -O" + opt);
+        }
+    }
+
+    testObjects() {
+        string qcc_bin = qcc();
+        string files = foldl $1 + " " + $2, (map dir + "/" + $1, Files);
+        TmpDir tmp("qore-static-method-class-");
+        foreach string opt in (("0", "3")) {
+            string objs = sprintf("%s/O%s", tmp.path, opt);
+            mkdir_ex(objs);
+            build(sprintf("%s -c -O%s --output-dir=%s %s", qcc_bin, opt, objs, files), "qcc -c -O" + opt);
+            # the checks below mean something only if the callers call the entries of the callees directly
+            string syms = build(sprintf("nm %s/*caller_qc.qo", objs), "nm");
+            foreach string callee in (DirectCallees) {
+                assertRegex(sprintf(" U _?%s[^ \n]*_fast_", callee), syms,
+                    sprintf("-O%s: the callers call %s directly", opt, callee));
+            }
+            string exe = sprintf("%s/objects-O%s", tmp.path, opt);
+            build(sprintf("%s -O%s -o %s %s/*.qo", qcc_bin, opt, exe, objs), "link -O" + opt);
+            checkExecutable(exe, "objects, -O" + opt);
+        }
+    }
+}

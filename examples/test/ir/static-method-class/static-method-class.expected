@@ -1,0 +1,135 @@
+s_priv s static: True
+s_priv s object: True
+s_priv s closure: True
+s_priv s return: True
+s_priv s function: True
+s_internal s static: True
+s_internal s object: True
+s_internal s closure: True
+s_internal s return: True
+s_internal s function: True
+s_nested s static: True
+s_nested s object: True
+s_nested s closure: True
+s_nested s return: True
+s_nested s function: True
+s_newown s static: 99
+s_newown s object: 99
+s_newown s closure: 99
+s_newown s return: 99
+s_newown s function: 99
+s_newown i static: 5
+s_newown i object: 5
+s_newown i closure: 5
+s_newown i return: 5
+s_newown i function: 5
+s_member F static: "own"
+s_member F object: "own"
+s_member F closure: "own"
+s_member F return: "own"
+s_member F function: "own"
+s_imember F static: "intern"
+s_imember F object: "intern"
+s_imember F closure: "intern"
+s_imember F return: "intern"
+s_imember F function: "intern"
+s_method F static: "own_method"
+s_method F object: "own_method"
+s_method F closure: "own_method"
+s_method F return: "own_method"
+s_method F function: "own_method"
+s_overload i static: "private int"
+s_overload i object: "private int"
+s_overload i closure: "private int"
+s_overload i return: "private int"
+s_overload i function: "private int"
+s_overload s static: "public string"
+s_overload s object: "public string"
+s_overload s closure: "public string"
+s_overload s return: "public string"
+s_overload s function: "public string"
+s_loop l static: True
+s_loop l object: True
+s_loop l closure: True
+s_loop l return: True
+s_loop l function: True
+s_closure s static: True
+s_closure s object: True
+s_closure s closure: True
+s_closure s return: True
+s_closure s function: True
+s_handler s static: True
+s_handler s object: True
+s_handler s closure: True
+s_handler s return: True
+s_handler s function: True
+x_member X static: "PRIVATE-MEMBER"
+x_member X object: "PRIVATE-MEMBER"
+x_member X closure: "PRIVATE-MEMBER"
+x_member X return: "PRIVATE-MEMBER"
+x_member X function: "PRIVATE-MEMBER"
+x_imember X static: "PRIVATE-MEMBER"
+x_imember X object: "PRIVATE-MEMBER"
+x_imember X closure: "PRIVATE-MEMBER"
+x_imember X return: "PRIVATE-MEMBER"
+x_imember X function: "PRIVATE-MEMBER"
+x_method X static: "METHOD-IS-PRIVATE"
+x_method X object: "METHOD-IS-PRIVATE"
+x_method X closure: "METHOD-IS-PRIVATE"
+x_method X return: "METHOD-IS-PRIVATE"
+x_method X function: "METHOD-IS-PRIVATE"
+x_overload i static: "RUNTIME-OVERLOAD-ERROR"
+x_overload i object: "RUNTIME-OVERLOAD-ERROR"
+x_overload i closure: "RUNTIME-OVERLOAD-ERROR"
+x_overload i return: "RUNTIME-OVERLOAD-ERROR"
+x_overload i function: "RUNTIME-OVERLOAD-ERROR"
+x_overload s static: "X public string"
+x_overload s object: "X public string"
+x_overload s closure: "X public string"
+x_overload s return: "X public string"
+x_overload s function: "X public string"
+x_write X static: "PRIVATE-MEMBER"
+m_priv subclass: True
+m_imember subclass: "pintern"
+m_xmember subclass: "PRIVATE-MEMBER"
+s_tl static: True
+s_tl object: True
+s_tl2 static: True
+s_tl2 object: True
+s_tlover static: "private int"
+s_tlover object: "private int"
+x_tlover static: "RUNTIME-OVERLOAD-ERROR"
+x_tlover object: "RUNTIME-OVERLOAD-ERROR"
+g_own on argument: "gown"
+g_own on local: "gown"
+g_hid on argument: "u"
+g_hid on local: "u"
+g_xmember on argument: "PRIVATE-MEMBER"
+g_xmember on local: "PRIVATE-MEMBER"
+g_xmethod on argument: "METHOD-IS-PRIVATE"
+g_xmethod on local: "METHOD-IS-PRIVATE"
+g_self on argument: "gown"
+g_self on local: "gown"
+constructor 1: "PRIVATE-MEMBER"
+constructor 2: "gown"
+constructor 3: "u"
+s_f_member: "PRIVATE-MEMBER"
+s_f_imember: "PRIVATE-MEMBER"
+s_f_method: "METHOD-IS-PRIVATE"
+s_f_closure: "PRIVATE-MEMBER"
+i_f_member: "PRIVATE-MEMBER"
+i_f_imember: "PRIVATE-MEMBER"
+i_f_method: "METHOD-IS-PRIVATE"
+s_f_over: "RUNTIME-OVERLOAD-ERROR"
+i_f_over: "RUNTIME-OVERLOAD-ERROR"
+s_f_int: "PRIVATE-MEMBER"
+i_f_int: "PRIVATE-MEMBER"
+registered: True
+reference: True
+build: {cls: "A", config: {k: [1, {z: 2}]}}
+getTokenInfo: {token: "tok", scope: 3}
+auth in scope: {user: "u", n: 1, scope: 7}
+auth out of scope: "OUT-OF-SCOPE"
+build from object: {cls: "A", config: {k: 1}}
+auth from object: {user: "u", n: 1, scope: 7}
+object refused: "OBJECT"
