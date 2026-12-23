@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.22.0";
+    version = "3.23.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -816,6 +816,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_23_0 SqlUtil v3.23.0
+    - added @ref SqlUtil::AbstractAlignCatalog "AbstractAlignCatalog", with which a driver reads the catalog for all
+      the objects of a schema alignment at once (see @ref sqlutil_align_catalog;
+      <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
 
     @section sqlutilv3_22_0 SqlUtil v3.22.0
     - a table that the process-wide table cache keeps, and the serializers and resolvers that the module's
@@ -4064,6 +4069,10 @@ hash callback_opts = ("info_callback": info_callback);
 db.getAlignSql(schema, callback_opts);
     @endcode
 
+    @note an \c info_callback of a schema alignment must not change the objects of the schema in the database: the
+    alignment can use what it read from the catalog before the call until the next @ref sql_callback call (see
+    @ref sqlutil_align_catalog)
+
     @subsection sql_callback SQL Raw/DDL CallBack Closure or Call Ceference
 
     The \c "sql_callback" @ref closure "closure" or @ref call_reference "call reference" is called with an SQL string
@@ -4082,6 +4091,21 @@ db.getAlignSql(schema, callback_opts);
 
     @note this callback is used for DDL execution and does not use bound arguments; for SQL data operations, the
     @ref sqlarg_callback is used instead
+
+    @subsection sqlutil_align_catalog Catalog Reads of a Schema Alignment
+
+    @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()" compares each object of the
+    description with the database.  On PostgreSQL 9.6 and later it reads the catalog for all the objects of the
+    description at once, so that aligning a schema that is up to date takes a few dozen statements whatever the number
+    of its tables; this matters on a connection with a high latency.  Other databases, and other operations, read the
+    catalog for each object.
+
+    What was read is used only in the one call, and is read again after each call of an \c sql_callback or
+    \c error_callback, which can change the database.  After such a call, only the next objects are read together, so an
+    alignment that changes many objects takes more statements than one that changes nothing.  The code of a callback
+    always reads the current catalog.
+
+    @since %SqlUtil 3.23.0
 
     @subsection sql_callback_executed SQL CallBack Executed Flag
 
