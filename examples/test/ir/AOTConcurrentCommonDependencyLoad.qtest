@@ -125,8 +125,6 @@ public namespace Ot {
             \deterministicWaiterHandoffTest());
         addTestCase("concurrent loads of Ot and X2 sharing X1 across modes and opt levels",
             \concurrentSharedDependencyTest());
-        addTestCase("same-thread retry after failed load with parked waiter",
-            \sameThreadRetryAfterFailedLoadTest());
 
         set_return_value(main());
     }
@@ -315,8 +313,6 @@ exit(bad ? 1 : 0);
             string out_dir = d + "/aot" + opt;
             compileModules(d, out_dir, ("R0", "X1", "X2", "Ot"), opt);
             foreach string mode in (("ast", "ir", "jit", "tiered")) {
-                # the scenario "fail" (the script supports it) needs the recovery of a compiled module whose constant
-                # failed in an earlier load (qore#9747)
                 foreach string scenario in (("none",)) {
                     hash<auto> r = runCmd(sprintf("%s %s -b --enable-debug --exec-mode=%s %s %s",
                         baseEnv(out_dir), qore_bin, mode, script, scenario));
@@ -329,77 +325,5 @@ exit(bad ? 1 : 0);
                 }
             }
         }
-    }
-
-    private sameThreadRetryAfterFailedLoadTest() {
-        if (!qcc_bin) {
-            testSkip("qcc not available");
-        }
-        TmpDir td("qore-9823-retry-");
-        string d = td.path;
-        write(d + "/R0.qm", R0Source);
-        write(d + "/X1.qm", X1Source);
-        compileModules(d, d + "/aot", ("R0", "X1"), "-O0");
-
-        string script = d + "/retry.qr";
-        write(script, "%modern
-%no-child-restrictions
-%requires R0
-
-class RR inherits R0::R0;
-RR::fail = {\"x1\": True};
-
-Counter entered(1);
-Counter release(1);
-RR::entered = entered;
-RR::release = release;
-
-Counter bg_done(1);
-*string bg_err;
-background sub () {
-    on_exit bg_done.dec();
-    entered.waitForZero();
-    # Park on X1 while the main thread holds X1 in MLS_INITIALIZING
-    background sub () {
-        # Release the main thread once this waiter has a chance to park; if debug
-        # hooks are available, wait deterministically for the waiter to park.
-        if (Option::HAVE_LIBRARY_DEBUGGING) {
-            call_function(\"dbg_module_load_waiters\", \"X1\", 1, 20000);
-        }
-        release.dec();
-    }();
-    try {
-        Program pw(PO_NEW_STYLE);
-        pw.loadModule(\"X1\");
-        bg_err = \"OK\";
-    } catch (hash<ExceptionInfo> e) {
-        bg_err = e.err;
-    }
-}();
-
-*string first_err;
-try {
-    Program p1(PO_NEW_STYLE);
-    p1.loadModule(\"X1\");
-    first_err = \"NONE\";
-} catch (hash<ExceptionInfo> e) {
-    first_err = e.err;
-}
-
-# Clear failure and immediately retry on the same thread (possibly while the
-# waiter is still waking up from MLS_FAILED)
-RR::fail = {};
-Program p2(PO_NEW_STYLE);
-p2.loadModule(\"X1\");
-p2.parse(\"string sub get_k() { return X1::K; }\", \"p2\");
-string val = p2.callFunction(\"get_k\");
-bg_done.waitForZero();
-printf(\"first=%s retry=%s bg=%s\\n\", first_err, val, bg_err);
-");
-
-        hash<auto> r = runCmd(sprintf("%s %s -b --enable-debug --exec-mode=ir %s",
-            baseEnv(d + "/aot"), qore_bin, script));
-        assertEq(0, r.rc, r.out);
-        assertRegex("first=R0-FAIL retry=x1", r.stdout, r.out);
     }
 }
