@@ -185,6 +185,10 @@ sse.observersReady();
       closed (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
     - if the \c "start_thread" code raises an error, \c connect() closes the connection, and the code that it was given
       does nothing if it is run later (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
+    - a \c connect() whose thread is cancelled no longer makes a later \c disconnect() of a
+      @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" wait forever, and the host that the
+      connection was registered with is told that it has ended
+      (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
 
     @subsection serversenteventclient_v1_8 Version 1.8
     - the event thread of a client, and the reconnect thread of a

@@ -1034,8 +1034,12 @@ sse.connect();
             run = close_ctl.open(ServerSentEventClient::closeRequestFactory(state, m, sleep_cond));
             # the run's event thread is counted before it is started; nothing but its threads keeps the run open, so
             # it completes when the last of its event and reconnect threads has ended
-            bool counted = run.threadStarted();
-            run.finish();
+            bool counted;
+            {
+                # also if the calling thread is cancelled here
+                on_exit run.finish();
+                counted = run.threadStarted();
+            }
             if (!counted) {
                 raiseError("the client for %y was closed while it was connecting", hc.getSafeURL());
             }
@@ -1161,16 +1165,36 @@ sse.connect();
                 new_tid = start_thread ? start_thread(fn) : background fn();
             } catch (hash<ExceptionInfo> ex) {
                 # the code can still be held; a thread that runs it already ends its own count
-                if (!thread_code.abandon()) {
-                    thread_started = True;
-                    state.signal();
-                }
+                defer_thread_cancel(sub () {
+                    if (!thread_code.abandon()) {
+                        thread_started = True;
+                        state.signal();
+                    }
+                });
                 rethrow;
             }
             updateTid(new_tid);
-            remove fn;
-            remove thread_code;
-            start.started.waitForZero();
+            try {
+                remove fn;
+                # only the code that the thread is to run holds it from here, so that its release ends the wait
+                thread_code := remove thread_code;
+                start.started.waitForZero();
+            } catch (hash<ExceptionInfo> ex) {
+                # the calling thread was cancelled: the code can still be run, unless it is abandoned here; a thread
+                # that runs it already ends its own count
+                defer_thread_cancel(sub () {
+                    try {
+                        thread_code.abandon();
+                    } catch (hash<ExceptionInfo> ex1) {
+                        # the code has been released: it has been run, or never will be
+                    }
+                    if (start.running) {
+                        thread_started = True;
+                        state.signal();
+                    }
+                });
+                rethrow;
+            }
             if (!start.running) {
                 raiseError("the event thread of the client for %y did not run: the \"start_thread\" code or its "
                     "thread released the code that it was given", hc.getSafeURL());

@@ -633,9 +633,12 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             remove close_run;
         }
         on_error {
-            AutoLock al1(m);
-            # op_lock is held across connect(), so no other connect() can have replaced close_state
-            remove close_state;
+            # these handlers are not interrupted by a cancellation of the calling thread
+            defer_thread_cancel(sub () {
+                AutoLock al1(m);
+                # op_lock is held across connect(), so no other connect() can have replaced close_state
+                remove close_state;
+            });
         }
         # registered with the host before the stream is opened, so that a host that is closing refuses it with its own
         # error, and nothing is connected (qore#8815)
@@ -643,14 +646,15 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             stop_cond));
         # the run's event thread is counted before the stream is opened: the run then completes only after the
         # thread has ended, or, if it is not started, below
-        bool counted = run.threadStarted();
-        # a run that starts no thread is completed when this method fails
+        bool counted = False;
+        # a run that starts no thread is completed when this method fails, also if the calling thread is cancelled
         on_error {
             if (counted) {
                 run.threadNotStarted();
             }
             run.finish();
         }
+        counted = run.threadStarted();
         if (!counted) {
             throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
         }
@@ -669,7 +673,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
 
         HttpClientStreamingIo::SseStreamReader reader = openStreamInRun(state, False);
-        on_error reader.cancel();
+        on_error defer_thread_cancel(\reader.cancel());
 
         {
             AutoLock al1(m);
@@ -706,21 +710,27 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             new_tid = start_thread ? start_thread(fn) : background fn();
         } catch (hash<ExceptionInfo> ex) {
             # the event thread was not started; its code can still be held, and does nothing if it is run later
-            bool running = ref && !ref.claim();
-            AutoLock al1(m);
-            if (running) {
-                # the start_thread code raised the error with the thread running: the thread ends its own records
-                counted = False;
-                run_state.stop = True;
-            } else {
-                run_state.thread_active = False;
-            }
-            remove run_state.reader;
-            connected = False;
-            cid = -1;
-            stop_cond.broadcast();
+            # not interrupted by a cancellation of the calling thread: a disconnect() would wait for the thread forever
+            defer_thread_cancel(sub () {
+                bool running = ref && !ref.claim();
+                AutoLock al1(m);
+                if (running) {
+                    # the start_thread code raised the error with the thread running: the thread ends its own records
+                    counted = False;
+                    run_state.stop = True;
+                } else {
+                    run_state.thread_active = False;
+                }
+                remove run_state.reader;
+                connected = False;
+                cid = -1;
+                stop_cond.broadcast();
+            });
             rethrow;
         }
+
+        # the thread ends its own count, also if an exception is raised below
+        counted = False;
 
         self.logDebug("SSE I/O thread started: TID %d", new_tid);
     }

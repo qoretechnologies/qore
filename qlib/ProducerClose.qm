@@ -600,15 +600,18 @@ public class ProducerCloseRun {
         completed then calls the completion here, at once and outside of the run's lock
     */
     private:internal setDoneIntern(code d) {
-        {
-            AutoLock al(m);
-            registered = True;
-            if (!closed) {
-                done = d;
-                return;
+        # not interrupted by a cancellation of the thread, as the host has registered the run
+        defer_thread_cancel(sub () {
+            {
+                AutoLock al(m);
+                registered = True;
+                if (!closed) {
+                    done = d;
+                    return;
+                }
             }
-        }
-        complete(d);
+            complete(d);
+        });
     }
 
     #! Closes a run whose registration failed: it starts nothing; there is no completion to call

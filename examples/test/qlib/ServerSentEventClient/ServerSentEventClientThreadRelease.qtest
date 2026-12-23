@@ -250,6 +250,11 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         addTestCase("the start of the event thread raises an error with the thread started",
             \eventThreadRanErrorTest());
         addTestCase("the event thread is cancelled before it runs", \eventThreadCancelledTest());
+        addTestCase("connect() is cancelled while it waits for the event thread", \connectCancelledTest());
+        addTestCase("connect() is cancelled with the event thread started", \connectCancelledRunningTest());
+        addTestCase("connect() is cancelled when the event thread cannot be started", \startErrorCancelledTest());
+        addTestCase("connect() is cancelled while the run is registered", \registerCancelledTest());
+        addTestCase("an error in connect() after the start of the event thread", \errorAfterStartTest());
         addTestCase("the code of a thread is run again after the thread has ended", \codeRunTwiceTest());
         addTestCase("a thread with the TID of a cancelled event thread is not taken for it", \reusedTidTest());
         addTestCase("the record of an ended thread does not apply to a new thread with its TID", \staleRecordTest());
@@ -1113,6 +1118,236 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
             remove client;
             assertEq(gettid(), destroyed.get(HangGuard), kind + ": the client is destroyed in the owner's thread");
         }
+    }
+
+    #! cancels the calling thread: the exception is raised at the next cancellation point after this call
+    private static cancelCaller() {
+        int tid = gettid();
+        # the request is made while it is deferred, so that this wait is not the cancellation point
+        defer_thread_cancel(sub () {
+            Counter requested(1);
+            background sub () {
+                on_exit requested.dec();
+                cancel_thread(tid, "test");
+            }();
+            requested.waitForZero();
+        });
+    }
+
+    #! makes a client whose runs are registered with a host that records them
+    private object makeHostedClient(string kind, Queue destroyed, Counter opened, Queue completed, hash<auto> opts,
+            *code<nothing()> on_register) {
+        ThreadCapabilityScope scope({
+            "register_producer_close": code<nothing()> sub (code<nothing()> request) {
+                opened.inc();
+                if (on_register) {
+                    on_register();
+                }
+                return sub () { completed.push(True); };
+            },
+        });
+        return makeClient(kind, destroyed, opts);
+    }
+
+    #! runs connect() in another thread; returns the error, or "returned"
+    private string getConnectResult(object client) {
+        Queue result();
+        background sub () {
+            string rv = "returned";
+            try {
+                client.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                # with every error that followed it; not interrupted by the request
+                defer_thread_cancel(sub () {
+                    rv = foldl $1 + ", " + $2, getErrors(ex);
+                });
+            }
+            defer_thread_cancel(sub () {
+                # connect() has released the client in this thread when the result is there
+                remove client;
+                result.push(rv);
+            });
+        }();
+        return result.get(HangGuard);
+    }
+
+    private static list<string> getErrors(hash<ExceptionInfo> ex) {
+        list<string> rv = ();
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            rv += e.err;
+        }
+        return rv;
+    }
+
+    #! the run completes once, disconnect() returns and the client is destroyed
+    private checkEnd(string label, reference<object> client, Queue destroyed, Counter opened, Queue completed) {
+        assertReturns(sub () { client.disconnect(); }, label + "disconnect() returns");
+        assertEq(1, opened.getCount(), label + "one run is opened");
+        assertTrue(completed.get(HangGuard), label + "the run is completed");
+        remove client;
+        destroyed.get(HangGuard);
+        assertEq(0, completed.size(), label + "the run is completed once");
+        # the stream of a connect that got as far as its request
+        while (handler.streams.size()) {
+            handler.streams.get().end.dec();
+        }
+    }
+
+    connectCancelledTest() {
+        # the thread runs its code after connect() has ended, or drops it
+        foreach bool run in (True, False) {
+            string label = sprintf("%s: ", run ? "run" : "dropped");
+            Queue destroyed();
+            Counter opened();
+            Queue completed();
+            Counter gate(1);
+            Queue ended();
+            object client = makeHostedClient("ServerSentEventClient", destroyed, opened, completed, {
+                "start_thread": int sub (code<nothing()> fn) {
+                    int tid = background sub () {
+                        gate.waitForZero(HangGuard);
+                        string rv = "returned";
+                        if (run) {
+                            try {
+                                fn();
+                            } catch (hash<ExceptionInfo> ex) {
+                                rv = foldl $1 + ", " + $2, getErrors(ex);
+                            }
+                        }
+                        remove fn;
+                        ended.push(rv);
+                    }();
+                    ServerSentEventClientThreadReleaseTest::cancelCaller();
+                    return tid;
+                },
+            });
+            assertRegex("^THREAD-CANCELLED(, THREAD-CANCELLED)*$", getConnectResult(client),
+                label + "connect() is cancelled");
+            assertFalse(client.isOpen(), label + "the client is closed");
+            gate.dec();
+            assertEq("returned", ended.get(HangGuard), label + "the thread's code raises no error");
+            checkEnd(label, \client, destroyed, opened, completed);
+        }
+    }
+
+    connectCancelledRunningTest() {
+        # the start_thread code cannot see whether the thread has taken the client when connect() is cancelled: both
+        # orders are valid, and the case is repeated so that both are made; the start returns, or raises an error
+        foreach string kind in (Kinds) {
+            foreach int i in (xrange(19)) {
+                bool error = (i % 2) == 1;
+                string label = sprintf("%s %d: ", kind, i);
+                Queue destroyed();
+                Counter opened();
+                Queue completed();
+                Queue ended();
+                Counter starts();
+                object client = makeHostedClient(kind, destroyed, opened, completed, {
+                    # the event thread of the synchronous client must not reconnect after the failed connect()
+                    "reconnect": kind == "ServerSentEventClient",
+                    "reconnect_delay": 1ms,
+                    "start_thread": int sub (code<nothing()> fn) {
+                        if (starts.inc() > 1) {
+                            return background fn();
+                        }
+                        int tid = background sub () {
+                            string rv = "returned";
+                            try {
+                                fn();
+                            } catch (hash<ExceptionInfo> ex) {
+                                rv = foldl $1 + ", " + $2, getErrors(ex);
+                            }
+                            remove fn;
+                            ended.push(rv);
+                        }();
+                        ServerSentEventClientThreadReleaseTest::cancelCaller();
+                        if (error) {
+                            throw "TEST-START-ERROR", "the thread was started";
+                        }
+                        return tid;
+                    },
+                });
+                # the asynchronous client does not wait after the start: the request can come too late to be raised
+                assertRegex("^(returned|TEST-START-ERROR|THREAD-CANCELLED)", getConnectResult(client),
+                    label + "connect() ends");
+                # the run ends with the thread; the asynchronous client is stopped, as its connect can have succeeded
+                if (kind == "ServerSentEventClientIo") {
+                    assertReturns(sub () { client.disconnect(); }, label + "disconnect() returns");
+                }
+                assertEq("returned", ended.get(HangGuard), label + "the thread's code raises no error");
+                assertFalse(client.isOpen(), label + "the client is closed");
+                # the run completes without a disconnect()
+                assertTrue(completed.get(HangGuard), label + "the run is completed");
+                completed.push(True);
+                assertEq(1, starts.getCount(), label + "no other thread is started");
+                checkEnd(label, \client, destroyed, opened, completed);
+            }
+        }
+    }
+
+    startErrorCancelledTest() {
+        foreach string kind in (Kinds) {
+            Queue destroyed();
+            Counter opened();
+            Queue completed();
+            object client = makeHostedClient(kind, destroyed, opened, completed, {
+                "start_thread": int sub (code<nothing()> fn) {
+                    ServerSentEventClientThreadReleaseTest::cancelCaller();
+                    throw "TEST-START-ERROR", "no thread is started";
+                },
+            });
+            # the request can be raised before the error of the start
+            assertRegex("^(TEST-START-ERROR|THREAD-CANCELLED)", getConnectResult(client),
+                kind + ": connect() raises an error");
+            assertFalse(client.isOpen(), kind + ": the client is closed");
+            checkEnd(kind + ": ", \client, destroyed, opened, completed);
+        }
+    }
+
+    registerCancelledTest() {
+        foreach string kind in (Kinds) {
+            Queue destroyed();
+            Counter opened();
+            Queue completed();
+            object client = makeHostedClient(kind, destroyed, opened, completed, {},
+                sub () { ServerSentEventClientThreadReleaseTest::cancelCaller(); });
+            # the request is raised at each cancellation point, also in the handlers of an error
+            assertRegex("^THREAD-CANCELLED(, THREAD-CANCELLED)*$", getConnectResult(client),
+                kind + ": connect() is cancelled");
+            assertFalse(client.isOpen(), kind + ": the client is closed");
+            checkEnd(kind + ": ", \client, destroyed, opened, completed);
+        }
+    }
+
+    errorAfterStartTest() {
+        # the logger of the client raises an error once the thread has been started
+        string kind = "ServerSentEventClientIo";
+        Queue destroyed();
+        Counter opened();
+        Queue completed();
+        Queue ended();
+        CallLogger logger("I/O thread started");
+        logger.action = sub () { throw "TEST-LOGGER-ERROR", "the logger refuses the message"; };
+        object client = makeHostedClient(kind, destroyed, opened, completed, {
+            "reconnect": False,
+            "logger": logger,
+            "start_thread": int sub (code<nothing()> fn) {
+                return background sub () {
+                    string rv = "returned";
+                    try {
+                        fn();
+                    } catch (hash<ExceptionInfo> ex) {
+                        rv = foldl $1 + ", " + $2, getErrors(ex);
+                    }
+                    remove fn;
+                    ended.push(rv);
+                }();
+            },
+        });
+        assertEq("TEST-LOGGER-ERROR", getConnectResult(client), "connect() raises the error");
+        assertReturns(sub () { client.disconnect(); }, "disconnect() returns");
+        assertEq("returned", ended.get(HangGuard), "the thread's code raises no error");
+        checkEnd("", \client, destroyed, opened, completed);
     }
 
     codeRunTwiceTest() {
