@@ -917,13 +917,48 @@ void qore_append_escaped_report_text(QoreString& out, const QoreString* text) {
     qore_append_escaped_utf8(out, utf8->c_str(), utf8->size());
 }
 
+//! The text of a value in the report of an exception
+/** The conversion of a value fails, for example, if the value is nested too deeply for the stack of the thread, and
+    gives no text then: a note with the type of the value and the error of the conversion takes its place
+*/
+class ReportValueText {
+public:
+    DLLLOCAL explicit ReportValueText(const QoreValue v) : text(v, FMT_NORMAL, &xsink) {
+        if (!*text) {
+            note.sprintf("<%s: no text available", v.getTypeName());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                note.sprintf(": %s: %s", err->c_str(), desc->c_str());
+            }
+            note.concat('>');
+        }
+        // clear any conversion exception unconditionally so that the destruction of the sink can
+        // never trigger a nested unhandled-exception report during the report of another exception
+        xsink.clear();
+    }
+
+    DLLLOCAL const QoreString* operator*() {
+        return *text ? *text : &note;
+    }
+
+    DLLLOCAL const char* c_str() {
+        return (**this)->c_str();
+    }
+
+private:
+    // captures any exception raised while converting the value to text; the constructor consumes it
+    ExceptionSink xsink;
+    QoreNodeAsStringHelper text;
+    QoreString note;
+};
+
 //! writes the report of an exception chain that code that is sandboxed or acts for sandboxed code raised (qore#7139)
 /** Each line starts with \a mark, and the text of the code's choosing (the error, description and argument, the names
     of functions, files, sources and languages) is escaped, so that it stays on its marked line and cannot pass for
     the host's own output
 */
 static void qore_write_sandboxed_report(const QoreException* e, const QoreString& mark, const QoreString& now) {
-    ExceptionSink xsink;
     QoreString out;
     auto value = [&] (QoreString& line, const QoreValue v) {
         if (v.getType() == NT_STRING) {
@@ -931,7 +966,7 @@ static void qore_write_sandboxed_report(const QoreException* e, const QoreString
             QoreStringValueHelper str(v);
             qore_append_escaped_report_text(line, *str);
         } else {
-            QoreNodeAsStringHelper str(v, FMT_NORMAL, &xsink);
+            ReportValueText str(v);
             qore_append_escaped_report_text(line, *str);
         }
     };
@@ -1024,7 +1059,6 @@ static void qore_write_sandboxed_report(const QoreException* e, const QoreString
 
 // static member function
 void qore_exception_sink_ops::defaultExceptionHandler(QoreException* e) {
-    ExceptionSink xsink;
     // the report is written whole (write_report()), so that the output of other threads is not mixed into it
     QoreString out;
 
@@ -1116,8 +1150,8 @@ void qore_exception_sink_ops::defaultExceptionHandler(QoreException* e) {
                     QoreStringValueHelper err(e->err);
                     out.sprintf("%s", err->c_str());
                 } else {
-                    QoreNodeAsStringHelper str(e->err, FMT_NORMAL, &xsink);
-                    out.sprintf("EXCEPTION: %s", str->c_str());
+                    ReportValueText str(e->err);
+                    out.sprintf("EXCEPTION: %s", str.c_str());
                     hdr = true;
                 }
             } else {
@@ -1129,8 +1163,8 @@ void qore_exception_sink_ops::defaultExceptionHandler(QoreException* e) {
                     QoreStringValueHelper desc(e->desc);
                     out.sprintf("%s%s", hdr ? ", desc: " : ": ", desc->c_str());
                 } else {
-                    QoreNodeAsStringHelper str(e->desc, FMT_NORMAL, &xsink);
-                    out.sprintf(", desc: %s", str->c_str());
+                    ReportValueText str(e->desc);
+                    out.sprintf(", desc: %s", str.c_str());
                     if (!hdr) {
                         hdr = true;
                     }
@@ -1160,8 +1194,8 @@ void qore_exception_sink_ops::defaultExceptionHandler(QoreException* e) {
                 QoreStringValueHelper arg(e->arg);
                 out.sprintf("%s%s", hdr ? ", arg: " : ": ", arg->c_str());
             } else {
-                QoreNodeAsStringHelper str(e->arg, FMT_NORMAL, &xsink);
-                out.sprintf(", arg: %s", str->c_str());
+                ReportValueText str(e->arg);
+                out.sprintf(", arg: %s", str.c_str());
             }
         }
         out.sprintf("\n");
