@@ -44,7 +44,11 @@
 #include <vector>
 
 struct qore_obj_notification_s {
-    //! referenced from the time that the write is noted until all the notifications have run
+    //! held with a weak reference from the time that the write is noted until all the notifications have run
+    /** The weak reference keeps the object, its class and its Program allocated, not the object alive: a strong one
+        would make its release decide on the collection of the object's recursive set, for each object of the path of
+        each write, in addition to the release that ends the call of the notification (qore#9791)
+    */
     QoreObject* obj;
     std::string member;
 
@@ -57,8 +61,8 @@ struct qore_avl_private {
     qore_notify_list_t *notify_list;
     //! the notifications that were noted before a lock handoff: a store that is made again does not note them again
     size_t handed_off = 0;
-    //! the notifications dropped for a store that is made again; they are not run, and their receivers are released
-    //! with the others, after the lock
+    //! the notifications dropped for a store that is made again; they are not run, and their weak references are
+    //! released with the others, after the lock: the last one frees the object with the lock that is held
     qore_notify_list_t dropped;
     //! the records of the writes of members of objects watched by data breakpoints that the lvalue made, for the other
     //! Programs, made when the lock is released, after the values are stored (qore#5565); their objects are compared
@@ -99,8 +103,9 @@ struct qore_avl_private {
 
         notify_list->push_back(qore_obj_notification_s(obj, mem));
         // the caller holds the object, which it has just written: once the lock is released, a notification of another
-        // receiver, a native callback, or another thread can release the last other reference to it
-        obj->refSelf();
+        // receiver, a native callback, or another thread can release the last reference to it and destroy it; it is
+        // not notified then (see qore_object_ops::execMemberNotification())
+        obj->tRef();
     }
 
     //! drops the notifications noted since the last lock handoff; releases nothing, as the lock is held
@@ -176,13 +181,12 @@ AutoVLock::~AutoVLock() {
             //printd(5, "posting notification to object %p, member %s\n", i->obj, i->member.c_str());
             qore_object_ops(i->obj).execMemberNotification(i->member.c_str(), &xsink2);
         }
-        // the receivers are released when all of them have been notified (see add()): a receiver that a notification
-        // removed from its container is notified as well, and destroyed here
+        // see add(); this runs no code
         for (const auto& notification : *priv->notify_list) {
-            notification.obj->deref(&xsink2);
+            notification.obj->tDeref();
         }
         for (const auto& notification : priv->dropped) {
-            notification.obj->deref(&xsink2);
+            notification.obj->tDeref();
         }
         xsink->assimilate(xsink2);
     }

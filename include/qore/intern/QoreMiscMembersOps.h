@@ -166,7 +166,7 @@ public:
 
     //! drops the member notifications added, for a store that is made again, which adds them again (qore#7391)
     /** Those noted before a lock handoff are kept, as the store that is made again does not add them again.  The
-        receivers are released when the lock has been released, as their release can run code
+        weak references to the receivers are released when the lock has been released
     */
     DLLLOCAL static void dropMemberNotificationsImpl(AutoVLock* b);
     DLLLOCAL void dropMemberNotifications() {

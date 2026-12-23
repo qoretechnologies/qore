@@ -6474,6 +6474,17 @@ void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int f
     deleteOrDefer(xsink, cycle_cleanup);
 }
 
+//! the last object for which the thread raised an error because it was destroyed after its last reference was
+//! released; compared only, see qore_object_ops::execMemberNotificationImpl()
+static thread_local constinit const QoreObject* released_object_refused = nullptr;
+
+void qore_note_deleted_object_error(const QoreObject* obj) {
+    // an explicit deletion does not set in_destructor
+    if (qore_object_private::get(*obj)->in_destructor.load(std::memory_order_relaxed)) {
+        released_object_refused = obj;
+    }
+}
+
 void qore_object_private::raiseDeletedCall(const qore_class_private* cls, const char* mname, ExceptionSink* xsink)
         const {
     // code that is not a method entered with the object (a background expression or a closure created in a method)
@@ -7794,7 +7805,20 @@ bool qore_object_ops::hasMemberNotificationImpl(QoreObject* b) {
 }
 
 void qore_object_ops::execMemberNotificationImpl(QoreObject* b, const char* member, ExceptionSink* xsink) {
+    // destroyed after its last reference was released (in_destructor; an explicit deletion does not set it)
+    if (b->priv->status.load(std::memory_order_acquire) == OS_DELETED
+            && b->priv->in_destructor.load(std::memory_order_relaxed)) [[unlikely]] {
+        return;
+    }
+    // with an exception raised before, by another notification, nothing can be taken back
+    bool clean = !*xsink;
+    released_object_refused = nullptr;
     qore_class_private::get(*b->priv->theclass)->execMemberNotification(b, member, xsink);
+    // the call was refused, as another thread released the last reference meanwhile: while the method runs, it holds a
+    // reference to the object, so that nothing that it does itself is refused for this reason
+    if (released_object_refused == b && clean) [[unlikely]] {
+        xsink->clear();
+    }
 }
 
 bool QoreObject::getAsBoolImpl() const {
