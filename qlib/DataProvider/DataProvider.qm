@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.42";
+    version = "3.43";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2337,6 +2337,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_43 DataProvider v3.43
+    - the argument of the \c parse_yaml() expression function is read with the limits for aliases in YAML documents
+      that \c yaml_peer_parse_options() of the yaml module returns; a document with more alias values or a larger
+      nesting depth, which was accepted before, raises \c YAML-LIMIT-ERROR
 
     @section dataprovider_v3_42 DataProvider v3.42
     - added \c "spreadsheetread" and \c "spreadsheetwrite" to the @ref DataProvider::DataProvider "DataProvider"

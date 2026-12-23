@@ -26,7 +26,7 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires DataStreamUtil >= 1.6
+%requires DataStreamUtil >= 1.7
 %requires HttpUtil
 %requires RestClientIo >= 1.15
 %requires HttpClientIo >= 1.22
@@ -40,7 +40,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.7";
+    version = "1.8";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -139,6 +139,11 @@ ds.recvDataStream(
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_8 DataStreamClientIo v1.8
+    - YAML documents of a response are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a document of data that exceeds them raises
+      \c YAML-LIMIT-ERROR; for an error response with such a body, the exception for the status code is raised
 
     @subsection datastreamclientiov1_7 DataStreamClientIo v1.7
     - an HTTP/1.1 response that breaks off no longer looks complete with the DataStream protocol: the error of the
@@ -936,7 +941,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             if (!ct || ct =~ /yaml/i) {
                 string body_str = rmd.typeCode() == NT_BINARY
                     ? rmd.toString("utf-8") : rmd;
-                rmd = parse_yaml(body_str);
+                rmd = parse_yaml(body_str, yaml_peer_parse_options(body_str.size()));
             }
         }
 
@@ -1698,7 +1703,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 if ((frame.flags & CONNECT_FLAG_COMPRESSED) && dce) {
                     payload = binary(dce(payload, "utf8"));
                 }
-                auto parsed = parse_yaml(payload.toString("utf-8"));
+                string yaml_str = payload.toString("utf-8");
+                auto parsed = parse_yaml(yaml_str, yaml_peer_parse_options(yaml_str.size()));
                 recv_callback(parsed);
             }
 
@@ -1778,7 +1784,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         string body_str = body.toString("utf-8");
         auto parsed;
         try {
-            parsed = parse_yaml(body_str);
+            parsed = parse_yaml(body_str, yaml_peer_parse_options(body_str.size()));
         } catch () {
             try {
                 parsed = parse_json(body_str);
@@ -1954,7 +1960,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         string body_str = body.toString("utf-8");
         auto parsed;
         try {
-            parsed = parse_yaml(body_str);
+            parsed = parse_yaml(body_str, yaml_peer_parse_options(body_str.size()));
         } catch () {
             try {
                 parsed = parse_json(body_str);

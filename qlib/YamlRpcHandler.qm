@@ -41,7 +41,7 @@
 %modern
 
 module YamlRpcHandler {
-    version = "1.7";
+    version = "1.8";
     desc = "YamlRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -97,6 +97,11 @@ http.waitStop();
     @endcode
 
     @section yamlrpchandler_relnotes YamlRpcHandler Release Notes
+
+    @subsection yamlrpchandler_v1_8 YamlRpcHandler v1.8
+    - YAML-RPC requests are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; the answer to a request that exceeds them has the status
+      code 400
 
     @subsection yamlrpchandler_v1_7 YamlRpcHandler v1.7
     - the error log text that the handler gives to the server is masked with maskData() and the masking functions of
@@ -417,12 +422,17 @@ public namespace YamlRpcHandler {
                 }
 
                 try {
-                    yamlrpc = parse_yaml(body.typeCode() == NT_BINARY
-                        ? body.toString("utf-8") : body);
+                    auto yaml = body.typeCode() == NT_BINARY ? body.toString("utf-8") : body;
+                    if (yaml.typeCode() != NT_STRING) {
+                        # a request without a body: raises the exception of parse_yaml()
+                        yamlrpc = parse_yaml(yaml);
+                    } else {
+                        yamlrpc = parse_yaml(yaml, yaml_peer_parse_options(yaml.size()));
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     string estr = sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
                     return {
-                        "code": 500,
+                        "code": ex.err == "YAML-LIMIT-ERROR" ? 400 : 500,
                         # the server logs it: the request data that the error can carry is masked (qore#9272)
                         "errlog": sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, getMaskedExceptionDesc(ex)),
                         # the location of the exception in the server's code only with debugging enabled (qore#6780)

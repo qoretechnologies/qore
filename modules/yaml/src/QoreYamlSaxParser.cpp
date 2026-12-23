@@ -33,7 +33,7 @@ QoreYamlSaxParser::QoreYamlSaxParser() {
 QoreYamlSaxParser::~QoreYamlSaxParser() {
 }
 
-QoreHashNode* QoreYamlSaxParser::createEventHash(yaml_event_t& event, int depth,
+QoreHashNode* QoreYamlSaxParser::createEventHash(yaml_event_t& event, int depth, const YamlParseLimits& limits,
                                                   ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclYamlSaxEvent, xsink), xsink);
 
@@ -68,15 +68,9 @@ QoreHashNode* QoreYamlSaxParser::createEventHash(yaml_event_t& event, int depth,
 
         // Deserialize scalar value to proper Qore type
         {
-            const char* val = (const char*)event.data.scalar.value;
-            size_t len = event.data.scalar.length;
-            if (event.data.scalar.tag) {
-                const char* tag = (const char*)event.data.scalar.tag;
-                h->setKeyValue("value", yaml_parse_tagged_scalar(val, len, tag, xsink), xsink);
-            } else {
-                h->setKeyValue("value", yaml_parse_implicit_scalar(val, len,
-                    event.data.scalar.style, false, xsink), xsink);
-            }
+            // each event stands alone, so the size of the text of a number is not summed up
+            YamlNumberText number_text;
+            h->setKeyValue("value", yaml_parse_scalar(event, false, limits, number_text, xsink), xsink);
             if (*xsink) {
                 return nullptr;
             }
@@ -121,7 +115,7 @@ QoreHashNode* QoreYamlSaxParser::createEventHash(yaml_event_t& event, int depth,
 }
 
 bool QoreYamlSaxParser::emitEvent(ParseState& state, yaml_event_t& event) {
-    ReferenceHolder<QoreHashNode> event_hash(createEventHash(event, state.depth, state.xsink),
+    ReferenceHolder<QoreHashNode> event_hash(createEventHash(event, state.depth, state.limits, state.xsink),
                                               state.xsink);
     if (*state.xsink) return false;
 
@@ -158,6 +152,13 @@ bool QoreYamlSaxParser::processEvents(ParseState& state) {
         switch (event.type) {
             case YAML_SEQUENCE_START_EVENT:
             case YAML_MAPPING_START_EVENT:
+                if (state.limits.max_depth
+                        && static_cast<uint64_t>(state.depth + 1) > state.limits.max_depth) {
+                    yaml_event_delete(&event);
+                    state.xsink->raiseException(QY_LIMIT_ERR, "YAML nesting depth exceeds max_depth limit of %llu",
+                        (unsigned long long)state.limits.max_depth);
+                    return false;
+                }
                 if (!emitEvent(state, event)) {
                     yaml_event_delete(&event);
                     return false;
@@ -193,6 +194,7 @@ bool QoreYamlSaxParser::processEvents(ParseState& state) {
 
 int QoreYamlSaxParser::parse(const QoreStringNode* yaml_str,
                              ResolvedCallReferenceNode* callback,
+                             const YamlParseLimits& limits,
                              ExceptionSink* xsink) {
     assert(yaml_str != nullptr);
     assert(callback != nullptr);
@@ -200,10 +202,7 @@ int QoreYamlSaxParser::parse(const QoreStringNode* yaml_str,
     TempEncodingHelper str(yaml_str, QCS_UTF8, xsink);
     if (*xsink) return -1;
 
-    ParseState state;
-    state.depth = 0;
-    state.callback = callback;
-    state.xsink = xsink;
+    ParseState state(limits, callback, xsink);
 
     yaml_parser_initialize(&state.parser);
     yaml_parser_set_input_string(&state.parser,
@@ -219,6 +218,7 @@ int QoreYamlSaxParser::parse(const QoreStringNode* yaml_str,
 int QoreYamlSaxParser::parseStream(QoreObject* stream,
                                    ResolvedCallReferenceNode* callback,
                                    const QoreEncoding* encoding,
+                                   const YamlParseLimits& limits,
                                    ExceptionSink* xsink) {
     assert(stream != nullptr);
     assert(callback != nullptr);
@@ -226,10 +226,7 @@ int QoreYamlSaxParser::parseStream(QoreObject* stream,
     // Use shared streaming read handler
     YamlStreamReadHandler read_handler(stream, encoding);
 
-    ParseState state;
-    state.depth = 0;
-    state.callback = callback;
-    state.xsink = xsink;
+    ParseState state(limits, callback, xsink);
 
     yaml_parser_initialize(&state.parser);
     read_handler.setupParser(&state.parser);

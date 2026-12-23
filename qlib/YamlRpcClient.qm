@@ -39,7 +39,7 @@
 %modern
 
 module YamlRpcClient {
-    version = "1.8";
+    version = "1.9";
     desc = "YamlRpcClient module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -154,6 +154,10 @@ Content-Length: 118
     @endcode
 
     @section yamlrpcclient_relnotes YamlRpcClient Module Release History
+
+    @subsection yrc_v_1_9 YamlRpcClient v1.9
+    - YAML-RPC responses are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a document that exceeds them raises \c YAML-LIMIT-ERROR
 
     @subsection yrc_v_1_8 YamlRpcClient v1.8
     - a ping of a connection of this module through an HTTP proxy opens a TCP connection to the proxy, as before; the
@@ -324,7 +328,7 @@ public class YamlRpcClient inherits Qore::HTTPClient {
             }
         }
         # parse the response and return a qore data structure
-        return parse_yaml(ans);
+        return parse_yaml(ans, yaml_peer_parse_options(ans.size()));
     }
 
     #! makes a call to the YAML-RPC server using the third argument as the list of arguments to send
@@ -350,7 +354,7 @@ public class YamlRpcClient inherits Qore::HTTPClient {
         trim info.response;
 
         # parse the response and return a qore data structure
-        return parse_yaml(info.response);
+        return parse_yaml(info.response, yaml_peer_parse_options(info.response.size()));
     }
 
     #! makes a method call to the YAML-RPC server using the remaining arguments after the method name as the list of arguments to send

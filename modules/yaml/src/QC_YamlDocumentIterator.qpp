@@ -21,6 +21,7 @@
     Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 
+#include "yaml-module.h"
 #include "QC_YamlDocumentIterator.h"
 
 //! Options for YAML document iteration
@@ -90,6 +91,25 @@ YamlDocumentIterator iter(fis, <YamlDocumentIteratorOptions>{"encoding": "ISO-88
         @endcode
     */
     string encoding = "UTF-8";
+
+    //! Maximum number of values added by aliases and merged members in one document (0 = unlimited; NOTHING = default)
+    /** See @ref YamlParseOptions
+    */
+    *int max_alias_nodes;
+
+    //! Maximum number of bytes added by aliases, number text and merged members in one document (0 = unlimited; NOTHING = default)
+    /** See @ref YamlParseOptions
+    */
+    *int max_alias_bytes;
+
+    //! Maximum nesting depth of sequences and mappings (0 = unlimited; NOTHING = default of 256)
+    *int max_depth;
+
+    //! Maximum exponent magnitude for arbitrary-precision numbers (0 = unlimited; NOTHING = default)
+    *int max_number_exponent;
+
+    //! Resolve plain scalars with the YAML 1.2 core schema only
+    bool core_schema = False;
 }
 
 //! Iterator for YAML document streams
@@ -127,6 +147,7 @@ YamlDocumentIterator::constructor(string yaml_str, *hash<YamlDocumentIteratorOpt
     // Use default values when option keys are not present (not just when options is null)
     bool skip_empty = true;
     int64 max_docs = 0;
+    YamlParseLimits limits;
     if (options) {
         QoreValue v = options->getKeyValue("skip_empty_documents");
         if (!v.isNothing()) {
@@ -136,9 +157,12 @@ YamlDocumentIterator::constructor(string yaml_str, *hash<YamlDocumentIteratorOpt
         if (!v.isNothing()) {
             max_docs = v.getAsBigInt();
         }
+        if (yaml_extract_parse_limits(options, limits, xsink)) {
+            return;
+        }
     }
     self->setPrivate(CID_YAMLDOCUMENTITERATOR,
-        new QoreYamlDocumentIterator(yaml_str, skip_empty, max_docs, xsink));
+        new QoreYamlDocumentIterator(yaml_str, skip_empty, max_docs, limits, xsink));
 }
 
 //! Creates an iterator from an input stream
@@ -150,6 +174,7 @@ YamlDocumentIterator::constructor(Qore::InputStream[InputStream] stream, *hash<Y
     bool skip_empty = true;
     int64 max_docs = 0;
     std::string enc = "UTF-8";
+    YamlParseLimits limits;
     if (options) {
         QoreValue v = options->getKeyValue("skip_empty_documents");
         if (!v.isNothing()) {
@@ -164,6 +189,9 @@ YamlDocumentIterator::constructor(Qore::InputStream[InputStream] stream, *hash<Y
             QoreStringValueHelper str(v);
             enc = str->c_str();
         }
+        if (yaml_extract_parse_limits(options, limits, xsink)) {
+            return;
+        }
     }
     const QoreEncoding* encoding = QEM.findCreate(enc.c_str());
     // the stream internal member holds the reference to the stream, where the garbage collector can follow it (a
@@ -173,7 +201,7 @@ YamlDocumentIterator::constructor(Qore::InputStream[InputStream] stream, *hash<Y
     }
     self->setPrivate(CID_YAMLDOCUMENTITERATOR,
         new QoreYamlDocumentIterator(self, const_cast<QoreObject*>(obj_stream), encoding, skip_empty, max_docs,
-            xsink));
+            limits, xsink));
 }
 
 //! Returns a copy of the YamlDocumentIterator object
@@ -188,6 +216,7 @@ YamlDocumentIterator::copy() {
 
     @throw YAML-PARSER-ERROR if a document cannot be parsed, or a mapping key has a NUL character, which a hash key
     cannot hold
+    @throw YAML-LIMIT-ERROR a limit in the @ref YamlDocumentIteratorOptions was exceeded
 */
 bool YamlDocumentIterator::next() {
     return iter->next(xsink);

@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,11 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_15 RestSchemaValidator v2.15
+    - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a message body that exceeds them raises
+      \c DESERIALIZATION-ERROR with \c YAML-LIMIT-ERROR in the description
 
     @subsection restschemavalidator_2_14 RestSchemaValidator v2.14
     - added @ref RestSchemaValidator::RestSchemaLoader::isSchemaText() "RestSchemaLoader::isSchemaText()", which tells
@@ -6050,7 +6055,13 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             const DeserializeYaml = (
                 "code": "yaml",
-                "in": \parse_yaml(),
+                "in": auto sub (auto s) {
+                    if (s.typeCode() != NT_STRING) {
+                        # raises the exception of parse_yaml()
+                        return parse_yaml(s);
+                    }
+                    return parse_yaml(s, yaml_peer_parse_options(s.size()));
+                },
             );
 %ifndef NoXml
             const DeserializeXml = (
