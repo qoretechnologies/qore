@@ -108,8 +108,12 @@ public class AzureOpenAiSchema {
     }
 
     private:internal {
-        #! the parsed schemas and the action sets, built once for every caller as trusted code (qore#7684)
-        static LazySharedValue state(\AzureOpenAiSchema::buildState());
+        #! The ID of the lazy value with the parsed schemas and the action sets
+        /** Built once for every caller as trusted code (qore#7684), and published when it is built, so that the types
+            that sandboxed code builds from the schemas on first use are not kept in them (qore#9872)
+        */
+        static int state_value_id = DataProvider::DataProviderActionCatalog::registerLazyValue(
+            \AzureOpenAiSchema::buildState());
     }
 
     #! Returns the parsed v1 schema
@@ -118,7 +122,7 @@ public class AzureOpenAiSchema {
         @throw REST-SCHEMA-ACTION-ERROR a manifest and schema disagree
     */
     static OpenApi3::OpenApi3Schema getSchema() {
-        return state.get().schemas[0];
+        return DataProvider::DataProviderActionCatalog::getLazyValue(state_value_id).schemas[0];
     }
 
     #! Returns the parsed deployment-based audio schema
@@ -126,7 +130,7 @@ public class AzureOpenAiSchema {
         @throw REST-SCHEMA-ACTION-ERROR a manifest and schema disagree
     */
     static OpenApi3::OpenApi3Schema getAudioSchema() {
-        return state.get().schemas[1];
+        return DataProvider::DataProviderActionCatalog::getLazyValue(state_value_id).schemas[1];
     }
 
     #! Returns the primary v1 action set
@@ -140,7 +144,7 @@ public class AzureOpenAiSchema {
         @throw REST-SCHEMA-ACTION-ERROR a manifest and schema disagree
     */
     static list<RestSchemaActions::RestSchemaActionSet> getActionSets() {
-        return state.get().action_sets;
+        return DataProvider::DataProviderActionCatalog::getLazyValue(state_value_id).action_sets;
     }
 
     #! Returns the complete catalog action definitions for this app or an alias

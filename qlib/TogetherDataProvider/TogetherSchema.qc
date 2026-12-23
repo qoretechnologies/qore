@@ -78,8 +78,12 @@ public class TogetherSchema {
         };
     }
     private:internal {
-        #! the parsed schemas and the action sets, built once for every caller as trusted code (qore#7684)
-        static LazySharedValue state(\TogetherSchema::buildState());
+        #! The ID of the lazy value with the parsed schemas and the action sets
+        /** Built once for every caller as trusted code (qore#7684), and published when it is built, so that the types
+            that sandboxed code builds from the schemas on first use are not kept in them (qore#9872)
+        */
+        static int state_value_id = DataProvider::DataProviderActionCatalog::registerLazyValue(
+            \TogetherSchema::buildState());
     }
 
     #! Returns both action sets, sharing reference data from the primary API
@@ -87,7 +91,7 @@ public class TogetherSchema {
         @throw REST-SCHEMA-ACTION-ERROR the manifest and schema disagree
     */
     static list<RestSchemaActionSet> getActionSets() {
-        return state.get().action_sets;
+        return DataProvider::DataProviderActionCatalog::getLazyValue(state_value_id).action_sets;
     }
 
     #! Returns the primary v1 action set
@@ -131,7 +135,7 @@ public class TogetherSchema {
         if (version != 1 && version != 2) {
             throw "TOGETHER-SCHEMA-ERROR", "supported API versions are 1 and 2";
         }
-        return state.get().schemas[version - 1];
+        return DataProvider::DataProviderActionCatalog::getLazyValue(state_value_id).schemas[version - 1];
     }
 
     #! Builds the schema objects and the action sets, which are published together

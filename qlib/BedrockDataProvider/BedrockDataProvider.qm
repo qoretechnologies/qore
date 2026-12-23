@@ -37,7 +37,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.5";
+    version = "1.6";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -193,6 +193,11 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     @endcode
 
     @section bedrockdataproviderrelnotes Release Notes
+
+    @subsection bedrockdataprovider_v1_6 BedrockDataProvider v1.6
+    - the API descriptions and their action sets are published for the whole process when they are built, so that all
+      actions of the application are registered also after code in a sandbox read their types first
+      (<a href="https://github.com/qoretechnologies/qore/issues/9872">issue 9872</a>)
 
     @subsection bedrockdataprovider_v1_5 BedrockDataProvider v1.5
     - the actions generated from each of the module's API descriptions are registered in a list of their own,

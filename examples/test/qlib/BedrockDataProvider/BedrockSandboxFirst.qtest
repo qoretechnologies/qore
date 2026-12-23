@@ -1,0 +1,27 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class BedrockSandboxFirstTest
+
+#! Code in one sandbox reads the types of the AWSBedrock application before the application is registered
+class BedrockSandboxFirstTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("BedrockSandboxFirstTest", "BedrockDataProvider", "AWSBedrock",
+            "bedrock", {
+        "aws_region": "us-east-1",
+        "aws_keyid": "id",
+        "aws_secret": "secret",
+    }, 118, ("restricted-first", "trusted-first")) {
+    }
+}

@@ -114,8 +114,12 @@ public class FireworksSchema {
         };
     }
     private:internal {
-        #! the action sets, built once for every caller as trusted code (qore#7684)
-        static LazySharedValue sets(\FireworksSchema::buildActionSets());
+        #! The ID of the lazy value with the action sets
+        /** Built once for every caller as trusted code (qore#7684), and published when it is built, so that the types
+            that sandboxed code builds from the schemas on first use are not kept in them (qore#9872)
+        */
+        static int sets_value_id = DataProvider::DataProviderActionCatalog::registerLazyValue(
+            \FireworksSchema::buildActionSets());
     }
 
     #! Returns every action set in dependency order
@@ -123,7 +127,7 @@ public class FireworksSchema {
         @throw REST-SCHEMA-ACTION-ERROR a schema or manifest is invalid
     */
     static list<RestSchemaActionSet> getActionSets() {
-        hash<string, RestSchemaActionSet> built = sets.get();
+        hash<string, RestSchemaActionSet> built = DataProvider::DataProviderActionCatalog::getLazyValue(sets_value_id);
         return (built.Control, built.Upload, built.Text, built.Responses, built.Messages);
     }
 
