@@ -372,7 +372,13 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             err = -1;
         }
         ReferenceHolder<> holder(this, nullptr);
-        val = QoreValue();
+        // A union member (softlist, for example) can convert even NOTHING on assignment.
+        if (!err && target_ti && target_ti->isUnion() && pti->or_nothing) {
+            parse_context.typeInfo = target_ti;
+            val = qore_make_cast<QoreScalarCastOperatorNode>(getSemanticPolicy(), loc, target_ti, takeExp(), true);
+        } else {
+            val = QoreValue();
+        }
         set_cast_analysis();
         return err;
     }
@@ -762,6 +768,16 @@ QORE_INTERN_ALWAYS_INLINE int QoreScalarCastOperatorNode::checkValueImpl(Excepti
         return 0;
     }
 
+    // A read can convert a copy. An lvalue must keep its container's element type.
+    if (lvalue && conversionTypeInfo->isUnion() && (val.getType() == NT_HASH || val.getType() == NT_LIST)) {
+        if (conversionTypeInfo->unionAcceptsExactly(val, val.getType())) {
+            return 0;
+        }
+        xsink->raiseException("RUNTIME-CAST-ERROR", "cannot modify lvalue type from '%s' in assignment with the "
+            "cast<> operator to type '%s'", val.getFullTypeName(), QoreTypeInfo::getName(typeInfo));
+        return -1;
+    }
+
     qore_type_result_e accepted;
     if constexpr (Lexical) {
         accepted = QoreTypeInfo::runtimeAcceptsValue(conversionTypeInfo, val, getSemanticPolicy());
@@ -780,7 +796,9 @@ QORE_INTERN_ALWAYS_INLINE int QoreScalarCastOperatorNode::checkValueImpl(Excepti
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue QoreScalarCastOperatorNode::castValueToTypeImpl(const QoreTypeInfo* typeInfo, bool or_nothing,
         QoreValue inner, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
-    if (inner.isNothing() && or_nothing) {
+    const bool is_union = typeInfo && typeInfo->isUnion();
+    if (inner.isNothing() && or_nothing
+            && (!is_union || !static_cast<const QoreUnionTypeInfo*>(typeInfo)->isOrNothing())) {
         return QoreValue();
     }
 
@@ -789,16 +807,20 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreScalarCastOperatorNode::castValueToTypeI
         return inner.needsRef() ? inner.refSelf() : inner;
     }
 
-    qore_type_result_e accepted;
-    if constexpr (Lexical) {
-        accepted = QoreTypeInfo::runtimeAcceptsValue(conversionTypeInfo, inner, policy);
-    } else {
-        accepted = QoreTypeInfo::runtimeAcceptsValue(conversionTypeInfo, inner);
-    }
-    if (accepted == QTI_NOT_EQUAL) {
-        xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to '%s'",
-            inner.getTypeName(), QoreTypeInfo::getName(typeInfo));
-        return QoreValue();
+    // Only assignment knows which conversions a union can make, including element-wise
+    // conversion of a mixed list. runtimeAcceptsValue() would reject it before trying.
+    if (!is_union) {
+        qore_type_result_e accepted;
+        if constexpr (Lexical) {
+            accepted = QoreTypeInfo::runtimeAcceptsValue(conversionTypeInfo, inner, policy);
+        } else {
+            accepted = QoreTypeInfo::runtimeAcceptsValue(conversionTypeInfo, inner);
+        }
+        if (accepted == QTI_NOT_EQUAL) {
+            xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to '%s'",
+                inner.getTypeName(), QoreTypeInfo::getName(typeInfo));
+            return QoreValue();
+        }
     }
 
     QoreValue val = inner.needsRef() ? inner.refSelf() : inner;
@@ -808,6 +830,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreScalarCastOperatorNode::castValueToTypeI
         QoreTypeInfo::acceptAssignment(conversionTypeInfo, "<cast operator>", val, xsink);
     }
     if (xsink && *xsink) {
+        // Keep the cast diagnostic for a type mismatch, and propagate other conversion errors.
+        if (is_union && QoreStringDataHelper(xsink->getExceptionErr()) == "RUNTIME-TYPE-ERROR") {
+            xsink->clear();
+            xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to '%s'",
+                inner.getTypeName(), QoreTypeInfo::getName(typeInfo));
+        }
         val.discard(nullptr);
         return QoreValue();
     }

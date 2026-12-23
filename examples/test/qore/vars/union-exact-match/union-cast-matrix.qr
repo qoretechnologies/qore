@@ -1,0 +1,43 @@
+%modern
+enum E : int { One = 1, Two = 2 }
+class B {}
+class D inherits B {}
+class X {}
+hashdecl Pair { int n; }
+
+string sub observe(code op, string rejection) {
+    try {
+        auto v = op();
+        if (v.typeCode() == NT_OBJECT) {
+            return v.fullType() + "/" + v.className();
+        }
+        return sprintf("%s/%y", v.fullType(), v);
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != rejection) {
+            rethrow;
+        }
+        return "rejected";
+    }
+}
+
+sub pair(string label, code assignment, code conversion) {
+    string a = observe(assignment, "RUNTIME-TYPE-ERROR");
+    string c = observe(conversion, "RUNTIME-CAST-ERROR");
+    if (a !== c) {
+        throw "UNION-CAST-MISMATCH", sprintf("%s assigned %s, cast %s", label, a, c);
+    }
+    printf("ok\n");
+}
+
+sub test(auto v) {
+    # GENERATED PAIRS
+}
+
+list<int> li = (1, 2);
+list<string> ls = ("3", "4");
+hash<string, int> hi = {"n": 2};
+hash<string, string> hs = {"n": "4"};
+foreach auto v in (1, 2.5, 3n, "4", "foo", True, E::One, new B(), new D(), new X(), NULL, NOTHING,
+        li, ls, hi, hs, <Pair>{"n": 1}, (1, "a"), {"n": (1,)}, <4142>) {
+    test(v);
+}

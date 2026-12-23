@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - compares assignment and cast in separate processes in every mode
+# test-platform: macos - qcc linking and native execution of union conversions
+
+%modern
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+%exec-class UnionCastMatrix
+
+class UnionCastMatrix inherits QUnit::Test {
+    constructor() : Test("UnionCastMatrix", "1.0") {
+        addTestCase("union assignment and cast agree", \matrix());
+        set_return_value(main());
+    }
+
+    private string baseType(string name) {
+        name =~ s/^\*//;
+        name =~ s/^soft//;
+        return name;
+    }
+
+    # Fixed Cartesian product from the #9776 review. No random sampling.
+    private string worker() {
+        string pairs = "";
+        int count = 0;
+        foreach string a in (("int", "float", "number", "string", "bool", "E", "B", "object",
+                "hash<string, int>", "list<int>", "list<softint>", "hash<string, softint>", "hash<Pair>",
+                "*int", "*string", "softint", "softstring", "softlist<auto>", "list<float>")) {
+            foreach string b in (("int", "string", "E", "B", "list<int>", "hash<string, int>", "softfloat",
+                    "*string")) {
+                # Exclude duplicate types and invalid soft/hard combinations.
+                if (baseType(a) == baseType(b)
+                        || (a =~ /^soft/ && b =~ /^soft/) || (a == "softint" && b == "E")
+                        || (a == "softlist<auto>" && b == "list<int>")) {
+                    continue;
+                }
+                foreach string opt in (("", "*")) {
+                    string t = sprintf("%sunion<%s, %s>", opt, a, b);
+                    pairs += sprintf("    pair(\"%s/\" + v.fullType(), auto sub () { %s x = v; return x; }, "
+                        "auto sub () { return cast<%s>(v); });\n", t, t, t);
+                    ++count;
+                }
+            }
+        }
+        assertEq(266, count);
+        return replace(ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "union-cast-matrix.qr"),
+            "# GENERATED PAIRS", pairs);
+    }
+
+    private checkRun(string command, string label) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, label + ": " + r.stderr);
+        assertEq("", r.stderr, label);
+        assertEq(5320, trim(r.stdout).split("\n").size(), label);
+        assertEq("", trim(replace(r.stdout, "ok", "")), label);
+    }
+
+    matrix() {
+        TmpDir tmp("union-cast-");
+        string path = tmp.path + DirSep + "pairs.q";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(worker());
+        f.close();
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string env = "LD_LIBRARY_PATH=" + (ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkRun(sprintf("%s %s -b --exec-mode=%s %s", env, qore_bin, mode, path), mode);
+        }
+        foreach int opt in (0, 3) {
+            string exe = path + opt.toString();
+            hash<ExecModeHarness::ModeRunResult> build = ExecModeHarness::run_command(sprintf(
+                "%s %s -O%d --strip-source -o %s %s", env, TestInterpreter::require_qcc_compiler(), opt, exe, path));
+            assertEq(0, build.rc, build.stderr);
+            assertTrue(is_file(exe));
+            checkRun(env + " " + exe, sprintf("qcc -O%d", opt));
+        }
+    }
+}

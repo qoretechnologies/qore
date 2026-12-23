@@ -355,5 +355,32 @@ sub run(EI e, int i, float f, string s, B o) {
     }
 }
 
+# A cast used as an lvalue cannot store through a container whose type it would have to change.
+sub container_casts(auto h, auto l) {
+    show_call("cast-write-wrong-hash", auto sub () {
+        cast<*union<hash<string, float>, string>>(h).a = 3;
+        return h;
+    });
+    show_call("cast-write-wrong-list", auto sub () {
+        cast<union<string, list<float>>>(l)[0] = 3;
+        return l;
+    });
+    if (h.a !== 1 || l[0] !== 1) {
+        throw "CAST-WRITE-ERROR", "a rejected cast modified the container";
+    }
+    cast<*union<string, hash<string, int>>>(h).a = 2;
+    cast<union<list<int>, string>>(l)[0] = 2;
+    if (h.a !== 2 || l[0] !== 2) {
+        throw "CAST-WRITE-ERROR", "a matching member must allow the write";
+    }
+    show("cast-write-hash", h);
+    show("cast-write-list", l);
+    show("cast-softlist-nothing", cast<*union<softlist<auto>, string>>(NOTHING));
+}
+
+hash<string, int> cast_hash = {"a": 1};
+list<int> cast_list = (1, 2);
+container_casts(cast_hash, cast_list);
+
 optional_casts(2020-01-01, 5, {"a": 1}, "5", NOTHING, new D());
 run(EI::Two, 1, 1.5, "1", new D());
