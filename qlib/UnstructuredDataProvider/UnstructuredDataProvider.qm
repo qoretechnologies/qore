@@ -162,9 +162,9 @@ module UnstructuredDataProvider {
             "groups": ("Document Extraction",),
             "options": DataProviderActionCatalog::getActionOptionFromFields(UnstructuredParseRequestDataType::Fields),
             "output_type": UnstructuredParseDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnstructuredDataProvider::AppName,
             "path": "/extract",
             "action": "extract",
