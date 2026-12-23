@@ -6195,6 +6195,9 @@
     - the @ref plus_equals_operator "+= operator" merges only the members of an object that the merging code may read
       into another object, where it gave code outside the class the source object's private members
       (<a href="https://github.com/qoretechnologies/qore/issues/7657">issue 7657</a>)
+    - a @ref signal_handling "signal handler" no longer finds the values of @ref thread_local variables of the handler
+      that ran before it, nor the thread-local data that the cleanup of that handler's @ref thread_resources
+      "thread resources" saved
     - an object that a signal handler deletes is marked as being destroyed, so that a second deletion while its
       destructor runs is refused with \c DOUBLE-DELETE-EXCEPTION instead of running the destructor again
       (@ref signal_handler_object_deletion; <a href="https://github.com/qoretechnologies/qore/issues/7509">issue

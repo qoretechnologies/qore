@@ -66,9 +66,10 @@ class ThreadEndReleaseBoundTest inherits QUnit::Test {
             "handler-renews": {"events": ("+handler called", EntryRefused), "passes": (2, 101)},
             "handler-renews-function": {"events": ("+handler called", "+caught " + EntryRefused),
                 "passes": (2, 101)},
-            # the data and then the resources of a signal handler are released after each run of it
+            # the data and then the resources of a signal handler are released after each run of it, with one count: the
+            # routine of the resource runs once, and is refused
             "signal-handler": {"events": ("+refused DESTRUCTOR-ERROR", ResourceRefused, "+next signal: none"),
-                "passes": (4, 202), "signals": True},
+                "passes": (2, 102), "signals": True},
             "two-resources": {"events": (ResourceRefused, ResourceRefused), "passes": (4, 202)},
             # the lock errors are counted (see checkCases()): one for each lock that a handler left locked
             "locks": {"events": (ResourceRefused, "+last free", "+pass lock free"), "passes": (2, 101), "locks": True},

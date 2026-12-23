@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - the signal handling thread and the release of its data between two handlers
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SignalThreadDataReleaseTest
+
+thread_local auto tl;
+
+#! what the cleanup routines that store a value without end do
+class RenewLog {
+    public {
+        #! the number of their runs
+        static int passes = 0;
+
+        #! the errors that refused one
+        static list<string> refused = ();
+    }
+}
+
+#! saves thread-local data when it is destroyed
+class SignalDataSaver {
+    destructor() {
+        save_thread_data("left", "data of a destructor");
+    }
+}
+
+#! sets the cleanup routine that stores a value without end when it is destroyed
+class SignalDataRenewer {
+    private {
+        bool variable;
+    }
+
+    constructor(bool variable) {
+        self.variable = variable;
+    }
+
+    destructor() {
+        try {
+            set_thread_resource(\renew(), variable);
+        } catch (hash<ExceptionInfo> ex) {
+            RenewLog::refused += ex.err;
+        }
+    }
+}
+
+sub renew(bool variable) {
+    ++RenewLog::passes;
+    if (variable) {
+        tl = new SignalDataRenewer(True);
+    } else {
+        save_thread_data("left", new SignalDataRenewer(False));
+    }
+}
+
+sub save(auto arg) {
+    save_thread_data("left", arg);
+}
+
+sub save_and_throw(auto arg) {
+    save_thread_data("left", arg);
+    throw "CLEANUP-ERROR", "raised by the cleanup routine; reported by this test";
+}
+
+sub assign(auto arg) {
+    tl = arg;
+}
+
+sub assign_saver(auto arg) {
+    tl = new SignalDataSaver();
+}
+
+#! A signal handler finds no thread data and no thread_local value of the handler that ran before it
+/** The signal handling thread runs all handlers.  After each one it releases the thread_local values, the thread-local
+    data and the thread resources, with the values that the cleanup of the resources, the destructors of the values and
+    those of the values of the exceptions store.
+*/
+class SignalThreadDataReleaseTest inherits QUnit::Test {
+    public {
+        #! what the first handler does
+        const Cases = {
+            "values of the handler": sub () {
+                save_thread_data("left", "data");
+                tl = "value";
+            },
+            "data saved by a cleanup routine": sub () {
+                set_thread_resource(\save(), "data");
+            },
+            "variable assigned by a cleanup routine": sub () {
+                set_thread_resource(\assign(), "value");
+            },
+            "data saved by the destructor of a value assigned by a cleanup routine": sub () {
+                set_thread_resource(\assign_saver(), 1);
+            },
+            "data saved by a cleanup routine that raises an exception": sub () {
+                set_thread_resource(\save_and_throw(), "data");
+            },
+            "data saved by the destructor of a value of the handler's exception": sub () {
+                throw "HANDLER-ERROR", "raised by the handler; reported by this test", new SignalDataSaver();
+            },
+        };
+
+        #! the highest number of runs of a routine that stores a value without end
+        /** The handler sets the resource for the first run; each of the 100 passes that can store sets it for one more
+        */
+        const MaxPasses = 101;
+    }
+
+    constructor() : QUnit::Test("SignalThreadDataRelease", "1.0", \ARGV) {
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            addTestCase(i.key, \releaseTest(), i.value);
+        }
+        addTestCase("a cleanup routine whose data sets it again ends", \renewTest(), False);
+        addTestCase("a cleanup routine whose variable sets it again ends", \renewTest(), True);
+        set_return_value(main());
+    }
+
+    releaseTest(code first) {
+        checkNext(first);
+    }
+
+    renewTest(bool variable) {
+        RenewLog::passes = 0;
+        RenewLog::refused = ();
+        checkNext(sub () { set_thread_resource(\renew(), variable); });
+        # the signal handling thread has released the values of the first handler: it has run the next one
+        assertTrue(RenewLog::passes >= 2 && RenewLog::passes <= MaxPasses,
+            sprintf("the routine ran %d times", RenewLog::passes));
+        assertEq(("THREAD-RESOURCE-ERROR",), RenewLog::refused, "the routine was refused once");
+    }
+
+    #! runs the code in a handler and checks what the next handler finds
+    private checkNext(code first) {
+        if (!HAVE_SIGNAL_HANDLING) {
+            testSkip("signal handling is not available (disabled with -b or on this platform)");
+        }
+        Queue q();
+        bool next_handler = False;
+        set_signal_handler(SIGUSR1, sub (int sig) {
+            if (!next_handler) {
+                next_handler = True;
+                on_exit q.push("first");
+                first();
+            } else {
+                hash<auto> found = {"data": get_thread_data("left"), "variable": tl};
+                # the handler can use data and variables as usual
+                save_thread_data("left", "next");
+                tl = "next";
+                q.push(found + {"usable": get_thread_data("left") == "next" && tl == "next"});
+            }
+        });
+        on_exit remove_signal_handler(SIGUSR1);
+        kill(getpid(), SIGUSR1);
+        assertEq("first", q.get(30s), "the first handler ran");
+        # the signal is handled after the release of the values of the first handler
+        kill(getpid(), SIGUSR1);
+        assertEq({"data": NOTHING, "variable": NOTHING, "usable": True}, q.get(60s), "the next handler");
+    }
+}

@@ -719,11 +719,12 @@ void QoreSignalManager::signal_handler_thread() {
                 }
 #endif
 
-                // delete thread-local storage
-                end_signal_thread(&xsink);
+                // the exceptions of the handler are reported first: the destructors of their values can save
+                // thread-local data and set thread resources, which are released below
+                xsink.handleExceptions();
 
-                // cleanup thread resources
-                purge_thread_resources(&xsink);
+                // delete thread-local storage and cleanup thread resources: the next handler finds none of them
+                end_signal_thread();
 
                 // released before the lock is reacquired: when the handler was replaced by one of another Program,
                 // this can be the last reference, and the Program's destruction removes its signal handlers

@@ -356,7 +356,8 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
 
     @anchor thread_release_passes
     The values that the code run by a release stores again are released as well: at the end of a thread, between two
-    tasks of a thread pool, when a %Program is deleted and when thread resources are cleaned up explicitly, the
+    tasks of a thread pool, after a signal handler, when a %Program is deleted and when thread resources are cleaned up
+    explicitly, the
     destructors and the cleanup routines that run can save thread-local data, set or mark thread resources, start a
     transaction, acquire a pooled connection, or enter a %Program for the first time in the thread (which gives the
     thread new data in that %Program).  The release therefore runs in passes: each pass releases what was stored

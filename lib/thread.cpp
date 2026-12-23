@@ -8579,13 +8579,6 @@ void qore_get_runtime_context(QoreRuntimeContext* rc) {
     rc->element = get_implicit_element();
 }
 
-void end_signal_thread(ExceptionSink* xsink) {
-    ThreadProgramData* tpd = thread_data.get()->tpd;
-    tpd->del(xsink);
-    // the signal thread runs the next handler with the same data (qore#7025)
-    tpd->reuseAfterDel();
-}
-
 bool q_thread_module_program_cache_enabled() {
     ThreadData* td = thread_data.get();
     return td && td->tpd && td->tpd->moduleProgramDataCacheEnabled();
@@ -28332,28 +28325,18 @@ private:
 };
 }
 
-void clear_all_program_thread_local_data() {
-    ThreadData* td = thread_data.get();
-    if (!td) {
-        return;
-    }
+//! Releases the values of a thread that goes on with other code: a worker between two tasks, or the signal thread
+/** The thread_local values, the thread-local data and the thread resources are released in rounds: the code that a
+    round runs (destructors and the cleanup of thread resources) can store new values after the place where the round
+    released their kind.  Each further round is a pass of the bound, which refuses the values of a Program whose code
+    stores new ones in too many passes, so that the release ends.  The exceptions of each step are reported.
 
-    // the task this worker was running has finished: end any cancellation aimed at it, both so the
-    // destructors and thread-resource cleanup below cannot be aborted, and so the request does not
-    // carry over and immediately cancel the next, unrelated task scheduled on this worker
-    end_thread_cancellation();
-
-    // NOTE: do NOT clear td->runtime_loc here — it is needed for exception call stack
-    // generation if subsequent cleanup code (e.g. object destructors) throws
-
-    // one bound for the release of the task's values, in which refused thread-local data is dropped without an
-    // exception (qore#7398, qore#9751)
-    QoreReleaseBound task_bound(QoreReleaseBound::RB_TASK_CLEAR);
-    QoreReleaseBoundScope bound_scope(&task_bound);
-
-    // released in rounds: the code that a round runs (destructors and the cleanup of thread resources) can store new
-    // values after the place where the round released their kind; each further round is a pass of the bound, which
-    // refuses the values of a Program whose code stores new ones in too many passes, so that the release ends
+    @param td the data of the calling thread
+    @param bound_scope the scope of the thread's current bound
+    @param release_data releases the thread-local data until there is none; called with an exception sink
+*/
+template <typename F>
+static void release_values_of_task(ThreadData* td, QoreReleaseBoundScope& bound_scope, F&& release_data) {
     for (bool first = true; ; first = false) {
         if (!first) {
             bound_scope.nextPass();
@@ -28371,10 +28354,9 @@ void clear_all_program_thread_local_data() {
 
         bool again;
 
-        // clear thread-local hash (tld) in all programs this thread has data in
         {
             ExceptionSink xsink;
-            td->tpd->clearAllProgramThreadData(&xsink);
+            release_data(&xsink);
             // the data is gone now, but the destructors of the values of the exceptions can save data again
             again = xsink.isException();
             xsink.handleExceptions();
@@ -28394,8 +28376,44 @@ void clear_all_program_thread_local_data() {
             break;
         }
     }
+}
+
+void clear_all_program_thread_local_data() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+
+    // the task this worker was running has finished: end any cancellation aimed at it, both so the
+    // destructors and thread-resource cleanup below cannot be aborted, and so the request does not
+    // carry over and immediately cancel the next, unrelated task scheduled on this worker
+    end_thread_cancellation();
+
+    // NOTE: do NOT clear td->runtime_loc here — it is needed for exception call stack
+    // generation if subsequent cleanup code (e.g. object destructors) throws
+
+    // one bound for the release of the task's values, in which refused thread-local data is dropped without an
+    // exception (qore#7398, qore#9751)
+    QoreReleaseBound task_bound(QoreReleaseBound::RB_TASK_CLEAR);
+    QoreReleaseBoundScope bound_scope(&task_bound);
+
+    // clears the thread-local hash (tld) in all programs this thread has data in
+    release_values_of_task(td, bound_scope, [td](ExceptionSink* xsink) {
+        td->tpd->clearAllProgramThreadData(xsink);
+    });
     // the next task of the thread did not make the commit that failed
     td->failed_commits.clear();
+}
+
+void end_signal_thread() {
+    ThreadData* td = thread_data.get();
+    // one bound for the release of the values of the handler
+    QoreReleaseBoundScope bound_scope;
+    release_values_of_task(td, bound_scope, [td](ExceptionSink* xsink) {
+        td->tpd->del(xsink);
+        // the signal thread runs the next handler with the same data (qore#7025)
+        td->tpd->reuseAfterDel();
+    });
 }
 
 //! returns the entry of the datasource in the failed commits of the thread

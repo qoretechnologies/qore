@@ -86,7 +86,8 @@ all Programs that have a manager share a second one of 256 passes.
 | the end of a thread | `ThreadData::end_bound` (`RB_THREAD_END`), current in each `end_thread_resources()` and `end_thread_data()` | the ThreadData |
 | the release of a pool worker's data between two tasks (`clear_all_program_thread_local_data()`) | a local `RB_TASK_CLEAR` bound | one clear; refused `save_thread_data()` is silent (qore#7398) |
 | the deletion of a Program (`waitForTerminationAndClear()`, from the release of its values on) | a local `RB_PROGRAM_DELETION` bound | one deletion; a nested deletion has its own, and the stores in it are counted by the outer bounds too |
-| any other release loop (`throw_thread_resource_exceptions()`, the purge of the main thread's resources in `qore_cleanup()`, signal handlers) | the loop's own `RB_LOOP` bound | the loop |
+| the release after a signal handler (`end_signal_thread()`) | one `RB_LOOP` bound for its `thread_local` values, data and resources | one release |
+| any other release loop (`throw_thread_resource_exceptions()`, the purge of the main thread's resources in `qore_cleanup()`) | the loop's own `RB_LOOP` bound | the loop |
 
 ## The loops and their passes
 
@@ -112,10 +113,12 @@ release that meets many existing values, each of which stores one value, counts 
   to open again. Each owner can stop it once, and the governed owners together once more. A purge that a cleanup
   function runs does not stop.
 - `ThreadProgramData::clearAllProgramThreadData()`: the hashes of the thread's families.
-- `clear_all_program_thread_local_data()`: each round releases the `thread_local` values, then the thread-local data,
-  then the thread resources. Another round follows if resources were cleaned up, if the thread-local data's release
-  raised an exception (whose values are destroyed when it has been reported) or if a `thread_local` variable has an
-  entry again; each is a pass. A task that leaves no values and no resources has one round.
+- `release_values_of_task()`, for `clear_all_program_thread_local_data()` and, after each signal handler,
+  `end_signal_thread()` (which releases all the thread's data in the Programs): each round releases the `thread_local`
+  values, then the thread-local data, then the thread resources. Another round follows if resources were cleaned up, if
+  the thread-local data's release raised an exception (whose values are destroyed when it has been reported) or if a
+  `thread_local` variable has an entry again; each is a pass. A task that leaves no values and no resources has one
+  round.
 - `qore_program_private::clearProgramThreadData()`: the entries that have data when the pass starts. Only the clearing
   thread's own entry gets data again while `tclear` is set.
 - `qore_program_private::freeFamilyThreadData()`: swaps the registry.

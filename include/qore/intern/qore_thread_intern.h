@@ -4881,7 +4881,9 @@ DLLLOCAL QoreException* catch_get_current_exception(ExceptionSink*& owner);
 DLLLOCAL bool qore_catch_thread_exit(ExceptionSink* xsink);
 
 DLLLOCAL VLock* getVLock();
-DLLLOCAL void end_signal_thread(ExceptionSink* xsink);
+//! Releases the values that a signal handler left in the signal thread: its thread_local values, its data in the
+//! Programs, with the thread-local data, and its thread resources; reports the exceptions that this raises
+DLLLOCAL void end_signal_thread();
 //! returns true if the current thread uses the cache of its local data of Programs with module lifetime (qore#7025)
 DLLLOCAL bool q_thread_module_program_cache_enabled();
 DLLLOCAL void delete_thread_local_data();
