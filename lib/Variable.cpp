@@ -40,6 +40,7 @@
 
 #include <cassert>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -4826,18 +4827,9 @@ void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) 
 void LValueHelper::dropRegisteredWriteIntern() {
     assert(registered_write);
     // the member keeps its value: the copy, if any, is released after the lvalue's locks, as a replaced value is
-    if (registered_write->temp.hasNode()) {
-        AbstractQoreNode* n = registered_write->temp.takeNode();
-        if (n) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(registered_write->temp);
     registered_write->temp = QoreValue();
-    if (registered_write->orig.hasNode()) {
-        if (AbstractQoreNode* n = registered_write->orig.takeNode()) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(registered_write->orig);
     registered_write->orig = QoreValue();
     // the reference that kept the object while its lock was released, released after the lvalue's locks too; the
     // entry first, so that an allocation failure leaves it to the destructor
@@ -4998,11 +4990,7 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
             QoreValue old = *e;
             *e = rw.temp;
             rw.temp = QoreValue();
-            if (old.hasNode()) {
-                if (AbstractQoreNode* n = old.takeNode()) {
-                    tvec.push_back(n);
-                }
-            }
+            saveReplaced(old);
             leaf = e;
         }
     }
@@ -5014,20 +5002,12 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
         if (ve.hash && ve.hash == last_hash) {
             bool exists;
             QoreValue v = ve.hash->takeKeyValueIntern(ve.key.c_str(), exists);
-            if (v.hasNode()) {
-                if (AbstractQoreNode* n = v.takeNode()) {
-                    tvec.push_back(n);
-                }
-            }
+            saveReplaced(v);
             ve.hash = qore_hash_private::get(*static_cast<QoreHashNode*>(copies[k - 1]));
         } else if (ve.list && ve.list == last_list) {
             for (size_t j = ve.list->length; j > ve.list_size; --j) {
                 QoreValue v = ve.list->takeExists(j - 1);
-                if (v.hasNode()) {
-                    if (AbstractQoreNode* n = v.takeNode()) {
-                        tvec.push_back(n);
-                    }
-                }
+                saveReplaced(v);
             }
             ve.list->resize(ve.list_size);
             ve.list = qore_list_private::get(*static_cast<QoreListNode*>(copies[k - 1]));
@@ -5050,11 +5030,7 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
     if (qv == &rw.temp) {
         qv = leaf;
     }
-    if (rw.orig.hasNode()) {
-        if (AbstractQoreNode* n = rw.orig.takeNode()) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(rw.orig);
     rw.slot = rw.member_slot;
     rw.orig = rw.slot->refSelf();
     rw.temp = QoreValue(copies[0]);
@@ -5144,11 +5120,7 @@ void LValueHelper::finishRegisteredWrite() {
             }
         }
         // the value replaced is released after the scan, as any value that a write replaced
-        if (old.hasNode()) {
-            if (AbstractQoreNode* n = old.takeNode()) {
-                tvec.push_back(n);
-            }
-        }
+        saveReplaced(old);
         return;
     }
     // refused: the member keeps its value, and the copy, with what the operation changed in it, is released after
@@ -5176,11 +5148,7 @@ void LValueHelper::finishRegisteredWrite() {
             vl.xsink->outOfMemory();
         }
     }
-    if (rw.temp.hasNode()) {
-        if (AbstractQoreNode* n = rw.temp.takeNode()) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(rw.temp);
     rw.temp = QoreValue();
 }
 
@@ -5276,13 +5244,9 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
                 // the value compared on the next wait; the one compared before is released after the lvalue's locks,
                 // as any value that a write replaced, as its release can run a destructor (it can be the last
                 // reference to a value that another thread stored and replaced meanwhile)
-                if (rw.orig.hasNode()) {
-                    // the entry first, so that an allocation failure leaves the value referenced in orig
-                    tvec.reserve(tvec.size() + 1);
-                    if (AbstractQoreNode* n = rw.orig.takeNode()) {
-                        tvec.push_back(n);
-                    }
-                }
+                // the entry first, so that an allocation failure leaves the value referenced in orig
+                tvec.reserve(tvec.size() + 1);
+                saveReplaced(rw.orig);
                 rw.orig = slot->refSelf();
                 continue;
             }
@@ -5422,11 +5386,11 @@ int LValueHelper::setRegisteredCellWrite(ClosureVarValue* cell, QoreLValueGeneri
     }
     try {
         std::unique_ptr<RegisteredCellWrite> rw(new RegisteredCellWrite(cell, decision == 1));
-        QoreValue cur = cv.getValue();
+        // referenced: for a natively stored scalar that does not fit in a QoreValue, a new node (qore#9804)
+        rw->orig = cv.getReferencedValue();
         // the lvalue changes a copy; the reference that the copy holds makes every container of the value that the
         // change reaches be copied before it is changed, so the variable is not changed until the copy is committed
-        rw->temp = cur.refSelf();
-        rw->orig = cur.refSelf();
+        rw->temp = rw->orig.refSelf();
         rw->bound_robj = robj;
         // the path went through another registered variable to this one, by a reference that its value held: the
         // write of that variable is dropped, as its value is not changed, and released with this one (qore#9043)
@@ -5484,9 +5448,15 @@ void LValueHelper::finishRegisteredCellWrite() {
         if (nv.isNothing() && rw.cell->val.fixed_type) {
             // remove or delete of a variable of a fixed scalar type (int, float or bool): the variable is left with no
             // value, as without the registered cell; assign() would store 0, 0.0 or False (qore#7937).  The value
-            // removed is a scalar, so there is nothing to release
+            // removed is a scalar, but one that does not fit in a QoreValue is returned in a new node, which is
+            // released here: nothing else has it (qore#9804)
+            const valtype_t type = rw.cell->val.type;
+            assert(type == QV_Int || type == QV_Float || type == QV_Bool);
             bool was_static_assignment = false;
-            rw.cell->val.remove(was_static_assignment);
+            QoreValue removed = rw.cell->val.remove(was_static_assignment);
+            if (type == QV_Int || type == QV_Float) {
+                removed.discard(nullptr);
+            }
         } else if (AbstractQoreNode* old = rw.cell->val.assign(nv)) {
             // the value replaced is released after the scan, as any value that a write replaced
             tvec.push_back(old);
@@ -5504,12 +5474,25 @@ void LValueHelper::finishRegisteredCellWrite() {
     qv = nullptr;
     val = nullptr;
     robj = nullptr;
-    if (rw.temp.hasNode()) {
-        if (AbstractQoreNode* n = rw.temp.takeNode()) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(rw.temp);
     rw.temp = QoreValue();
+}
+
+//! Returns true if the variable, whose lock the caller holds, still holds \a value, which was read from it
+/** A natively stored scalar that does not fit in a QoreValue is returned in a new node each time, so its value is
+    compared, not its address (qore#9804).  A node is only borrowed: releasing a reference to an object, also when it is
+    not the last one, can scan its recursive set, which waits for the locks of other threads
+*/
+static bool qore_registered_cell_holds(const QoreLValueGeneric& val, const QoreValue& value) {
+    if (val.assigned && val.type == QV_Int) {
+        // an enum value has the type of its base value, but is another value
+        return value.getType() == NT_INT && !value.isEnum() && value.getAsBigInt() == val.v.i;
+    }
+    if (val.assigned && val.type == QV_Float) {
+        return value.getType() == NT_FLOAT && !value.isEnum()
+            && std::bit_cast<uint64_t>(value.getAsFloat()) == std::bit_cast<uint64_t>(val.v.f);
+    }
+    return val.getValue().rawBits() == value.rawBits();
 }
 
 int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
@@ -5556,10 +5539,18 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
         // the variable stays referenced by the write while its lock is released
         l->unlock();
         rw.walk->waitBlocked();
+#ifdef DEBUG
+        // a test runs code here, with the variable's lock released (another thread writing the variable)
+        {
+            ExceptionSink hxs;
+            qore_dbg_run_registered_write_wait_hook(&hxs);
+            hxs.clear();
+        }
+#endif
         qore_var_rwlock_ops(l).wrlock();
         // the value is the one that the copy was made from: the walk goes on; otherwise another thread changed the
         // variable meanwhile, and the change, computed from the value that it held, is refused
-        if (rw.cell->val.getValue().rawBits() == rw.orig.rawBits()) {
+        if (qore_registered_cell_holds(rw.cell->val, rw.orig)) {
             continue;
         }
         fail.reason = QRMR_CHANGED;
@@ -10137,7 +10128,11 @@ void ClosureVarValue::remove(LValueRemoveHelper& lvrh) {
     // domain changes no registered variable; trusted (governed) code removes plain data only.  The flag is read with
     // the lock held, as in getLValue()
     if (registered.load(std::memory_order_acquire)) [[unlikely]] {
-        if (!qore_registered_cell_removal_allowed(id, val.getValue(), lvrh.getExceptionSink())) {
+        // a natively stored scalar can be returned in a new node, which is released (qore#9804); a node that the
+        // variable holds is only borrowed: releasing a reference to an object can wait for locks of other threads
+        ValueHolder scalar(val.type == QV_Node ? QoreValue() : val.getReferencedValue(), lvrh.getExceptionSink());
+        if (!qore_registered_cell_removal_allowed(id, val.type == QV_Node ? val.getValue() : *scalar,
+                lvrh.getExceptionSink())) {
             return;
         }
     }
