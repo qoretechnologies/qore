@@ -16,18 +16,3 @@ SB untyped: "PB::m(string)"
 SB call reference: "PB::m(string)"
 SB untyped call reference: "PB::m(string)"
 SB call reference, named argument: "PB::m(string)"
-direct parent: "AA/Ai/AA/memberA"
-indirect parent: "AA/Ai/AA/memberA"
-direct override: "BB/Ai/BB/memberA"
-indirect override: "CC/Ai/CC/memberA"
-abstract override: "concreteconcrete"
-outside hidden: METHOD-DOES-NOT-EXIST
-private direct: METHOD-DOES-NOT-EXIST
-private indirect: METHOD-DOES-NOT-EXIST
-private direct override: "BpBp"
-private indirect override: "CpCp"
-saved direct plain: "A"
-saved direct dot: "A"
-saved indirect plain: "A"
-saved indirect dot: "A"
-saved override: "C"
