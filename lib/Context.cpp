@@ -170,7 +170,14 @@ Context::Context(char* nme, ExceptionSink* xsink, QoreValue exp, QoreValue cond,
             //printd(5, "Context::Context() row iteration: %d/%d (%p)\n", pos, max_pos, key);
 
             // if there are constraints to check
-            if (!check_condition(cond, xsink)) {
+            int rc = check_condition(cond, xsink);
+            if (*xsink) {
+                // the expression is not evaluated for the other rows
+                free(master_row_list);
+                master_row_list = nullptr;
+                return;
+            }
+            if (!rc) {
                 master_row_list[pos] = 0;
                 printd(5, "Context::Context() row %d REJECTED (!cond)\n", pos);
                 continue;
@@ -414,6 +421,9 @@ void Context::Sort(QoreValue snode, int sort_type) {
     for (pos = 0; pos < max_pos; ++pos) {
         ValueEvalOptimizedRefHolder val(snode, sort_xsink);
         if (*sort_xsink) {
+            for (int i = 0; i < pos; ++i) {
+                list[i].val.discard(sort_xsink);
+            }
             delete [] list;
             return;
         }
