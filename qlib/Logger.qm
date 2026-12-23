@@ -358,6 +358,9 @@ if (laq.isFull()) {
       in nested and encoded values (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
     - security fix: the query parameters whose name ends in the word \c headers, such as \c oauth2_headers, are masked by
       default (<a href="https://github.com/qoretechnologies/qore/issues/9690">issue 9690</a>)
+    - security fix: @ref Logger::LogQueryMasking::MaskAll "LogQueryMasking::MaskAll" also masks all that
+      @ref Logger::LogQueryMasking::NameMasked "LogQueryMasking::NameMasked" masks
+      (<a href="https://github.com/qoretechnologies/qore/issues/9628">issue 9628</a>)
     - added @ref Logger::LogUrlNameChecker "LogUrlNameChecker", which has that rule
 
     @section logger_v1_7 v1.7
@@ -6568,7 +6571,7 @@ public class LogUrlNameChecker {
       - the path from the segment that has such a name before a \c "=" (as \c "/cb%3Ftoken%3Dt"), also after a path
         parameter, and all that follows it
     - @ref LogQueryMasking::MaskAll: every value is masked, also a parameter without a name (as in \c "?abc"),
-      which is replaced as a whole
+      which is replaced as a whole, and all that @ref LogQueryMasking::NameMasked masks, such as a name that holds a value
     - @ref LogQueryMasking::Full: nothing is masked
 
     @par Example:
@@ -6875,13 +6878,23 @@ bool sub log_url_needs_checker(string work, int start) {
 # log_mask_url_query_values(); sets rest if text after it can be read as a part of a sensitive value
 string sub log_mask_url_param(string parameter, string enc, bool mask_all, *hash<string, bool> names,
         *LogUrlNameChecker checker, reference<LogUrlRest> rest) {
-    int equals = parameter.find("=");
-    if (mask_all) {
-        # a parameter without a value can be a value without a name
-        return equals == -1
-            ? (parameter == "" ? parameter : "<masked>")
-            : (equals == parameter.size() - 1 ? parameter : parameter.substr(0, equals + 1) + "<masked>");
+    string rv = log_mask_url_param_by_name(parameter, enc, names, checker, \rest);
+    if (!mask_all || rv == "") {
+        return rv;
     }
+    # INVARIANT: every value is masked in what the rule for the names shows, so this mode never shows more than that rule
+    int equals = rv.find("=");
+    # a parameter without a value can be a value without a name
+    if (equals == -1) {
+        return "<masked>";
+    }
+    return equals == rv.size() - 1 ? rv : rv.substr(0, equals + 1) + "<masked>";
+}
+
+# masks a parameter by its name, as with LogQueryMasking::NameMasked; see log_mask_url_param()
+string sub log_mask_url_param_by_name(string parameter, string enc, *hash<string, bool> names,
+        *LogUrlNameChecker checker, reference<LogUrlRest> rest) {
+    int equals = parameter.find("=");
     if (parameter == "" || (equals != -1 && equals == parameter.size() - 1)) {
         # an empty value
         return parameter;

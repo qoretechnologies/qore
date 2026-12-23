@@ -89,9 +89,15 @@ public class LoggerUrlPositionsTest inherits QUnit::Test {
     sensitiveTest(string position) {
         int count = 0;
         list<string> leaks = ();
+        list<string> all_leaks = ();
         foreach string name in (Names) {
             foreach string target in (getTargets(position, name)) {
                 ++count;
+                # "mask-all" hides all that the default mode hides
+                string all = log_mask_url_query_values(target, LogQueryMasking::MaskAll);
+                if (all.find(Secret) >= 0 && log_mask_url_query_values(target).find(Secret) < 0) {
+                    all_leaks += target + " -> " + all;
+                }
                 # these names only count as a whole: "x_code" and "x-code" are names such as "status_code"
                 if (name == "code" && target =~ /x[_-]code/) {
                     continue;
@@ -104,6 +110,8 @@ public class LoggerUrlPositionsTest inherits QUnit::Test {
         }
         assertEq(Names.size() * Forms.size() * Places.size() * (MaxEncodings + 1), count, "targets");
         assertEq((), leaks[0..9], sprintf("%d of %d targets show the value", leaks.size(), count));
+        assertEq((), all_leaks[0..9], sprintf("%d of %d targets show the value with mask-all only", all_leaks.size(),
+            count));
     }
 
     #! the masking is for the names: the same targets with other names are not changed

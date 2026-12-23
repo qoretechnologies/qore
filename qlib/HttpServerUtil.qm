@@ -2500,7 +2500,7 @@ LogQueryMasking sub http_log_query_masking(HttpQueryLogMasking mode) {
     - @ref HttpQueryLogMasking::NameMasked (the default): the value of each parameter with a sensitive name (see
       @ref http_is_sensitive_query_param()) is masked; the name is compared after URL decoding
     - @ref HttpQueryLogMasking::MaskAll: every value is masked, also a parameter without a name (as in \c "?abc"),
-      which is replaced as a whole
+      which is replaced as a whole, and all that @ref HttpQueryLogMasking::NameMasked masks, such as a name that holds a value
     - @ref HttpQueryLogMasking::Full: nothing is masked
 
     @par Example:
