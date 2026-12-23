@@ -664,8 +664,14 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             return;
         }
 
+        # a stream that ends at once is ended by the I/O thread as soon as the poll operation is submitted:
+        # notifierDone() then removes the stream and the notifier while this thread still uses them (qore#9841)
+        *HttpClientIo::HttpClientStreamHandle own_stream;
+        *EventNotifier own_notifier;
         {
             AutoLock al(m);
+            own_stream = stream;
+            own_notifier = notifier;
             notifier_active = True;
             remove tid;
             poll_key = sprintf("HttpClientStreamingIo::SseObservable:%s", get_object_unique_hash(self));
@@ -674,13 +680,13 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         try {
             AsyncSocketIo::AsyncSocketIoController controller =
                 AsyncSocketIo::getGlobalAsyncIoController();
-            Priv::SseNotifierPollOperation poll_op(notifier, \drainNotifierEvents(),
+            Priv::SseNotifierPollOperation poll_op(own_notifier, \drainNotifierEvents(),
                 \notifierDone(), idle_timeout_ms);
             # Prime the idle-timeout deadline so the first drain pass has a
             # reference point; reset on every received event inside the drain.
             last_event_us = clock_getmicros();
             controller.submit(<SocketPollOperationInfo>{
-                "sock": notifier,
+                "sock": own_notifier,
                 "spop": poll_op,
                 "owner": get_object_unique_hash(self),
                 "key": poll_key,
@@ -696,17 +702,18 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             # operation is installed. Kick the notifier once so any pre-submit
             # queue contents are drained promptly instead of waiting for another
             # event or stream close.
-            notifier.notify();
+            own_notifier.notify();
         } catch (hash<ExceptionInfo> ex) {
-            # the state is also reset in a cancelled thread, which gets no lock
+            # the state is also reset in a cancelled thread, which gets no lock; use the activating thread's own
+            # reference to the stream, which the I/O thread may already have removed from the object (qore#9841)
             defer_thread_cancel(sub () {
                 {
                     AutoLock al(m);
                     notifier_active = False;
                     stop_cond.broadcast();
                 }
-                if (stream) {
-                    stream.cancel();
+                if (own_stream) {
+                    own_stream.cancel();
                 }
             });
             notifyClosed();

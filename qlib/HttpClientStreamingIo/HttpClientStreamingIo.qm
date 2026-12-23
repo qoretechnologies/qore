@@ -58,6 +58,8 @@ module HttpClientStreamingIo {
     @subsection httpclientstreamingio_v1_5 HttpClientStreamingIo v1.5
     - @ref HttpClientStreamingIo::SseObservable "SseObservable" sends the login of its URL with every request
       (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - the activation of an @ref HttpClientStreamingIo::SseObservable "SseObservable" raises no exception if its stream
+      ends at once (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 
     @subsection httpclientstreamingio_v1_4 HttpClientStreamingIo v1.4
     - the cleanup of an event stream also runs completely in a cancelled thread
