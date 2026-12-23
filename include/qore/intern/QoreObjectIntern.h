@@ -3559,4 +3559,76 @@ public:
     }
 };
 
+//! The check of a value that a method stores in the private data of its object with a lock of that data (qore#9766)
+/** For the private data of a class whose values are data (a Queue or a Channel): code that a sandbox governs stores
+    only plain data or objects that are registered too in an object that a process-wide registration accepted
+    (qore_check_registered_object_change() with \c QRCK_DATA).
+
+    The method can wait before it stores the value (for room), and the object can be registered meanwhile, so the
+    registration of the object is tested with the lock held, right before the store and with no wait in between:
+
+    @code{.cpp}
+lock();
+while (true) {
+    if (check.neededLocked()) {
+        unlock();               // the check can wait and run other code
+        if (check.run(xsink)) {
+            return -1;          // refused; pass on a wake-up that this thread used up
+        }
+        lock();
+        continue;               // the state can have changed: test it again
+    }
+    if (has_room) {
+        break;
+    }
+    wait();                     // for the rest of the timeout; releases the lock
+}
+store();
+unlock();
+    @endcode
+
+    No order of a registration and a store lets a value pass unchecked.  A registration marks the object first, and
+    reads the values of its private data afterwards, with the same lock (qore_host_recheck_marked()):
+    - if the store has the lock first, the registration finds the value and judges it
+    - if the registration has the lock first, its mark was made before it released the lock, and the store sees it, as
+      it took the lock later: the lock orders the two, and the mark's own release and acquire order is not needed for
+      this
+
+    The registration does not wait for the method, as nothing pins the object: a thread that waits for room does not
+    delay it.  A value is checked once: a check that allowed it stays valid, as an object that is registered stays
+    registered.
+*/
+class QoreStoredValueCheck {
+public:
+    //! @param self the object of the private data
+    //! @param value the value to store; the caller keeps it referenced
+    //! @param what what the caller tries to do, phrased for an object (ex: \c "push a value to")
+    DLLLOCAL QoreStoredValueCheck(const QoreObject* self, const QoreValue& value, const char* what)
+            : self(self), value(value), what(what) {
+    }
+
+    QoreStoredValueCheck(const QoreStoredValueCheck&) = delete;
+    QoreStoredValueCheck& operator=(const QoreStoredValueCheck&) = delete;
+
+    //! Returns true if run() must be called before the value is stored; called with the lock of the private data held
+    DLLLOCAL bool neededLocked() const {
+        return !checked && qore_object_private::get(*self)->isRegistered();
+    }
+
+    //! Checks the value; called with no lock held; returns -1 if an exception was raised (the value is refused)
+    DLLLOCAL int run(ExceptionSink* xsink) {
+        if (qore_check_registered_object_change(self, QRCK_DATA, &value, 1, what, xsink)) {
+            return -1;
+        }
+        checked = true;
+        return 0;
+    }
+
+private:
+    const QoreObject* self;
+    const QoreValue& value;
+    const char* what;
+    bool checked = false;
+};
+
 #endif

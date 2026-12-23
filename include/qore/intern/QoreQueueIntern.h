@@ -41,6 +41,7 @@
 #include <string>
 
 class qore_object_private;
+class QoreStoredValueCheck;
 class RSetHelper;
 
 class QoreQueueNode {
@@ -137,7 +138,18 @@ private:
     qore_object_private* scan_holder = nullptr;
 
     DLLLOCAL int waitReadIntern(ExceptionSink *xsink, int timeout_ms);
-    DLLLOCAL int waitWriteIntern(ExceptionSink *xsink, int timeout_ms);
+    DLLLOCAL int waitWriteIntern(ExceptionSink *xsink, int timeout_ms, const QoreWaitDeadline& deadline);
+
+    //! Waits until a value can be stored, and checks it if the object of the queue is registered
+    /** Called with the lock held; returns with the lock held if it returns 0
+
+        @param sl the lock, which is released while the value is checked
+        @param check the check of the value, or nullptr if the caller stores a value that needs none
+
+        @return 0 if the value can be stored; otherwise it cannot, and \a to is true if the wait timed out
+    */
+    DLLLOCAL int waitToStoreIntern(SafeLocker& sl, ExceptionSink* xsink, int timeout_ms, bool& to,
+            QoreStoredValueCheck* check);
 
     DLLLOCAL void pushNode(QoreValue v);
     DLLLOCAL void pushIntern(QoreValue v);
@@ -348,11 +360,16 @@ public:
     */
     DLLLOCAL void countValues(QoreObject& self);
 
-    // push at the end of the queue
-    DLLLOCAL void push(ExceptionSink* xsink, QoreObject* self, QoreValue n, int timeout_ms, bool& to);
+    //! push at the end of the queue
+    /** @param check the check of the value for the methods of the Queue class (see QoreStoredValueCheck); nullptr
+        for a value that the library stores
+    */
+    DLLLOCAL void push(ExceptionSink* xsink, QoreObject* self, QoreValue n, int timeout_ms, bool& to,
+            QoreStoredValueCheck* check = nullptr);
 
-    // insert at the beginning of the queue
-    DLLLOCAL void insert(ExceptionSink* xsink, QoreObject* self, QoreValue n, int timeout_ms, bool& to);
+    //! insert at the beginning of the queue; see push()
+    DLLLOCAL void insert(ExceptionSink* xsink, QoreObject* self, QoreValue n, int timeout_ms, bool& to,
+            QoreStoredValueCheck* check = nullptr);
 
     DLLLOCAL QoreValue shift(ExceptionSink* xsink, QoreObject* self, int timeout_ms, bool& to);
     DLLLOCAL QoreValue pop(ExceptionSink* xsink, QoreObject* self, int timeout_ms, bool& to);
