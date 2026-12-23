@@ -33,6 +33,9 @@ sub a9(int p) { on_exit out("o"); { D b("b"); on_exit out("i"); try { throw "X",
 int sub l1(int p) { m.lock(); on_exit m.unlock(); try { throw "X", "d", new D("a", p); } catch (hash<ExceptionInfo> ex) { return 1; } return 2; }
 int sub l2(int p) { foreach int i in (1, 2) { m.lock(); on_exit m.unlock(); try { throw "X", "d", new D("a", p); } catch (hash<ExceptionInfo> ex) { continue; } } return 2; }
 int sub l3(int p) { while (True) { m.lock(); on_exit m.unlock(); try { throw "X", "d", new D("a", p); } catch (hash<ExceptionInfo> ex) { break; } } return 2; }
+int sub l4(int p) { m.lock(); on_exit m.unlock(); for (D d("d", p); True;) { return 1; } return 2; }
+int sub l5(int p) { m.lock(); on_exit m.unlock(); for (D d("d", p); True;) { break; } return 2; }
+int sub l6(int p) { m.lock(); on_exit m.unlock(); int i = 0; while (*D d = (i ? NOTHING : new D("d", p))) { ++i; break; } return 2; }
 # a try statement around it takes the exception
 sub t1(int p) { on_exit out("o"); try { try { throw "X", "d", new D("a", p); } catch () { out("c"); } on_exit out("late"); } catch (hash<ExceptionInfo> ex) { out("C" + ex.err); } out("e"); }
 sub t2(int p) { on_exit out("o"); try { try { throw "X", "d", new D("a", p); } catch (hash<ExceptionInfo> ex) { out("c"); } on_exit out("late"); } catch (hash<ExceptionInfo> ex) { out("C" + ex.err); } out("e"); }
@@ -53,12 +56,29 @@ auto sub s1(int p) { on_exit out("o"); { on_exit thr(p); D x("x", p); on_exit { 
 auto sub s2(int p) { on_exit out("o"); { on_exit thr(p); on_exit { return 7; } } out("e"); }
 auto sub s3(int p) { on_exit out("o"); { on_exit { return 8; } on_exit thr(p); D x("x"); on_exit { return 7; } } }
 auto sub s4(int p) { on_exit out("o"); { on_exit thr(p); D x("x"); on_exit { if (p) { return 7; } } on_exit { return 6; } } }
+# more handlers that return than the compiler lowers inline
+auto sub s5(int p) {
+    on_exit out("o");
+    {
+        on_exit thr(p);
+        D x("x");
+        on_exit { if (p > 5) { return 1; } }
+        on_exit { if (p > 6) { return 2; } }
+        on_exit { if (p > 7) { return 3; } }
+        on_exit { if (p > 8) { return 4; } }
+        on_exit { if (p > 9) { return 5; } }
+        on_exit { if (p > 10) { return 6; } }
+        on_exit { return 7; }
+    }
+    return 8;
+}
 
 list<auto> calls = (
     ("a1", \a1()), ("a2", \a2()), ("a3", \a3()), ("a4", \a4()), ("a5", \a5()), ("a6", \a6()), ("a7", \a7()), ("a8", \a8()),
-    ("a9", \a9()), ("l1", \l1()), ("l2", \l2()), ("l3", \l3()), ("t1", \t1()), ("t2", \t2()), ("t3", \t3()), ("t4", \t4()),
+    ("a9", \a9()), ("l1", \l1()), ("l2", \l2()), ("l3", \l3()), ("l4", \l4()), ("l5", \l5()), ("l6", \l6()),
+    ("t1", \t1()), ("t2", \t2()), ("t3", \t3()), ("t4", \t4()),
     ("r1", \r1()), ("r2", \r2()), ("r3", \r3()), ("r4", \r4()), ("r5", \r5()), ("r6", \r6()), ("r7", \r7()), ("r8", \r8()),
-    ("r9", \r9()), ("s1", \s1()), ("s2", \s2()), ("s3", \s3()), ("s4", \s4()),
+    ("r9", \r9()), ("s1", \s1()), ("s2", \s2()), ("s3", \s3()), ("s4", \s4()), ("s5", \s5()),
 );
 foreach auto h in (calls) {
     foreach int p in (0, 1) {

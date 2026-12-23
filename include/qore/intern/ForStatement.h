@@ -60,8 +60,12 @@ public:
     }
 
     //! @see AbstractStatement::mayHaveNestedScopeLocals()
+    /** The variables that the statement declares are locals of a nested scope, as those of a foreach statement; only
+        those that can hold an object count, as the release of any other (the index of a loop) has no effect to order
+        (qore#9860).
+    */
     DLLLOCAL virtual bool mayHaveNestedScopeLocals(unsigned depth) const {
-        return code && code->mayHaveNestedScopeLocals(depth);
+        return (lvars && lvars->mayHoldObject()) || (code && code->mayHaveNestedScopeLocals(depth));
     }
 
     DLLLOCAL StatementBlock* getCode() const {

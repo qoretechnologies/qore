@@ -1949,6 +1949,16 @@ static const LocalVar* qore_ir_get_returned_local(const QoreValue& expr) {
     return var->ref.id;
 }
 
+// documented in StatementBlock.h
+bool LVList::mayHoldObject() const {
+    for (const LocalVar* var : lv) {
+        if (qore_ir_type_may_hold_object(var->getTypeInfo())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // documented in QoreIRAnalysis.h
 bool qore_ir_type_may_hold_object(const QoreTypeInfo* ti, int depth) {
     if (!QoreTypeInfo::needsScan(ti)) {
@@ -2645,6 +2655,10 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
         for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
             builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
         }
+        // as for a for statement (qore#9860)
+        if (loop_lvars->mayHoldObject()) {
+            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
+        }
     }
 
     return true;
@@ -2759,6 +2773,10 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
         for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
             builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
         }
+        // as for a for statement (qore#9860)
+        if (loop_lvars->mayHoldObject()) {
+            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
+        }
     }
     pop_invariant_hoists();
 
@@ -2789,12 +2807,7 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
     const LVList* for_lvars = for_stmt->getLVList();
     bool for_lvars_cleanup = false;
     if (for_lvars) {
-        for (unsigned i = 0; i < for_lvars->size(); ++i) {
-            if (qore_ir_type_may_hold_object(for_lvars->lv[i]->getTypeInfo())) {
-                for_lvars_cleanup = true;
-                break;
-            }
-        }
+        for_lvars_cleanup = for_lvars->mayHoldObject();
     }
     QoreIRBasicBlock* for_lvar_exception_cleanup_block = nullptr;
     QoreIRBasicBlock* for_saved_exception_target = nullptr;
@@ -2982,10 +2995,9 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
         }
     }
     if (for_lvars_cleanup) {
-        // a destructor's exception goes to the enclosing target (qore#6084)
-        if (QoreIRBasicBlock* target = getCurrentExceptionTarget()) {
-            builder.createCheckException(stmt->loc)->exception_target = target;
-        }
+        // a destructor's exception goes to the enclosing target (qore#6084) or leaves the function: no handler registered
+        // after the statement was reached (qore#9860)
+        builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
         if (for_lvar_exception_cleanup_block) {
             // an exception out of the loop releases the locals before it reaches the enclosing target
             QoreIRBasicBlock* after_block = builder.getBlock();
@@ -7644,8 +7656,10 @@ bool QoreIRLowering::lowerHandlersAtExit(bool is_error, std::string& error, size
     // BlockCleanupEntry::handler_exception_target
     const bool set_exception_target = have_scope && scope->block_scope;
     QoreIRBasicBlock* handler_exception_target = set_exception_target ? scope->handler_exception_target : nullptr;
-    // the handler outside the scope, for the handlers that a ScopeExit runs after it has closed the scope (qore#6658)
-    QoreIRBasicBlock* scope_outer_target = have_scope ? scope->outer_exception_target : nullptr;
+    // the handler outside the scope, for the handlers that a ScopeExit runs after it has closed the scope (qore#6658);
+    // the locals of the block are released on the way (qore#9860)
+    QoreIRBasicBlock* scope_outer_target = !have_scope ? nullptr
+        : scope->after_scope_exit_target ? scope->after_scope_exit_target : scope->outer_exception_target;
 
     // the handler bodies lowered inline for an exit, counted from the outermost exit; see
     // QORE_IR_INLINE_HANDLER_BUDGET

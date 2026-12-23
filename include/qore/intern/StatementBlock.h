@@ -179,6 +179,9 @@ public:
         return lv.size();
     }
 
+    //! Returns true if a value of the variables can be or hold an object, whose destructor can raise an exception
+    DLLLOCAL bool mayHoldObject() const;
+
     DLLLOCAL void add(int num) {
         assert(num > 0);
         unsigned start = lv.size();
