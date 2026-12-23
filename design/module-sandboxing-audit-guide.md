@@ -671,6 +671,13 @@ judged by the rule that the class declares, and refused without one (fails close
   without a rule.  A registration of code that no sandbox governs refuses such an object too, and every object that
   reaches one, so a class that loggers, servers or clients keep needs a rule (qore#9868)
 
+A call reference of a class that a module derives from `ResolvedCallReferenceNode` (a function of another language that
+Qore code can call) names the values that it holds in the same way: the module registers a visitor for the exact class
+with `qore_call_reference_set_values_visitor()` (`QORE_HAVE_CALL_REFERENCE_VALUE_CHECK`) in its initialization, and
+the checks of code that no sandbox governs, and of a publication, check each value.  The visitor follows the rules of
+a visitor of private data; the marking walk does not read its values.  Code that a sandbox governs cannot register a
+call reference of a module's class at all.  `examples/test/module-cpp-api/call-reference-values/` covers it.
+
 The poll operation classes share one visitor, `qore_poll_operation_check_values()` (`lib/QorePollOperationValues.cpp`,
 qore#9732), so that host code can register an object that reaches a running `HttpServer`.  They are not registrable:
 their methods store values (stream queues, listeners, callbacks) without the check of a registered object, so a value

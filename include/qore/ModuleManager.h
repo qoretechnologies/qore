@@ -141,7 +141,9 @@
     QORE_HAVE_DECLARATION_VALUES_FOR_CHECK, and qore_register_sandbox_held_class_descriptor() with its feature macro
     QORE_HAVE_SANDBOX_HELD_CLASS_DESCRIPTOR, which hold the Program of a declaration that a reflection object designates
     while a registration check reads it; qore_register_sandbox_class_descriptor() keeps its 2.4 signature, and the
-    checks refuse the objects of a class registered with it (#6948)
+    checks refuse the objects of a class registered with it (#6948);
+    qore_call_reference_set_values_visitor() with its feature macro QORE_HAVE_CALL_REFERENCE_VALUE_CHECK, with which a
+    module names the values that its call references hold for the registration checks
 */
 #define QORE_MODULE_API_MINOR 4
 

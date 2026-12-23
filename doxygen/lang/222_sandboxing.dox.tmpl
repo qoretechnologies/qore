@@ -1522,6 +1522,10 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     refuses an object that sandboxed code created, also in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" (qore#6948).
 
+    A call reference of a binary module (a function of another language, for example) is checked with the values that
+    its class names (\c qore_call_reference_set_values_visitor() in the C++ API), for code that no sandbox governs;
+    code that a sandbox governs cannot register one.
+
     Three registrations of the standard modules store a value without marking it, and the inventory test of the
     registries lists them (\c examples/test/runner/shared-registry-marks.txt):
     - the deferred initialization of a module that trusted code registered (the data provider catalog's and the

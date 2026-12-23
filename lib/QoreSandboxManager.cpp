@@ -5682,6 +5682,21 @@ static QoreNeverDestroyed<std::unordered_set<qore_classid_t>> private_data_immut
 //! the classes with a visitor whose private data no method changes after the object is created (qore#6948)
 std::unordered_set<qore_classid_t>& private_data_immutable = private_data_immutable_storage.value;
 
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::unordered_map<const std::type_info*, q_call_reference_values_t>>
+    call_reference_visitors_storage;
+//! the visitors of the call reference classes of modules, by the address of the type_info object of the exact class,
+//! as qore_call_reference_registration_kind() compares them; protected by private_data_rule_lock
+std::unordered_map<const std::type_info*, q_call_reference_values_t>& call_reference_visitors
+    = call_reference_visitors_storage.value;
+
+//! returns the visitor of the exact class of \a ref, or nullptr if the class registered none
+q_call_reference_values_t call_reference_values_visitor(const ResolvedCallReferenceNode* ref) {
+    std::shared_lock<std::shared_mutex> l(private_data_rule_lock);
+    auto i = call_reference_visitors.find(&typeid(*ref));
+    return i == call_reference_visitors.end() ? nullptr : i->second;
+}
+
 //! true if the private data of the class is never changed after its object is created (qore#6948)
 static bool private_data_is_immutable(qore_classid_t cid) {
     std::shared_lock<std::shared_mutex> l(private_data_rule_lock);
@@ -5821,6 +5836,12 @@ void qore_class_set_private_data_immutable(const QoreClass* cls) {
     private_data_immutable.insert(cls->getID());
 }
 
+void qore_call_reference_set_values_visitor(const std::type_info& type, q_call_reference_values_t visitor) {
+    assert(visitor);
+    std::unique_lock<std::shared_mutex> l(private_data_rule_lock);
+    call_reference_visitors[&type] = visitor;
+}
+
 void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_described_class_t fn) {
     sandbox_held_class_descriptor_fn.store(nullptr, std::memory_order_release);
     sandbox_class_descriptor_cid.store(cid, std::memory_order_relaxed);
@@ -5920,15 +5941,16 @@ static constinit thread_local bool qore_private_data_visit_keeps = false;
 //! the values that the visitor that a walk called last read before it refused the object, released with the walk
 static constinit thread_local QoreListNode* qore_private_data_visit_deferred = nullptr;
 
-//! Calls a private-data visitor for a walk, which releases what the visitor read with its other values (qore#6948)
+//! Calls a visitor of private data or of a call reference for a walk, which releases what the visitor read with its
+//! other values (qore#6948)
 /** \a keep gets the list that the visitor returns, or that it read before it refused the object (see
     QoreDeclarationValuesForCheck::releaseAfterWalk()); its entry is reserved by the caller, so that no allocation
     fails here, and it is removed when there is no list
 
     @return the list that the visitor returned, or nullptr if it refused the object
 */
-static QoreListNode* qore_call_private_data_visitor(q_private_data_values_t visitor, AbstractPrivateData* pd,
-        std::vector<QoreValue>& keep) {
+template <typename Visitor, typename Holder>
+static QoreListNode* qore_call_private_data_visitor(Visitor visitor, Holder* pd, std::vector<QoreValue>& keep) {
     assert(!qore_private_data_visit_deferred);
     QoreListNode* values;
     {
@@ -7431,6 +7453,44 @@ private:
     //! the remedy that the description of a value that exceeds a limit names; nullptr for none (setNoLimitRemedy(),
     //! setLimitRemedy())
     const char* limit_remedy = QoreSharedValueLimitRemedy;
+
+    //! checks the values that the visitor of a module's call reference class names, as the values of private data
+    //! whose visitor is not registrable; the marking walk does not read them
+    bool checkModuleCallReference(const ResolvedCallReferenceNode* ref, q_call_reference_values_t visitor,
+            size_t depth) {
+        // the entry first, so that a failed allocation leaves no reference behind
+        held.values.push_back(QoreValue());
+        qore_private_data_visit_busy = false;
+        qore_private_data_visit_decl_values = false;
+        QoreListNode* values;
+        {
+            QoreThreadFlagScope nw(qore_private_data_visit_no_wait, qore_private_data_visit_no_wait || no_wait);
+            values = qore_call_private_data_visitor(visitor, ref, held.values);
+        }
+        bool decl_values = qore_private_data_visit_decl_values;
+        qore_private_data_visit_decl_values = false;
+        // the code of the module can change them, which raises no publication generation (qore#8992)
+        unmarkable = true;
+        if (!values) {
+            if (publication && qore_private_data_visit_busy) {
+                busy_found = true;
+            }
+            return fail("a call reference of a module whose values cannot be checked");
+        }
+        DeclValuesScope ds(*this, decl_values || checked_leaves);
+        ConstListIterator li(values);
+        while (li.next()) {
+            if (!check(li.getValue(), depth + 1)) {
+                return false;
+            }
+        }
+        if (ds.swap_visited) {
+            decl_weak_targets.insert(decl_weak_targets.end(), weak_targets.begin() + ds.weak_start,
+                weak_targets.end());
+        }
+        return true;
+    }
+
     bool checkCallReference(const QoreValue v, size_t depth) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
         bool should_collect = false;
@@ -7591,6 +7651,10 @@ private:
             if (!check(QoreValue(const_cast<ResolvedCallReferenceNode*>(bound)), depth + 1)) {
                 return false;
             }
+        }
+        // the values that a call reference of a module's class names
+        if (q_call_reference_values_t visitor = call_reference_values_visitor(ref)) {
+            return checkModuleCallReference(ref, visitor, depth);
         }
         // and the object whose method a method reference calls, in each kind of method reference, or the value whose
         // pseudo-method a reference calls (qore#7838)
