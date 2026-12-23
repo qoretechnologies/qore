@@ -1,0 +1,108 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the scripts whose Programs are destroyed run in child processes, once in each mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class TypeRetirementProgramExitTest
+
+#! The declarations of a Program are destroyed while derived types that name several of them are not cached any more
+/** The function types of the scripts name a class that is retired after a subclass of another class that the same type
+    names.  The subclass holds the last reference to that class, so that a free of the retired declarations between the
+    collection of the function types and their orphaning also frees the class, which the function types still name
+    (qore#9864).  Which classes are retired first depends on their names, so the scripts have the same classes with
+    their names exchanged.  The scripts are run as main Programs, because only the derived types of a Program that was
+    not made with Program::constructor() live as long as the process, so that their retirement collects them.
+*/
+class TypeRetirementProgramExitTest inherits QUnit::Test {
+    private {
+        #! the classes; each number is replaced with a name
+        const Source = "
+class @0 inherits @8 { }
+class @1 inherits @2 { }
+class @2 { }
+class @3 {
+    m(@5 b, @1 s) {
+        background sub (@5 b0, @3 r0) { }(b, self);
+    }
+}
+class @4 inherits @5 { }
+class @5 { }
+class @6 {
+    m(@7 b, @0 s) {
+        background sub (@8 b0, *@4 s0, @6 r0) { }(new @8(), s, self);
+    }
+}
+class @7 { }
+class @8 { }
+class @9 inherits @7 { }
+class @10 {
+    m(@8 b, @9 s) {
+        background sub (@7 b0, *@1 s0, @10 r0) { }(new @7(), s, self);
+        background sub (@6 r1, @10 r0, @2 b1) { }(new @6(), self, new @2());
+    }
+}
+";
+
+        #! names in the order that they are given to the classes
+        const Names = ("C045905", "C089323", "C132467", "C143490", "C202497", "C237718", "C259460", "C388404",
+            "C393603", "C739054", "C850672");
+
+        #! a script that has the classes itself
+        const MainScript = "%%modern
+%s
+int sub total() {
+    int rv;
+    for (int i = 0; i < 100; ++i) {
+        rv += i;
+    }
+    return rv;
+}
+printf(\"%%d\\n\", total());
+";
+    }
+
+    constructor() : QUnit::Test("TypeRetirementProgramExitTest", "1.0", \ARGV) {
+        addTestCase("the main Program of a script is destroyed", \mainProgramTest());
+        set_return_value(main());
+    }
+
+    mainProgramTest() {
+        foreach int i in (xrange(0, Names.size())) {
+            runScript(sprintf(MainScript, getSource(i)), "4950\n", i.toString());
+        }
+    }
+
+    #! Returns the classes with their names moved by a number of positions
+    private string getSource(int offset) {
+        string rv = Source;
+        # the highest number first, as @1 is also the start of @10
+        for (int i = Names.size() - 1; i >= 0; --i) {
+            rv = replace(rv, "@" + i, Names[(i + offset) % Names.size()]);
+        }
+        return rv;
+    }
+
+    #! Runs a script in each mode; a crash after its last output changes only its exit status
+    private runScript(string source, string expected, string what) {
+        TmpFile script("type-retirement-", ".q");
+        File f();
+        f.open2(script.path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(source);
+        f.close();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s -b --exec-mode=%s '%s'", TestInterpreter::qore_interpreter(), mode, script.path));
+            assertEq(expected, r.out, what + ": " + mode);
+            assertEq(0, r.rc, what + ": " + mode + ": exit status");
+        }
+    }
+}
