@@ -916,8 +916,9 @@ hash<auto> sub readListenerFailures(int id) {
         for (int i = 0; i < 1000000; ++i) {
             push long_list, i;
         }
+        # each entry is the hash itself, so that a few entries reach the bound; each call with it copies its entries
         hash<auto> self_ref = {};
-        for (int i = 0; i < 20000; ++i) {
+        for (int i = 0; i < 1000; ++i) {
             self_ref{"k" + i} = i;
         }
         foreach string k in (keys self_ref) {
