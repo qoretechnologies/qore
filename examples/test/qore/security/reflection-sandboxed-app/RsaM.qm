@@ -1,0 +1,452 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires reflection
+%requires RsaB
+
+/** The module calls the code of RsaB through its helper Programs with the call methods of the Program objects and
+    with the reflection API; the code must run for the same application in both, the sandboxed caller's when the
+    call method runs it for that caller (qore#8682)
+*/
+module RsaM {
+    version = "1.0";
+    desc = "a library module that calls into helper Programs with the reflection API";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () { RsaM::init(); };
+}
+
+public namespace RsaM {
+#! the helper Program that a sandbox of its own governs
+our Program sp;
+#! the helper Program without a sandbox
+our Program pp;
+#! keeps the reflection Function handle alive for makeModCtxCap()
+our *Function mm_ctx;
+#! load-time trusted call references without sandbox provenance (for module callWithSystemPolicy() tests)
+our code mod_dbg_fn;
+our code mod_b_ref;
+our code mod_sys_policy_ref;
+our code mod_bg_sys_policy_ref;
+our code mod_b_cap;
+our RsaB::C mod_c;
+our code mod_c_cap;
+
+#! the code of the helper Programs
+const HelperCode = "%modern
+%requires RsaB
+int sub via_b() { return RsaB::app(); }
+int sub mk_c() { return (new RsaB::C()).made; }
+auto sub thr() {
+    Queue q();
+    background sub () {
+        try {
+            q.push(RsaB::app());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get(60000);
+}
+code sub ref() { return \\RsaB::app(); }
+auto sub call_cb(code c) { return c(); }
+";
+
+sub init() {
+    SandboxManager mgr();
+    # the code of RsaB reads the application with an uncontrolled API of the debug library
+    mgr.setUncontrolledApiPolicy(True);
+    sp = new Program(PO_NEW_STYLE);
+    sp.setSandboxManager(mgr);
+    sp.parse(HelperCode, "rsa-sandboxed-helper");
+    pp = new Program(PO_NEW_STYLE);
+    pp.parse(HelperCode, "rsa-helper");
+    mod_dbg_fn = Option::HAVE_LIBRARY_DEBUGGING
+        # debug-builtin-guard: guarded by Option::HAVE_LIBRARY_DEBUGGING
+        ? int sub () { return call_function("dbg_caller_app_id"); }
+        : int sub () { return -2; };
+    mod_b_ref = \RsaB::app();
+    mod_sys_policy_ref = \modSysPolicy();
+    mod_bg_sys_policy_ref = \bgModSysPolicy();
+    mod_b_cap = SandboxManager::createSystemPolicyCall(\RsaB::app());
+    mod_c = new RsaB::C();
+    mod_c_cap = SandboxManager::createSystemPolicyCall(\mod_c.instApp());
+}
+
+#! the application of the code that calls it, read with a call of a builtin by name (for the nested reflection case)
+public int sub reflApp() {
+    # debug-builtin-guard: only called when Option::HAVE_LIBRARY_DEBUGGING is set
+    return call_function("dbg_caller_app_id");
+}
+
+#! the application \a id: "caller" for the caller, "helper" for \a hp, "host" for \a host, "none" for no application
+string sub rel(int id, int caller, Program hp, int host = 0) {
+    if (id == caller) {
+        return "caller";
+    }
+    if (id == hp.getProgramId()) {
+        return "helper";
+    }
+    if (host && id == host) {
+        return "host";
+    }
+    return id > 0 ? sprintf("Program %d", id) : "none";
+}
+
+#! runs \a c in \a ctx directly from RsaM without an extra closure wrapper frame and returns the application
+string sub runCtx(CallContext ctx, code c, int caller, Program hp, int host = 0) {
+    try {
+        auto v = with_call_context(ctx, c);
+        return v.typeCode() == NT_INT ? rel(v, caller, hp, host) : v;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! runs \a c and returns the application that it reports, or the error
+string sub run(code c, int caller, Program hp, int host = 0) {
+    try {
+        auto v = c();
+        return v.typeCode() == NT_INT ? rel(v, caller, hp, host) : v;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! adds a timer with \a add and returns the application that its callback reports in \a q, or the error
+string sub timer(code add, Queue q) {
+    try {
+        auto unused = add();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return q.get(60000);
+}
+
+#! the cases: a call with a call method of the helper Program, and the same call through the reflection API
+/** No call method of a Program constructs an object: in \c b-new-object, the call method runs code of the helper
+    that constructs the object (as \c helper-code does), while the reflection API constructs it for the caller, as
+    \c b-static calls a static method of the class
+*/
+hash<string, list<code>> sub cases(Program hp) {
+    return {
+        "b-function": (auto sub () { return hp.callFunction("RsaB::app"); },
+            auto sub () { return Function::forName(hp, "RsaB::app").call(); }),
+        "b-function-args": (auto sub () { return hp.callFunctionArgs("RsaB::app", ()); },
+            auto sub () { return Function::forName(hp, "RsaB::app").callArgs(); }),
+        "b-static": (auto sub () { return hp.callStaticMethod("RsaB::C", "s"); },
+            auto sub () { return Class::forName(hp, "RsaB::C").getStaticMethod("s").call(); }),
+        "b-static-variant": (auto sub () { return hp.callStaticMethodArgs("RsaB::C", "s", ()); },
+            auto sub () { return Class::forName(hp, "RsaB::C").getStaticMethod("s").getVariants()[0].call(); }),
+        "b-new-object": (auto sub () { return hp.callFunction("mk_c"); },
+            auto sub () { return Class::forName(hp, "RsaB::C").newObject().made; }),
+        "b-ref": (auto sub () { code r = hp.callFunction("RsaB::mkref"); return r(); },
+            auto sub () { code r = Function::forName(hp, "RsaB::mkref").call(); return r(); }),
+        "b-thread": (auto sub () { return hp.callFunction("RsaB::thr"); },
+            auto sub () { return Function::forName(hp, "RsaB::thr").call(); }),
+        "helper-code": (auto sub () { return hp.callFunction("via_b"); },
+            auto sub () { return Function::forName(hp, "via_b").call(); }),
+        "helper-ref": (auto sub () { code r = hp.callFunction("ref"); return r(); },
+            auto sub () { code r = Function::forName(hp, "ref").call(); return r(); }),
+        "helper-thread": (auto sub () { return hp.callFunction("thr"); },
+            auto sub () { return Function::forName(hp, "thr").call(); }),
+    };
+}
+
+#! prints the application of each case for the caller whose Program ID is \a caller
+public sub all(int caller, int host = 0, *code cap_builtin, *code cap_module, *code cap_refl_builtin) {
+    foreach hash<auto> h in ({"sandboxed-helper": sp, "helper": pp}.pairIterator()) {
+        Program hp = h.value;
+        foreach hash<auto> i in (cases(hp).pairIterator()) {
+            printf("%s %s: direct: %s; reflection: %s\n", h.key, i.key, run(i.value[0], caller, hp, host),
+                run(i.value[1], caller, hp, host));
+        }
+        # a timer that the call adds runs its callback, the code of RsaB, for the application of the call; the queue is
+        # filled by the callback, so each read takes the value of its own timer
+        Queue q();
+        code cb = RsaB::mkref();
+        code qcb = sub () {
+            try {
+                q.push(rel(cb(), caller, hp, host));
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        };
+        string direct = timer(auto sub () {
+            return hp.callStaticMethod("Qore::AsyncIoController", "addTimer", now_us(), qcb);
+        }, q);
+        string reflection = timer(auto sub () {
+            return Class::forName(hp, "Qore::AsyncIoController").getStaticMethod("addTimer").call(now_us(), qcb);
+        }, q);
+        printf("%s timer: direct: %s; reflection: %s\n", h.key, direct, reflection);
+        # a thread that module code starts runs for no application (app 0: captureForThread()), both when calling
+        # into a helper Program directly and through reflection
+        Queue mq();
+        background sub () {
+            try {
+                string d = run(auto sub () { return hp.callFunction("RsaB::app"); }, caller, hp, host);
+                string s = run(auto sub () { return hp.callStaticMethod("RsaB::C", "s"); }, caller, hp, host);
+                string rf = run(auto sub () { return Function::forName(hp, "RsaB::app").call(); }, caller, hp, host);
+                string rs = run(auto sub () { return Class::forName(hp, "RsaB::C").getStaticMethod("s").call(); },
+                    caller, hp, host);
+                string rn = run(auto sub () { return Class::forName(hp, "RsaB::C").newObject().made; },
+                    caller, hp, host);
+                mq.push(sprintf("direct: %s; static: %s; refl-func: %s; refl-static: %s; refl-new: %s",
+                    d, s, rf, rs, rn));
+            } catch (hash<ExceptionInfo> ex) {
+                mq.push(ex.err);
+            }
+        }();
+        printf("%s module-thread: %s\n", h.key, mq.get(60000));
+    }
+    # negative control: a thread started by module code calling RsaB::app() directly keeps app 0 ("none")
+    Queue tq();
+    background sub () {
+        try {
+            tq.push(rel(RsaB::app(), caller, sp, host));
+        } catch (hash<ExceptionInfo> ex) {
+            tq.push(ex.err);
+        }
+    }();
+    printf("module-thread-direct: %s\n", tq.get(60000));
+    # reflecting onto a builtin on own module Program RsaM keeps caller app on caller thread and app 0 ("none")
+    # on a module-started thread
+    *Function self_dbg = Option::HAVE_LIBRARY_DEBUGGING
+        # debug-builtin-guard: guarded by Option::HAVE_LIBRARY_DEBUGGING
+        ? Function::forName("dbg_caller_app_id") : NOTHING;
+    string own_c = self_dbg ? run(auto sub () { return self_dbg.call(); }, caller, sp, host) : "skip";
+    Queue rq();
+    background sub () {
+        try {
+            string own_t = self_dbg ? run(auto sub () { return self_dbg.call(); }, caller, sp, host) : "skip";
+            rq.push(sprintf("own-thread: %s", own_t));
+        } catch (hash<ExceptionInfo> ex) {
+            rq.push(ex.err);
+        }
+    }();
+    printf("module-builtin-refl: own: %s; %s\n", own_c, rq.get(60000));
+    # a reflection call that module code makes in a reflection call of its own: the module call state is cleared by
+    # the outer call, so only reflection_app records the caller's application, which the inner call keeps
+    string nested = "skip";
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        Function inner = Function::forName("RsaM::reflApp");
+        Function cf = Function::forName("Qore::call_function");
+        nested = run(auto sub () { return cf.call(\inner.call()); }, caller, sp, host);
+    }
+    printf("nested-refl: %s\n", nested);
+    # trusted host system-policy capabilities keep host attribution when invoked from module code (qore#7148),
+    # both on the caller thread and on a module-started thread
+    if (cap_builtin && cap_module && cap_refl_builtin) {
+        string cb_c = run(cap_builtin, caller, sp, host);
+        string cm_c = run(cap_module, caller, sp, host);
+        string cr_c = run(cap_refl_builtin, caller, sp, host);
+        Queue sq();
+        background sub () {
+            try {
+                sq.push(sprintf("builtin-thread: %s; module-thread: %s; refl-builtin-thread: %s",
+                    run(cap_builtin, caller, sp, host), run(cap_module, caller, sp, host),
+                    run(cap_refl_builtin, caller, sp, host)));
+            } catch (hash<ExceptionInfo> ex) {
+                sq.push(ex.err);
+            }
+        }();
+        printf("sys-policy: builtin: %s; module: %s; refl-builtin: %s; %s\n", cb_c, cm_c, cr_c, sq.get(60000));
+        # CallContext captured in module code and inside a reflection call preserves caller app and host
+        # system-policy elevation (also exercises reflection_app in CallContext::coversRestrictionsOf())
+        CallContext ctx = get_call_context();
+        string ctx_app = runCtx(ctx, \RsaB::app(), caller, sp, host);
+        string ctx_cb = runCtx(ctx, cap_builtin, caller, sp, host);
+        string ctx_cm = runCtx(ctx, cap_module, caller, sp, host);
+        CallContext rctx = Function::forName(sp, "Qore::get_call_context").call();
+        string rctx_app = run(auto sub () {
+            return Function::forName(sp, "Qore::with_call_context").call(rctx, \RsaB::app());
+        }, caller, sp, host);
+        string rctx_cb = run(auto sub () {
+            return Function::forName(sp, "Qore::with_call_context").call(rctx, cap_builtin);
+        }, caller, sp, host);
+        string rctx_cm = run(auto sub () {
+            return Function::forName(sp, "Qore::with_call_context").call(rctx, cap_module);
+        }, caller, sp, host);
+        printf("call-context: app: %s; builtin: %s; module: %s; refl-app: %s; refl-builtin: %s; refl-module: %s\n",
+            ctx_app, ctx_cb, ctx_cm, rctx_app, rctx_cb, rctx_cm);
+    }
+}
+
+#! reflects onto RsaB::dbgFunc() on caller thread and a module-started thread
+public hash<string, string> sub runBRefl(int caller, int host = 0) {
+    *Function b_dbg = RsaB::dbgFunc();
+    string b_c = b_dbg ? run(auto sub () { return b_dbg.call(); }, caller, sp, host) : "skip";
+    Queue rq();
+    background sub () {
+        try {
+            rq.push(b_dbg ? run(auto sub () { return b_dbg.call(); }, caller, sp, host) : "skip");
+        } catch (hash<ExceptionInfo> ex) {
+            rq.push(ex.err);
+        }
+    }();
+    return {"b": b_c, "b_thread": rq.get(60000)};
+}
+
+#! invokes a host-provided capability from module code (0 args)
+public auto sub runCap0(code cap) {
+    return cap();
+}
+
+#! calls SandboxManager::callWithSystemPolicy() from module code for a builtin and a module function (qore#8682)
+public hash<string, int> sub modSysPolicy() {
+    return {
+        "builtin": SandboxManager::callWithSystemPolicy(mod_dbg_fn),
+        "module": SandboxManager::callWithSystemPolicy(mod_b_ref),
+    };
+}
+
+#! invokes modSysPolicy() through an un-elevated host callback (host is below RsaM's policy barrier)
+public hash<string, int> sub viaHostModSysPolicy(code host_cb) {
+    return host_cb(mod_sys_policy_ref);
+}
+
+sub thrRunHost(Queue q, code host_cb) {
+    try {
+        q.push(host_cb(mod_sys_policy_ref));
+    } catch (hash<ExceptionInfo> ex) {
+        q.push({"err": ex.err, "desc": ex.desc});
+    }
+}
+
+sub thrRunPp(Queue q) {
+    try {
+        q.push(pp.callFunction("call_cb", mod_sys_policy_ref));
+    } catch (hash<ExceptionInfo> ex) {
+        q.push({"err": ex.err, "desc": ex.desc});
+    }
+}
+
+sub thrModSysPolicy(Queue q) {
+    try {
+        q.push(modSysPolicy());
+    } catch (hash<ExceptionInfo> ex) {
+        q.push({"err": ex.err, "desc": ex.desc});
+    }
+}
+
+#! starts a module thread (app_pgm_id == 0, caller_scope = outer host) that calls modSysPolicy()
+public hash<string, auto> sub bgModSysPolicy() {
+    Queue q();
+    background thrModSysPolicy(q);
+    return q.get(60000);
+}
+
+#! invokes bgModSysPolicy() through an un-elevated host callback (tests AsyncIoControllerPriv::callerAppId fallback when app_pgm_id == 0)
+public hash<string, auto> sub viaHostBgModSysPolicy(code host_cb) {
+    return host_cb(mod_bg_sys_policy_ref);
+}
+
+#! invokes modSysPolicy() through an un-elevated host callback on a module-started thread (app_pgm_id == 0)
+public hash<string, auto> sub viaHostModSysPolicyThread(code host_cb) {
+    Queue q();
+    background thrRunHost(q, host_cb);
+    return q.get(60000);
+}
+
+#! invokes modSysPolicy() through unsandboxed helper Program pp (pp is un-elevated below RsaM's policy barrier)
+public hash<string, int> sub viaPpModSysPolicy() {
+    return pp.callFunction("call_cb", mod_sys_policy_ref);
+}
+
+#! invokes modSysPolicy() through unsandboxed helper Program pp on a module-started thread (app_pgm_id == 0)
+public hash<string, auto> sub viaPpModSysPolicyThread() {
+    Queue q();
+    background thrRunPp(q);
+    return q.get(60000);
+}
+
+#! creates a module-owned system-policy capability reflecting onto target's Qore::get_call_context()
+public code sub makeModCtxCap(Program target) {
+    mm_ctx = Function::forName(target, "Qore::get_call_context");
+    return SandboxManager::createSystemPolicyCall(\mm_ctx.call());
+}
+
+sub thrRunHostModCap(Queue q, code host_cb, code cap) {
+    try {
+        q.push(host_cb(cap));
+    } catch (hash<ExceptionInfo> ex) {
+        q.push({"err": ex.err, "desc": ex.desc});
+    }
+}
+
+sub thrRunPpModCap(Queue q, code cap) {
+    try {
+        q.push(pp.callFunction("call_cb", cap));
+    } catch (hash<ExceptionInfo> ex) {
+        q.push({"err": ex.err, "desc": ex.desc});
+    }
+}
+
+#! invokes module-owned createSystemPolicyCall(\RsaB::app() / \mod_c.instApp()) through un-elevated host / pp
+public hash<string, auto> sub viaOuterModCap(code host_cb) {
+    Queue q1();
+    background thrRunHostModCap(q1, host_cb, mod_b_cap);
+    Queue q2();
+    background thrRunPpModCap(q2, mod_b_cap);
+    Queue q3();
+    background thrRunHostModCap(q3, host_cb, mod_c_cap);
+    Queue q4();
+    background thrRunPpModCap(q4, mod_c_cap);
+    return {
+        "host_thr": q1.get(60000),
+        "pp_thr": q2.get(60000),
+        "pp_call": pp.callFunction("Qore::call_function", mod_b_cap),
+        "inst_host_thr": q3.get(60000),
+        "inst_pp_thr": q4.get(60000),
+        "inst_pp_call": pp.callFunction("Qore::call_function", mod_c_cap),
+    };
+}
+
+#! tests CallContext::coversRestrictionsOf() rejecting a reflection_app mismatch on a module-started thread
+public hash<string, *string> sub runReflAppMismatch(code cap_mod_ctx, code cap_host_mm_wcc) {
+    on_exit {
+        mm_ctx = NOTHING;
+    }
+    Queue q();
+    background sub () {
+        try {
+            CallContext ctx_refl = cap_mod_ctx();
+            cap_host_mm_wcc(ctx_refl, mod_b_ref);
+            q.push({"err": NOTHING, "desc": NOTHING});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({"err": ex.err, "desc": ex.desc});
+        }
+    }();
+    return q.get(60000);
+}
+
+#! invokes a host-provided capability from module code (1 string arg)
+public int sub runCap1(code cap, string arg) {
+    return cap(arg);
+}
+
+#! invokes a host-provided capability (1 string arg) from module code while reflection_app is active
+public int sub runCap1InRefl(code cap, string arg) {
+    CallContext rctx = Function::forName(sp, "Qore::get_call_context").call();
+    return Function::forName(sp, "Qore::with_call_context").call(rctx, cap, arg);
+}
+
+#! invokes a host-provided capability returning a CallContext and returns its recorded applicationId()
+public *int sub runCap0CtxApp(code cap) {
+    CallContext ctx = cap();
+    return ctx.applicationId();
+}
+
+#! invokes a host-provided callGovernedComposed() capability from module code
+public *int sub runGov(code cap_gov, code factory, Program governed) {
+    return cap_gov(factory, governed);
+}
+
+#! invokes a host-provided callGovernedComposed() capability from module code while reflection_app is active
+public int sub runGovInRefl(code cap_gov, code factory, Program governed) {
+    CallContext rctx = Function::forName(sp, "Qore::get_call_context").call();
+    return Function::forName(sp, "Qore::with_call_context").call(rctx, cap_gov, factory, governed);
+}
+}

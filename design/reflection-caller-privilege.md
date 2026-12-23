@@ -79,7 +79,37 @@ object belongs to, by the same rule the parser applies to a builtin named in sou
     `QoreThreadRuntimeParseOptions::capture()` carries to a thread or timer as restrictions of the calling code
     (`caller_domain_restrictions`), as `RuntimeParseOptionsOverrideHelper::set()` takes caller restrictions only with
     a module Program.  A reflection call of the calling module's own Program keeps the module call override
-    (qore#8656).
+    (qore#8656);
+  - a reflection call of a sandboxed caller whose call state records an application (including `0` on a thread started
+    by module code, `QoreThreadRuntimeParseOptions::captureForThread()`) marks the state
+    (`QoreRuntimePoState::reflection_app`, qore#8682):
+    - the module code and the builtins on module Programs that the call runs directly (a function, a static method, a
+      constructor, a module-Program builtin) run for the caller's recorded application, as in a call with a call
+      method of the Program object, whose override keeps the module Program;
+    - so do the callbacks that the builtin code it runs directly registers (a timer), which are captured with the
+      state;
+    - explicit system-policy elevation (`qore_sandbox_policy_elevated()`, qore#7148) and
+      `SandboxManager::callGoverned*()` calls by a trusted host still act for the host or governed Program, and the
+      mark is then not set;
+    - a module's own `callWithSystemPolicy()` below an un-elevated host or helper Program keeps the sandboxed caller's
+      application;
+    - module code that the call enters sets an override of its own;
+  - that override records the caller's application (including `0` on a module-started thread) whatever restrictions
+    the caller has (qore#8704):
+    - with restrictions that the module does not have, it is recorded in the module Program of the state
+      (`module_pgm`);
+    - with a sandbox alone, which sets no module Program, it is recorded with the module whose code runs
+      (`override_pgm`);
+    - either is an application recorded for the module code that a call method or a variant reflection call enters in
+      another Program, which `runtime_module_call_records_app()` tests for `runtime_get_module_call_app_id()`,
+      `runtime_get_sandboxed_call_app_id()` and `runtime_get_sandboxed_module_call_app_id()`;
+  - `runtime_get_module_caller_app()`, which tells the timer cancel restriction which application the calling module
+    code runs for, still tests the module Program only: a timer is tagged with the application that
+    `AsyncIoControllerPriv::callerAppId()` decides, which does use the recorded application, so a sandbox-only
+    caller's module code cannot cancel a timer of another application either way;
+  - `reflection_app` is only set when no trusted host elevates the call: `setReflectionCall()` asks
+    `qore_caller_is_elevated_or_governed_host()` only when the state records an application, as a call that records
+    none (the common call of an unsandboxed caller) has nothing for the host to withdraw.
 
 This is stricter than a pure "caller only" rule (it also enforces the target Program's restrictions), which was
 chosen (D1, David 2026-10-21) so that a call through reflection can never exceed either Program's restrictions while

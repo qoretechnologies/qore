@@ -1,0 +1,26 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+#! a library module whose code calls a host capability for a restricted caller (qore#8840)
+module Rmec {
+    version = "1.0";
+    desc = "a library module that calls the host capability that a restricted caller gives it";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace Rmec {
+#! the ID of the application Program that the code runs for (dbg_caller_app_id()), or -2 without a debug library
+public int sub app() {
+    # debug-builtin-guard: the test skips without library debugging, and this returns -2 then
+    return Option::HAVE_LIBRARY_DEBUGGING ? call_function("dbg_caller_app_id") : -2;
+}
+
+#! calls the code that the caller gave: module code of a restricted caller calling a host capability
+public auto sub callCap(code c) {
+    return c();
+}
+}

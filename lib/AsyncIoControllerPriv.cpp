@@ -7501,7 +7501,7 @@ qore_program_id_t AsyncIoControllerPriv::callerAppId(int sandboxed) {
             qore_program_id_t caller_id;
             if (!qore_find_caller_program(caller, caller_id) && caller && !qore_program_is_module(caller)
                     && !qore_program_is_sandboxed(caller)) {
-                return qore_host_code_app_id(caller, 1);
+                return qore_module_host_caller_app_id(caller);
             }
         }
     }
