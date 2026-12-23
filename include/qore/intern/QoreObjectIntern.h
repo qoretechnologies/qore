@@ -1142,6 +1142,14 @@ public:
     //! records no provenance then (see qore_capture_sandbox_provenance()), or the object is a copy of such an object
     //! (qore#9328): it is not the host's own (see qore_object_is_sandbox_governed()); immutable after the construction
     bool created_unmanaged_sandboxed = false;
+    //! true if the object is a copy that the code of a sandbox made that is not trusted, or that has an isolation
+    //! domain, or a copy of such a copy (qore#9647): a publication of code that no sandbox governs refuses it as it
+    //! refuses an object that such code creates, as the copy has the provenance of its source instead of its own;
+    //! immutable after the construction
+    /** Not derived from detached_creator, which also names the sandboxes that trusted code served when it created an
+        object in a detached call: such an object is not refused for them
+    */
+    bool copied_by_tenant = false;
     //! the mark of the last check of a published value that the object passed (qore#8992): the publication generation
     //! at which the check started, shifted left by one, with bit 0 set for the check of code that a sandbox governs;
     //! 0 if none
@@ -2606,7 +2614,20 @@ public:
     DLLLOCAL QoreValue getReferencedMemberForSelf(const char* mem, ExceptionSink* xsink) const;
 
     //! Gives a copy of \a source, which no other code has yet, the creation provenance of \a source (qore#7033)
-    DLLLOCAL void setCopyProvenance(const qore_object_private& source);
+    /** @param source the object whose provenance the copy gets
+        @param source_frame the provenance frame of \a source if it governed the creation of the copy; nullptr if the
+        copy was created without it, for the calling code alone (see setSharedStateProvenance())
+
+        @throw std::bad_alloc
+    */
+    DLLLOCAL void setCopyProvenance(const qore_object_private& source,
+        const QoreSandboxProvenanceHelper* source_frame);
+
+    //! Returns true if a publication of code that no sandbox governs refuses an object of \a cls that the current code
+    //! creates for its creator (qore#9647)
+    /** @throw std::bad_alloc
+    */
+    DLLLOCAL static bool isCreatorRefusedByHostPublication(const QoreClass& cls);
 
     //! Gives an object that shares changeable state with \a source, and which no other code has yet, the creation
     //! provenance of \a source if that is the stricter one (qore#9565)
@@ -2658,6 +2679,11 @@ public:
     //! Returns true if the object was created in a detached call (see created_detached)
     DLLLOCAL bool createdDetached() const {
         return created_detached;
+    }
+
+    //! Returns true if the code of a sandbox that a publication of host code refuses copied it (see copied_by_tenant)
+    DLLLOCAL bool copiedByTenant() const {
+        return copied_by_tenant;
     }
 
     //! Returns the sandboxes that governed the detached creation of the object, or nullptr (see detached_creator)

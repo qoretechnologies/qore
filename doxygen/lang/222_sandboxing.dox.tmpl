@@ -1886,9 +1886,9 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
     code can call them and their output must never reach sandboxed code.  Serialized data keeps no provenance: an
     object deserialized from it later by trusted code that no sandboxed code calls is an ordinary object of trusted
     code, so trusted code must treat data that it produced while serving a sandbox as that sandbox's data.  A copy of an
-    object (\c copy()) keeps the
-    creation provenance of the source object, also when that is none, so copying an object does not give sandboxed code
-    an object of its own with the state of an object that its sandbox did not create.
+    object (\c copy()) keeps the creation provenance of the source object, also when that is none, so copying an object
+    does not give sandboxed code an object of its own with the state of an object that its sandbox did not create.  That
+    sandboxed code made the copy is recorded for a publication (see @ref sandbox_published_objects).
 
     Nor can the code of such a class call a non-public method of such an object, with the same exemptions, as calling
     it reads or changes state of the object that its class does not offer to every caller: the call is refused with
@@ -2603,7 +2603,9 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     is checked, as for a registration (qore#6948).  The parse options are those of the code that creates the object, not
     of the code that calls a function of the host or a method of a library module that creates it; an object of a class
     that the %Program of the host declares counts as created by the host, also when the sandboxed code imports the class
-    and creates the object itself.  Only a sandbox refuses a value for its origin: the
+    and creates the object itself.  A copy of an object is judged by the code that makes it as well as by its source: a
+    copy that sandboxed code makes is refused where an object that this code creates is refused, whoever created the
+    source, and so is a later copy of that copy (qore#9647).  Only a sandbox refuses a value for its origin: the
     restrictions (parse options) of the code that created a value or declared its class, without a sandbox, are recorded
     but refuse nothing, as code restricted only by parse options needs no protection (qore#8245).  Weak references to
     lists and hashes are not followed, as for a registration; a reference is refused for code that a sandbox governs,

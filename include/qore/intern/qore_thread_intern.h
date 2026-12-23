@@ -850,6 +850,18 @@ DLLLOCAL bool qore_sandbox_context_is_restricted(const QoreSandboxContext* ctx);
 */
 DLLLOCAL bool qore_provenance_is_sandbox_made(const QoreSandboxContext& ctx);
 
+//! Returns true if a publication of code that no sandbox governs refuses an object that records the provenance \a ctx
+//! for its creator: \a ctx names a sandbox, and not only trusted ones under no isolation domain (qore#6948, qore#9647)
+/** Allocates nothing
+*/
+DLLLOCAL bool qore_provenance_refuses_host_publication(const QoreSandboxContext& ctx);
+
+//! Returns qore_object_private::isCreatorRefusedByHostPublication() for \a cls and the current code without the
+//! provenance frame \a frame, the innermost of the thread if it is in effect (qore#9647)
+/** @throw std::bad_alloc
+*/
+DLLLOCAL bool qore_creator_refused_without_frame(const QoreSandboxProvenanceHelper& frame, const QoreClass& cls);
+
 //! Returns why the calling code may not run ThreadCapabilityScope::call(), or nullptr if it may (qore#6737)
 /** The call is bound to the frame of the code that makes it, so only that code is judged: it must be Qore code that
     calls the builtin directly (not a call reference to the builtin, which runs it for the reference's caller, nor

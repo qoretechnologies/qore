@@ -158,6 +158,13 @@ static void qore_trace_object_ref(const char* op, const qore_object_private* pri
     }
 }
 
+//! Returns the Program whose code the class of an object has, or nullptr for a builtin class: the class's source
+//! Program, read inline (the namespace's Program only for a class without one)
+static inline QoreProgram* qore_object_get_code_program(const qore_class_private& qc) {
+    QoreProgram* code_pgm = qc.spgm.load(std::memory_order_acquire);
+    return code_pgm ? code_pgm : qc.cls->getProgram();
+}
+
 qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc, QoreProgram* p,
         QoreHashNode* n_data, const QoreTypeInfo* n_instantiated_type) :
         RObject(n_obj->references, true),
@@ -166,13 +173,9 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
         recursive_ref_found(false),
         obj(n_obj) {
     // an object whose code runs where the code that creates it is not on the stack records the restrictions of that
-    // code (qore#6520, qore#6844): the class's source Program, read inline (the namespace's Program only for a class
-    // without one), and whether a base class has the code of another Program
+    // code (qore#6520, qore#6844): the class's Program, and whether a base class has the code of another Program
     const qore_class_private* qc = qore_class_private::get(*oc);
-    QoreProgram* code_pgm = qc->spgm.load(std::memory_order_acquire);
-    if (!code_pgm) {
-        code_pgm = oc->getProgram();
-    }
+    QoreProgram* code_pgm = qore_object_get_code_program(*qc);
     // an object of a builtin class records the restrictions of the code that created it, as its methods run where that
     // code is not on the stack (qore#7039); looked up only once a Program ever had a restriction
     bool restrictions_seen = qore_program_restrictions_seen.load(std::memory_order_relaxed);
@@ -5128,15 +5131,47 @@ int qore_object_private::checkSandboxedMemberReadIntern(const char* mem, const q
     return -1;
 }
 
-void qore_object_private::setCopyProvenance(const qore_object_private& source) {
+bool qore_object_private::isCreatorRefusedByHostPublication(const QoreClass& cls) {
+    const qore_class_private* qc = qore_class_private::get(cls);
+    const QoreProgram* code_pgm = qore_object_get_code_program(*qc);
+    // as the constructor captures it (see there)
+    QoreSandboxContext* undetached = nullptr;
+    QoreSandboxContext* ctx = qore_capture_sandbox_provenance(code_pgm, code_pgm && qc->spansPrograms(), nullptr,
+        &undetached, !code_pgm && qc->sys && qore_program_restrictions_seen.load(std::memory_order_relaxed));
+    const bool rv = ctx && qore_provenance_refuses_host_publication(*ctx);
+    if (ctx) {
+        ctx->deref();
+    }
+    if (undetached) {
+        undetached->deref();
+    }
+    return rv;
+}
+
+void qore_object_private::setCopyProvenance(const qore_object_private& source,
+        const QoreSandboxProvenanceHelper* source_frame) {
+    // the source's provenance replaces the copier's own below, so whether a publication of host code refuses the
+    // copier is decided here, by the rule for an object that the copier creates (qore#9647); a sandbox that governs
+    // code gets no isolation domain later.  A source with a provenance governs the creation of the copy as well, so the
+    // copy's own record is that of the copier and the source's creator: if it is not refused, neither of them is; if it
+    // is, a refused source refuses the copy through its provenance, which the copy gets, and only for another source
+    // is the copier judged alone, without the source's frame; an object created without that frame (one that shares the
+    // state of the source, qore#9565) has the record of its creator alone already
+    bool copier_refused = sandbox_provenance && qore_provenance_refuses_host_publication(*sandbox_provenance);
+    if (copier_refused && source.sandbox_provenance) {
+        copier_refused = !qore_provenance_refuses_host_publication(*source.sandbox_provenance)
+            && (!source_frame || qore_creator_refused_without_frame(*source_frame, *theclass));
+    }
     // a copy of an object created in a detached call is not the host's own either, nor is a copy that code that a
     // sandbox governs makes: its own creation recorded the provenance or the owner of that code (or was detached),
     // which the source's replace below; it is marked as an object created in a detached call (qore#7882); a copy whose
     // creation recorded only restrictions (those of the source's creator, or of a copier that no sandbox governs) is
     // not one that a sandbox governs (qore#8245, qore#6948)
-    if (source.created_detached || (sandbox_provenance && qore_provenance_is_sandbox_made(*sandbox_provenance))
-            || getSandboxOwner()) {
+    if (source.created_detached || copier_refused
+            || (sandbox_provenance && qore_provenance_is_sandbox_made(*sandbox_provenance)) || getSandboxOwner()) {
         created_detached = true;
+        // a copy of a refused copy is refused too, whoever makes it (qore#9647)
+        copied_by_tenant = source.copied_by_tenant || copier_refused;
         // the sandboxes that created the copy detached, for the selection of a governed publication (qore#8574): a
         // copy that a detached call created keeps its own; else those of the copying code, if a sandbox governs it,
         // before the source's provenance replaces its own below; else the source's (none: no governed publication
@@ -5240,7 +5275,7 @@ void qore_object_private::setSharedStateProvenance(const qore_object_private& so
             || (o.sandbox_provenance && qore_provenance_is_sandbox_made(*o.sandbox_provenance));
     };
     if (sandboxed(source) || ((source.sandbox_provenance || source.builtin_origin) && !sandboxed(*this))) {
-        setCopyProvenance(source);
+        setCopyProvenance(source, nullptr);
     }
 }
 
