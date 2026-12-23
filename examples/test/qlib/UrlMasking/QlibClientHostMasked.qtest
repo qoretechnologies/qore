@@ -207,7 +207,7 @@ public class QlibClientHostMaskedTest inherits QUnit::Test {
             old_servers = call_function("dbg_cares_set_servers", dns.getServer());
         }
         on_exit {
-            if (dns) {
+            if (Option::HAVE_LIBRARY_DEBUGGING && dns) {
                 call_function("dbg_cares_set_servers", old_servers);
                 dns.stop();
             }
