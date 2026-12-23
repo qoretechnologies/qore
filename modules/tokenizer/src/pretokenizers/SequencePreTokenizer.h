@@ -31,10 +31,10 @@ public:
     /** @param config the Qore hash with pre-tokenizers list
         @param xsink exception sink
         @param path the location of the configuration in tokenizer.json, for error messages
-        @param depth the number of \c Sequence components around this one
+        @param parent the \c Sequence component around this one or nullptr
     */
     SequencePreTokenizer(const QoreHashNode* config, ExceptionSink* xsink,
-        const std::string& path, unsigned depth);
+        const std::string& path, SequenceScope* parent);
 
     std::vector<PreToken> pretokenize(const std::string& input) const override;
 

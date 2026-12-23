@@ -464,8 +464,9 @@ EncodingResult ByteLevelPostProcessor::process(
 
 // --- SequencePostProcessor ---
 
-SequencePostProcessor::SequencePostProcessor(const QoreHashNode* config, ExceptionSink* xsink, unsigned depth) {
-    if (checkSequenceDepth(depth, "TOKENIZER-POSTPROCESSOR-ERROR", "post-processor", xsink)) {
+SequencePostProcessor::SequencePostProcessor(const QoreHashNode* config, ExceptionSink* xsink, SequenceScope* parent) {
+    SequenceScope scope(parent, "TOKENIZER-POSTPROCESSOR-ERROR", "post-processor");
+    if (scope.checkDepth(xsink)) {
         return;
     }
     assert(config);
@@ -485,7 +486,10 @@ SequencePostProcessor::SequencePostProcessor(const QoreHashNode* config, Excepti
             return;
         }
 
-        auto proc = AbstractPostProcessor::fromConfig(proc_config, xsink, depth + 1);
+        if (scope.addComponent(proc_config, xsink)) {
+            return;
+        }
+        auto proc = AbstractPostProcessor::fromConfig(proc_config, xsink, &scope);
         if (*xsink) {
             return;
         }

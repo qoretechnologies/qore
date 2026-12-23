@@ -19,6 +19,8 @@
 
 namespace QoreTokenizer {
 
+class SequenceScope;
+
 //! Abstract base class for token decoders
 /** Decoders convert a list of token strings back to a readable string by
     reversing the encoding applied during tokenization.
@@ -50,11 +52,11 @@ public:
 
         @param config the Qore hash from the tokenizer.json "decoder" key
         @param xsink exception sink
-        @param depth the number of \c Sequence components around the configuration
+        @param parent the \c Sequence component around the configuration or nullptr
         @return the decoder, or nullptr on error
     */
     static std::unique_ptr<AbstractDecoder> fromConfig(const QoreHashNode* config,
-        ExceptionSink* xsink, unsigned depth = 0);
+        ExceptionSink* xsink, SequenceScope* parent = nullptr);
 };
 
 } // namespace QoreTokenizer

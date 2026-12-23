@@ -18,6 +18,8 @@
 
 namespace QoreTokenizer {
 
+class SequenceScope;
+
 //! Abstract base class for text normalizers
 class AbstractNormalizer {
 public:
@@ -29,11 +31,11 @@ public:
     //! Factory: creates a normalizer from a parsed tokenizer.json "normalizer" config hash
     /** @param config the Qore hash from the tokenizer.json "normalizer" key
         @param xsink exception sink
-        @param depth the number of \c Sequence components around the configuration
+        @param parent the \c Sequence component around the configuration or nullptr
         @return the normalizer, or nullptr on error
     */
     static std::unique_ptr<AbstractNormalizer> fromConfig(const QoreHashNode* config,
-        ExceptionSink* xsink, unsigned depth = 0);
+        ExceptionSink* xsink, SequenceScope* parent = nullptr);
 };
 
 } // namespace QoreTokenizer

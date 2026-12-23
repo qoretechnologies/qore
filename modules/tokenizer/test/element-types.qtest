@@ -29,6 +29,9 @@ class TokenizerElementTypesTest inherits QUnit::Test {
         addTestCase("decodeBatch()", \testDecodeBatch());
         addTestCase("applyChatTemplate()", \testChat());
         addTestCase("nested sequences", \testNesting());
+        addTestCase("number of components", \testComponents());
+        addTestCase("size of components", \testComponentSize());
+        addTestCase("cancellation", \testCancel());
         set_return_value(main());
     }
 
@@ -66,6 +69,109 @@ class TokenizerElementTypesTest inherits QUnit::Test {
                     sub () { HFTokenizer t1(config); }, NOTHING, sprintf("%s: %d levels", i.key, levels));
             }
         }
+    }
+
+    testComponents() {
+        foreach hash<auto> i in ((
+            {"key": "normalizer", "list": "normalizers", "err": "TOKENIZER-NORMALIZER-ERROR", "what": "normalizer",
+                "leaf": {"type": "Lowercase"}},
+            {"key": "pre_tokenizer", "list": "pretokenizers", "err": "PRETOKENIZER-CONFIG-ERROR",
+                "what": "pre-tokenizer", "leaf": {"type": "WhitespaceSplit"}},
+            {"key": "post_processor", "list": "processors", "err": "TOKENIZER-POSTPROCESSOR-ERROR",
+                "what": "post-processor", "leaf": {"type": "ByteLevel"}},
+            {"key": "decoder", "list": "decoders", "err": "TOKENIZER-DECODER-ERROR", "what": "decoder",
+                "leaf": {"type": "Fuse"}},
+        )) {
+            code sequence = hash<auto> sub (list<auto> l) { return {"type": "Sequence", i.list: l}; };
+            string desc = exact(sprintf("Sequence %s components have more than 1000 components", i.what));
+            # one level, and two sequences with 499 components each
+            hash<auto> half = sequence(map i.leaf, xrange(499));
+            foreach hash<auto> h in ((sequence(map i.leaf, xrange(1000)), sequence((half, half)))) {
+                HFTokenizer t(Config + {i.key: h});
+                assertEq((1,), t.encode("a").input_ids, i.key);
+            }
+            foreach hash<auto> h in ((
+                sequence(map i.leaf, xrange(1001)),
+                sequence((half, half, i.leaf)),
+            )) {
+                assertThrows(i.err, desc, sub () { HFTokenizer t(Config + {i.key: h}); }, NOTHING, i.key);
+            }
+            # each level uses the one below it twice: 2 ** 60 components
+            hash<auto> h = i.leaf;
+            for (int n = 0; n < 60; ++n) {
+                h = sequence((h, h));
+            }
+            assertThrows(i.err, desc, sub () { HFTokenizer t(Config + {i.key: h}); }, NOTHING, i.key + ": shared");
+        }
+    }
+
+    #! returns the exception of code that a cancelled thread runs
+    private static string runCancelled(code action) {
+        Queue ready();
+        Queue done();
+        int tid = background sub () {
+            try {
+                ready.push(True);
+                (new Queue()).get(60000);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            string err = "completed";
+            try {
+                action();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            clear_thread_cancel();
+            done.push(err);
+        }();
+        ready.get(60000);
+        cancel_thread(tid, "cancelled by the test");
+        return done.get(60000);
+    }
+
+    testCancel() {
+        hash<auto> config = Config + {"normalizer": {"type": "Sequence", "normalizers": ({"type": "Lowercase"},)}};
+        assertEq("THREAD-CANCELLED", runCancelled(sub () { HFTokenizer t(config); }));
+        HFTokenizer t(config);
+        assertEq((1,), t.encode("a").input_ids);
+    }
+
+    testComponentSize() {
+        # each component has a copy of its configuration
+        hash<auto> replace = {"type": "Replace", "pattern": {"String": "x"}, "content": strmul("y", 1000000)};
+        code config = hash<auto> sub (string key, string list_key, hash<auto> component, int n) {
+            return Config + {key: {"type": "Sequence", list_key: map component, xrange(n)}};
+        };
+        HFTokenizer t(config("normalizer", "normalizers", replace, 20));
+        assertEq((1,), t.encode("a").input_ids);
+        string desc = "the configurations of Sequence %s components have more than 100000000 bytes";
+        assertThrows("TOKENIZER-NORMALIZER-ERROR", exact(sprintf(desc, "normalizer")),
+            sub () { HFTokenizer t1(config("normalizer", "normalizers", replace, 101)); });
+        assertThrows("TOKENIZER-DECODER-ERROR", exact(sprintf(desc, "decoder")),
+            sub () { HFTokenizer t1(config("decoder", "decoders", replace, 101)); });
+        # two sequences that only together are too large
+        hash<auto> half = config("normalizer", "normalizers", replace, 60).normalizer;
+        assertThrows("TOKENIZER-NORMALIZER-ERROR", exact(sprintf(desc, "normalizer")),
+            sub () { HFTokenizer t1(config("normalizer", "normalizers", half, 2)); }, NOTHING, "two sequences");
+        # the keys count too
+        hash<auto> long_key = {"type": "Lowercase", strmul("k", 1000000): 1};
+        HFTokenizer t3(config("normalizer", "normalizers", long_key, 20));
+        assertEq((1,), t3.encode("a").input_ids);
+        assertThrows("TOKENIZER-NORMALIZER-ERROR", exact(sprintf(desc, "normalizer")),
+            sub () { HFTokenizer t1(config("normalizer", "normalizers", long_key, 101)); }, NOTHING, "keys");
+        # a value that contains another one many times, and one that is nested very deeply
+        list<auto> l = (1,);
+        for (int i = 0; i < 60; ++i) {
+            l = (l, l);
+        }
+        assertThrows("TOKENIZER-NORMALIZER-ERROR", exact(sprintf(desc, "normalizer")),
+            sub () { HFTokenizer t1(config("normalizer", "normalizers", replace + {"x": l}, 1)); });
+        l = (1,);
+        for (int i = 0; i < 50000; ++i) {
+            l = (l,);
+        }
+        HFTokenizer t2(config("normalizer", "normalizers", replace + {"x": l}, 1));
+        assertEq((1,), t2.encode("a").input_ids);
     }
 
     testAddedTokens() {

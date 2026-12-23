@@ -19,6 +19,8 @@
 
 namespace QoreTokenizer {
 
+class SequenceScope;
+
 //! Result of post-processing: token IDs, type IDs, and token strings
 struct EncodingResult {
     //! token IDs
@@ -95,11 +97,11 @@ public:
 
         @param config the Qore hash from the tokenizer.json "post_processor" key
         @param xsink exception sink
-        @param depth the number of \c Sequence components around the configuration
+        @param parent the \c Sequence component around the configuration or nullptr
         @return the post-processor, or nullptr on error
     */
     static std::unique_ptr<AbstractPostProcessor> fromConfig(const QoreHashNode* config,
-        ExceptionSink* xsink, unsigned depth = 0);
+        ExceptionSink* xsink, SequenceScope* parent = nullptr);
 };
 
 } // namespace QoreTokenizer

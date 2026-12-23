@@ -15,8 +15,9 @@ using namespace QoreTokenizer;
 
 namespace QoreTokenizer {
 
-SequenceNormalizer::SequenceNormalizer(const QoreHashNode* config, ExceptionSink* xsink, unsigned depth) {
-    if (checkSequenceDepth(depth, "TOKENIZER-NORMALIZER-ERROR", "normalizer", xsink)) {
+SequenceNormalizer::SequenceNormalizer(const QoreHashNode* config, ExceptionSink* xsink, SequenceScope* parent) {
+    SequenceScope scope(parent, "TOKENIZER-NORMALIZER-ERROR", "normalizer");
+    if (scope.checkDepth(xsink)) {
         return;
     }
     if (!config) {
@@ -34,7 +35,8 @@ SequenceNormalizer::SequenceNormalizer(const QoreHashNode* config, ExceptionSink
     }
 
     size_t count = norms_list->size();
-    normalizers.reserve(count);
+    // addComponent() ends the loop at the limit
+    normalizers.reserve(std::min<size_t>(count, MaxSequenceComponents));
 
     for (size_t i = 0; i < count; ++i) {
         const QoreHashNode* norm_config = safeGetHash(norms_list->retrieveEntry(i));
@@ -44,7 +46,10 @@ SequenceNormalizer::SequenceNormalizer(const QoreHashNode* config, ExceptionSink
             return;
         }
 
-        auto norm = AbstractNormalizer::fromConfig(norm_config, xsink, depth + 1);
+        if (scope.addComponent(norm_config, xsink)) {
+            return;
+        }
+        auto norm = AbstractNormalizer::fromConfig(norm_config, xsink, &scope);
         if (*xsink) {
             return;
         }

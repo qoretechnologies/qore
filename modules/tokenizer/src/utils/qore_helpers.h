@@ -12,9 +12,12 @@
 #define _QORE_TOKENIZER_QORE_HELPERS_H
 
 #include "qore/Qore.h"
+#include "qore/qore_thread.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace QoreTokenizer {
 
@@ -218,22 +221,122 @@ inline int64 safeGetIntKey(const QoreHashNode* h, const char* key, int64 default
 */
 constexpr unsigned MaxSequenceDepth = 100;
 
-//! Checks the nesting depth of a \c Sequence component and the thread's stack
-/** @param depth the number of \c Sequence components around this one
-    @param err the exception code
-    @param what the kind of the component, for the exception (ex: \c "normalizer")
-    @param xsink a Qore-language exception is raised here if the component is nested too deep
-
-    @return 0 for OK, -1 if an exception was raised
+//! The maximum number of components in the \c Sequence components of a configuration
+/** Hashes and lists are shared, so a small configuration can use each of its parts many times, and a component is made
+    for each use (qore#9717); published tokenizer.json files have fewer than 20
 */
-inline int checkSequenceDepth(unsigned depth, const char* err, const char* what, ExceptionSink* xsink) {
-    if (depth >= MaxSequenceDepth) {
-        xsink->raiseException(err, "Sequence %s components are nested more than %u levels deep", what,
-            MaxSequenceDepth);
-        return -1;
+constexpr unsigned MaxSequenceComponents = 1000;
+
+//! The maximum size of the configurations of these components, which each component copies
+constexpr size_t MaxSequenceSize = 100000000;
+
+//! A \c Sequence component that is being created: checks its nesting depth and the number of all components
+class SequenceScope {
+public:
+    /** @param parent the \c Sequence component around this one or nullptr
+        @param err the exception code
+        @param what the kind of the component, for the exception (ex: \c "normalizer")
+    */
+    SequenceScope(SequenceScope* parent, const char* err, const char* what)
+            : root(parent ? parent->root : this), depth(parent ? parent->depth + 1 : 1), err(err), what(what) {
     }
-    return q_check_stack(xsink);
-}
+
+    // the scopes of inner components refer to this one
+    SequenceScope(const SequenceScope&) = delete;
+    SequenceScope& operator=(const SequenceScope&) = delete;
+
+    //! Checks the nesting depth and the thread's stack; returns 0 for OK, -1 if an exception was raised
+    int checkDepth(ExceptionSink* xsink) const {
+        if (depth > MaxSequenceDepth) {
+            xsink->raiseException(err, "Sequence %s components are nested more than %u levels deep", what,
+                MaxSequenceDepth);
+            return -1;
+        }
+        return q_check_stack(xsink);
+    }
+
+    //! Counts a component of the sequence and the size of its configuration
+    /** @param config the configuration of the component
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    int addComponent(const QoreHashNode* config, ExceptionSink* xsink) {
+        if (++root->components > MaxSequenceComponents) {
+            xsink->raiseException(err, "Sequence %s components have more than %u components", what,
+                MaxSequenceComponents);
+            return -1;
+        }
+        // the components of a sequence are counted when it is created
+        if (safeGetStringKey(config, "type") != "Sequence" && addSize(config, xsink)) {
+            return -1;
+        }
+        return qore_check_cancel(xsink, "creating a tokenizer") ? -1 : 0;
+    }
+
+private:
+    //! Counts the size of a value: its strings and binary data, and 100 bytes for each value
+    /** does not call itself, as the nesting of the value is not limited; the size limit also limits the work for a
+        value that contains another one many times
+    */
+    int addSize(QoreValue v, ExceptionSink* xsink) {
+        std::vector<QoreValue> todo = {v};
+        unsigned count = 0;
+        while (!todo.empty()) {
+            if (!(++count % 1024) && qore_check_cancel(xsink, "creating a tokenizer")) {
+                return -1;
+            }
+            v = todo.back();
+            todo.pop_back();
+            size_t n = 0;
+            switch (v.getType()) {
+                case NT_STRING: n = QoreStringDataHelper(v).size(); break;
+                case NT_BINARY: n = v.get<const BinaryNode>()->size(); break;
+                case NT_LIST: {
+                    const QoreListNode* l = v.get<const QoreListNode>();
+                    // the limit also keeps the product in range
+                    n = std::min(l->size(), MaxSequenceSize) * ValueSize;
+                    if (n <= MaxSequenceSize - root->size) {
+                        for (size_t i = 0; i < l->size(); ++i) {
+                            todo.push_back(l->retrieveEntry(i));
+                        }
+                    }
+                    break;
+                }
+                case NT_HASH: {
+                    const QoreHashNode* h = v.get<const QoreHashNode>();
+                    n = std::min(h->size(), MaxSequenceSize) * ValueSize;
+                    if (n <= MaxSequenceSize - root->size) {
+                        ConstHashIterator hi(h);
+                        while (n <= MaxSequenceSize - root->size && hi.next()) {
+                            n += strlen(hi.getKey());
+                            todo.push_back(hi.get());
+                        }
+                    }
+                    break;
+                }
+                default: break;
+            }
+            if (n > MaxSequenceSize - root->size) {
+                xsink->raiseException(err, "the configurations of Sequence %s components have more than %zu bytes",
+                    what, MaxSequenceSize);
+                return -1;
+            }
+            root->size += n;
+        }
+        return 0;
+    }
+
+    //! the size that is counted for each value
+    static constexpr size_t ValueSize = 100;
+
+    //! the outermost scope, which has the number of components and the size of their configurations
+    SequenceScope* root;
+    unsigned depth;
+    unsigned components = 0;
+    size_t size = 0;
+    const char* err;
+    const char* what;
+};
 
 //! Safely gets a hash from a hash key
 inline const QoreHashNode* safeGetHashKey(const QoreHashNode* h, const char* key) {
