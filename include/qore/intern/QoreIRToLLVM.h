@@ -4879,15 +4879,27 @@ private:
     //! @param is_float true for float element access, false for int
     //! @param identity_val initial accumulator for identity-init opcodes (sum→0, prod→1);
     //!        nullptr for first-element-init opcodes (diff/min/max)
-    //! @param empty_nothing true if empty list returns NOTHING (min/max); false returns identity/0
     //! @param accumulate lambda (acc, elem) → new_acc
     //! @param error error string for reporting
     //! @return true on success
     bool emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& module,
             llvm::Function* llvm_func, const char* label, bool is_float,
-            llvm::Value* identity_val, bool empty_nothing,
+            llvm::Value* identity_val,
             std::function<llvm::Value*(llvm::Value*, llvm::Value*)> accumulate,
             std::string& error);
+
+    //! Ends a fold loop that starts with an element: boxes the result, and gives NOTHING for an empty list (qore#9869)
+    //! @param inst the IR instruction (for result id)
+    //! @param llvm_func LLVM function
+    //! @param label block name prefix
+    //! @param is_float true if the result is a float, false for an int
+    //! @param empty_bb the block that an empty list comes from; it branches to exit_bb
+    //! @param box_bb the block that a result comes to; it has no instruction yet
+    //! @param exit_bb the block after the loop; it has no instruction yet
+    //! @param results the native results with the blocks that they come from, which branch to box_bb
+    void finishFoldLoop(const QoreIRInstruction* inst, llvm::Function* llvm_func, const char* label, bool is_float,
+            llvm::BasicBlock* empty_bb, llvm::BasicBlock* box_bb, llvm::BasicBlock* exit_bb,
+            std::initializer_list<std::pair<llvm::Value*, llvm::BasicBlock*>> results);
 
     //! Emit a reverse-iteration fold loop over a list (for FoldrDiff only).
     //! @param inst the IR instruction (for result id + operand)

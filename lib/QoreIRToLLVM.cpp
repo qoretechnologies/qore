@@ -47501,64 +47501,64 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // === Optimized fold operations (native LLVM loops) ===
         case QoreIROpcode::FoldlSumInt:
             return emitFoldLoop(inst, module, llvm_func, "foldl_sum", false,
-                    llvm::ConstantInt::get(i64_type, 0), false,
+                    llvm::ConstantInt::get(i64_type, 0),
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateAdd(acc, elem);
                     }, error);
         case QoreIROpcode::FoldlSumFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldl_sumf", true,
-                    llvm::ConstantFP::get(double_type, 0.0), false,
+                    llvm::ConstantFP::get(double_type, 0.0),
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateFAdd(acc, elem);
                     }, error);
         case QoreIROpcode::FoldlProdInt:
             return emitFoldLoop(inst, module, llvm_func, "foldl_prod", false,
-                    llvm::ConstantInt::get(i64_type, 1), false,
+                    llvm::ConstantInt::get(i64_type, 1),
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateMul(acc, elem);
                     }, error);
         case QoreIROpcode::FoldlProdFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldl_prodf", true,
-                    llvm::ConstantFP::get(double_type, 1.0), false,
+                    llvm::ConstantFP::get(double_type, 1.0),
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateFMul(acc, elem);
                     }, error);
         case QoreIROpcode::FoldlDiffInt:
             return emitFoldLoop(inst, module, llvm_func, "foldl_diff", false,
-                    nullptr, false,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateSub(acc, elem);
                     }, error);
         case QoreIROpcode::FoldlDiffFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldl_difff", true,
-                    nullptr, false,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateFSub(acc, elem);
                     }, error);
         case QoreIROpcode::FoldlMinInt:
             return emitFoldLoop(inst, module, llvm_func, "foldl_min", false,
-                    nullptr, true,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         llvm::Value* cmp = builder->CreateICmpSLT(elem, acc);
                         return builder->CreateSelect(cmp, elem, acc);
                     }, error);
         case QoreIROpcode::FoldlMinFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldl_minf", true,
-                    nullptr, true,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         llvm::Value* cmp = builder->CreateFCmpOLT(elem, acc);
                         return builder->CreateSelect(cmp, elem, acc);
                     }, error);
         case QoreIROpcode::FoldlMaxInt:
             return emitFoldLoop(inst, module, llvm_func, "foldl_max", false,
-                    nullptr, true,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         llvm::Value* cmp = builder->CreateICmpSGT(elem, acc);
                         return builder->CreateSelect(cmp, elem, acc);
                     }, error);
         case QoreIROpcode::FoldlMaxFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldl_maxf", true,
-                    nullptr, true,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         llvm::Value* cmp = builder->CreateFCmpOGT(elem, acc);
                         return builder->CreateSelect(cmp, elem, acc);
@@ -47567,25 +47567,25 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // Sum and Prod are commutative, so forward iteration gives same result as reverse
         case QoreIROpcode::FoldrSumInt:
             return emitFoldLoop(inst, module, llvm_func, "foldr_sum", false,
-                    llvm::ConstantInt::get(i64_type, 0), false,
+                    llvm::ConstantInt::get(i64_type, 0),
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateAdd(acc, elem);
                     }, error);
         case QoreIROpcode::FoldrSumFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldr_sumf", true,
-                    llvm::ConstantFP::get(double_type, 0.0), false,
+                    llvm::ConstantFP::get(double_type, 0.0),
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateFAdd(acc, elem);
                     }, error);
         case QoreIROpcode::FoldrProdInt:
             return emitFoldLoop(inst, module, llvm_func, "foldr_prod", false,
-                    llvm::ConstantInt::get(i64_type, 1), false,
+                    llvm::ConstantInt::get(i64_type, 1),
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateMul(acc, elem);
                     }, error);
         case QoreIROpcode::FoldrProdFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldr_prodf", true,
-                    llvm::ConstantFP::get(double_type, 1.0), false,
+                    llvm::ConstantFP::get(double_type, 1.0),
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateFMul(acc, elem);
                     }, error);
@@ -47602,28 +47602,28 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         // Min/Max are commutative (order-independent), so forward iteration gives same result
         case QoreIROpcode::FoldrMinInt:
             return emitFoldLoop(inst, module, llvm_func, "foldr_min", false,
-                    nullptr, true,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         llvm::Value* cmp = builder->CreateICmpSLT(elem, acc);
                         return builder->CreateSelect(cmp, elem, acc);
                     }, error);
         case QoreIROpcode::FoldrMinFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldr_minf", true,
-                    nullptr, true,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         llvm::Value* cmp = builder->CreateFCmpOLT(elem, acc);
                         return builder->CreateSelect(cmp, elem, acc);
                     }, error);
         case QoreIROpcode::FoldrMaxInt:
             return emitFoldLoop(inst, module, llvm_func, "foldr_max", false,
-                    nullptr, true,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         llvm::Value* cmp = builder->CreateICmpSGT(elem, acc);
                         return builder->CreateSelect(cmp, elem, acc);
                     }, error);
         case QoreIROpcode::FoldrMaxFloat:
             return emitFoldLoop(inst, module, llvm_func, "foldr_maxf", true,
-                    nullptr, true,
+                    nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         llvm::Value* cmp = builder->CreateFCmpOGT(elem, acc);
                         return builder->CreateSelect(cmp, elem, acc);
@@ -52802,9 +52802,35 @@ llvm::Value* QoreIRToLLVM::emitHardEqualityFastPath(bool is_eq, const QoreIRInst
     return he_phi;
 }
 
+void QoreIRToLLVM::finishFoldLoop(const QoreIRInstruction* inst, llvm::Function* llvm_func, const char* label,
+        bool is_float, llvm::BasicBlock* empty_bb, llvm::BasicBlock* box_bb, llvm::BasicBlock* exit_bb,
+        std::initializer_list<std::pair<llvm::Value*, llvm::BasicBlock*>> results) {
+    builder->SetInsertPoint(box_bb);
+    llvm::PHINode* acc_phi = builder->CreatePHI(is_float ? double_type : i64_type, results.size(),
+        std::string(label) + "_acc");
+    for (const auto& result : results) {
+        acc_phi->addIncoming(result.first, result.second);
+    }
+    llvm::Value* boxed_result = is_float ? boxFloat(acc_phi) : boxIntInline(acc_phi);
+    // boxFloat() and boxIntInline() can create blocks: the current insert block branches to the exit block
+    llvm::BasicBlock* box_end = builder->GetInsertBlock();
+    builder->CreateBr(exit_bb);
+
+    builder->SetInsertPoint(exit_bb);
+    llvm::PHINode* result_phi = builder->CreatePHI(i64_type, 2, std::string(label) + "_result");
+    result_phi->addIncoming(llvm::ConstantInt::get(i64_type, VAL_NOTHING), empty_bb);
+    result_phi->addIncoming(boxed_result, box_end);
+
+    values[inst->result.id] = result_phi;
+    nanboxed_values.insert(inst->result.id);
+    // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
+    // (qore#8367)
+    trackResultForCleanup(result_phi, inst->result.id, llvm_func);
+}
+
 bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& module,
         llvm::Function* llvm_func, const char* label, bool is_float,
-        llvm::Value* identity_val, bool empty_nothing,
+        llvm::Value* identity_val,
         std::function<llvm::Value*(llvm::Value*, llvm::Value*)> accumulate,
         std::string& error) {
     auto* list = getVal(inst->operands[0].id, error);
@@ -52898,11 +52924,13 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
     std::string empty_name = std::string(label) + "_empty";
     std::string init_name = std::string(label) + "_init";
     std::string loop_name = std::string(label) + "_loop";
+    std::string box_name = std::string(label) + "_box";
     std::string exit_name = std::string(label) + "_exit";
 
     llvm::BasicBlock* empty_bb = llvm::BasicBlock::Create(ctx, empty_name, llvm_func);
     llvm::BasicBlock* init_bb = llvm::BasicBlock::Create(ctx, init_name, llvm_func);
     llvm::BasicBlock* loop_bb = llvm::BasicBlock::Create(ctx, loop_name, llvm_func);
+    llvm::BasicBlock* box_bb = llvm::BasicBlock::Create(ctx, box_name, llvm_func);
     llvm::BasicBlock* exit_bb = llvm::BasicBlock::Create(ctx, exit_name, llvm_func);
 
     llvm::Value* is_empty = builder->CreateICmpEQ(size, zero_i);
@@ -52916,7 +52944,7 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
     builder->SetInsertPoint(init_bb);
     llvm::Value* first_elem = builder->CreateCall(get_helper, {list_boxed, zero_i});
     llvm::Value* has_more = builder->CreateICmpUGT(size, one);
-    builder->CreateCondBr(has_more, loop_bb, exit_bb);
+    builder->CreateCondBr(has_more, loop_bb, box_bb);
 
     // Loop body (starts from index 1)
     builder->SetInsertPoint(loop_bb);
@@ -52928,99 +52956,15 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
 
     llvm::Value* next_idx = builder->CreateAdd(idx_phi, one);
     llvm::Value* done = builder->CreateICmpEQ(next_idx, size);
-    builder->CreateCondBr(done, exit_bb, loop_bb);
+    builder->CreateCondBr(done, box_bb, loop_bb);
 
     idx_phi->addIncoming(one, init_bb);
     idx_phi->addIncoming(next_idx, loop_bb);
     acc_phi->addIncoming(first_elem, init_bb);
     acc_phi->addIncoming(new_acc, loop_bb);
 
-    // Exit block
-    builder->SetInsertPoint(exit_bb);
-
-    if (empty_nothing) {
-        // Min/Max: empty list returns NOTHING (nanboxed i64)
-        // Result PHI is i64 (nanboxed) — box first_elem and new_acc
-        llvm::Value* empty_result = llvm::ConstantInt::get(i64_type, 0);  // VAL_NOTHING
-
-        // Box first_elem — boxIntInline/boxFloat may create branches
-        // We need to insert boxing BEFORE the exit_bb PHI, so we create intermediate blocks
-        llvm::BasicBlock* box_init_bb = llvm::BasicBlock::Create(ctx,
-                std::string(label) + "_box_init", llvm_func, exit_bb);
-        llvm::BasicBlock* box_loop_bb = llvm::BasicBlock::Create(ctx,
-                std::string(label) + "_box_loop", llvm_func, exit_bb);
-
-        // Redirect init_bb's branch to exit_bb to box_init_bb instead
-        // We need to fix up the init_bb terminator — replace exit target with box_init_bb
-        // The init_bb has a conditional branch: has_more ? loop_bb : exit_bb
-        // We need to change exit_bb to box_init_bb
-        llvm::Instruction* init_term = qoreGetTerminator(init_bb);
-        for (unsigned i = 0; i < init_term->getNumSuccessors(); ++i) {
-            if (init_term->getSuccessor(i) == exit_bb) {
-                init_term->setSuccessor(i, box_init_bb);
-            }
-        }
-
-        // Similarly redirect loop_bb's branch to exit_bb to box_loop_bb
-        llvm::Instruction* loop_term = qoreGetTerminator(loop_bb);
-        for (unsigned i = 0; i < loop_term->getNumSuccessors(); ++i) {
-            if (loop_term->getSuccessor(i) == exit_bb) {
-                loop_term->setSuccessor(i, box_loop_bb);
-            }
-        }
-
-        // Box first_elem in box_init_bb
-        builder->SetInsertPoint(box_init_bb);
-        llvm::Value* first_boxed;
-        if (is_float) {
-            first_boxed = boxFloat(first_elem);
-        } else {
-            first_boxed = boxIntInline(first_elem);
-        }
-        llvm::BasicBlock* box_init_end = builder->GetInsertBlock();
-        builder->CreateBr(exit_bb);
-
-        // Box new_acc in box_loop_bb
-        builder->SetInsertPoint(box_loop_bb);
-        llvm::Value* loop_boxed;
-        if (is_float) {
-            loop_boxed = boxFloat(new_acc);
-        } else {
-            loop_boxed = boxIntInline(new_acc);
-        }
-        llvm::BasicBlock* box_loop_end = builder->GetInsertBlock();
-        builder->CreateBr(exit_bb);
-
-        builder->SetInsertPoint(exit_bb);
-        llvm::PHINode* result_phi = builder->CreatePHI(i64_type, 3,
-                std::string(label) + "_result");
-        result_phi->addIncoming(empty_result, empty_bb);
-        result_phi->addIncoming(first_boxed, box_init_end);
-        result_phi->addIncoming(loop_boxed, box_loop_end);
-
-        values[inst->result.id] = result_phi;
-        nanboxed_values.insert(inst->result.id);
-        // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
-        // (qore#8367)
-        trackResultForCleanup(result_phi, inst->result.id, llvm_func);
-    } else {
-        // Diff: empty list returns 0/0.0 (raw typed value)
-        llvm::Value* empty_result;
-        if (is_float) {
-            empty_result = llvm::ConstantFP::get(double_type, 0.0);
-        } else {
-            empty_result = zero_i;
-        }
-
-        llvm::PHINode* result_phi = builder->CreatePHI(elem_type, 3,
-                std::string(label) + "_result");
-        result_phi->addIncoming(empty_result, empty_bb);
-        result_phi->addIncoming(first_elem, init_bb);
-        result_phi->addIncoming(new_acc, loop_bb);
-
-        values[inst->result.id] = result_phi;
-    }
-
+    finishFoldLoop(inst, llvm_func, label, is_float, empty_bb, box_bb, exit_bb,
+        {{first_elem, init_bb}, {new_acc, loop_bb}});
     return true;
 }
 
@@ -53052,11 +52996,13 @@ bool QoreIRToLLVM::emitFoldReverseLoop(const QoreIRInstruction* inst, llvm::Modu
     std::string empty_name = std::string(label) + "_empty";
     std::string init_name = std::string(label) + "_init";
     std::string loop_name = std::string(label) + "_loop";
+    std::string box_name = std::string(label) + "_box";
     std::string exit_name = std::string(label) + "_exit";
 
     llvm::BasicBlock* empty_bb = llvm::BasicBlock::Create(ctx, empty_name, llvm_func);
     llvm::BasicBlock* init_bb = llvm::BasicBlock::Create(ctx, init_name, llvm_func);
     llvm::BasicBlock* loop_bb = llvm::BasicBlock::Create(ctx, loop_name, llvm_func);
+    llvm::BasicBlock* box_bb = llvm::BasicBlock::Create(ctx, box_name, llvm_func);
     llvm::BasicBlock* exit_bb = llvm::BasicBlock::Create(ctx, exit_name, llvm_func);
 
     // Check if list is empty
@@ -53074,7 +53020,7 @@ bool QoreIRToLLVM::emitFoldReverseLoop(const QoreIRInstruction* inst, llvm::Modu
     llvm::Value* start_idx = builder->CreateSub(size, two);
 
     llvm::Value* has_more = builder->CreateICmpUGT(size, one);
-    builder->CreateCondBr(has_more, loop_bb, exit_bb);
+    builder->CreateCondBr(has_more, loop_bb, box_bb);
 
     // Loop body - count down from size-2 to 0
     builder->SetInsertPoint(loop_bb);
@@ -53087,29 +53033,15 @@ bool QoreIRToLLVM::emitFoldReverseLoop(const QoreIRInstruction* inst, llvm::Modu
     // Decrement index and check loop condition (signed comparison)
     llvm::Value* prev_idx = builder->CreateSub(idx_phi, one);
     llvm::Value* done = builder->CreateICmpSLT(prev_idx, zero_i);
-    builder->CreateCondBr(done, exit_bb, loop_bb);
+    builder->CreateCondBr(done, box_bb, loop_bb);
 
     idx_phi->addIncoming(start_idx, init_bb);
     idx_phi->addIncoming(prev_idx, loop_bb);
     acc_phi->addIncoming(last_elem, init_bb);
     acc_phi->addIncoming(new_acc, loop_bb);
 
-    // Exit block
-    builder->SetInsertPoint(exit_bb);
-    llvm::Value* empty_result;
-    if (is_float) {
-        empty_result = llvm::ConstantFP::get(double_type, 0.0);
-    } else {
-        empty_result = zero_i;
-    }
-
-    llvm::PHINode* result_phi = builder->CreatePHI(elem_type, 3,
-            std::string(label) + "_result");
-    result_phi->addIncoming(empty_result, empty_bb);
-    result_phi->addIncoming(last_elem, init_bb);
-    result_phi->addIncoming(new_acc, loop_bb);
-
-    values[inst->result.id] = result_phi;
+    finishFoldLoop(inst, llvm_func, label, is_float, empty_bb, box_bb, exit_bb,
+        {{last_elem, init_bb}, {new_acc, loop_bb}});
     return true;
 }
 
