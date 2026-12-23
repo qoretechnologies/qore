@@ -509,14 +509,23 @@ early-checks:
 # Jobs are defined longest-first because GitLab assigns job IDs in definition order within each stage and
 # dispatches pending jobs by ascending ID (qore#8904; checked by examples/test/runner/test_ci_job_order.py).
 
+# Reserve four cores per job and let the workers use spare cores up to the runner limit.
+# qore_ci_test_jobs also checks the CPU and memory limits when the pod exposes them.
+.parallel-tests:
+  extends: .not-nightly
+  variables:
+    KUBERNETES_CPU_REQUEST: "4"
+    KUBERNETES_CPU_LIMIT: "8"
+    QORE_CI_MAX_TEST_JOBS: "8"
+
 # The ThreadSanitizer job: a Debug build of qore, qcc and the binary modules its tests load, with -fsanitize=thread in
 # the C, C++ and linker flags, and with it the tests that compile C++ fixtures against libqore (qore#6587,
 # qore#6682) and the qore/threads and qore/debug suites (test/docker_test/test-tsan.sh, with the options of "Running
 # Tests Under ThreadSanitizer" in CLAUDE.md).  It fails when a test fails or TSan writes a report, which the log
-# prints.  It builds on its own, so it needs no build job and starts with the pipeline; its log gives the times of the
+# prints.  It builds on its own, so it needs no build job and starts after early-checks; its log gives the times of the
 # build and of the tests.  Its tests need no database or other service.
 test-tsan-ubuntu-amd64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
   timeout: 60 minutes
   needs: [resolve-qore-test-base-images, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
@@ -542,9 +551,9 @@ test-tsan-ubuntu-amd64:
     expire_in: 7 days
 
 test-ubuntu-amd64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
-  parallel: 2
+  parallel: 4
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
@@ -563,16 +572,18 @@ test-ubuntu-amd64:
     expire_in: 7 days
 
 test-ubuntu-arm64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-arm64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-ubuntu-arm64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_ARM64_IMAGE
   tags:
     - k8s
     - arm64
   variables:
+    # The ARM VMs share their host with both macOS jobs.
+    QORE_CI_MAX_TEST_JOBS: "6"
     TEST_TIMEOUT: "600"
     # the compiler of build-ubuntu-arm64: qcc links with it, and the release build of the performance tests uses it
     QORE_CI_COMPILER: "clang"
@@ -584,12 +595,10 @@ test-ubuntu-arm64:
       - crash-dumps/
     expire_in: 7 days
 
-# The longest test job: three shards (the explicit execution-mode jobs leave out the harness tests that the
-# default-mode jobs run, which gives the capacity for the third shard; test-ast-ubuntu-amd64 runs in one)
 test-alpine-amd64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
-  parallel: 3
+  parallel: 4
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-alpine-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_ALPINE_AMD64_IMAGE
@@ -607,16 +616,18 @@ test-alpine-amd64:
     expire_in: 7 days
 
 test-alpine-arm64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
   parallel: 2
   timeout: 105 minutes
-  needs: [resolve-qore-test-base-images, build-alpine-arm64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-alpine-arm64, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_ALPINE_ARM64_IMAGE
   tags:
     - k8s
     - arm64
   variables:
+    # The ARM VMs share their host with both macOS jobs.
+    QORE_CI_MAX_TEST_JOBS: "6"
     TEST_TIMEOUT: "600"
   script:
     - test/docker_test/test-alpine.sh
@@ -627,7 +638,7 @@ test-alpine-arm64:
     expire_in: 7 days
 
 test-tiered-ubuntu-amd64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -669,7 +680,7 @@ test-tiered-ubuntu-amd64:
     expire_in: 7 days
 
 test-jit-ubuntu-amd64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -711,7 +722,7 @@ test-jit-ubuntu-amd64:
     expire_in: 7 days
 
 test-ir-ubuntu-amd64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
   parallel: 2
   timeout: 105 minutes
@@ -754,8 +765,9 @@ test-ir-ubuntu-amd64:
 
 # One job: without the harness tests that the default-mode jobs run, its tests take about 830 s
 test-ast-ubuntu-amd64:
-  extends: .not-nightly
+  extends: .parallel-tests
   stage: test
+  resource_group: "ast-perf-$CI_PIPELINE_IID"
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
@@ -804,15 +816,14 @@ test-ast-ubuntu-amd64:
 # The build-system tests (examples/test/cmake): the CMake macros and scripts, qpp, qcc and the documentation toolchain,
 # with real CMake, Doxygen and compilers, against the build job's build/; and the tests of the test runner
 # (examples/test/runner). Each job takes the build artifact of its image and has a 30-minute limit.
-# The Callgrind allocation matrix runs separately so its growth does not consume the CMake and runner budget (#8514).
-# The runner checks run in two halves (runner-shard.py), started first: a single discovery exceeded 30 minutes on
-# Alpine in jobs 288126 and 288431 and on Ubuntu in job 289439.
+# Four jobs across both images. Each image runs discovery with eight workers, and its CMake and
+# Callgrind suites together in a second job. AST and perf share a slot within this pipeline.
 # pipeline-passed needs the entire matrix on both images.
 .cmake-test-suites:
-  extends: .not-nightly
+  extends: .parallel-tests
   parallel:
     matrix:
-      - QORE_CI_CMAKE_SUITE: [runner-1, runner-2, cmake, call-allocations]
+      - QORE_CI_CMAKE_SUITE: [runner-parallel, cmake-allocations]
 
 test-cmake-alpine-amd64:
   extends: .cmake-test-suites
@@ -907,6 +918,7 @@ test-macos:
 test-perf:
   extends: .not-nightly
   stage: test
+  resource_group: "ast-perf-$CI_PIPELINE_IID"
   timeout: 105 minutes
   needs: [resolve-qore-test-base-images, build-perf, {job: early-checks, artifacts: false}, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE

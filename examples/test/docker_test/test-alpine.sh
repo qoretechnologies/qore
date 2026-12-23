@@ -359,6 +359,8 @@ fi
 # job sets QORE_TEST_JOBS; see run_tests.sh for the tests that run in a lane of their own
 . "${QORE_SRC_DIR}/test/docker_test/ci-resource-report.sh"
 qore_ci_resource_report "before the tests"
+QORE_TEST_CGROUP=$(qore_ci_cgroup)
+export QORE_TEST_CGROUP
 QORE_TEST_JOBS="${QORE_TEST_JOBS:-$(qore_ci_test_jobs)}"
 echo "QORE_TEST_JOBS=${QORE_TEST_JOBS}"
 # the job's suites run to their ends and the job ends with the summary of the failing ones (see ci-suites.sh)

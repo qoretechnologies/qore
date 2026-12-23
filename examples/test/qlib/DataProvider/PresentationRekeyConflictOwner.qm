@@ -28,7 +28,7 @@
 #! A provider presentation fixture whose action gives one nested type identity two texts
 /** The two options of the action have distinct type objects with the same name and shape, so they have one
     per-action identity, but their \c city fields have different descriptions: extracting the catalog is refused.
-    Used by the re-keying cases of Presentation.qtest.
+    Used by the re-keying cases of Presentation-1.qtest.
 */
 module PresentationRekeyConflictOwner {
     version = "1.0";

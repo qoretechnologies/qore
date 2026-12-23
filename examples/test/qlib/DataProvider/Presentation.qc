@@ -1,12 +1,4 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-
-# "the checked-in Qore source catalog is synchronized" verifies every checked-in catalog of every provider in
-# every locale against the catalog generated from the provider metadata; the checked-in catalogs are ~750 MB, so
-# the case alone takes ~3 minutes on an idle development machine and several times that on a loaded CI runner
-# sharing the host with the other test shards.  The default per-test budget is for finding hangs, not for work
-# this size.
-# test-timeout: 2400
 
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -28,19 +20,6 @@
 # FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 
-%modern
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires FsUtil
-%requires DataProvider
-%requires i18n
-%requires json
-%requires ../../QoreBuildTree.qm
-%requires ../../TestInterpreter.qm
-
-%exec-class DataProviderPresentationTest
-
 #! Fixture proving that presentation extraction does not resolve a dynamic/contextual type
 class StaticPresentationDataField inherits QoreDataField {
     constructor(hash<auto> info) : QoreDataField(info) {
@@ -56,8 +35,9 @@ class StaticPresentationDataField inherits QoreDataField {
     }
 }
 
-class DataProviderPresentationTest inherits QUnit::Test {
+class PresentationBase inherits QUnit::Test {
     private {
+        int part;
         const App = "メール";
         const Action = "送信";
         const Option = "宛先";
@@ -95,84 +75,93 @@ class DataProviderPresentationTest inherits QUnit::Test {
         const RekeyConflictOwnerApp = "QoreTestRekeyConflictProvider";
     }
 
-    constructor() : Test("DataProvider presentation catalog test", "1.0") {
-        addTestCase("technical identities produce stable catalog keys",
+    constructor(string name, int part) : Test(name, "1.0") {
+        self.part = part;
+        addPartCase(1, "technical identities produce stable catalog keys",
             \stableIdentityTest());
-        addTestCase("catalog projection is locale-aware and identity-safe",
+        addPartCase(1, "catalog projection is locale-aware and identity-safe",
             \localizedProjectionTest());
-        addTestCase("mirrored actions use explicit source-app presentation identity",
+        addPartCase(1, "mirrored actions use explicit source-app presentation identity",
             \presentationCatalogAppTest());
-        addTestCase("catalog projection preserves literal braces",
+        addPartCase(1, "catalog projection preserves literal braces",
             \literalPresentationTest());
-        addTestCase("owner fragments reject order-dependent conflicts",
+        addPartCase(1, "owner fragments reject order-dependent conflicts",
             \ownerFragmentConflictTest());
-        addTestCase("catalog search paths shadow repeated owner layers",
+        addPartCase(1, "catalog search paths shadow repeated owner layers",
             \catalogSearchPathShadowingTest());
-        addTestCase("composable catalog files are parsed exactly once",
+        addPartCase(1, "composable catalog files are parsed exactly once",
             \catalogParseCountTest());
-        addTestCase("large provider catalogs share a bounded loader policy",
+        addPartCase(1, "large provider catalogs share a bounded loader policy",
             \largeCatalogTest());
-        addTestCase("a discovery index is reused across catalogs",
+        addPartCase(1, "a discovery index is reused across catalogs",
             \catalogDiscoveryIndexTest());
-        addTestCase("domain catalogs share parsed catalog files",
+        addPartCase(1, "domain catalogs share parsed catalog files",
             \domainCatalogBuilderTest());
-        addTestCase("requested locales resolving to the same catalog files share one load",
+        addPartCase(1, "requested locales resolving to the same catalog files share one load",
             \requestedLocaleCatalogTest());
-        addTestCase("catalog conflicts name the conflicting files",
+        addPartCase(1, "catalog conflicts name the conflicting files",
             \catalogConflictReportTest());
-        addTestCase("source catalogs cover provider presentation metadata",
+        addPartCase(1, "source catalogs cover provider presentation metadata",
             \sourceCatalogTest());
-        addTestCase("source catalogs recursively cover nested option types",
+        addPartCase(1, "source catalogs recursively cover nested option types",
             \nestedSourceCatalogTest());
-        addTestCase("source catalogs cover the type of the other fields of a hash",
+        addPartCase(1, "source catalogs cover the type of the other fields of a hash",
             \otherFieldTypeSourceCatalogTest());
-        addTestCase("a nested type's texts have one identity whatever option or path reaches them",
+        addPartCase(1, "a nested type's texts have one identity whatever option or path reaches them",
             \actionScopedTypeIdentityTest());
-        addTestCase("a nested type's texts have one message per action",
+        addPartCase(1, "a nested type's texts have one message per action",
             \actionScopedTypeMessageTest());
-        addTestCase("two options of one action cannot give one type identity two texts",
+        addPartCase(1, "two options of one action cannot give one type identity two texts",
             \actionScopedTypeConflictTest());
-        addTestCase("message ids are described in clear text",
+        addPartCase(1, "message ids are described in clear text",
             \describeMessageIdTest());
-        addTestCase("a type's schema identity is part of its presentation identity",
+        addPartCase(1, "a type's schema identity is part of its presentation identity",
             \schemaIdentityTest());
-        addTestCase("validation pattern descriptions are extracted and delivered translated",
+        addPartCase(1, "validation pattern descriptions are extracted and delivered translated",
             \validationPatternPresentationTest());
-        addTestCase("qore-data-provider-i18n extracts validation pattern descriptions",
+        addPartCase(1, "qore-data-provider-i18n extracts validation pattern descriptions",
             \validationPatternExtractionToolTest());
-        addTestCase("qore-data-provider-i18n rejects documentation commands in source texts",
+        addPartCase(1, "qore-data-provider-i18n rejects documentation commands in source texts",
             \markupExtractionToolTest());
-        addTestCase("qore-data-provider-i18n re-keys nested type texts to their per-action ids",
+        addPartCase(1, "qore-data-provider-i18n re-keys nested type texts to their per-action ids",
             \rekeySourceTreeToolTest());
-        addTestCase("qore-data-provider-i18n re-keys committed catalogs as it re-keys to extracted ones",
+        addPartCase(1, "qore-data-provider-i18n re-keys committed catalogs as it re-keys to extracted ones",
             \mechanicalRekeyToolTest());
-        addTestCase("qore-data-provider-i18n carries the translations of a renamed type from its action",
+        addPartCase(1, "qore-data-provider-i18n carries the translations of a renamed type from its action",
             \rekeyRenamedTypeToolTest());
-        addTestCase("qore-data-provider-i18n carries the translations of a type whose class changed",
+        addPartCase(1, "qore-data-provider-i18n carries the translations of a type whose class changed",
             \rekeyChangedTypeClassToolTest(), (False,));
-        addTestCase("qore-data-provider-i18n carries the translations of a schema type whose identity named its class",
+        addPartCase(1, "qore-data-provider-i18n carries the translations of a schema type whose identity named its class",
             \rekeyChangedTypeClassToolTest(), (True,));
-        addTestCase("qore-data-provider-i18n re-keys only the catalogs of the owners it is given",
+        addPartCase(1, "qore-data-provider-i18n re-keys only the catalogs of the owners it is given",
             \rekeySelectedOwnerToolTest());
-        addTestCase("qore-data-provider-i18n re-keys nothing when texts conflict",
+        addPartCase(1, "qore-data-provider-i18n re-keys nothing when texts conflict",
             \rekeyConflictToolTest());
-        addTestCase("qore-data-provider-i18n refuses re-key requests it does not support",
+        addPartCase(1, "qore-data-provider-i18n refuses re-key requests it does not support",
             \rekeyUsageToolTest());
-        addTestCase("qore-data-provider-i18n reports missing translations of standard and partial locales apart",
+        addPartCase(1, "qore-data-provider-i18n reports missing translations of standard and partial locales apart",
             \rekeyStandardAndPartialLocalesToolTest());
-        addTestCase("producer locale validation is metadata-only and comprehensive",
+        addPartCase(1, "producer locale validation is metadata-only and comprehensive",
             \sourceLocaleInspectionTest());
-        addTestCase("the checked-in Qore source catalog is synchronized",
+        addPartCase(1, "the checked-in Qore source catalog is synchronized",
             \sourceCatalogSyncTest());
-        addTestCase("the checked-in provider locale projects exact identities",
+        addPartCase(1, "the checked-in provider locale projects exact identities",
             \checkedInLocaleCatalogTest());
-        addTestCase("missing translations never claim source prose is localized",
+        addPartCase(1, "missing translations never claim source prose is localized",
             \missingTranslationTest());
-        addTestCase("catalog discovery builds multilingual embedding context",
+        addPartCase(1, "catalog discovery builds multilingual embedding context",
             \multilingualEmbeddingTest());
-        addTestCase("catalog checks reject stale translations without rejecting cognates",
+        addPartCase(1, "catalog checks reject stale translations without rejecting cognates",
             \sourceCatalogTranslationCheckTest());
+        addPartCase(2, "all provider catalogs validate recursively", \catalogTreeTest());
+        addPartCase(3, "all source owners have complete standard locales", \sourceCatalogTreeTest());
         set_return_value(main());
+    }
+
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     private hash<auto> app() {
@@ -2730,10 +2719,18 @@ class DataProviderPresentationTest inherits QUnit::Test {
             root + DirSep + "qlib",
         ), sprintf("-C --check -o %s -a Qore", shellQuote(root + DirSep + "qlib/DataProvider/i18n"))),
             "qore-data-provider-i18n --check accepts the source catalog");
-        assertEq(0, runCatalogTreeCheck(root, qore_bin,
+    }
+
+    catalogTreeTest() {
+        string root = sourceRoot();
+        assertEq(0, runCatalogTreeCheck(root, qoreUnderTest(),
                 root + DirSep + "qlib"),
             "recursive catalog validation covers every Qore provider without an app or locale list");
-        assertEq(0, runSourceCatalogTreeCheck(root, qore_bin,
+    }
+
+    sourceCatalogTreeTest() {
+        string root = sourceRoot();
+        assertEq(0, runSourceCatalogTreeCheck(root, qoreUnderTest(),
                 root, (), True, True),
             "repository source-tree validation infers and verifies every "
                 "production Qore provider owner module with complete standard locales");

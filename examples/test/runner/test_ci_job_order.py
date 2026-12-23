@@ -83,7 +83,7 @@ class CiJobOrderTest(unittest.TestCase):
     def test_cmake_matrix_puts_runner_suite_first(self):
         for job in ("test-cmake-alpine-amd64", "test-cmake-ubuntu-amd64"):
             with self.subTest(job=job):
-                self.assertEqual(["runner-1", "runner-2"], cmake_suites(self.blocks, job)[:2])
+                self.assertEqual(["runner-parallel", "cmake-allocations"], cmake_suites(self.blocks, job))
 
 
 if __name__ == "__main__":

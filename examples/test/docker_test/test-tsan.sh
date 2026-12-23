@@ -189,6 +189,8 @@ TSAN_OPTIONS="suppressions=${QORE_SRC_DIR}/test/cpp/tsan.supp die_after_fork=0 r
 
 . "${QORE_SRC_DIR}/test/docker_test/ci-resource-report.sh"
 qore_ci_resource_report "before the tests"
+QORE_TEST_CGROUP=$(qore_ci_cgroup)
+export QORE_TEST_CGROUP
 QORE_TEST_JOBS="${QORE_TEST_JOBS:-$(qore_ci_test_jobs)}"
 echo "QORE_TEST_JOBS=${QORE_TEST_JOBS}"
 echo "-- running $(echo ${TSAN_TESTS} | wc -w) tests with the TSan build --"

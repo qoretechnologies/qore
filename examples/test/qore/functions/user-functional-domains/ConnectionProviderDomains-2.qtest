@@ -19,7 +19,7 @@
 
 %exec-class ConnectionProviderDomainsPart2
 
-#! runs part 2 of 2 of the cases of ConnectionProviderDomainsBase: ConnectionProvider from its AOT image (qore#6954)
+#! Runs the ast checks against the qmod of ConnectionProvider (qore#6954)
 class ConnectionProviderDomainsPart2 inherits ConnectionProviderDomainsBase {
     constructor() : ConnectionProviderDomainsBase("ConnectionProviderDomainsPart2", 2) {
     }

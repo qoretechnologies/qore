@@ -6,8 +6,8 @@ Verifies:
 2. The early-checks job runs on build-ubuntu-amd64's Debug build, once, in the default execution mode,
    extends .not-nightly, uses the resolved Ubuntu amd64 digest image, and is
    gated into pipeline-passed.
-3. Every non-nightly Linux test job in the test stage depends on early-checks via
-   needs (with artifacts: false). The two macOS shards build independently.
+3. Every non-nightly Linux amd64 test job in the test stage depends on early-checks via
+   needs (with artifacts: false). ARM64 waits for its own build. The macOS shards build independently.
 4. examples/test/docker_test/whole-tree-checks.txt contains valid, unique repo
    paths including all initial required checks.
 5. examples/test/docker_test/test-early-checks.sh runs .qtest (default execution mode), .py,
@@ -125,6 +125,12 @@ class CiEarlyChecksConfigTest(unittest.TestCase):
         self.assertGreaterEqual(len(non_nightly_test_jobs), 13)
         self.assertIn("test-macos", non_nightly_test_jobs)
         non_nightly_test_jobs.remove("test-macos")
+        for distro in ("ubuntu", "alpine"):
+            job = f"test-{distro}-arm64"
+            non_nightly_test_jobs.remove(job)
+            self.assertEqual({"resolve-qore-test-base-images", f"build-{distro}-arm64", "tree-already-tested"},
+                             set(needs(self.blocks[job])))
+            self.assertEqual({"optional": True, "artifacts": False}, needs(self.blocks["pipeline-passed"])[job])
         for job in non_nightly_test_jobs:
             with self.subTest(job=job):
                 job_needs = needs(self.blocks[job])

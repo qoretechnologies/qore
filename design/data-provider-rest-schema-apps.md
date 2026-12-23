@@ -89,7 +89,7 @@ each vendor's API worked, because none of these is on the path a `%requires` tak
 |---|---|---|
 | Connection scheme | `qlib/ConnectionProvider/ConnectionSchemeCache.qc` → `SchemeMap` | the scheme is unknown to the index, so the app is dropped from it |
 | Provider factory | `qlib/DataProvider/DataProvider.qc` → `FactoryMap` | the module loads but the app never appears in the apps list |
-| Presentation catalog | `qlib/<Module>/i18n/data-provider.<base64 app name>/root.json` | `Presentation.qtest` fails; the app has no translatable strings |
+| Presentation catalog | `qlib/<Module>/i18n/data-provider.<base64 app name>/root.json` | `Presentation-3.qtest` fails; the app has no translatable strings |
 | Module list | `doxygen/lang/120_modules.dox.tmpl` | the module is missing from the published module index |
 | Release note | `doxygen/lang/900_release_notes.dox.tmpl` | the new module is unannounced |
 

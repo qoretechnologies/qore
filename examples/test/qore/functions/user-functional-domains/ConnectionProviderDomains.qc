@@ -22,8 +22,8 @@
     after a restricted first load gets the clients (qore#6954).
 
     A module that a Program has loaded is not checked again when another Program loads it, so each case runs in a
-    child process of its own (\c connection-provider-domains/cp-domains-child.q); part 1 loads ConnectionProvider from
-    its source, part 2 from its AOT image.
+    child process of its own (\c connection-provider-domains/cp-domains-child.q); each execution mode runs in two parts,
+    one loading ConnectionProvider from source and one from its AOT image.
 */
 class ConnectionProviderDomainsBase inherits QUnit::Test {
     private {
@@ -42,7 +42,6 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
 
         TmpDir tmp("qore-cp-domains-");
 
-        const Modes = ("ast", "ir", "jit", "tiered");
         const Orders = ("restricted-first", "sandboxed-first", "unrestricted-first");
 
         #! the restrictions of the cases, with the domains of the checks that they restrict
@@ -108,8 +107,14 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
         refused = new RefusedTcpPort();
         closed_port = refused.port;
 
-        addPartCase(1, "ConnectionProvider from its source", \testConnectionProvider(), "source");
-        addPartCase(2, "ConnectionProvider from its AOT image", \testConnectionProvider(), "qmod");
+        addPartCase(1, "ConnectionProvider source (ast)", \testConnectionProvider(), ("source", "ast"));
+        addPartCase(2, "ConnectionProvider qmod (ast)", \testConnectionProvider(), ("qmod", "ast"));
+        addPartCase(3, "ConnectionProvider source (ir)", \testConnectionProvider(), ("source", "ir"));
+        addPartCase(4, "ConnectionProvider qmod (ir)", \testConnectionProvider(), ("qmod", "ir"));
+        addPartCase(5, "ConnectionProvider source (jit)", \testConnectionProvider(), ("source", "jit"));
+        addPartCase(6, "ConnectionProvider qmod (jit)", \testConnectionProvider(), ("qmod", "jit"));
+        addPartCase(7, "ConnectionProvider source (tiered)", \testConnectionProvider(), ("source", "tiered"));
+        addPartCase(8, "ConnectionProvider qmod (tiered)", \testConnectionProvider(), ("qmod", "tiered"));
 
         set_return_value(main());
     }
@@ -268,22 +273,20 @@ class ConnectionProviderDomainsBase inherits QUnit::Test {
         return l.join("\n") + "\n";
     }
 
-    testConnectionProvider(string src) {
+    testConnectionProvider(string src, string mode) {
         if (src == "qmod" && !is_file(qlib_dir + "/ConnectionProvider/ConnectionProvider.qmod")) {
             testSkip("ConnectionProvider.qmod was not built; this case requires the AOT image of ConnectionProvider");
         }
-        foreach string mode in (Modes) {
-            foreach string restriction in (keys Restrictions + ("MODULES",)) {
-                foreach string order in (Orders) {
-                    string err;
-                    string out = run(src, mode, restriction, order, \err);
-                    string label = sprintf("%s %s %s %s", src, mode, restriction, order);
-                    string exp = expected(src, restriction);
-                    if (out != exp) {
-                        label += "; stderr: " + err.substr(0, 4000);
-                    }
-                    assertEq(exp, out, label);
+        foreach string restriction in (keys Restrictions + ("MODULES",)) {
+            foreach string order in (Orders) {
+                string err;
+                string out = run(src, mode, restriction, order, \err);
+                string label = sprintf("%s %s %s %s", src, mode, restriction, order);
+                string exp = expected(src, restriction);
+                if (out != exp) {
+                    label += "; stderr: " + err.substr(0, 4000);
                 }
+                assertEq(exp, out, label);
             }
         }
     }
