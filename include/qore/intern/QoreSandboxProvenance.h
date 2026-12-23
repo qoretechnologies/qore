@@ -906,9 +906,14 @@ DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallRef
     ExceptionSink* xsink, int64 relief_classes = 0);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())
 /** Raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation is refused
+
+    @param callback the callback
+    @param xsink exceptions are raised here
+    @param caller_policy the file-system and network policy that applies to the caller applies in the build as well
+    (qore#9806)
 */
 DLLLOCAL ResolvedCallReferenceNode* qore_create_trusted_build_call(const ResolvedCallReferenceNode* callback,
-    ExceptionSink* xsink);
+    ExceptionSink* xsink, bool caller_policy = false);
 //! Creates a capability that starts a fixed callback in a new thread that no sandbox governs
 /** See SandboxManager::createSystemThreadCall(); raises SANDBOX-CAPABILITY-ERROR and returns nullptr if the creation is
     refused

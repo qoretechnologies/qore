@@ -579,7 +579,7 @@ authenticate();
     While the call runs:
 
     |!Question|!System-policy call|!Trusted build
-    |the caller's filesystem and network policy|masked|does not apply
+    |the caller's filesystem and network policy|masked|does not apply, unless the capability was created to keep it
     |the caller's interrupt|ends an operation that waits|does not reach it
     |the caller's thread limit|counts the threads that are started|does not count them
     |the isolation domain|the caller's|the caller's
@@ -622,6 +622,12 @@ class Catalog {
     }
 }
     @endcode
+
+    A build that opens files or connects because the caller asked for it (a connection of a shared pool, for example)
+    must not give the caller more than its sandbox allows. Create such a capability with
+    @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall(call, True)": the
+    caller's filesystem and network policy applies in the build, and what the build makes still belongs to the host.
+    The caller's other restrictions do not apply there: check those before the build.
 
     A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
     restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of

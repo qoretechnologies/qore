@@ -148,6 +148,18 @@ callbacks that the build calls applies above the barrier: a frame of the same co
 applied again (`QoreSandboxProvenanceHelper::apply()`). The time and stack budgets of the caller's call (frames of the
 thread, not found by the walk) still count the build; the caller's interrupt requests do not reach it.
 
+`createTrustedBuildCall(call, True)` keeps the caller's filesystem and network policy (and nothing else of the caller):
+`QoreBuildPolicyHelper` resolves the manager of the policy that applies to the caller before the barrier is set, as a
+policy check there would (none in a system-policy call, which masks the caller's), holds a reference to it, and pushes
+it as a confinement above the barrier for the time of the callback; the policy of the capability's creator is checked
+as well.  A poll state that captures the policy manager in its constructor (the connects) keeps it for its later
+checks.  It does not apply to threads and asynchronous operations that the build starts, nor above another barrier;
+for these, the build creates another capability with `createTrustedBuildCall(call, True)`, which keeps the policy that
+applies there (`qore_get_kept_build_policy_ref()`) and applies it in each of its calls besides the one of its caller.
+`HttpClientConnectionManager` makes the connections of its pool this way (qore#9806): they belong to the manager's
+owner, and are made only to addresses that the calling code may connect to.  The candidates that a race of protocols
+starts later, on a callback worker, are made in such a capability of the race (`raceStep()`).
+
 The memory that the build's own code allocates is shared state, charged to no caller (`QoreTrustedBuildChargeHelper`,
 `QoreSandboxBudgetStack::suspendCharge()`): storage keeps the charge it was created with, so a charged build would bill
 the first caller for as long as the state lives, and for its later growth by any caller. It is charged to the sandbox of

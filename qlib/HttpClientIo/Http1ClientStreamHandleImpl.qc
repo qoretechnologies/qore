@@ -240,7 +240,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             # the caller takes its socket over (qore#7500)
             upgrade_requested = Http1ClientConnection::hasUpgradeHeader(headers);
         } catch (hash<ExceptionInfo> ex) {
-            releaseReservationIfHeld();
+            endFailedSubmission();
             streaming = False;
             request_body_streaming = False;
             remove data_channel;
@@ -326,7 +326,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             cancelled = recordSubmittedStream(h1conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            releaseReservationIfHeld();
+            endFailedSubmission();
             streaming = False;
             rethrow;
         }

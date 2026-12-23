@@ -114,6 +114,17 @@ auto sub build_call_pgm(Program p, string f, softint n) {
     return p.callFunction(f, n);
 }
 
+#! trusted code that a build runs: connects to an address
+hash<auto> sub build_connect(string addr) {
+    Socket s();
+    try {
+        s.connect(addr, 5s);
+        return {"net": "connected"};
+    } catch (hash<ExceptionInfo> ex) {
+        return {"net": ex.err};
+    }
+}
+
 #! trusted code: creates a trusted build capability
 code sub make_capability(code c) {
     return SandboxManager::createTrustedBuildCall(c);
@@ -211,6 +222,11 @@ class SandboxTrustedBuildTest inherits QUnit::Test {
         code BuildAlloc;
         #! a trusted build whose thread allocates the shared state
         code BuildThreadAlloc;
+        #! trusted builds in which the caller's filesystem and network policy applies
+        code PolicyRead;
+        code PolicyThread;
+        code PolicyBuildProgram;
+        code PolicyCalling;
     }
 
     #! the code of the sandboxed Program
@@ -249,6 +265,7 @@ Program sub mk(string src) {
         addTestCase("a Program built for a sandboxed caller keeps no interrupts of the caller", \interrupts());
         addTestCase("a Program built for a sandboxed caller keeps no limits of the caller", \limits());
         addTestCase("the build and its threads", \buildAndThreads());
+        addTestCase("a build with the policy of the caller", \callerPolicy());
         addTestCase("the caller's callbacks keep their provenance", \callerCallbacks());
         addTestCase("the capability cannot be created by or for sandboxed code", \guards());
         addTestCase("an object of the caller passed to the build keeps its provenance", \callerObject());
@@ -289,6 +306,10 @@ Program sub mk(string src) {
         BuildObjMk = SandboxManager::createTrustedBuildCall(\build_obj_mk());
         BuildAlloc = SandboxManager::createTrustedBuildCall(\build_alloc());
         BuildThreadAlloc = SandboxManager::createTrustedBuildCall(\build_thread_alloc());
+        PolicyRead = SandboxManager::createTrustedBuildCall(\build_read(), True);
+        PolicyThread = SandboxManager::createTrustedBuildCall(\build_thread(), True);
+        PolicyBuildProgram = SandboxManager::createTrustedBuildCall(\build_program(), True);
+        PolicyCalling = SandboxManager::createTrustedBuildCall(\build_calling(), True);
 
         manager = new SandboxManager();
         manager.addFilesystemDeniedPath(DeniedFile);
@@ -345,6 +366,111 @@ Program sub mk(string src) {
         assertEq(Ungoverned, sandboxed.callFunction("call", BuildThread));
     }
 
+    callerPolicy() {
+        # the build and what it does in the call has the caller's policy
+        assertEq(Governed, sandboxed.callFunction("call", PolicyRead));
+        # none applies to a caller without a sandbox
+        assertEq(Ungoverned, PolicyRead());
+        # nor to code that calls it in a system-policy call, which masks the caller's
+        assertEq(Governed, sandboxed.callFunction("call", \build_read()));
+        code read = PolicyRead;
+        code masked = SandboxManager::createSystemPolicyCall(hash<auto> sub () { return read(); });
+        assertEq(Ungoverned, sandboxed.callFunction("call", masked));
+        # the threads of the build and the objects that it makes have none
+        assertEq(Ungoverned, sandboxed.callFunction("call", PolicyThread));
+        Program built = sandboxed.callFunction("call", PolicyBuildProgram);
+        assertEq(Ungoverned, built.callFunction("probe", DeniedFile));
+        assertEq("started", built.callFunction("threads"));
+        assertEq("not stopped", spinInterrupted(built, 2000));
+        # the policy ends with the build, also if it ends with an exception
+        assertEq(Ungoverned, build_read());
+        assertThrows("BUILD-ERROR", sub () {
+            sandboxed.callFunction("call", PolicyCalling, sub () { throw "BUILD-ERROR"; });
+        });
+        assertEq(Ungoverned, build_read());
+        # nested builds: each one has the policy only if it asks for it, and none is left for it in an outer build
+        assertEq(Ungoverned, sandboxed.callFunction("call", PolicyCalling, BuildRead));
+        assertEq(Governed, sandboxed.callFunction("call", PolicyCalling, PolicyRead));
+        assertEq(Governed, sandboxed.callFunction("call", PolicyCalling, \build_read()));
+
+        # a capability that is created in a build with the caller's policy keeps it, for all calls in any thread
+        code kept = sandboxed.callFunction("call", PolicyCalling, code sub () {
+            return SandboxManager::createTrustedBuildCall(\build_read(), True);
+        });
+        assertEq(Governed, kept());
+        Queue q();
+        background sub () { q.push(kept()); }();
+        assertEq(Governed, q.get(60s));
+        assertEq(Governed, sandboxed.callFunction("call", BuildCalling, kept));
+        assertEq(Governed, SandboxManager::createSystemPolicyCall(hash<auto> sub () { return kept(); })());
+        # also in a capability that is created in its call
+        code kept_calling = sandboxed.callFunction("call", PolicyCalling, code sub () {
+            return SandboxManager::createTrustedBuildCall(\build_calling(), True);
+        });
+        code again = kept_calling(code sub () {
+            return SandboxManager::createTrustedBuildCall(\build_read(), True);
+        });
+        assertEq(Governed, again());
+        # its own caller's policy applies as well
+        SandboxManager other();
+        other.setNetworkDefaultPolicy(False);
+        Program pother(PO_MODERN);
+        pother.setSandboxManager(other);
+        pother.parse(SandboxedSource, "other");
+        assertEq({"net": "NETWORK-ACCESS-DENIED"}, pother.callFunction("call", kept_calling,
+            hash<auto> sub () { return build_connect("127.0.0.1:1"); }));
+        assertEq(Governed, pother.callFunction("call", kept));
+        # but only the policy: not the interrupt
+        manager.requestInterrupt();
+        assertEq(Governed, kept());
+        manager.clearInterrupt();
+        # one that is created without the policy, or in a call that masks it, does not
+        assertEq(Ungoverned, sandboxed.callFunction("call", PolicyCalling, code sub () {
+            return SandboxManager::createTrustedBuildCall(\build_read());
+        })());
+        assertEq(Ungoverned, sandboxed.callFunction("call", BuildCalling, code sub () {
+            return SandboxManager::createTrustedBuildCall(\build_read(), True);
+        })());
+        assertEq(Ungoverned, build_read());
+
+        # the network policy
+        Socket l();
+        l.bindINET("127.0.0.1", 0, True);
+        l.listen();
+        string addr = "127.0.0.1:" + l.getSocketInfo().port;
+        SandboxManager m();
+        m.setNetworkDefaultPolicy(False);
+        Program p(PO_MODERN);
+        p.setSandboxManager(m);
+        p.parse(SandboxedSource, "network");
+        code connect = hash<auto> sub () { return build_connect(addr); };
+        assertEq({"net": "NETWORK-ACCESS-DENIED"}, p.callFunction("call", PolicyCalling, connect));
+        assertEq({"net": "connected"}, p.callFunction("call", BuildCalling, connect));
+        m.setNetworkDefaultPolicy(True);
+        assertEq({"net": "connected"}, p.callFunction("call", PolicyCalling, connect));
+
+        # the interrupt of the caller does not reach the build
+        on_exit m.clearInterrupt();
+        foreach code build in ((PolicyCalling, \build_calling())) {
+            bool done = False;
+            try {
+                p.callFunction("call", build, sub () {
+                    m.requestInterrupt();
+                    usleep(1ms);
+                    done = True;
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the call ends when the caller's code goes on
+                assertEq("PROGRAM-INTERRUPTED", ex.err);
+            }
+            m.clearInterrupt();
+            assertEq(!$#, done, "without the capability, the interrupt ends the code");
+        }
+        # the variant with False is the one without the argument
+        code plain = SandboxManager::createTrustedBuildCall(\build_read(), False);
+        assertEq(Ungoverned, sandboxed.callFunction("call", plain));
+    }
+
     callerCallbacks() {
         # a callback that the sandboxed caller created and gives the build keeps the caller's sandbox
         code c = sandboxed.callFunction("reader", DeniedFile);
@@ -370,10 +496,15 @@ Program sub mk(string src) {
         assertThrows("INVALID-FUNCTION-ACCESS", \restricted.callFunction(), ("create_capability", \build_program()));
         assertThrows("INVALID-FUNCTION-ACCESS", \restricted.callFunction(),
             ("call", \make_capability(), \build_program()));
+        assertThrows("INVALID-FUNCTION-ACCESS", \restricted.callFunction(), ("call", code sub () {
+            return SandboxManager::createTrustedBuildCall(\build_program(), True);
+        }));
         # a callback that restricted code created
         code c = restricted.callFunction("reader", DeniedFile);
         assertThrows("SANDBOX-CAPABILITY-ERROR", "must not have restricted sandbox provenance",
             \SandboxManager::createTrustedBuildCall(), c);
+        assertThrows("SANDBOX-CAPABILITY-ERROR", "must not have restricted sandbox provenance",
+            \SandboxManager::createTrustedBuildCall(), (c, True));
         # code of a Program that restricted code created, imported into a trusted Program
         Program child = restricted.callFunction("mk", ProbeSource + "sub export_to(Program h) { h.importFunction("
             "\"probe\", \"probe2\"); }");
@@ -388,6 +519,8 @@ Program sub mk(string src) {
             \SandboxManager::createTrustedBuildCall(), SandboxManager::createSystemPolicyCall(\build_program()));
         assertThrows("SANDBOX-CAPABILITY-ERROR", "cannot be registered as a system-policy callback",
             \SandboxManager::createSystemPolicyCall(), BuildProgram);
+        assertThrows("SANDBOX-CAPABILITY-ERROR", "cannot be registered as a system-policy callback",
+            \SandboxManager::createSystemPolicyCall(), PolicyBuildProgram);
         # a closure of a trusted Program that trusted code created while the restricted code called it
         code hc = restricted.callFunction("call", \host_closure());
         assertThrows("SANDBOX-CAPABILITY-ERROR", "must not have restricted sandbox provenance",

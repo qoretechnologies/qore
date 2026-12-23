@@ -253,6 +253,8 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         #! the error of the last attempt that was retried or resent, with the errors of the attempts before it in its
         #! \c last_attempt_error keys, which the error that ends the request reports (qore#6849, qore#9114)
         *hash<auto> retried_error;
+        #! the error that the operation was ended with before it was complete, for its Future; see @ref endRequest()
+        *hash<ExceptionInfo> end_error;
         #! The deadline for the response, if any, as a wall-clock date: only for subclasses that set it (deprecated)
         /** The operation keeps its deadline on the monotonic clock (@ref deadline_us), so that a change of the system
             clock does not end the request early or late (#6455).  A subclass that sets this member, as subclasses of
@@ -573,6 +575,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             promise = new Promise();
             f = promise.getFuture();
         }
+        # nobody gets the Future if the caller is stopped here, and its request can be sent already (qore#9806)
+        on_error endRequest(True, HttpClientRequestPollOperation::getCanceledError(opts.goal));
         *hash<SocketPollInfo> info = continuePoll();
         if (info) {
             mgr.submitPollOperation(<SocketPollOperationInfo>{
@@ -593,68 +597,126 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         @return @ref True if the operation was canceled, @ref False if it was already complete
     */
     bool cancel() {
-        # the Future is settled once the lock is released (qore#9101)
-        *hash<HttpClientRequestSettlement> s;
-        on_exit HttpClientRequestPollOperation::settle(s);
-        Mutex m_pin = m;
-        HttpClientRequestSettlementHolder s_pin = settlement;
-        m_pin.lock();
-        on_exit m_pin.unlock();
-        on_exit s = s_pin.take();
-        if (done || state == ST_ABORTED) {
-            return False;
-        }
-        cancelStream();
-        state = ST_ABORTED;
-        rejectIntern(<ExceptionInfo>{
-            "err": "HTTPCLIENT-CANCELLED",
-            "desc": sprintf("request %y was canceled", opts.goal),
-        });
-        return True;
+        return endRequest(True, HttpClientRequestPollOperation::getCanceledError(opts.goal));
     }
 
     #! Aborts the operation
     abort() {
-        Mutex m_pin = m;
-        AutoLock al(m_pin);
-        cancelStream();
-        if (!done) {
-            state = ST_ABORTED;
-        }
+        endRequest(False);
     }
 
     #! Called by an async I/O controller when the operation completes, fails, times out, or is canceled
     nothing onComplete(hash<SocketPollResultInfo> result) {
-        # the Future is settled once the lock is released (qore#9101)
-        *hash<HttpClientRequestSettlement> s;
-        on_exit HttpClientRequestPollOperation::settle(s);
-        Mutex m_pin = m;
-        HttpClientRequestSettlementHolder s_pin = settlement;
-        m_pin.lock();
-        on_exit m_pin.unlock();
-        on_exit s = s_pin.take();
         if (done) {
             return;
         }
-        if (!result.canceled && (!result.ex || result.ex.err == "HTTPCLIENT-TIMEOUT")) {
-            HttpClientIoSocketAccess::retireTimedOutStream(stream);
-        }
-        cancelStream();
-        state = ST_ABORTED;
+        hash<ExceptionInfo> ex;
         if (result.canceled) {
-            rejectIntern(<ExceptionInfo>{
-                "err": "HTTPCLIENT-CANCELLED",
-                "desc": sprintf("request %y was canceled", opts.goal),
-            });
+            ex = HttpClientRequestPollOperation::getCanceledError(opts.goal);
         } else if (result.ex) {
-            rejectIntern(result.ex);
+            ex = result.ex;
         } else {
-            rejectIntern(translateError(<ExceptionInfo>{
+            ex = <ExceptionInfo>{
                 "err": "HTTPCLIENT-TIMEOUT",
-                "desc": sprintf("no response received for %s %s within the timeout", getFollower().getMethod(),
-                    http_client_diagnostic_target(getFollower().getRequestUrl())),
-            }));
+                "desc": sprintf("no response received for %s %s within the timeout", rf ? rf.getMethod() : method,
+                    http_client_diagnostic_target(rf ? rf.getRequestUrl() : url)),
+            };
+            # a subclass can reimplement it: it is called without the lock and with interrupts enabled
+            try {
+                ex = translateError(ex);
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
         }
+        endRequest(False, ex, !result.canceled && (!result.ex || result.ex.err == "HTTPCLIENT-TIMEOUT"));
+    }
+
+    #! Returns the error of a request that was canceled
+    private:internal static hash<ExceptionInfo> getCanceledError(string goal) {
+        return <ExceptionInfo>{
+            "err": "HTTPCLIENT-CANCELLED",
+            "desc": sprintf("request %y was canceled", goal),
+        };
+    }
+
+    #! Ends the operation before it is complete: cancels its request, and rejects its Future with the error given
+    /** Also ends the request of a caller that is interrupted or whose thread is canceled: the operation can be ended
+        because of that, and its request would otherwise keep its place on the connection until the server answers
+        (qore#9806).  The operation is ended with interrupts deferred, and the stream defers them itself while it is
+        canceled.  The Future is rejected with @ref rejectIntern(), which a subclass, also one in a restricted
+        %Program, can reimplement, and so without interrupts deferred; if that does not end, the Future is rejected
+        without the subclass, with interrupts deferred.
+
+        @param active_only @ref True to do nothing if the operation was already ended
+        @param ex the error for the Future; none to leave the Future as it is
+        @param timed_out @ref True if the request ran out of its time
+
+        @return @ref False if the operation was complete, already ended with an error for its Future, or already ended
+        with \a active_only
+    */
+    private:internal bool endRequest(bool active_only, *hash<ExceptionInfo> ex, *bool timed_out) {
+        *hash<HttpClientRequestSettlement> s;
+        # the Future is settled once the lock is released; an operation that is deleted meanwhile settles it all the same
+        # (qore#9101)
+        on_exit HttpClientRequestPollOperation::settle(s);
+        Mutex m_pin = m;
+        HttpClientRequestSettlementHolder s_pin = settlement;
+        *hash<auto> end = defer_thread_cancel(\endRequestIntern(), active_only, ex);
+        if (!end) {
+            return False;
+        }
+        on_error if (ex && !s) {
+            s = defer_thread_cancel(\rejectRequestIntern(), ex);
+        }
+        if (end.stream) {
+            # an error, such as the interrupt of the caller, does not keep the request from being canceled
+            on_exit {
+                try {
+                    end.stream.cancel();
+                } catch (hash<ExceptionInfo> ex1) {
+                }
+            }
+            if (timed_out) {
+                try {
+                    HttpClientIoSocketAccess::retireTimedOutStream(end.stream);
+                } catch (hash<ExceptionInfo> ex1) {
+                }
+            }
+        }
+        if (ex) {
+            m_pin.lock();
+            on_exit m_pin.unlock();
+            on_exit s = s_pin.take();
+            rejectIntern(ex);
+        }
+        return True;
+    }
+
+    #! Ends the operation; see @ref endRequest()
+    /** Called with interrupts deferred: it calls no method that a subclass, which can be in a restricted %Program, can
+        reimplement
+    */
+    private:internal *hash<auto> endRequestIntern(bool active_only, *hash<ExceptionInfo> ex) {
+        AutoLock al(m);
+        # the first error is the one of the Future: once the state is set, the async I/O controller can complete the
+        # operation before the thread that ended it rejects the Future
+        if (done || end_error || (active_only && state == ST_ABORTED)) {
+            return;
+        }
+        end_error = ex;
+        state = ST_ABORTED;
+        return {"stream": stream};
+    }
+
+    #! Rejects the Future without the methods of a subclass; see @ref endRequest()
+    /** Called with interrupts deferred, as @ref endRequestIntern()
+
+        @return the settlement, or @ref nothing if the Future has one already
+    */
+    private:internal *hash<HttpClientRequestSettlement> rejectRequestIntern(hash<ExceptionInfo> ex) {
+        AutoLock al(m);
+        HttpClientRequestPollOperation::rejectIntern(ex);
+        return settlement.take();
     }
 
     #! Returns the output of the operation for a response; called with the operation's lock held
@@ -997,7 +1059,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     /** The pool may give the connection to other requests from now on, so code that a sandbox restricts and that does
         not own the connection manager acts on it no more (see @ref HttpClientConnectionView)
     */
-    private endStream() {
+    private:internal endStream() {
         if (stream && !opts.keep_stream) {
             HttpClientIoSocketAccess::markStreamEnded(stream);
         }

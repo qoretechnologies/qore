@@ -1910,7 +1910,8 @@ public:
 
     //! a file-system confinement of a call on this thread (qore#7821)
     struct FsConfinement {
-        //! the manager whose file-system policy allows only the directory of the call (referenced)
+        //! the manager whose file-system policy allows only the directory of the call, or the policy of the caller
+        //! of a trusted build that keeps it (QoreBuildPolicyHelper, qore#9806) (referenced)
         QoreSandboxManager* sm;
         //! the policy barriers, trusted policy boundaries and module initialization barriers when it was pushed
         unsigned policy_barriers;
@@ -1918,7 +1919,8 @@ public:
         size_t module_init_barriers;
     };
     //! the file-system confinements of the calls on this thread, innermost last (qore#7821)
-    /** Pushed by SandboxManager::callWithFilesystemRoot().  Policy resolution
+    /** Pushed by SandboxManager::callWithFilesystemRoot() and by the trusted builds that keep the policy of their caller
+        (QoreBuildPolicyHelper).  Policy resolution
         (qore_find_thread_sandbox_policy_manager_ref()) combines each one with the managers that govern the code, but
         not under a policy barrier, a system-policy capability or a module initialization barrier established inside
         its call: the code that pushed it does not decide the policy of the trusted code that it calls through them.
@@ -18191,6 +18193,52 @@ void qore_pop_fs_confinement() {
     sm->deref(nullptr);
 }
 
+QoreSandboxManager* qore_get_kept_build_policy_ref() {
+    ThreadData* td = thread_data.get();
+    if (!td || td->fs_confinements.empty()) {
+        return nullptr;
+    }
+    // the confinements are combined with the policy of the code; one that a barrier hides is left out
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (!smh) {
+        return nullptr;
+    }
+    smh.get()->ref();
+    return smh.get();
+}
+
+QoreBuildPolicyHelper::QoreBuildPolicyHelper(QoreSandboxManager* kept) : policy(nullptr), kept(kept) {
+    // as QoreSandboxManagerHelper(Policy) resolves it: fails closed if the code is governed and its policy unresolved
+    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    if (smh) {
+        policy = smh.get();
+        policy->ref();
+    }
+}
+
+QoreBuildPolicyHelper::~QoreBuildPolicyHelper() {
+    while (pushed) {
+        qore_pop_fs_confinement();
+        --pushed;
+    }
+    if (policy) {
+        policy->deref(nullptr);
+    }
+}
+
+int QoreBuildPolicyHelper::establish() {
+    assert(!pushed);
+    for (QoreSandboxManager* sm : {kept, policy}) {
+        if (sm) {
+            if (qore_push_fs_confinement(sm)) {
+                return -1;
+            }
+            ++pushed;
+        }
+    }
+    return 0;
+}
+
 int qore_push_sandbox_policy_barrier() {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -30415,6 +30463,40 @@ int64 q_get_cancel_check_count() {
 int64 q_get_cancel_sandbox_lookup_count() {
     return cancel_sandbox_lookup_count;
 }
+
+// the manager to interrupt at a check of the current thread, and the checks left; see
+// q_dbg_sandbox_interrupt_at_check()
+static thread_local QoreSandboxManager* dbg_interrupt_at_check_sm = nullptr;
+static thread_local int64 dbg_interrupt_at_check_left = 0;
+
+void q_dbg_sandbox_interrupt_at_check(QoreSandboxManager* sm, int64 n) {
+    QoreSandboxManager* old = dbg_interrupt_at_check_sm;
+    dbg_interrupt_at_check_sm = n > 0 ? sm : nullptr;
+    dbg_interrupt_at_check_left = n;
+    if (dbg_interrupt_at_check_sm) {
+        dbg_interrupt_at_check_sm->ref();
+    }
+    if (old) {
+        old->deref();
+    }
+}
+
+//! counts a check of the current thread for q_dbg_sandbox_interrupt_at_check(), and requests the interrupt at the last
+static QORE_INTERN_NOINLINE void dbg_count_interruptible_check(ThreadData* td) {
+    if (!td || td->cancel_defer_count || td->dtor_cancel_defer_count) {
+        return;
+    }
+    {
+        QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::All);
+        if (smh.get() != dbg_interrupt_at_check_sm) {
+            return;
+        }
+    }
+    if (!--dbg_interrupt_at_check_left) {
+        dbg_interrupt_at_check_sm->requestInterrupt();
+        q_dbg_sandbox_interrupt_at_check(nullptr, 0);
+    }
+}
 #endif
 
 // the check of qore_check_cancel() for the thread's data; \a check_limits: also the sandbox call budgets and memory
@@ -30523,6 +30605,9 @@ template <bool check_sandbox, bool check_limits = check_sandbox>
 static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const char* operation) {
 #ifdef DEBUG
     ++cancel_check_count;
+    if (check_sandbox && dbg_interrupt_at_check_sm) {
+        dbg_count_interruptible_check(td);
+    }
 #endif
     // no request of the thread and no interrupt requested of any manager: the check finds nothing (as
     // qore_check_cancel_intern() would, which makes the same loads first), without its frame (qore#7936)

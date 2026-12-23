@@ -756,6 +756,8 @@ public class HttpClientStreamHandle {
     private bool recordSubmittedStream(int sid) {
         bool cancelled;
         *code<nothing()> cb;
+        # nobody can take the response if the thread is stopped here (qore#9806)
+        on_error defer_thread_cancel(\abandonSubmittedRequest(), sid);
         {
             AutoLock al(lock);
             stream_id = sid;
@@ -781,6 +783,22 @@ public class HttpClientStreamHandle {
             }
         }
         return cancelled;
+    }
+
+    #! Abandons a submitted request whose submission was stopped by an exception, such as \c PROGRAM-INTERRUPTED
+    /** The reservation is released, and the request is cancelled, as its caller gets no stream to read the response
+        from; otherwise the request would use the connection until the server answers (qore#9806)
+
+        @param sid the stream ID of the submitted request
+    */
+    private:internal abandonSubmittedRequest(int sid) {
+        {
+            AutoLock al(lock);
+            stream_id = sid;
+            state = HttpClientStreamState::Cancelled;
+            releaseReservationIfHeldLocked();
+        }
+        cancelSubmittedRequest();
     }
 
     #! Sets the code that is called once when a request has been submitted on the stream
@@ -874,18 +892,28 @@ public class HttpClientStreamHandle {
         # the flag only changes from True to False once the handle is in use (see markReservationHeld()), so a
         # reservation that is not held needs no lock: the release after the submit and the one of the destructor are
         # on the path of every request
-        if (!reservation_held) {
-            return;
+        if (reservation_held) {
+            # a stream that is stopped by an interrupt or a sandbox limit gets here with an exception, and the lock
+            # would raise it again: the reservation would then be lost for every user of the connection (qore#9806)
+            defer_thread_cancel(\releaseReservationIntern());
         }
-        bool held;
-        {
-            lock.lock();
-            on_exit lock.unlock();
-            held = takeReservationLocked();
+    }
+
+    #! Ends a submission that raises an exception: releases the reservation, and cancels the request if it was submitted
+    /** The caller gets no stream to read the response from, for example when it is interrupted right after the submit,
+        and the request would use the connection until the server answers (qore#9806)
+    */
+    private endFailedSubmission() {
+        releaseReservationIfHeld();
+        if (exists stream_id) {
+            cancel();
         }
-        if (held) {
-            conn.releaseStreamReservation();
-        }
+    }
+
+    #! Releases the stream reservation if one is held; see @ref releaseReservationIfHeld()
+    private:internal releaseReservationIntern() {
+        AutoLock al(lock);
+        releaseReservationIfHeldLocked();
     }
 
     #! Releases the stream reservation if one is held; the caller holds @ref lock
@@ -1552,6 +1580,12 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             return normalizeResponseBody(rv ?? {}, max_response_body_size, assumed_encoding, decode_text,
                 decode_content);
         } catch (hash<ExceptionInfo> ex) {
+            # the response of a caller that is stopped has no reader: the request is cancelled, as it would use the
+            # connection until the server answers (qore#9806)
+            if (HttpClientHandOutStopErrors{ex.err}) {
+                cancel();
+                rethrow;
+            }
             # a cancelled request is rejected with the cancellation error of the connection's protocol
             # (HTTP1-CANCELLED etc), which is raised as HTTPCLIENT-CANCELLED
             if (ex.err =~ /^HTTP(CLIENT|[123])-CANCELLED$/) {
@@ -1804,7 +1838,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            releaseReservationIfHeld();
+            endFailedSubmission();
             rethrow;
         }
 
@@ -1883,7 +1917,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            releaseReservationIfHeld();
+            endFailedSubmission();
             checkSubmissionRefused(ex);
             rethrow;
         }
@@ -1936,7 +1970,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            releaseReservationIfHeld();
+            endFailedSubmission();
             rethrow;
         }
         if (cancelled) {
@@ -2023,7 +2057,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             cancelled = recordSubmittedStream(result.stream_id);
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
-            releaseReservationIfHeld();
+            endFailedSubmission();
             rethrow;
         }
 

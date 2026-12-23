@@ -53130,6 +53130,21 @@ static QoreValue f_dbg_sandbox_interrupt_request_window(const QoreListNode* para
     return sandbox_interrupt_window_count;
 }
 
+//! requests the interrupt of a sandbox manager at the given cancellation check of the current thread (qore#9806)
+/** Only the checks that would raise the interrupt are counted (see q_dbg_sandbox_interrupt_at_check()), so that a test
+    can interrupt restricted code at each of its checks in turn; 0 for the check ends the count
+*/
+static QoreValue f_dbg_sandbox_interrupt_at_check(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (sm) {
+        q_dbg_sandbox_interrupt_at_check(*sm, get_param_value(params, 1).getAsBigInt());
+    }
+    return QoreValue();
+}
+
 //! returns the number of times a cancellation request woke a registered wait of a thread (default: the current one)
 /** A wait that a request wakes through the thread's registered condition or wakeup channel is counted once per
     request, so a test can verify which path ended a cancelled wait: a wait that only noticed the request at a
@@ -65999,6 +66014,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_sandbox_interrupt_request_window", f_dbg_sandbox_interrupt_request_window,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_interrupt_at_check", f_dbg_sandbox_interrupt_at_check, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "manager", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "check");
     qns.addBuiltinVariant("dbg_get_cancel_wake_count", f_dbg_get_cancel_wake_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "tid");
     qns.addBuiltinVariant("dbg_cancel_in_cancellable_wait", f_dbg_cancel_in_cancellable_wait, QCF_NO_FLAGS,

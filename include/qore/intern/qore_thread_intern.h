@@ -2301,6 +2301,45 @@ DLLLOCAL int qore_push_fs_confinement(QoreSandboxManager* sm);
 //! Pops the innermost file-system confinement pushed with qore_push_fs_confinement()
 DLLLOCAL void qore_pop_fs_confinement();
 
+//! Keeps the file-system and network policy of the caller of a trusted build in the build (qore#9806)
+/** The policy is resolved when the helper is created, before the barrier of the build hides the caller, and applies
+    from establish() on, as a confinement does (see qore_push_fs_confinement()): it is combined with the policy of the
+    build's own code, and not applied under a barrier established in the build.  Objects that capture the policy when
+    they are created, such as a connect operation, keep it.
+*/
+class QoreBuildPolicyHelper {
+public:
+    //! Resolves the policy that applies to the calling code
+    /** @param kept another policy that applies in the build, or nullptr; the policy that a capability keeps (see
+        qore_get_kept_build_policy_ref()), which must exist as long as this object
+    */
+    DLLLOCAL explicit QoreBuildPolicyHelper(QoreSandboxManager* kept);
+    //! Ends the policy, if it was established
+    DLLLOCAL ~QoreBuildPolicyHelper();
+    QoreBuildPolicyHelper(const QoreBuildPolicyHelper&) = delete;
+    QoreBuildPolicyHelper& operator=(const QoreBuildPolicyHelper&) = delete;
+
+    //! Applies the policies, if there are any; called once the barrier of the build is recorded
+    /** @return 0 for OK, -1 if a policy could not be recorded
+    */
+    DLLLOCAL int establish();
+
+private:
+    //! the policy, referenced, or nullptr if none applies to the caller
+    QoreSandboxManager* policy;
+    //! the policy that the capability keeps, or nullptr
+    QoreSandboxManager* const kept;
+    //! the number of policies that were recorded
+    unsigned pushed = 0;
+};
+
+//! Returns the policy that a trusted build capability with the policy of its callers keeps from its creation
+/** @return the policy (referenced) if the code that creates the capability runs in a call with a policy of its own, such
+    as a trusted build with the policy of its caller, or nullptr: the policy of a Program applies in the build as long
+    as the Program has it
+*/
+DLLLOCAL QoreSandboxManager* qore_get_kept_build_policy_ref();
+
 //! Counts a piece of work that the module cleanup has handed over and that has not ended yet (qore#6928)
 /** See QoreModuleCleanupWorkFlag and qore_module_cleanup_drain_work()
 */

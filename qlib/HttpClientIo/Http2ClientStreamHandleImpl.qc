@@ -231,13 +231,14 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 data_channel, body_streaming, notifier, sse_install_eligible));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
+            # before the lock, which raises an interrupt again
+            endFailedSubmission();
             {
                 AutoLock al(lock);
                 streaming = False;
                 request_body_streaming = False;
                 delete data_channel;
             }
-            releaseReservationIfHeld();
             if (notifier) {
                 checkSubmissionRefused(ex);
             }
@@ -321,11 +322,12 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
+            # before the lock, which raises an interrupt again
+            endFailedSubmission();
             {
                 AutoLock al(lock);
                 streaming = False;
             }
-            releaseReservationIfHeld();
             rethrow;
         }
         if (cancelled) {

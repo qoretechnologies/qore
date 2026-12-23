@@ -4406,7 +4406,8 @@ public:
             // that created the capability once it has been entered, so that Program's sandbox governs the build
             std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
             std::optional<QoreTrustedBuildChargeHelper> build_charge;
-            if (enterBuild(build_barrier, build_charge, xsink)) {
+            std::optional<QoreBuildPolicyHelper> build_policy;
+            if (enterBuild(build_barrier, build_charge, build_policy, xsink)) {
                 return QoreValue();
             }
             ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
@@ -4435,12 +4436,18 @@ public:
 
     //! a binding: \a trusted for a capability (SandboxManager::createSystemPolicyCall()), \a build for a trusted
     //! build capability as well (SandboxManager::createTrustedBuildCall())
+    /** a trusted build with \a caller_policy keeps the file-system and network policy of its caller, and the policy that
+        the call in which it is created keeps (qore#9806)
+    */
     SandboxBoundCallReference(const ResolvedCallReferenceNode* callback, bool trusted, bool build = false,
-            int64 relief_classes = 0)
+            int64 relief_classes = 0, bool caller_policy = false)
             : callback(const_cast<ResolvedCallReferenceNode*>(callback)), trusted(trusted), build(build),
-                relief_classes(relief_classes), trusted_program(trusted ? ::getProgram() : nullptr) {
+                caller_policy(caller_policy), relief_classes(relief_classes),
+                trusted_program(trusted ? ::getProgram() : nullptr),
+                kept_policy(caller_policy ? qore_get_kept_build_policy_ref() : nullptr) {
         assert(!build || trusted);
         assert(!relief_classes || (trusted && !build));
+        assert(!caller_policy || build);
         callback->ref();
         if (trusted_program) {
             trusted_program->depRef();
@@ -4467,7 +4474,8 @@ public:
             // that created the capability once it has been entered, so that Program's sandbox governs the build
             std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
             std::optional<QoreTrustedBuildChargeHelper> build_charge;
-            if (enterBuild(build_barrier, build_charge, xsink)) {
+            std::optional<QoreBuildPolicyHelper> build_policy;
+            if (enterBuild(build_barrier, build_charge, build_policy, xsink)) {
                 return QoreValue();
             }
             ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
@@ -4511,7 +4519,8 @@ public:
             // that created the capability once it has been entered, so that Program's sandbox governs the build
             std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
             std::optional<QoreTrustedBuildChargeHelper> build_charge;
-            if (enterBuild(build_barrier, build_charge, xsink)) {
+            std::optional<QoreBuildPolicyHelper> build_policy;
+            if (enterBuild(build_barrier, build_charge, build_policy, xsink)) {
                 return QoreValue();
             }
             ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
@@ -4610,6 +4619,9 @@ protected:
         if (trusted_program) {
             trusted_program->depDeref();
         }
+        if (kept_policy) {
+            kept_policy->deref(nullptr);
+        }
         return ResolvedCallReferenceNode::derefImpl(xsink);
     }
 
@@ -4618,9 +4630,13 @@ private:
     const bool trusted;
     //! a trusted build: the callback runs under a construction barrier (see SandboxManager::createTrustedBuildCall())
     const bool build;
+    //! a trusted build under which the file-system and network policy of the caller still applies (qore#9806)
+    const bool caller_policy;
     //! the restriction classes that the capability relieves its own Program's code of (qore#8624)
     const int64 relief_classes;
     QoreProgram* const trusted_program;
+    //! the policy that applies in the build besides the one of its caller, referenced, or nullptr
+    QoreSandboxManager* const kept_policy;
 
     //! Establishes the construction barrier of a trusted build, if this is one
     /** Under it nothing of the caller below it is seen: what the callback creates or commits keeps no sandbox of the
@@ -4630,9 +4646,15 @@ private:
         @return 0 for OK, -1 if the barrier could not be recorded (an out-of-memory exception is raised)
     */
     int enterBuild(std::optional<QoreModuleInitSandboxBarrierHelper>& barrier,
-            std::optional<QoreTrustedBuildChargeHelper>& charge, ExceptionSink* xsink) const {
+            std::optional<QoreTrustedBuildChargeHelper>& charge, std::optional<QoreBuildPolicyHelper>& policy,
+            ExceptionSink* xsink) const {
         if (!build) {
             return 0;
+        }
+        // the policy that the caller's own checks use here, resolved before the barrier hides the caller: none in a
+        // system-policy call, which masks it (qore#9806)
+        if (caller_policy) {
+            policy.emplace(kept_policy);
         }
         // the sandboxes that govern the caller, resolved before the barrier hides them: the code that they govern is
         // the caller's code in the build (QoreSandboxBudgetStack::suspendCharge())
@@ -4650,7 +4672,7 @@ private:
         // charged to the caller (QoreSandboxBudgetStack::suspendCharge()); the floor is set before the creator is
         // entered, so that the creator's budgets are above it
         charge.emplace(trusted_program, callers);
-        if (!charge->established()) {
+        if (!charge->established() || (policy && policy->establish())) {
             xsink->outOfMemory();
             return -1;
         }
@@ -4862,7 +4884,7 @@ static const ResolvedCallReferenceNode* qore_system_thread_call_callback(const R
 }
 
 ResolvedCallReferenceNode* qore_create_trusted_build_call(const ResolvedCallReferenceNode* callback,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, bool caller_policy) {
     // restricted code, whatever policy barrier is active, and sandboxed code that no manager governs (a Program
     // sandboxed by its flag): the capability removes the caller's sandbox from what its callback builds; code that a
     // trusted (governed) sandbox governs is trusted, and its sandbox still governs the build as that of the Program
@@ -4904,7 +4926,7 @@ ResolvedCallReferenceNode* qore_create_trusted_build_call(const ResolvedCallRefe
             "restricted Program");
         return nullptr;
     }
-    return new SandboxBoundCallReference(callback, true, true);
+    return new SandboxBoundCallReference(callback, true, true, 0, caller_policy);
 }
 
 ResolvedCallReferenceNode* qore_create_system_thread_call(const ResolvedCallReferenceNode* callback,

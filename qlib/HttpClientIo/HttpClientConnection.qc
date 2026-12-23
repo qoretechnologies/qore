@@ -834,6 +834,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             rethrow;
         }
         @assert(stream_id >= 0);
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
 
         # the active stream of the request was counted by submitRequestImpl(); the caller releases its reservation
         # after this call, whatever its result (qore#7309)
@@ -896,6 +898,8 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             rethrow;
         }
         @assert(stream_id >= 0);
+        # see dropSubmittedRequest()
+        on_error defer_thread_cancel(\dropSubmittedRequest(), stream_id);
 
         if (ctl) {
             ctl.wakeSocket(sock: HttpClientIoSocketAccess::socketOf(getPollOperation()));
@@ -913,6 +917,23 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         log(LoggerLevel::DEBUG, "cancelling request: stream_id=%d", stream_id);
         cancelRequestImpl(stream_id);
         notifyPendingData();
+    }
+
+    #! Cancels a request that was submitted, but whose submission is stopped by an exception
+    /** An interrupt or a cancellation of the calling thread, or a sandbox limit of its code, can stop it when the
+        request is with the protocol already and before its caller has the stream ID.  Nobody could cancel the request
+        then, and it would use the connection until the server answers it (qore#9806).  Called with these deferred
+        (@ref Qore::defer_thread_cancel() "defer_thread_cancel()").
+
+        @param stream_id the stream ID of the request
+    */
+    private final dropSubmittedRequest(int stream_id) {
+        try {
+            cancelRequest(stream_id);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", stream_id, ex.err,
+                log_get_masked_exception_desc(ex));
+        }
     }
 
     #! Wakes the I/O controller or poll notifier to flush pending writes

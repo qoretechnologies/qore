@@ -46,6 +46,7 @@ class ExceptionSink;
 class qore_enum_decl_private;
 class RuntimeConfig;
 class Datasource;
+class QoreSandboxManager;
 
 //#define _QORE_CYCLE_CHECK 1
 #ifdef _QORE_CYCLE_CHECK
@@ -1240,6 +1241,16 @@ DLLLOCAL int64 q_get_cancel_check_count();
     lookup; see dbg_get_cancel_sandbox_lookup_count().
 */
 DLLLOCAL int64 q_get_cancel_sandbox_lookup_count();
+
+//! Requests the interrupt of a sandbox manager at a cancellation check of the current thread (debug builds)
+/** Only the checks that would raise the interrupt of \a sm are counted: those made while \a sm governs the code and
+    the cancellation of the thread is not deferred.  A test interrupts restricted code at each of its checks in turn
+    with it; see dbg_sandbox_interrupt_at_check().
+
+    @param sm the manager to interrupt; it is referenced until its interrupt is requested or the next call
+    @param n the number of the check, from 1; 0 for none
+*/
+DLLLOCAL void q_dbg_sandbox_interrupt_at_check(QoreSandboxManager* sm, int64 n);
 
 //! Returns the number of times a cancellation request woke a registered wait of the given thread (debug builds)
 /** A wait that a request wakes through its registered condition or wakeup channel is counted once per request; a
@@ -4908,8 +4919,6 @@ DLLLOCAL size_t q_find_last_path_sep_windows(const QoreString& path);
 
 // reutrns the given file's mode or 0 if the stat() call fails
 DLLLOCAL int q_get_mode(const QoreString& path);
-
-class QoreSandboxManager;
 
 //! gets an absolute path of an open file and verifies that the path reaches that file now
 /** The path is taken from the descriptor (F_GETPATH on macOS, /proc/self/fd on Linux), not from the name it was

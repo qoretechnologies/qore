@@ -98,6 +98,11 @@ class AsyncRace {
 
         #! The claim of the creation of the key that this race took, if any (released on teardown)
         int creating_claim = 0;
+
+        #! Starts the later candidates with the policy of the code that started the race, if it has one (qore#9806)
+        /** See HttpClientConnectionManager::newRaceCall()
+        */
+        *code race_call;
     }
 }
 
@@ -1298,12 +1303,34 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! The proof that a manager that trusted code created was given, which binds it for restricted code (qore#7295)
         /** A manager that trusted code creates with the proof of its client (a RestClientIo creates its manager when it
             is created) is the creator's: trusted code that uses it is not bound.  Restricted code that the client is
-            lent to uses it with the exemption of its creator (see getExemption()), and is bound to what the proof is
-            bound to, as the borrower of a manager that is created for it (bound_proof): the client's target, its proxy
-            and its CA locations.  A client that is given a shared manager takes no proof, so the manager is not bound
-            for its borrower
+            lent to uses it with the exemption of its creator (see checkConnectionCreation()), and is bound to what
+            the proof is bound to, as the borrower of a manager that is created for it (bound_proof): the client's
+            target, its proxy and its CA locations. A client that is given a shared manager takes no proof, so the
+            manager is not bound for its borrower
         */
         *HttpClientCreatorProof lent_proof;
+
+        #! The callback of @ref owner_call and of the calls of @ref newRaceCall()
+        /** Made when the module is initialized: a reference that is made while restricted code uses the manager belongs
+            to that code, and no such call can be created with it
+        */
+        static code owner_step = \HttpClientConnectionManager::runOwnerStep();
+
+        #! Runs a step that makes something that the manager keeps as the manager's own code (qore#9806)
+        /** What a thread makes while a sandboxed caller uses the manager belongs to that caller: its sandbox governs
+            the methods of an object and the code of a closure for good, so a connection of the pool that the request
+            of such a caller opened would end for everybody when the sandbox of that caller is interrupted.  The
+            manager makes what it keeps in this call instead (see @ref ownerStep()); the network and filesystem policy
+            of the caller still applies, so that a connection is not made to an address that the caller may not
+            connect to.  Nothing if the module was initialized for restricted code, which cannot make the call
+        */
+        static *code owner_call = HttpClientConnectionManager::initOwnerCall();
+
+        #! True if code that no sandbox governs created the manager: only then its steps run in @ref owner_call
+        /** What a sandboxed owner's manager makes belongs to that sandbox, as the manager itself does; this includes a
+            trusted (governed) sandbox, whose interrupts and limits apply as well
+        */
+        bool host_owned = !SandboxManager::isSandboxed();
 
         #! The ID of the Program whose code owns the manager, if known (qore#7544)
         /** The creator of the manager, or the code that took the proof that it was created with: the code of that
@@ -1581,10 +1608,139 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
     }
 
-    #! Grants the exemption of the manager's own creations, if its creator passed its caller check (qore#6981)
+    #! Creates the call in which the manager makes what it keeps; see @ref owner_call
+    /** @return the call, or nothing if it cannot be created, as the module is initialized for restricted code: what
+        the manager makes for a caller then belongs to that caller
+    */
+    private:internal static *code initOwnerCall() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall",
+                owner_step, True);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
+        }
+    }
+
+    #! Runs a step that makes or submits something that the manager keeps, so that it belongs to the manager's owner
+    /** The step runs in the thread of the caller, but nothing of the caller's sandbox governs it except for its
+        network and filesystem policy (see @ref owner_call; qore#9806).  The step completes once it has begun: an
+        interrupt, a cancellation or a limit of the caller is raised after it.  A step must therefore not wait, and
+        must not keep anything that the caller gave the manager other than plain data.  The arguments are evaluated by
+        the caller.
+
+        The connections, their submission, the pool and the watches of the races must be made here: requests of other
+        callers fail otherwise.  The other objects (the notifiers, the waiters for a slot, the authenticators, the
+        async races and their timers) are made here as a rule for all that the manager keeps, although no failure is
+        known if a caller makes them.
+
+        @param step the step; see @ref runOwnerStep()
+        @param args the arguments of the step
+
+        @return the result of the step
+    */
+    private:internal auto ownerStep(string step, *softlist<auto> args) {
+        # the call is needed only if a sandbox governs the calling code, also a trusted (governed) one
+        if (host_owned && owner_call && SandboxManager::isSandboxed()) {
+            return defer_thread_cancel(owner_call, self, step, args);
+        }
+        return runStep(step, args);
+    }
+
+    #! Creates the call for the steps of a race of protocols that run after the call of the request that starts it
+    /** The later candidates of the race are started on a callback worker, where no caller's policy applies: the call
+        keeps the network and filesystem policy of the calling code, so that they are not made to an address either
+        that this code may not connect to.
+
+        It is created for every race of the host's manager: the policy of a caller also applies to code that no sandbox
+        governs, in a trusted build that keeps this policy.
+
+        @return the call for @ref raceStep(), or nothing if the manager belongs to a sandbox
+    */
+    private:internal *code newRaceCall() {
+        if (host_owned && owner_call) {
+            return owner_call(self, "race-call");
+        }
+    }
+
+    #! Runs a step that starts a candidate of a race of protocols; see @ref newRaceCall() and @ref ownerStep()
+    private:internal auto raceStep(*code race_call, string step, *softlist<auto> args) {
+        return race_call ? race_call(self, step, args) : ownerStep(step, args);
+    }
+
+    #! The callback of @ref owner_call: runs a step of a manager; see @ref runStep()
+    private:internal static auto runOwnerStep(HttpClientConnectionManager mgr, string step, *list<auto> args) {
+        return mgr.runStep(step, args);
+    }
+
+    #! The steps that make or submit what the manager keeps; called by @ref ownerStep() and @ref raceStep() only
+    /** This is a method of the manager, as what a static method of a module makes does not belong to the sandbox that
+        governs the calling code: a manager of a sandbox would not own its connections.
+
+        @param step the name of the step
+        @param args the arguments of the step
+    */
+    private:internal auto runStep(string step, *list<auto> args) {
+        switch (step) {
+            case "h1-connection": {
+                HttpClientCallerExemption exemption(owner_pgm_id);
+                return new Http1ClientConnection(args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+                    args[7], args[8], args[9], args[10], args[11], args[12]);
+            }
+            case "h2-connection": {
+                HttpClientCallerExemption exemption(owner_pgm_id);
+                return new Http2ClientConnection(args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+                    args[7], args[8], args[9], args[10], args[11], args[12], args[13]);
+            }
+            case "h3-connection": {
+                HttpClientCallerExemption exemption(owner_pgm_id);
+                return new Http3ClientConnection(args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+                    args[7], args[8], args[9], args[10], args[11], args[12], args[13]);
+            }
+            case "submit":
+                return submitConnectionToControllerIntern(args[0], args[1], args[2]);
+            case "pool":
+                return addToPoolLocked(args[0], args[1]);
+            case "notifier":
+                return new EventNotifier();
+            case "slot-waiter":
+                return new HttpClientSlotWaiter();
+            case "authenticator":
+                return new HttpAuthenticator(args[0], args[1]);
+            case "async-race":
+                return new AsyncRace();
+            case "race-call": {
+                *code race_call = HttpClientConnectionManager::initOwnerCall();
+                # without the call, the later candidates would be started without the policy of the caller
+                if (!race_call) {
+                    throw "HTTPCLIENT-INTERNAL-ERROR", "the policy of the calling code cannot be kept for the later "
+                        "candidates of a race of protocols";
+                }
+                return race_call;
+            }
+            case "race-h2":
+                return startRaceH2(args[0]);
+            case "race-h1":
+                return startRaceH1(args[0]);
+            case "background-race-h1":
+                return heStartH1Leg(args[0], args[1]);
+            case "stagger-timer":
+                return armAsyncRaceStaggerTimerIntern(args[0], args[1]);
+            case "recheck-timer":
+                return armAsyncRaceRecheckTimerIntern(args[0]);
+            case "watch-async-race":
+                return heWatchAsyncRaceIntern(args[0]);
+            case "watch-background-race":
+                return heWatchBackgroundRaceIntern(args[0], args[1], args[2]);
+        }
+        throw "HTTPCLIENT-INTERNAL-ERROR", sprintf("unknown step %y of a connection manager", step);
+    }
+
+    #! Checks that the manager may create a connection, before it is created with an exemption (qore#6981)
     /** @throw PERMISSION-DENIED the creator of the manager did not pass its caller check
     */
-    private:internal HttpClientCallerExemption getExemption(hash<auto> url_info, *hash<auto> proxy_info) {
+    private:internal checkConnectionCreation(hash<auto> url_info, *hash<auto> proxy_info) {
         if (!creator_checked) {
             throw "PERMISSION-DENIED", "the HTTP client connection manager was not created by code that passed its "
                 "caller check, so it does not create connections";
@@ -1606,8 +1762,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     "locations";
             }
         }
-        # the connection is the owner's of the manager (qore#7544)
-        return new HttpClientCallerExemption(owner_pgm_id);
     }
 
     #! Destructor - closes all connections
@@ -3420,7 +3574,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         on_exit HttpClientDeferredLog::unlock(al);
         *HttpAuthenticator auth = authenticators{key};
         if (!auth || !auth.hasCredentials(credentials.username, credentials.password)) {
-            auth = authenticators{key} = new HttpAuthenticator(credentials.username, credentials.password);
+            auth = authenticators{key} = ownerStep("authenticator", (credentials.username, credentials.password));
         }
         return auth;
     }
@@ -5597,6 +5751,8 @@ printf("%d connection(s) migrated\n", migrated);
         *HttpClientConnection live_conn;
         {
             RWLock al = HttpClientDeferredLog::readLock(pool_lock);
+            # an interrupt can be raised when the lock is released (qore#9806)
+            on_error releaseUnhandedReservation(live_conn);
             # the unlock passes the messages logged under the lock on, and raises no exception of the logger
             on_exit HttpClientDeferredLog::readUnlock(al);
             if (shutdown) {
@@ -5660,6 +5816,8 @@ printf("%d connection(s) migrated\n", migrated);
         if (pool.hasKey(key)) {
             list<HttpClientConnection> live = ();
             *HttpClientConnection reusable;
+            # an interrupt can end the scan after a stream was reserved (qore#9806)
+            on_error releaseUnhandedReservation(reusable);
             foreach HttpClientConnection conn in (pool{key}) {
                 if (isConnectionEvictableAtCheckout(conn)) {
                     push checkout_evictions, conn;
@@ -5713,27 +5871,31 @@ printf("%d connection(s) migrated\n", migrated);
                     # the places are held by creations in progress, one of which can end without a connection:
                     # the request waits for a place, behind the requests that wait already (a request waits
                     # only while a creation is in progress: the last one to end wakes the requests that wait)
-                    slot_waiter = new HttpClientSlotWaiter();
+                    slot_waiter = ownerStep("slot-waiter");
                     if (single_waiters{key}) {
                         push single_waiters{key}, slot_waiter;
                     } else {
                         single_waiters{key} = (slot_waiter,);
                     }
-                } else {
-                    HttpClientConnection best = reserveAtLimitLocked(key);
+                } else if (*HttpClientConnection best = reserveAtLimitLocked(key, single_creations{key} ?? 0)) {
                     from_pool = True;
                     handed_out = best;
                     return best;
+                } else {
+                    # a connection closed after it was counted: its place is free
+                    single_creations{key} = (single_creations{key} ?? 0) + 1;
+                    slot = True;
                 }
             }
         } else if (atConnectionLimitLocked(key)) {
             # Check capacity (but don't create connection under lock)
             # Skip cap when max_connections_per_host == 0 (unlimited); the limit counts the open connections
             # that can take requests, as every check of it does (see atConnectionLimitLocked(); qore#8960)
-            HttpClientConnection best = reserveAtLimitLocked(key);
-            from_pool = True;
-            handed_out = best;
-            return best;
+            if (*HttpClientConnection best = reserveAtLimitLocked(key)) {
+                from_pool = True;
+                handed_out = best;
+                return best;
+            }
         }
     }
 
@@ -5777,14 +5939,8 @@ printf("%d connection(s) migrated\n", migrated);
             grantSingleSlotsLocked(key);
         }
         if (!atConnectionLimitLocked(key)) {
-            if (!pool.hasKey(key)) {
-                pool{key} = ();
-            }
-            push pool{key}, conn;
             pooled = True;
-
-            conn.setControllerRef(controller);
-            submitConnectionToController(key, conn);
+            ownerStep("pool", (key, conn));
 
             # Reserve a stream slot for the creator thread under the same lock
             # so the pool-scan path (holding only the read lock) cannot grab the
@@ -5812,6 +5968,19 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
         return False;
+    }
+
+    #! Adds a new connection to the pool and submits it, under the pool's lock; a step of @ref ownerStep()
+    /** In one step, so that an interrupt of the caller cannot leave a connection in the pool that was not submitted
+        (qore#9806)
+    */
+    private:internal addToPoolLocked(string key, HttpClientConnection conn) {
+        if (!pool.hasKey(key)) {
+            pool{key} = ();
+        }
+        push pool{key}, conn;
+        conn.setControllerRef(controller);
+        submitConnectionToController(key, conn);
     }
 
     #! Creates the connection of a request that found no pooled connection that can take it, or waits for one
@@ -6176,15 +6345,16 @@ printf("%d connection(s) migrated\n", migrated);
     #! Internal: creates an HTTP/1.1 connection with the exemption of the manager's own creations (qore#6981)
     /** The caller evaluates everything that the connection is given (such as the proxy authorization, which can run
         code of the manager's creator), so no other code runs while the exemption is held; see
-        HttpClientCallerExemption
+        HttpClientCallerExemption.  The connection belongs to the owner of the manager, whoever's request needs it
+        (see @ref ownerStep(); qore#9806)
     */
     private:internal Http1ClientConnection newHttp1Connection(hash<auto> url_info, *hash<auto> proxy_info) {
         hash<auto> target = getTlsTarget(url_info);
-        HttpClientCallerExemption exemption = getExemption(url_info, proxy_info);
-        return new Http1ClientConnection(target, opts.connect_timeout, logger, 1, getConnectionVerifyMode(url_info),
-            getConnectionAcceptAll(url_info), proxy_info, getConnectionClientCert(url_info),
-            getConnectionClientKey(url_info), opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store,
-            getConnectionPinnedCert(url_info));
+        checkConnectionCreation(url_info, proxy_info);
+        return ownerStep("h1-connection", (target, opts.connect_timeout, logger, 1,
+            getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info), proxy_info,
+            getConnectionClientCert(url_info), getConnectionClientKey(url_info), opts.ssl_ca_file, opts.ssl_ca_path,
+            opts.ssl_trust_store, getConnectionPinnedCert(url_info)));
     }
 
     #! Internal: creates an HTTP/2 connection with the exemption of the manager's own creations (qore#6981)
@@ -6193,12 +6363,11 @@ printf("%d connection(s) migrated\n", migrated);
     private:internal Http2ClientConnection newHttp2Connection(hash<auto> url_info, *hash<auto> proxy_info,
             bool offer_http11) {
         hash<auto> target = getTlsTarget(url_info);
-        HttpClientCallerExemption exemption = getExemption(url_info, proxy_info);
-        return new Http2ClientConnection(target, opts.connect_timeout, logger,
+        checkConnectionCreation(url_info, proxy_info);
+        return ownerStep("h2-connection", (target, opts.connect_timeout, logger,
             opts.max_streams_per_connection, getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info),
-            proxy_info,
-            getConnectionClientCert(url_info), getConnectionClientKey(url_info),
-            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, offer_http11, getConnectionPinnedCert(url_info));
+            proxy_info, getConnectionClientCert(url_info), getConnectionClientKey(url_info), opts.ssl_ca_file,
+            opts.ssl_ca_path, opts.ssl_trust_store, offer_http11, getConnectionPinnedCert(url_info)));
     }
 
     #! Internal: creates an HTTP/3 connection with the exemption of the manager's own creations (qore#6981)
@@ -6206,11 +6375,11 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private:internal Http3ClientConnection newHttp3Connection(hash<auto> url_info, *list<int> avoid_families) {
         hash<auto> target = getTlsTarget(url_info);
-        HttpClientCallerExemption exemption = getExemption(url_info);
-        return new Http3ClientConnection(target, opts.connect_timeout, logger,
+        checkConnectionCreation(url_info);
+        return ownerStep("h3-connection", (target, opts.connect_timeout, logger,
             opts.max_streams_per_connection, getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info),
             getConnectionClientCert(url_info), getConnectionClientKey(url_info), opts.ssl_ca_file, opts.ssl_ca_path,
-            opts.ssl_trust_store, NOTHING, avoid_families, getConnectionPinnedCert(url_info));
+            opts.ssl_trust_store, NOTHING, avoid_families, getConnectionPinnedCert(url_info)));
     }
 
     #! Internal: creates a connection for an explicitly selected or cached protocol
@@ -6683,7 +6852,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
 
         # Wait for H3 with stagger timeout using poll on the connection's notifier
-        EventNotifier h3_notifier();
+        EventNotifier h3_notifier = ownerStep("notifier");
         bool h3_queued = h3conn.registerReadyNotifier(notifier: h3_notifier);
         if (!h3_queued) {
             # Already decided (ready or failed)
@@ -6733,7 +6902,7 @@ printf("%d connection(s) migrated\n", migrated);
         submitConnectionToController(key, h2conn);
 
         # Race: register the notifier on every candidate; it is signaled when any of them settles
-        EventNotifier race_notifier();
+        EventNotifier race_notifier = ownerStep("notifier");
         h3conn.registerReadyNotifier(notifier: race_notifier);
         h2conn.registerReadyNotifier(notifier: race_notifier);
 
@@ -6909,6 +7078,11 @@ printf("%d connection(s) migrated\n", migrated);
         }
         in_flight.inc();
         try {
+            if (*code race_call = newRaceCall()) {
+                Mutex al = HttpClientDeferredLog::lock(create_mutex);
+                on_exit HttpClientDeferredLog::unlock(al);
+                bg_races{claim}.race_call = race_call;
+            }
             heWatchBackgroundRace(claim, race_notifier, race_deadline);
         } catch (hash<ExceptionInfo> ex) {
             # the race cannot be watched: it ends here
@@ -6933,6 +7107,11 @@ printf("%d connection(s) migrated\n", migrated);
         @param race_deadline the race's bound on the monotonic clock in microseconds
     */
     private heWatchBackgroundRace(int claim, EventNotifier race_notifier, int race_deadline) {
+        ownerStep("watch-background-race", (claim, race_notifier, race_deadline));
+    }
+
+    #! Internal: watches the notifier of a background race as the manager's own code; see heWatchBackgroundRace()
+    private:internal heWatchBackgroundRaceIntern(int claim, EventNotifier race_notifier, int race_deadline) {
         int seq;
         {
             Mutex al = HttpClientDeferredLog::lock(create_mutex);
@@ -7089,7 +7268,7 @@ printf("%d connection(s) migrated\n", migrated);
                 }
                 # as in heRunRace(): HTTP/1.1 starts at once when the server refuses HTTP/2 via ALPN
                 if (!h1conn && heH2RefusedViaAlpn(h2conn)) {
-                    h1conn = heStartH1Leg(race.url_info, key);
+                    h1conn = raceStep(race.race_call, "background-race-h1", (race.url_info, key));
                     h1conn.registerReadyNotifier(notifier: race_notifier);
                     race_deadline = clock_get_monotonic_us() + (opts.connect_timeout + AsyncQueueSafetyGraceMs) * 1000;
                     {
@@ -7713,6 +7892,10 @@ printf("%d connection(s) migrated\n", migrated);
     private *HttpClientConnection pickPooledConnectionLocked(string key,
             reference<list<HttpClientConnection>> dead_conns, bool reserve) {
         *HttpClientConnection found;
+        # an interrupt can end the scan after a stream was reserved (qore#9806)
+        on_error if (reserve) {
+            releaseUnhandedReservation(found);
+        }
         foreach HttpClientConnection conn in (pool{key}) {
             if (isConnectionEvictableAtCheckout(conn)) {
                 push dead_conns, conn;
@@ -7874,7 +8057,7 @@ printf("%d connection(s) migrated\n", migrated);
         @note Caller holds async_race_lock.
     */
     private EventNotifier joinAsyncRaceLocked(AsyncRace race, reference<*HttpClientConnection> conn_out) {
-        EventNotifier n();
+        EventNotifier n = ownerStep("notifier");
         push race.waiters, n;
         conn_out = race.h3conn;
         return n;
@@ -7986,13 +8169,8 @@ printf("%d connection(s) migrated\n", migrated);
                 "(max_connections_per_host %d)", http_client_msg_key(key), opts.max_connections_per_host);
             pooled_conn = takeAtLimitForAsyncLocked(key);
             if (!pooled_conn) {
-                if (!pool.hasKey(key)) {
-                    pool{key} = ();
-                }
-                push pool{key}, new_conn;
                 pooled = True;
-                new_conn.setControllerRef(controller);
-                submitConnectionToController(key, new_conn);
+                ownerStep("pool", (key, new_conn));
                 # Reserve+release under the same lock so the pool-scan path can't
                 # grab the sole slot mid-insert (mirrors the sync tail); released
                 # immediately because the async caller holds no StreamHandle —
@@ -8058,8 +8236,10 @@ printf("%d connection(s) migrated\n", migrated);
         if (!atConnectionLimitLocked(key)) {
             return;
         }
-        HttpClientConnection conn = reserveAtLimitLocked(key);
-        conn.releaseStreamReservation();
+        *HttpClientConnection conn = reserveAtLimitLocked(key);
+        if (conn) {
+            conn.releaseStreamReservation();
+        }
         return conn;
     }
 
@@ -8121,7 +8301,9 @@ printf("%d connection(s) migrated\n", migrated);
             return startSingleConnectionAsync(url_info, key, "h2", pinned, \conn_out);
         }
 
-        AsyncRace race();
+        # the race belongs to the manager, which goes on driving it if the caller is interrupted (qore#9806)
+        AsyncRace race = ownerStep("async-race");
+        race.race_call = newRaceCall();
         race.h3conn = h3conn;
         race.phase = "stagger";
         race.started = now_us();
@@ -8152,17 +8334,7 @@ printf("%d connection(s) migrated\n", migrated);
         # race's notifier, so that the next step starts H2 even if H3 never
         # settles.  The callback runs on a controller worker thread.
         int HappyEyeballsStaggerMs = 100;
-        race.stagger_timer_id = controller.addTimerDelay(
-            milliseconds(HappyEyeballsStaggerMs),
-            sub () {
-                Mutex al = HttpClientDeferredLog::lock(async_race_lock);
-                on_exit HttpClientDeferredLog::unlock(al);
-                if (async_races{key} !== race) {
-                    return;
-                }
-                race.stagger_fired = True;
-                race.race_notifier.notify();
-            });
+        ownerStep("stagger-timer", (race, HappyEyeballsStaggerMs));
 
         # Immediate authoritative check (H3 may have settled already).
         bool ended;
@@ -8175,7 +8347,7 @@ printf("%d connection(s) migrated\n", migrated);
             # the winner was not pooled, as the pool of the origin is full: the HTTP/3 candidate lost the race (or was
             # the winner), and the caller, when it acquires the connection again, gets a pooled one
             conn_out = race.h3conn;
-            EventNotifier n();
+            EventNotifier n = ownerStep("notifier");
             n.notify();
             return n;
         }
@@ -8185,6 +8357,23 @@ printf("%d connection(s) migrated\n", migrated);
         race.driven = True;
         driven_race = race;
         return n;
+    }
+
+    #! Internal: arms the stagger timer of an async race; a step of @ref ownerStep()
+    /** @note Caller holds async_race_lock. */
+    private:internal armAsyncRaceStaggerTimerIntern(AsyncRace race, int stagger_ms) {
+        string key = race.key;
+        race.stagger_timer_id = controller.addTimerDelay(
+            milliseconds(stagger_ms),
+            sub () {
+                Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+                on_exit HttpClientDeferredLog::unlock(al);
+                if (async_races{key} !== race) {
+                    return;
+                }
+                race.stagger_fired = True;
+                race.race_notifier.notify();
+            });
     }
 
     #! Internal: takes a step of an async happy-eyeballs race
@@ -8311,7 +8500,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private heWatchAsyncRace(AsyncRace race) {
         try {
-            defer_thread_cancel(\heWatchAsyncRaceIntern(), race);
+            defer_thread_cancel(\ownerStep(), "watch-async-race", (race,));
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s cannot be watched: %s: %s",
                 http_client_msg_key(race.key), ex.err, log_get_masked_exception_desc(ex));
@@ -8320,7 +8509,7 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: arms the watch of an async race; see @ref heWatchAsyncRace()
-    private heWatchAsyncRaceIntern(AsyncRace race) {
+    private:internal heWatchAsyncRaceIntern(AsyncRace race) {
         int seq;
         int wait_ms;
         {
@@ -8594,11 +8783,7 @@ printf("%d connection(s) migrated\n", migrated);
     private heStartAsyncLeg(AsyncRace race, string protocol) {
         @assert(protocol == "h2" || protocol == "h1");
         try {
-            if (protocol == "h2") {
-                startRaceH2(race);
-            } else {
-                startRaceH1(race);
-            }
+            raceStep(race.race_call, "race-" + protocol, (race,));
         } catch (hash<ExceptionInfo> ex) {
             # a cleanup: it completes with a pending cancellation of the thread deferred, so that the race's claim of
             # the creation is released (qore#8891); the waiters see the error (qore#8913)
@@ -8640,6 +8825,12 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private armAsyncRaceRecheckTimer(AsyncRace race) {
         heAbandonRaceRecheckTimer(race);
+        ownerStep("recheck-timer", (race,));
+    }
+
+    #! Internal: arms the recheck timer of an async race; a step of @ref ownerStep()
+    /** @note Caller holds async_race_lock. */
+    private:internal armAsyncRaceRecheckTimerIntern(AsyncRace race) {
         string key = race.key;
         race.race_recheck_timer_id = controller.addTimerDelay(
             milliseconds(AsyncHappyEyeballsRaceRecheckMs),
@@ -9002,8 +9193,11 @@ printf("%d connection(s) migrated\n", migrated);
         (@ref getConnection()) and the async callers (@ref takeAtLimitForAsyncLocked()) share it (qore#8964).
 
         @param key the pool key
+        @param creating the number of connections being created that take places of the limit
 
-        @return the connection, with a stream reserved for the caller
+        @return the connection, with a stream reserved for the caller, or @ref nothing if a connection closed since the
+        caller found the limit reached, so that there is a place for a new one: the I/O thread closes a connection
+        without the pool's lock
 
         @throw HTTPCLIENT-CAPACITY-ERROR no pooled connection can take a request
         @throw NETWORK-ACCESS-DENIED no pooled connection can take a request, and the sandbox of the calling code
@@ -9011,7 +9205,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @note Caller holds pool_lock for writing.
     */
-    private HttpClientConnection reserveAtLimitLocked(string key) {
+    private *HttpClientConnection reserveAtLimitLocked(string key, int creating = 0) {
         list<HttpClientConnection> candidates;
         *HttpClientConnection sandbox_refused;
         int min_streams = MAXINT;
@@ -9046,8 +9240,12 @@ printf("%d connection(s) migrated\n", migrated);
             # no further connection can be opened, and the sandbox does not allow the open ones: raise its denial
             sandbox_refused.checkSandboxUse();
         }
+        int open = countOpenPooledLocked(key);
+        if (open + creating < opts.max_connections_per_host) {
+            return;
+        }
         throw "HTTPCLIENT-CAPACITY-ERROR", sprintf("all %d connections to %s have reached the concurrent stream limit",
-            countOpenPooledLocked(key), http_client_msg_key(key));
+            open, http_client_msg_key(key));
     }
 
     #! Internal: returns the number of open connections in the pool of a key that can take new requests
@@ -9160,6 +9358,13 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private submitConnectionToController(string key, HttpClientConnection conn,
             bool initial = True) {
+        ownerStep("submit", (key, conn, initial));
+    }
+
+    #! Internal: submits a connection to the controller as the manager's own code; see submitConnectionToController()
+    /** The operation runs for the manager, whoever's request opened the connection (qore#9806)
+    */
+    private:internal submitConnectionToControllerIntern(string key, HttpClientConnection conn, bool initial) {
         HttpClientPollOperation op = conn.getPollOperation();
         # the socket of the poll operation, the object that HttpClientConnection::getSocket() returns as well, which
         # a caller takes over with it after a 101 response (qore#7500)
