@@ -6378,8 +6378,8 @@ upsert(row_hash);
         first row passed and executed for the remaining rows with a prepared statement.
 
         A list as the value of one row, which is a list in the list of a column, is refused before any row is updated,
-        with every driver and also for an array column of PostgreSQL (see @ref where_clauses_lists); only the
-        \c vector and \c halfvec columns of PostgreSQL take a list for each row, with the native \c pgsql driver. The
+        with every driver (see @ref where_clauses_lists); only the array, \c vector and \c halfvec columns of
+        PostgreSQL take a list for each row, with the native \c pgsql driver. The
         first column of
         \a set_data tells if lists of rows or a single row is given. If it has a single value and a list, also one with
         a single element, is given in \a cond_data:

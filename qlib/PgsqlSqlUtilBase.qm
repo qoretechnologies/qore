@@ -83,7 +83,7 @@ module PgsqlSqlUtilBase {
     A list of numbers for a \c vector or \c halfvec column is refused in a where clause and in an update; give a bind
     hash instead: <tt>{"embedding": {"^pgtype^": "vector", "^value^": (1.0, 2.0)}}</tt> in an update and
     <tt>{"embedding": op_eq({"^pgtype^": "vector", "^value^": (1.0, 2.0)})}</tt> in a where clause. The closure of
-    \c getBulkUpdateClosure() takes one list of numbers per row for such a column, but no list for a row of an array
+    \c getBulkUpdateClosure() takes one list of numbers per row for such a column, and one array per row for an array
     column.
 
     @section pgsql_schema_scope Schema Scope of Object Names
@@ -332,8 +332,8 @@ $function$
     - an operator other than equality raises \c WHERE-ERROR for a list given for an array column, which was not handled
       as one value; see @ref pgsql_array_column_values
     - the closure of \c getBulkUpdateClosure() refuses a list as the value of one row, also a list in the condition with
-      a single value to set, before any row is updated, except for \c vector and \c halfvec columns, whose value is a
-      list; see
+      a single value to set, before any row is updated, except for array, \c vector and \c halfvec columns, whose
+      value is a list; see
       @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
 
@@ -8702,6 +8702,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
                 }
             }
+            # refuse a list for a row of any other column before the first row is updated
+            checkBulkUpdateLists((map {$1.key: $1.value}, set_data.pairIterator(), !isArrayColumn(columns, $1.key)),
+                (map {$1.key: $1.value}, cond_data.pairIterator(), !isArrayColumn(columns, $1.key)));
             int count = 0;
             for (int idx = 0; idx < size; ++idx) {
                 hash<auto> row = map {$1.key: $1.value[idx]}, set_data.pairIterator();
@@ -8716,8 +8719,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     /** Generates an efficient UPDATE ... FROM (SELECT unnest(...)) WHERE ... statement that processes
         all rows in a single SQL execution. Rows with PostgreSQL array columns are updated individually
         so that the elements of each array stay together. For a bulk update, supply one array per row
-        for each array column. If a later row is rejected, earlier updates remain in the transaction
-        until you roll it back.
+        for each array column. A list for a row of any other column is refused before any row is updated. If the
+        database or the driver rejects a later row, earlier updates remain in the transaction until you roll it back.
 
         @param example_set an example single-row hash of SET column values
         @param example_cond an example single-row hash of WHERE condition values
