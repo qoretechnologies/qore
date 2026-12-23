@@ -219,6 +219,10 @@ total(strs);    # calls total(list<string>), which gets a list<string>
 
     When resolving an overloaded method in a class hierarchy, the first method that matches the arguments is selected, so even if a better match might be declared in a parent class, if any method variant matches in a class, then that class's method is used.  The same rules are used with parse-time resolution as at runtime.  A variant that would leave an argument with a value unused does not count as a match here: a parent class variant that takes all the arguments is selected before it (see @ref overloading_extra_args).
 
+    If several variants in the same class match, the parser considers all of them before moving to a parent.
+    If it cannot decide between them, the call is resolved at run time, even when a parent declares an exact
+    match for the argument types.  An explicit call such as <tt>Parent::method(arg)</tt> starts at the named class.
+
     When a class hierarchy has static and normal methods with the same name, the method is found by its name before
     the arguments are matched:
     - a call or call reference with a class prefix (<tt>Class::name()</tt>) finds a static method with that name
