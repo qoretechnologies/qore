@@ -11515,7 +11515,7 @@ public:
         // we skip op_lock here.  Acquiring it would be wasted work and also
         // risk asserting under a debug mutex if the lock is ever promoted.
         ExceptionSink xsink;
-        closeSubmittedConnection();
+        endSubmittedRequest();
         clearPendingUnlocked(&xsink);
         if (future) {
             future->deref(&xsink);
@@ -11820,7 +11820,7 @@ public:
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
-            closeSubmittedConnection();
+            endSubmittedRequest();
             return nullptr;
         }
 
@@ -11859,7 +11859,7 @@ public:
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
-                closeSubmittedConnection();
+                endSubmittedRequest();
                 return nullptr;
             }
             // the connection is installed here, on the thread that drives the operation
@@ -11884,7 +11884,7 @@ public:
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
-                closeSubmittedConnection();
+                endSubmittedRequest();
                 return nullptr;
             }
             phase = next_phase;
@@ -11903,7 +11903,7 @@ public:
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
-                closeSubmittedConnection();
+                endSubmittedRequest();
                 return nullptr;
             }
             // follow a redirect response; a redirect that is followed starts the next request
@@ -11928,7 +11928,7 @@ public:
                 done = true;
                 phase = Phase::DONE;
                 clearPendingUnlocked(xsink);
-                closeSubmittedConnection();
+                endSubmittedRequest();
                 return nullptr;
             }
             done = true;
@@ -11964,7 +11964,7 @@ public:
                 pv.discard(&peek_xsink);
                 peek_xsink.clear();
             }
-            closeSubmittedConnection();
+            endSubmittedRequest();
             // If the future was rejected (error), surface the error.
             // Map HTTP1-ABORT to SOCKET-NOT-OPEN only when a user-initiated
             // disconnect closed the operation's manager (see reportsDisconnect()).
@@ -12511,7 +12511,7 @@ public:
         if (redirect_ended && redirect_ended->load(std::memory_order_acquire)) {
             releaseSubmittedConnection();
         } else {
-            closeSubmittedConnection();
+            endSubmittedRequest();
         }
 
         QoreValue hv = resp->getKeyValue("headers");
@@ -12978,7 +12978,7 @@ public:
         done = true;
         phase = Phase::DONE;
         clearPendingUnlocked(xsink);
-        closeSubmittedConnection();
+        endSubmittedRequest();
         cleanup(xsink);
     }
 
@@ -13097,41 +13097,38 @@ public:
         return false;
     }
 
-    //! Closes the connection of a streaming request that has ended, and releases it
-    /** The pool of the request's manager decides which thread closes the connection, as a second closeConnection()
-        must not run beside the first (#5814): the thread that takes the connection from the pool, with the pool's
-        lock held.  A disconnect or the deletion of the client takes it in closeAll(), also from a manager that was
-        retired.  A connection that is not in the pool any more is closed by the thread that took it, or by its last
-        release.  A connection that another request is closing (invalidated, not closed yet) is left to that request,
-        which evicts it.  Called with op_lock held or in the destructor, never with a lock of the manager or of the
-        client.
+    //! Ends the request of a streaming operation that has ended, and releases its connection
+    /** The connection can have requests of other threads by now, so it is closed only if this request still needs it
+        to be (qore#9723); see HttpClientConnectionManagerBase::abandonRequest():
+        - the response was received to its end: nothing is done, as the connection may already serve another request
+        - HTTP/2 and HTTP/3: only the stream of the request is ended; the connection is closed if that fails, as the
+          server could send the data of the stream without end
+        - HTTP/1.1 otherwise: the connection is closed, as the rest of the response would precede the next one; the
+          connection takes no other request from the decision on
 
-        On an HTTP/2 connection of a persistent client, which has no other one, only the stream of the request is
-        ended (qore#9677).  An HTTP/3 connection is closed: a QUIC stream cannot be cancelled on the I/O threads and
-        the callback workers, which can drive the operation (see QoreSocketObject::cancelQuicStream()).
+        A connection that is closed here is taken out of the pool.  The pool of the request's manager decides which
+        thread closes the connection, as a second closeConnection() must not run beside the first (#5814): the thread
+        that takes the connection from the pool, with the pool's lock held.  A disconnect or the deletion of the client
+        takes it in closeAll(), also from a manager that was retired.  A connection that is not in the pool any more is
+        closed by the thread that took it, or by its last release.  A connection that another thread is closing
+        (invalidated, not closed yet) ends its requests itself.  Called with op_lock held or in the destructor, never
+        with a lock of the manager or of the client.
     */
-    void closeSubmittedConnection() {
+    void endSubmittedRequest() {
         if (!close_submitted_on_done || !submitted_conn) {
             return;
         }
-        ExceptionSink close_xsink;
-        if (!submitted_conn->isInvalidated() || submitted_conn->isClosed()) {
-            bool close = true;
-            if (request && request->pin && submitted_conn->getProtocol() == HttpClientProtocol::H2) {
-                submitted_conn->cancelRequest(submitted_stream_id, &close_xsink);
-                // the stream could not be ended: the server could send its data without end
-                close = (bool)close_xsink;
-                close_xsink.clear();
+        if (request) {
+            request->mgr->abandonRequest(submitted_conn, submitted_stream_id);
+        } else {
+            // the start call failed before it set the request; the pool drops the connection if it is closed here.  A
+            // cancellation of the thread is deferred, as in abandonRequest()
+            QoreCancelDeferralHelper cdh;
+            ExceptionSink cancel_xsink;
+            if (submitted_conn->cancelRequest(submitted_stream_id, &cancel_xsink) && cancel_xsink) {
+                submitted_conn->closeConnection(&cancel_xsink);
             }
-            if (!close) {
-                // the connection serves the next request of the client
-            } else if (request) {
-                request->mgr->closeAndEvict(submitted_conn, &close_xsink);
-            } else {
-                // the start call failed before it set the request, and no other thread has the operation
-                submitted_conn->closeConnection(&close_xsink);
-            }
-            close_xsink.clear();
+            cancel_xsink.clear();
         }
         releaseSubmittedConnection();
     }

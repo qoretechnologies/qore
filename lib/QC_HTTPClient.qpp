@@ -1973,15 +1973,18 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
 /** This method is intended for long-lived streaming responses where the caller
     only needs to validate the HTTP response headers, such as SSE connection
     checks.  The response body is not returned; the underlying streaming
-    request is closed after the headers are received.  This closes the connection, except for an HTTP/2
-    connection of a persistent client, where only the stream of the request ends: over HTTP/1.x and HTTP/3, a
-    persistent client has no connection after this call and raises \c PERSISTENCE-ERROR for its next request (see
-    @ref setPersistent()).
+    request is ended after the headers are received.
+
+    Only this request is ended, and never the request of another thread on the same connection.  Over HTTP/2 and
+    HTTP/3, the stream of the request is cancelled, and the connection stays open.  Over HTTP/1.x, the connection is
+    closed if the response has not been received to its end by then; a persistent client has no connection after that
+    and raises \c PERSISTENCE-ERROR for its next request (see @ref setPersistent()).  The connection stays open if the
+    whole response has been received, which is always the case for a response without a body: use a \c HEAD request if
+    the connection must stay open over HTTP/1.x.
 
     A redirect to the same origin is followed by a persistent client on its connection.  Over HTTP/1.x, the rest of the
     redirect response is read first, at most 1 MiB (or the maximum response body size if that is smaller); the operation
-    has no timeout of its own for it, as for the rest of the response.  Over HTTP/3, the redirect is not followed: the
-    connection is closed as described above, and the operation raises \c PERSISTENCE-ERROR.
+    has no timeout of its own for it, as for the rest of the response.
 
     @param method The HTTP method
     @param path The request path
@@ -4682,8 +4685,8 @@ httpclient.get("/session/data");
     The client also closes its connection, and stays persistent:
     - when it gives up a streamed response that is larger than its limit or cannot be decoded (see
       @ref readHTTPChunkedBody() and @ref readServerSentEvent())
-    - on an HTTP/1.x or HTTP/3 connection, when an operation returned by @ref startPollSendAndStream() has ended, as
-      the rest of the response is not read, and on an HTTP/3 connection when such an operation gets a redirect
+    - on an HTTP/1.x connection, when an operation returned by @ref startPollSendAndStream() ends before the whole
+      response was received, as the rest of the response is not read
     - when a request that another thread started before the client was persistent changes the client to HTTP/3 or back
       from it
 

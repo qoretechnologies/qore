@@ -737,15 +737,33 @@ bool Http3ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsin
     // was registered, which settles it once; qore#8214).  A stream that
     // already completed reports false and is left alone — the connection
     // stays in the pool untouched.
-    if (!op_ref->cancelStream(stream_id, xsink)) {
-        return false;
+    // Errors raised by code that the settled action runs are no errors of
+    // the cancel on the wire (qore#9723).
+    {
+        ExceptionSink action_xsink;
+        bool cancelled = op_ref->cancelStream(stream_id, &action_xsink);
+        action_xsink.clear();
+        if (!cancelled) {
+            return false;
+        }
     }
     // Then cancel the stream on the wire.  HTTP/3 multiplexes over QUIC, so
     // only this stream ends: concurrent streams on the same connection are
     // unaffected and the connection stays poolable.
     int64_t session_id = op_ref->getSessionId();
     if (session_id && sock_priv) {
-        sock_priv->cancelQuicStream(session_id, stream_id, xsink);
+#ifdef DEBUG
+        // tests simulate a stream that cannot be cancelled, as when there is no memory for it (qore#9723)
+        if (qore_dbg_http_hold(QoreDbgHttpHoldPoint::StreamCancelError)) {
+            xsink->raiseException("QUIC-ERROR", "injected error of the cancel of stream " QLLD, (int64)stream_id);
+            return true;
+        }
+#endif
+        // also called on the I/O threads and the callback workers, by the poll operations of HTTPClient (qore#9723)
+        qore_socket_object_private(sock_priv).cancelQuicStreamAsync(session_id, stream_id, xsink);
+        // the call above returns, on every thread, when the stream was cancelled (or the caller closes the connection, if
+        // it raised an exception): this client is done with the stream, so the session keeps no record of its cancel or
+        // of a reset by the server (qore#9829)
         qore_socket_object_private(sock_priv).releaseQuicStream(session_id, stream_id);
     }
     return true;

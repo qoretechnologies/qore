@@ -4915,10 +4915,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             takeCancelledUsageLocked(cancel_send_bytes, cancel_send_us, cancel_recv_bytes, cancel_recv_us);
         }
         stream_action = nullptr;
-        --active_stream_count;
 
         if (req_state == ReqState::IDLE) {
             // Request hasn't started sending yet - safe to cancel
+            --active_stream_count;
             active_sid = 0;
             active_method.clear();
             active_upgrade = false;
@@ -4928,7 +4928,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
             }
         } else {
             // Request is in flight - must close connection to avoid
-            // corrupting protocol state
+            // corrupting protocol state.  The stream keeps its place until the
+            // operation is closed (notifyPendingStreams() releases it then):
+            // the connection takes no request of another thread in between,
+            // which the close would end with the error of this one (qore#9723)
             in_flight = true;
         }
     }
@@ -4954,6 +4957,10 @@ bool Http1ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     // (send_failure_pending) belongs to the I/O thread, and the cancel is what the operation reports.
     if (in_flight) {
         printd(5, "Http1ClientPollOperationPriv::cancelStream() in-flight - closing connection\n");
+#ifdef DEBUG
+        // the request has been given up, and the connection is not closed yet (qore#9723)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1CancelInFlight, *self);
+#endif
         publishError("HTTP1-CANCELLED", "connection closed due to in-flight cancellation", nullptr, xsink);
     }
 

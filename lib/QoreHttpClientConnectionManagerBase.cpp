@@ -1990,8 +1990,12 @@ void HttpClientConnectionManagerBase::abandonRequest(HttpClientConnectionBase* c
         // connection now instead of leaving it for the next checkout to
         // notice, so the pool never hands out a connection whose peer state
         // we cannot account for.  A multiplexed connection that reset only
-        // this stream is still healthy and stays in the pool.
-        if (conn->isClosed()) {
+        // this stream is still healthy and stays in the pool.  If the stream
+        // could not be reset, the peer goes on sending a response that nobody
+        // reads, without end for an endless one, and the stream keeps one of
+        // the places that the peer grants: such a connection is closed, too
+        // (qore#9723).
+        if (cleanup_xsink || conn->isClosed()) {
             closeAndEvict(conn, &cleanup_xsink);
         }
     }

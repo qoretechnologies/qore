@@ -1515,20 +1515,21 @@ sub stop() {
         }
         foreach string how in ("disconnect", "delete", "retired disconnect", "retired delete") {
             on_exit call_function("dbg_http_hold_clear");
-            RawHttp2Listener listener();
+            Socket listener();
+            listener.bindINET("127.0.0.1", "0", True);
+            listener.listen();
             on_exit listener.close();
-            HTTPClient hc({"url": listener.getUrl(), "timeout": 30s});
-            hc.setHttp2Mode("h2c");
+            HTTPClient hc({"url": "http://127.0.0.1:" + listener.getSocketInfo().port, "timeout": 30s});
             HeldPoll poll();
             poll.op = hc.startPollSendAndStream("GET", "/x");
-            RawHttp2Connection conn = listener.accept(HangGuard);
+            Socket conn = listener.accept(HangGuard);
             while (poll.op.getState() == "connecting") {
                 *hash<SocketPollInfo> info = poll.op.continuePoll();
                 if (poll.op.getState() == "connecting") {
                     Socket::poll((info,), HangGuard);
                 }
             }
-            int stream_id = conn.readRequest(HangGuard);
+            conn.readHTTPHeader(HangGuard);
             if (how =~ /retired/) {
                 # a request with other settings replaces the manager, which is retired with the connection in its pool
                 hc.setTimeout(29s);
@@ -1536,8 +1537,8 @@ sub stop() {
                 hc.setHttp2Mode("disabled");
                 hc.get("/fast");
             }
-            # the operation ends with the headers, and closes its connection
-            conn.respondHeaders(stream_id);
+            # the operation ends with the headers, and closes its connection, as the rest of the response is missing
+            conn.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\nstart");
             int closes = call_function("dbg_http_concurrent_closes");
             Counter reached(1);
             call_function("dbg_http_hold_at", "close", reached, poll.release);

@@ -60,6 +60,8 @@ class NumberingServer {
         string away;
         #! receives the number of each connection that ended
         Queue ended();
+        #! where the redirects whose response ends late lead
+        string late_target = "/ok";
     }
 
     private {
@@ -257,13 +259,15 @@ class NumberingServer {
                         s.send("56789");
                         continue;
                     case "/late-redirect":
-                        s.send("HTTP/1.1 302 X\r\nLocation: /ok\r\nContent-Length: 10\r\n\r\n01234");
+                        s.send("HTTP/1.1 302 X\r\nLocation: " + late_target
+                            + "\r\nContent-Length: 10\r\n\r\n01234");
                         held.dec();
                         release.waitForZero();
                         s.send("56789");
                         continue;
                     case "/late-chunked-redirect":
-                        s.send("HTTP/1.1 302 X\r\nLocation: /ok\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n01234\r\n");
+                        s.send("HTTP/1.1 302 X\r\nLocation: " + late_target
+                            + "\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n01234\r\n");
                         held.dec();
                         release.waitForZero();
                         s.send("5\r\n56789\r\n0\r\n\r\n");
@@ -736,7 +740,8 @@ public class HttpClientPersistentTest inherits QUnit::Test {
         srv.takeLog();
     }
 
-    #! the requests that end with the response header: the connection of an HTTP/1.x client is closed after them
+    #! the requests that end with the response header: the connection of an HTTP/1.x client is closed after them unless
+    #! the whole response was received by then
     private static string pollStream(HTTPClient hc, string path) {
         return string(drive(hc.startPollSendAndStream("GET", path)).code);
     }
@@ -758,18 +763,31 @@ public class HttpClientPersistentTest inherits QUnit::Test {
                 server.takeLog();
             }
 
-            # an operation that ends with the response header follows the redirect as well
-            HTTPClient hc = connected();
-            on_exit delete hc;
-            int id = server.getConnections();
-            hc.setPersistent();
-            assertEq("200", runLate(auto sub () { return pollStream(hc, path); }, path), path);
-            assertEq((id + " " + path, id + " /ok"), takeTargets(), path + ": poll stream");
-            # the rest of its last response is not read
-            waitEnded(id);
-            assertAllGone(hc, path + ": after startPollSendAndStream()");
-            assertTrue(hc.isPersistent(), path);
-            assertOtherConnection(hc, id, path);
+            # an operation that ends with the response header follows the redirect as well; the last response has no
+            # body, or one that does not end
+            foreach string target in (("/empty", "/large-unframed")) {
+                string label = path + " to " + target;
+                server.late_target = target;
+                on_exit server.late_target = "/ok";
+                HTTPClient hc = connected();
+                on_exit delete hc;
+                int id = server.getConnections();
+                hc.setPersistent();
+                assertEq("200", runLate(auto sub () { return pollStream(hc, path); }, label), label);
+                assertEq((id + " " + path, id + " " + target), takeTargets(), label + ": poll stream");
+                if (target == "/empty") {
+                    # the whole response was received (qore#9723)
+                    assertEq(string(id), hc.get("/ok"), label + ": the next request");
+                    assertTrue(hc.isPersistent(), label);
+                    server.takeLog();
+                    continue;
+                }
+                # the rest of its last response is not read
+                waitEnded(id);
+                assertAllGone(hc, label + ": after startPollSendAndStream()");
+                assertTrue(hc.isPersistent(), label);
+                assertOtherConnection(hc, id, label);
+            }
         }
 
         # a client that is not persistent does not wait for the rest: it uses another connection
@@ -2539,13 +2557,14 @@ public class HttpClientPersistentTest inherits QUnit::Test {
             HTTPClient hc(opts);
             on_exit delete hc;
             if (version == "3") {
-                # an HTTP/3 connection is closed with an operation that ends with the response header
+                # an HTTP/3 connection stays open after an operation that ends with the response header (qore#9723)
                 HTTPClient hc3(opts);
                 hc3.connect();
                 assertTrue(hc3.isHttp3Active());
                 hc3.setPersistent();
+                string id = hc3.get("/");
                 assertEq(200, drive(hc3.startPollSendAndStream("GET", "/")).code);
-                assertThrows(Gone, \hc3.get(), "/");
+                assertEq(id, hc3.get("/"), "the same connection");
                 assertTrue(hc3.isPersistent());
             }
             hc.connect();

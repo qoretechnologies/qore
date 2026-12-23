@@ -5999,6 +5999,11 @@ void QuicSession::releaseStream(int64_t stream_id) {
     if (open_bidi_streams_.count(stream_id)) {
         released_open_streams_.insert(stream_id);
     }
+#ifdef DEBUG
+    if (!is_server_) {
+        qore_dbg_quic_client_stream_call("release", getSessionId(), stream_id);
+    }
+#endif
 }
 
 bool QuicSession::isBidiStreamOpen(int64_t stream_id) const {
@@ -6705,6 +6710,11 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
     // Signal that packets need to be written (RESET_STREAM frame)
     pending_write_.store(true, std::memory_order_release);
 
+#ifdef DEBUG
+    if (!is_server_) {
+        qore_dbg_quic_client_stream_call("cancel", getSessionId(), stream_id);
+    }
+#endif
     return 0;
 }
 

@@ -498,9 +498,10 @@ public:
 
         @param stream_id the stream ID returned in the @c stream_id key of
             @ref submitRequest's result hash
-        @param xsink exception sink for errors raised by the cleanup itself;
-            callers pass a sink separate from the one carrying the exception
-            that ended the wait
+        @param xsink exception sink for an error that kept the exchange from
+            being stopped on the wire: the peer can go on sending the response,
+            and the caller closes the connection; callers pass a sink separate
+            from the one carrying the exception that ended the wait
 
         @return @c true if the request was still in flight and was
             cancelled; @c false if it had already completed (nothing was

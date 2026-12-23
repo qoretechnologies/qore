@@ -8012,12 +8012,19 @@ void qore_socket_object_private::installQuicStreamConsumeHook(int64_t session_id
 }
 
 int qore_socket_object_private::cancelQuicStreamAsync(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {
-    if (qore_on_async_io_thread()) {
+    // a thread that runs continuePoll() for the controller must not wait for it either; the session's own lock
+    // serializes the cancel with the I/O thread, which sends it (as QoreSocketObject::cancelHttp2Stream(); qore#9723)
+    if (SocketSyncPoll::onIoExecutionPath()) {
         std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
         if (!session) {
             return 0;
         }
-        return session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink);
+        if (session->cancelStream(stream_id, NGHTTP3_H3_REQUEST_CANCELLED, xsink)) {
+            return -1;
+        }
+        // does nothing on the I/O thread
+        qore_socket_object_wake_async_controller(so, xsink);
+        return *xsink ? -1 : 0;
     }
 
     return static_cast<int>(qore_socket_object_exec_quic_enqueue_int(so,

@@ -547,6 +547,13 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error
 //! the next QuicSession::cancelStream() in the process resets only the sending side of its stream, with the error code
 //! of the cancel (RESET_STREAM without STOP_SENDING; issue #8113); see dbg_quic_next_cancel_resets_send_only()
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_only;
+
+//! records a cancel or a release of a stream of a client's QUIC session for dbg_quic_client_stream_calls() (qore#9723)
+/** Called with the lock of the session held
+
+    @param call "cancel" or "release"
+*/
+DLLLOCAL void qore_dbg_quic_client_stream_call(const char* call, int64_t session_id, int64_t stream_id);
 //! the TLS writes of HTTP/2 client sessions still to be refused as when a TLS read retry is pending: the write waits
 //! for SOCK_POLLIN without writing (qore#8058); see dbg_http2_client_tls_write_waits_read()
 DLLLOCAL extern std::atomic<int> qore_dbg_h2_client_tls_write_waits_read;
@@ -993,6 +1000,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! without a body, or the data that completes its Content-Length), and not its end yet (the I/O thread, with no
     //! lock held; qore#9677)
     Http1LastPart,
+    //! an HTTP/1.1 client poll operation gave up a request in progress and has not closed its connection yet (the
+    //! cancelling thread, with no lock held; qore#9723)
+    Http1CancelInFlight,
+    //! simulate an error of the reset of a stream of an HTTP/2 or HTTP/3 client connection whose request is given up
+    //! (the cancelling thread, with no lock of the connection held; qore#9723)
+    StreamCancelError,
     //! the number of hold points
     Count,
 };

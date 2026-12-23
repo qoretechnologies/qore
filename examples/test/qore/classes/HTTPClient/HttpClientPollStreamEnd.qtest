@@ -1,0 +1,601 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The end of an operation returned by HTTPClient::startPollSendAndStream() ends only its own request, and never the
+    request of another thread on the same connection (qore#9723)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+%requires ../../../TestConnectionCount.qm
+
+%exec-class HttpClientPollStreamEndTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! The timeout of the clients: longer than the guard, so that no timeout ends a wait of the test
+const ClientTimeout = 10m;
+
+#! The limit for the close of an HTTP/3 stream that a callback worker cancelled
+/** The cancel itself must make the client send the reset; the stream is closed when the server has answered it.  If the
+    cancel does not wake the connection, the reset is only sent with the keep-alive PING, 15 seconds after the last
+    packet (QORE_QUIC_ACTIVE_STREAM_KEEP_ALIVE_NS): the limit must be shorter than that, or the test does not notice it
+*/
+const QuietGuard = 10s;
+
+#! An HTTP/1.1 server that numbers its connections
+class StreamEndServer {
+    public {
+        int port;
+        #! the connection and the path of each request, as "<connection> <path>"
+        Queue requests();
+        #! the number of each connection that ended
+        Queue ended();
+        #! lets the server answer "/slow"
+        Queue go();
+    }
+
+    private {
+        Socket listener();
+        Mutex m();
+        list<Socket> socks = ();
+        int count = 0;
+        bool stop = False;
+        Counter running();
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    shutdown() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection of its own wakes the accept call up
+        Socket wake();
+        wake.connect("127.0.0.1:" + port, Guard);
+        wake.close();
+        go.push(True);
+        list<Socket> open;
+        {
+            AutoLock al(m);
+            open = socks;
+        }
+        map $1.close(), open;
+        if (running.waitForZero(Guard)) {
+            throw "TEST-ERROR", "the server did not stop";
+        }
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        try {
+            while (True) {
+                Socket s = listener.accept();
+                {
+                    # checked first: the connection of shutdown() can be closed already
+                    AutoLock al(m);
+                    if (stop) {
+                        break;
+                    }
+                }
+                if (TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
+                AutoLock al(m);
+                if (stop) {
+                    break;
+                }
+                socks += s;
+                running.inc();
+                int id = ++count;
+                background serve(s, id);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the listener was closed
+        }
+    }
+
+    private serve(Socket s, int id) {
+        on_exit {
+            s.close();
+            ended.push(id);
+            running.dec();
+        }
+        try {
+            while (True) {
+                hash<auto> req = s.readHTTPHeader();
+                requests.push(sprintf("%d %s", id, req.path));
+                switch (req.path) {
+                    case "/slow":
+                        go.get(ClientTimeout);
+                        break;
+                    case "/part":
+                        # the rest of the body is never sent
+                        s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\nstart");
+                        continue;
+                }
+                s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain", "Connection": "keep-alive"},
+                    req.method == "HEAD" ? "" : string(id));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection has ended
+        }
+    }
+}
+
+#! Returns the client's port; "/slow" is answered when the test says so, and the body of "/open" does not end before
+class StreamEndHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the client's port and the path of each request, as "<port> <path>"
+        Queue requests();
+        #! lets the server answer "/slow"
+        Queue go();
+    }
+
+    private {
+        Counter wait(1);
+    }
+
+    finish() {
+        if (wait.getCount()) {
+            wait.dec();
+        }
+        go.push(True);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        int port = cx."peer-info".port;
+        requests.push(sprintf("%d %s", port, cx.raw_path));
+        switch (cx.raw_path) {
+            case "/slow":
+                go.get(ClientTimeout);
+                break;
+            case "/redirect":
+                return makeResponse(302, "", {"Location": "/complete"});
+            case "/open": {
+                int calls = 0;
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "application/octet-stream"},
+                    "send_callback": *binary sub () {
+                        if (!calls++) {
+                            return binary("start");
+                        }
+                        wait.waitForZero(ClientTimeout);
+                    },
+                };
+            }
+        }
+        return makeResponse(200, string(port), {"Content-Type": "text/plain"});
+    }
+}
+
+#! An operation implemented in Qore, whose continuePoll() is run by a callback worker of the controller
+class WorkerOperation inherits AbstractPollOperation<auto> {
+    private {
+        AbstractPollOperation<auto> op;
+        bool done = False;
+    }
+
+    constructor(AbstractPollOperation<auto> op) {
+        self.op = op;
+    }
+
+    string getGoal() {
+        return "received";
+    }
+
+    string getState() {
+        return done ? "received" : "receiving";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        *hash<SocketPollInfo> info = op.continuePoll();
+        if (!info) {
+            done = True;
+        }
+        return info;
+    }
+}
+
+public class HttpClientPollStreamEndTest inherits QUnit::Test {
+    private {
+        HttpServer https;
+        StreamEndHandler handler();
+        int port;
+    }
+
+    constructor() : Test("HttpClientPollStreamEndTest", "1.0", \ARGV) {
+        addTestCase("HTTP/1.1: the whole response was received", \completeTest());
+        addTestCase("HTTP/1.1: the rest of the response is missing", \incompleteTest());
+        addTestCase("HTTP/1.1: no request gets the connection before its close", \cancelRaceTest());
+        addTestCase("HTTP/2 and HTTP/3: only the stream ends", \multiplexedTest());
+        addTestCase("HTTP/2: the server gets the reset of the stream", \http2ResetTest());
+        addTestCase("HTTP/2 and HTTP/3: the operation is driven by the controller", \controllerTest());
+        addTestCase("HTTP/2 and HTTP/3: a persistent client", \persistentTest());
+        addTestCase("HTTP/2 and HTTP/3: the stream cannot be cancelled", \cancelErrorTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        https = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelError())});
+        https.setDefaultHandler("stream-end", handler);
+        port = https.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        https.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        handler.finish();
+        https.stop();
+        delete https;
+    }
+
+    private skipIfNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+    }
+
+    #! drives the operation to its end in this thread and returns the response code
+    private static int drive(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), Guard);
+        }
+        return op.getOutput().code;
+    }
+
+    #! ends the operation in one of the ways to end it; the caller must have no other reference to it
+    private end(string how, reference<*AbstractPollOperation> op) {
+        switch (how) {
+            case "result":
+                assertEq(200, drive(op), how);
+                break;
+            case "abort":
+                op.abort();
+                break;
+            case "release":
+                break;
+        }
+        remove op;
+    }
+
+    #! drives the operation until its request was submitted
+    private static submitted(AbstractPollOperation op) {
+        while (op.getState() == "connecting") {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && op.getState() == "connecting") {
+                Socket::poll((info,), Guard);
+            }
+        }
+    }
+
+    #! runs the code in another thread; its result or its error is pushed on the queue returned
+    private static Queue start(code c) {
+        Queue results();
+        background sub () {
+            try {
+                results.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        return results;
+    }
+
+    private static Counter report(string point) {
+        Counter reached(1);
+        call_function("dbg_http_hold_at", point, reached, new Counter());
+        return reached;
+    }
+
+    private static HTTPClient connected(StreamEndServer server) {
+        HTTPClient hc({"url": server.getUrl(), "timeout": ClientTimeout, "connect_timeout": ClientTimeout});
+        hc.connect();
+        return hc;
+    }
+
+    #! another thread has the connection when the operation ends
+    completeTest() {
+        skipIfNoDebug();
+        foreach bool persistent in ((False, True)) {
+            foreach string how in (("result", "abort", "release")) {
+                string label = sprintf("%s, persistent: %y", how, persistent);
+                StreamEndServer server();
+                on_exit server.shutdown();
+                on_exit call_function("dbg_http_hold_clear");
+                HTTPClient hc = connected(server);
+                on_exit delete hc;
+                if (persistent) {
+                    hc.setPersistent();
+                }
+                # the header ends the response: the connection is free when the operation gets it
+                Counter reached = report("h1-last-part");
+                *AbstractPollOperation op = hc.startPollSendAndStream("HEAD", "/head");
+                submitted(op);
+                assertEq("1 /head", server.requests.get(Guard), label);
+                assertEq(0, reached.waitForZero(Guard), label + ": the response was received");
+                Queue results = start(auto sub () { return hc.get("/slow"); });
+                assertEq("1 /slow", server.requests.get(Guard), label + ": the other request has the connection");
+                end(how, \op);
+                server.go.push(True);
+                assertEq("1", results.get(Guard), label + ": the other request is answered");
+                assertEq("1", hc.get("/ok"), label + ": the connection is still used");
+            }
+        }
+    }
+
+    #! the connection cannot be used again and is closed
+    incompleteTest() {
+        foreach string how in (("result", "abort", "release")) {
+            StreamEndServer server();
+            on_exit server.shutdown();
+            HTTPClient hc = connected(server);
+            on_exit delete hc;
+            *AbstractPollOperation op = hc.startPollSendAndStream("GET", "/part");
+            submitted(op);
+            assertEq("1 /part", server.requests.get(Guard), how);
+            end(how, \op);
+            assertEq(1, server.ended.get(Guard), how + ": the client closed the connection");
+            assertEq("2", hc.get("/ok"), how + ": the next request has another connection");
+
+            # a persistent client has no other one
+            hc.setPersistent();
+            op = hc.startPollSendAndStream("GET", "/part");
+            submitted(op);
+            assertEq(("2 /ok", "2 /part"), (server.requests.get(Guard), server.requests.get(Guard)), how);
+            end(how, \op);
+            assertEq(2, server.ended.get(Guard), how + ": the client closed the connection");
+            assertThrows("PERSISTENCE-ERROR", \hc.get(), "/ok", how);
+            assertTrue(hc.isPersistent(), how);
+        }
+    }
+
+    #! the thread that ends the operation has given its request up, and has not closed the connection yet
+    cancelRaceTest() {
+        skipIfNoDebug();
+        foreach string how in (("result", "abort", "release")) {
+            StreamEndServer server();
+            on_exit server.shutdown();
+            Counter reached(1);
+            Counter release(1);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                call_function("dbg_http_hold_clear");
+            }
+            HTTPClient hc = connected(server);
+            on_exit delete hc;
+            *AbstractPollOperation op = hc.startPollSendAndStream("GET", "/part");
+            submitted(op);
+            assertEq("1 /part", server.requests.get(Guard), how);
+            call_function("dbg_http_hold_at", "h1-cancel-in-flight", reached, release);
+            # the thread has the only reference
+            hash<string, *AbstractPollOperation> h = {"op": remove op};
+            Queue ended = start(auto sub () {
+                *AbstractPollOperation o = remove h.op;
+                end(how, \o);
+                return "ended";
+            });
+            assertEq(0, reached.waitForZero(Guard), how + ": the request was given up");
+            Queue results = start(auto sub () { return hc.get("/ok"); });
+            assertEq("2 /ok", server.requests.get(Guard), how + ": the other request has another connection");
+            assertEq("2", results.get(Guard), how);
+            release.dec();
+            assertEq("ended", ended.get(Guard), how);
+            assertEq(1, server.ended.get(Guard), how + ": the client closed the connection");
+        }
+    }
+
+    private hash<auto> getOptions(string version) {
+        return {
+            "url": "https://127.0.0.1:" + port,
+            "http_version": version,
+            "ssl_verify_cert": False,
+            "timeout": ClientTimeout,
+            "connect_timeout": ClientTimeout,
+        };
+    }
+
+    #! the versions to test
+    private static list<string> getVersions() {
+        return Option::HAVE_HTTP3 ? ("2", "3") : ("2",);
+    }
+
+    #! starts the operation and another request, ends the operation with the code, and checks the other request
+    /** @param closed_guard the time in which an HTTP/3 stream that the server does not end must be closed
+    */
+    private checkStream(string version, string path, string label, code end_op, timeout closed_guard = Guard) {
+        HTTPClient hc(getOptions(version));
+        on_exit delete hc;
+        hc.connect();
+        *AbstractPollOperation op = hc.startPollSendAndStream("GET", path);
+        submitted(op);
+        string id = handler.requests.get(Guard).split(" ")[0];
+        Queue results = start(auto sub () { return hc.get("/slow"); });
+        assertEq(id + " /slow", handler.requests.get(Guard), label + ": the requests share the connection");
+        # over HTTP/2, the point reports only streams that end while the client reads; see http2ResetTest()
+        bool check = version == "3" && path == "/open" && Option::HAVE_LIBRARY_DEBUGGING;
+        on_exit if (check) {
+            call_function("dbg_http_hold_clear");
+        }
+        *Counter closed;
+        if (check) {
+            # the server does not end the stream
+            closed = report("client-stream-closed");
+        }
+        end_op(hc, \op);
+        if (check) {
+            assertEq(0, closed.waitForZero(closed_guard),
+                label + ": the answer to the reset closes the stream in time");
+        }
+        handler.go.push(True);
+        assertEq(id, results.get(Guard), label + ": the other request is answered");
+        assertEq(id, hc.get("/complete"), label + ": the connection is still used");
+        assertEq(id + " /complete", handler.requests.get(Guard), label);
+    }
+
+    multiplexedTest() {
+        foreach string version in (getVersions()) {
+            foreach string path in (("/complete", "/open")) {
+                foreach string how in (("result", "abort", "release")) {
+                    checkStream(version, path, sprintf("HTTP/%s, %s, %s", version, path, how),
+                        sub (HTTPClient hc, reference<*AbstractPollOperation> op) { end(how, \op); });
+                }
+            }
+        }
+    }
+
+    #! the server has not ended the response: it gets RST_STREAM, and the connection is still used
+    http2ResetTest() {
+        foreach string how in (("result", "abort", "release", "controller", "worker")) {
+            RawHttp2TestServer::RawHttp2Listener listener();
+            on_exit listener.close();
+            HTTPClient hc({"url": listener.getUrl(), "timeout": ClientTimeout, "connect_timeout": ClientTimeout});
+            on_exit delete hc;
+            hc.setHttp2Mode("h2c");
+            Queue conns();
+            Queue accepted = start(auto sub () { conns.push(listener.accept(Guard)); return "ok"; });
+            hc.connect();
+            assertEq("ok", accepted.get(Guard), how);
+            RawHttp2TestServer::RawHttp2Connection conn = conns.get(Guard);
+            on_exit conn.close();
+            *AbstractPollOperation op = hc.startPollSendAndStream("GET", "/open");
+            submitted(op);
+            int id = conn.readRequest(Guard);
+            conn.respondHeaders(id);
+            conn.sendFrame(RawHttp2TestServer::FrameData, 0, id, binary("start"));
+            if (how == "controller" || how == "worker") {
+                hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": hc,
+                    "spop": how == "worker" ? new WorkerOperation(op) : op,
+                    "owner": "http-client-poll-stream-end",
+                    "to": Guard,
+                });
+                assertNothing(result.ex, how);
+                remove op;
+            } else {
+                end(how, \op);
+            }
+            # the next request comes after the reset, on the same connection
+            Queue results = start(auto sub () { return hc.get("/ok"); });
+            list<string> frames = ();
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                if (f.type == RawHttp2TestServer::FrameRstStream) {
+                    frames += sprintf("reset %d", f.stream_id);
+                } else if (f.type == RawHttp2TestServer::FrameHeaders) {
+                    frames += sprintf("request %d", f.stream_id);
+                    conn.respond(f.stream_id, "ok");
+                    break;
+                }
+            }
+            assertEq((sprintf("reset %d", id), sprintf("request %d", id + 2)), frames, how);
+            assertEq("ok", results.get(Guard), how);
+        }
+    }
+
+    #! the stream is cancelled by a thread that may not wait for the controller
+    controllerTest() {
+        foreach string version in (getVersions()) {
+            foreach bool worker in ((False, True)) {
+                string label = sprintf("HTTP/%s, worker: %y", version, worker);
+                checkStream(version, "/open", label, sub (HTTPClient hc, reference<*AbstractPollOperation> op) {
+                    hash<SocketPollResultInfo> result = AsyncIoController::exec(<SocketPollOperationInfo>{
+                        "sock": hc,
+                        "spop": worker ? new WorkerOperation(op) : op,
+                        "owner": "http-client-poll-stream-end",
+                        "to": Guard,
+                    });
+                    assertNothing(result.ex, label);
+                    assertEq(200, op.getOutput().code, label);
+                }, worker ? QuietGuard : Guard);
+            }
+        }
+    }
+
+    #! the client keeps its only connection; a redirect is followed on it
+    persistentTest() {
+        foreach string version in (getVersions()) {
+            HTTPClient hc(getOptions(version));
+            on_exit delete hc;
+            hc.connect();
+            hc.setPersistent();
+            string id = hc.get("/complete");
+            assertEq(id + " /complete", handler.requests.get(Guard), version);
+            foreach string path in (("/complete", "/open", "/redirect")) {
+                string label = sprintf("HTTP/%s, %s", version, path);
+                assertEq(200, drive(hc.startPollSendAndStream("GET", path)), label);
+                assertEq(id + " " + path, handler.requests.get(Guard), label);
+                if (path == "/redirect") {
+                    assertEq(id + " /complete", handler.requests.get(Guard), label + ": the redirect was followed");
+                }
+                assertEq(id, hc.get("/complete"), label + ": the connection is still used");
+                assertEq(id + " /complete", handler.requests.get(Guard), label);
+                assertTrue(hc.isPersistent(), label);
+            }
+        }
+    }
+
+    #! the server would send the rest of the response without end: the connection is closed
+    cancelErrorTest() {
+        skipIfNoDebug();
+        foreach string version in (getVersions()) {
+            foreach bool persistent in ((False, True)) {
+                foreach string how in (("result", "abort", "release")) {
+                    string label = sprintf("HTTP/%s, %s, persistent: %y", version, how, persistent);
+                    HTTPClient hc(getOptions(version));
+                    on_exit delete hc;
+                    on_exit call_function("dbg_http_hold_clear");
+                    hc.connect();
+                    if (persistent) {
+                        hc.setPersistent();
+                    }
+                    *AbstractPollOperation op = hc.startPollSendAndStream("GET", "/open");
+                    submitted(op);
+                    string id = handler.requests.get(Guard).split(" ")[0];
+                    Counter reached = report("stream-cancel-error");
+                    end(how, \op);
+                    assertEq(0, reached.waitForZero(Guard), label + ": the stream was not cancelled");
+                    if (persistent) {
+                        assertThrows("PERSISTENCE-ERROR", \hc.get(), "/complete", label);
+                        continue;
+                    }
+                    # the port of a connection that is still open cannot be used again
+                    string new_id = hc.get("/complete");
+                    assertNeq(id, new_id, label + ": the next request has another connection");
+                    assertEq(new_id + " /complete", handler.requests.get(Guard), label);
+                }
+            }
+        }
+    }
+}

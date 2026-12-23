@@ -57268,6 +57268,63 @@ static QoreValue f_dbg_quic_wait_idle(const QoreListNode* params, RuntimeConfig&
     return dbg_quic_wait_until([&session]() { return session->isSendIdle(); }, static_cast<int>(timeout_ms));
 }
 
+//! a cancel or a release of a stream of a client's QUIC session
+struct DbgQuicClientStreamCall {
+    const char* call;
+    int64_t session_id;
+    int64_t stream_id;
+};
+
+// a leaf lock: it is taken with the lock of a session held
+static QoreNeverDestroyed<std::mutex> dbg_quic_client_stream_calls_m;
+static bool dbg_quic_client_stream_calls_on = false;
+static QoreNeverDestroyed<std::vector<DbgQuicClientStreamCall>> dbg_quic_client_stream_calls;
+
+void qore_dbg_quic_client_stream_call(const char* call, int64_t session_id, int64_t stream_id) {
+    std::lock_guard<std::mutex> l(dbg_quic_client_stream_calls_m.value);
+    if (dbg_quic_client_stream_calls_on) {
+        dbg_quic_client_stream_calls.value.push_back({call, session_id, stream_id});
+    }
+}
+
+//! starts or ends the record of the cancels and releases of the streams of the client QUIC sessions (qore#9723)
+/** Tests use it to show that a client that cancels a stream releases it once, after the cancel
+
+    @param on True to start a new record, False to end it
+
+    @return the record until now: a list of hashes with \c call ("cancel" or "release"), \c stream_id, and \c records,
+    the number of records of cancelled and of released streams that the session has at the time of this call
+*/
+static QoreValue f_dbg_quic_client_stream_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::vector<DbgQuicClientStreamCall> calls;
+    {
+        std::lock_guard<std::mutex> l(dbg_quic_client_stream_calls_m.value);
+        calls.swap(dbg_quic_client_stream_calls.value);
+        dbg_quic_client_stream_calls_on = HARD_QORE_VALUE_BOOL(params, 0);
+    }
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+    for (const DbgQuicClientStreamCall& c : calls) {
+        std::shared_ptr<QuicSession> session;
+        {
+            std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+            auto i = dbg_quic_sessions.find(c.session_id);
+            if (i != dbg_quic_sessions.end()) {
+                session = i->second.lock();
+            }
+        }
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+        h->setKeyValue("call", new QoreStringNode(c.call), xsink);
+        h->setKeyValue("stream_id", static_cast<int64>(c.stream_id), xsink);
+        if (session) {
+            ReferenceHolder<QoreHashNode> counts(session->dbgGetStreamRecordCounts(), xsink);
+            h->setKeyValue("records", counts->getKeyValue("locally_cancelled_streams").getAsBigInt()
+                + counts->getKeyValue("released_open_streams").getAsBigInt(), xsink);
+        }
+        rv->push(h.release(), xsink);
+    }
+    return rv.release();
+}
+
 //! Debug-only: waits until a QUIC session has no data in flight and can send at once (qore#7638)
 /** As dbg_quic_wait_idle(), and also until no timer of the session is due soon: after the session sent, the pacing of
     its sends (or another timer) can keep it from writing until a moment shortly after, when its own timer writes what
@@ -58929,7 +58986,10 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     yet (the I/O thread; the read pass of an HTTP/2 operation holds its submission lock; qore#9677);
     \c "h1-last-part": an HTTP/1.1 client poll operation delivered the last part of a streamed response (the header of a
     response without a body, or the data that completes its Content-Length), and not its end yet (the I/O thread, with
-    no lock held; qore#9677);
+    no lock held; qore#9677); \c "h1-cancel-in-flight": an HTTP/1.1 client poll operation gave up a request in progress
+    and has not closed its connection yet (the cancelling thread, with no lock held; qore#9723);
+    \c "stream-cancel-error": simulates an error of the reset of a stream of an HTTP/2 or HTTP/3 client connection whose
+    request is given up (qore#9723);
     \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
@@ -59005,6 +59065,7 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
     \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
     \c "h2-register", \c "h2-submit", \c "h2-wake-error", \c "operation-closed", \c "h1-last-part",
+    \c "h1-cancel-in-flight",
     \c "h3-end-unclaimed" and \c "h3-session-ended" points, the HTTP/3 client poll operation of the
     \c "quic-client-sent", \c "quic-client-abort-lock" and \c "quic-client-output" points (a target given for them
     must be one; without one, the point holds the first thread that reaches it for any operation), the
@@ -59071,6 +59132,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::OperationClosed);
     } else if (!strcmp(name->c_str(), "h1-last-part")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1LastPart);
+    } else if (!strcmp(name->c_str(), "h1-cancel-in-flight")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1CancelInFlight);
+    } else if (!strcmp(name->c_str(), "stream-cancel-error")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::StreamCancelError);
     } else if (!strcmp(name->c_str(), "h2-draining")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2Draining);
     } else if (!strcmp(name->c_str(), "h2-client-send")) {
@@ -66348,6 +66413,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 5, bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", boolTypeInfo, QORE_PARAM_NO_ARG, "by_peer",
         listTypeInfo, QORE_PARAM_NO_ARG, "datagrams", bigIntTypeInfo, QORE_PARAM_NO_ARG, "err", boolTypeInfo,
         QoreValue(false), "flush_only");
+    qns.addBuiltinVariant("dbg_quic_client_stream_calls", f_dbg_quic_client_stream_calls, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_quic_fail_sends_end", f_dbg_quic_fail_sends_end, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_server_session_packets", f_dbg_quic_server_session_packets, QCF_NO_FLAGS,
