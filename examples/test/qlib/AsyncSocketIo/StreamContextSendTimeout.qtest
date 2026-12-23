@@ -137,6 +137,8 @@ class FullBufferSocket inherits Socket {
 
 class StreamContextSendTimeoutTest inherits QUnit::Test {
     constructor() : Test("StreamContextSendTimeoutTest", "1.0") {
+        addTestCase("the errors that mean the end of a stream", \streamEndErrorTest());
+        addTestCase("HTTP/2: a send on a stream whose connection has ended", \h2ConnectionEndedTest());
         addTestCase("HTTP/2: a full buffer is waited for", \h2WaitTest());
         addTestCase("HTTP/2: a buffer that does not drain in time raises STREAM-SEND-TIMEOUT", \h2TimeoutTest());
         addTestCase("HTTP/2: no timeout waits without a limit", \h2NoTimeoutTest());
@@ -400,6 +402,41 @@ class StreamContextSendTimeoutTest inherits QUnit::Test {
         ctx.sendData(binary(), True);
         ctx.close();
         assertEq((<02>,), sock.sent, "nothing follows the end");
+    }
+
+    #! all handlers of streams share the rule (qore#9743)
+    streamEndErrorTest() {
+        foreach string err in (("HTTP2-STREAM-CLOSED", "HTTP2-STREAM-RESET", "HTTP2-STREAM-REFUSED",
+                "QUIC-STREAM-CLOSED", "QUIC-STREAM-RESET")) {
+            assertTrue(AbstractStreamContext::isStreamEndError(<ExceptionInfo>{"err": err}), err);
+        }
+        foreach string err in (("STREAM-SEND-TIMEOUT", "HTTP2-FLOW-CONTROL", "HTTP2-ERROR", "QUIC-ERROR",
+                "SOCKET-CLOSED", "THREAD-CANCELLED", "")) {
+            assertFalse(AbstractStreamContext::isStreamEndError(<ExceptionInfo>{"err": err}), err);
+        }
+    }
+
+    #! the errors of a connection that is gone are reported as the end of the stream, as on HTTP/3 (qore#9743)
+    h2ConnectionEndedTest() {
+        foreach string err in (("HTTP2-ERROR", "SOCKET-NOT-OPEN", "SOCKET-CLOSED")) {
+            FullBufferSocket sock(0);
+            Http2StreamContext ctx(sock, 1, new Queue(), True);
+            sock.send_error = err;
+            # the connection still knows the stream: another error
+            assertThrows(err, \ctx.trySendData(), <01>);
+            assertThrows(err, \ctx.sendData(), <01>);
+            assertThrows(err, \ctx.sendDataWithTimeout(), (<01>, 10s));
+            sock.unknown_progress = True;
+            assertThrows("HTTP2-STREAM-CLOSED", \ctx.trySendData(), <01>);
+            assertThrows("HTTP2-STREAM-CLOSED", \ctx.sendData(), <01>);
+            assertThrows("HTTP2-STREAM-CLOSED", \ctx.sendDataWithTimeout(), (<01>, 10s));
+            assertEq((), sock.sent, "nothing is sent");
+        }
+        FullBufferSocket sock(0);
+        sock.unknown_progress = True;
+        sock.send_error = "HTTP2-STREAM-RESET";
+        Http2StreamContext ctx(sock, 1, new Queue(), True);
+        assertThrows("HTTP2-STREAM-RESET", \ctx.sendDataWithTimeout(), (<01>, 10s));
     }
 
     #! checks that \a count waits (at least one if not given) were made, each bounded by what is left of \a timeout_ms

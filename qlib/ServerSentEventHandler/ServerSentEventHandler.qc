@@ -678,7 +678,8 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                 # an error in the message itself is raised for every connection; anything else that leaves the stream
                 # closed is the state of this connection's stream
                 if (MessageErrors{ex.err} || (ex.err != HttpServerAsyncIo::SseClientOverflowErr
-                        && ex.err != "SSE-STREAM-LOCK-TIMEOUT" && isStreamOpenSafe(conn))) {
+                        && ex.err != "SSE-STREAM-LOCK-TIMEOUT"
+                        && !AsyncSocketIo::AbstractStreamContext::isStreamEndError(ex) && isStreamOpenSafe(conn))) {
                     rethrow;
                 }
                 logDebug("SSE connection %y dropped from a send to all connections: %s: %s", conn.cid, ex.err,

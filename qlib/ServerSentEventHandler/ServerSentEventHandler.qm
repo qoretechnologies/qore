@@ -33,6 +33,7 @@
 
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
+%requires AsyncSocketIo >= 3.3
 %requires Util
 %requires(reexport) Logger >= 1.3
 %requires Mime
@@ -42,7 +43,7 @@
 %requires json
 
 module ServerSentEventHandler {
-    version = "1.3.0";
+    version = "1.3.1";
     desc = "User module for handling SSE connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -87,6 +88,11 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @endcode
 
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
+
+    @subsection serversenteventhandler_v1_3_1 Version 1.3.1
+    - @ref ServerSentEventHandler::ServerSentEventHandler::sendAll() "ServerSentEventHandler::sendAll()" sends the
+      message to the other clients when the send to one reports that its HTTP/2 or HTTP/3 stream has ended
+      (<a href="https://github.com/qoretechnologies/qore/issues/9743">issue 9743</a>)
 
     @subsection serversenteventhandler_v1_3_0 Version 1.3.0
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

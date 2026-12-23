@@ -484,8 +484,9 @@ public class Http3StreamContext inherits AbstractStreamContext {
                 wake_callback();
             }
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "SOCKET-NOT-OPEN" && ex.err != "QUIC-ERROR"
-                    && ex.err != "QUIC-HTTP3-ERROR") {
+            # a stream that the peer has ended is ended (qore#9743)
+            if (ex.err != "SOCKET-NOT-OPEN" && ex.err != "QUIC-ERROR" && ex.err != "QUIC-HTTP3-ERROR"
+                    && !AbstractStreamContext::isStreamEndError(ex)) {
                 rethrow;
             }
         }
@@ -510,8 +511,9 @@ public class Http3StreamContext inherits AbstractStreamContext {
                 wake_callback();
             }
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "SOCKET-NOT-OPEN" && ex.err != "QUIC-ERROR"
-                    && ex.err != "QUIC-HTTP3-ERROR") {
+            # a stream that the peer has ended is ended (qore#9743)
+            if (ex.err != "SOCKET-NOT-OPEN" && ex.err != "QUIC-ERROR" && ex.err != "QUIC-HTTP3-ERROR"
+                    && !AbstractStreamContext::isStreamEndError(ex)) {
                 rethrow;
             }
         }

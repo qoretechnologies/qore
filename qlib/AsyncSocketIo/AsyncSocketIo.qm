@@ -90,6 +90,11 @@ module AsyncSocketIo {
     - a send on an @ref AsyncSocketIo::Http3StreamContext "Http3StreamContext" whose stream has ended raises
       \c QUIC-STREAM-CLOSED
       (<a href="https://github.com/qoretechnologies/qore/issues/9740">issue 9740</a>)
+    - a send on an @ref AsyncSocketIo::Http2StreamContext "Http2StreamContext" whose connection is lost raises
+      \c HTTP2-STREAM-CLOSED
+      (<a href="https://github.com/qoretechnologies/qore/issues/9743">issue 9743</a>)
+    - added @ref AsyncSocketIo::AbstractStreamContext::isStreamEndError() "AbstractStreamContext::isStreamEndError()",
+      which tells if the error of a send means that the stream has ended
 
     @subsection asyncsocketio_3_2 AsyncSocketIo 3.2
     - the minimum rate of the sends of an HTTP/2 or HTTP/3 stream context

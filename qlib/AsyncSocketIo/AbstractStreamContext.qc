@@ -37,6 +37,17 @@ public namespace AsyncSocketIo {
     - @ref Http3StreamContext — HTTP/3 stream I/O via ngtcp2/nghttp3
 */
 public class AbstractStreamContext {
+    private:internal {
+        #! the errors of a send that mean that the stream has ended (see @ref isStreamEndError())
+        const StreamEndErrors = {
+            "HTTP2-STREAM-CLOSED": True,
+            "HTTP2-STREAM-RESET": True,
+            "HTTP2-STREAM-REFUSED": True,
+            "QUIC-STREAM-CLOSED": True,
+            "QUIC-STREAM-RESET": True,
+        };
+    }
+
     private {
         #! the minimum rate of the sends on the stream in bytes per second (see @ref setSendMinRate())
         int send_min_rate = 0;
@@ -264,6 +275,21 @@ public class AbstractStreamContext {
     */
     sendDataWithTimeout(binary data, timeout timeout_ms, bool end_stream = False) {
         sendData(data, end_stream);
+    }
+
+    #! Returns @ref True if the error of a send means that nothing more can be sent on an HTTP/2 or HTTP/3 stream
+    /** The stream or its connection has ended, usually because the peer is gone; this is a normal end of a stream and
+        not an error of the sender.  All users of streams share this rule:
+        - \c HTTP2-STREAM-CLOSED, \c QUIC-STREAM-CLOSED: the stream or its connection is closed
+        - \c HTTP2-STREAM-RESET, \c HTTP2-STREAM-REFUSED, \c QUIC-STREAM-RESET: the peer reset the stream
+
+        @param ex the exception raised by a send on a stream context, or by a send on a stream of a
+        @ref Qore::Socket "Socket"
+
+        @since AsyncSocketIo 3.3
+    */
+    static bool isStreamEndError(hash<ExceptionInfo> ex) {
+        return StreamEndErrors{ex.err} ?? False;
     }
 
     #! Attempts to send data without blocking on outbound backpressure

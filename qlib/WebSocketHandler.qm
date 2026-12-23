@@ -143,6 +143,9 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - on HTTP/3, a broadcast (@ref WebSocketHandler::WebSocketHandler::sendAll() "WebSocketHandler::sendAll()") goes on
       to the other connections after a connection whose client reset its stream, and that connection is closed
       (<a href="https://github.com/qoretechnologies/qore/issues/9740">issue 9740</a>)
+    - a broadcast goes on to the other connections after a client that reset its HTTP/2 stream or whose connection is
+      lost, and after any other error for one connection, which is raised at the end
+      (<a href="https://github.com/qoretechnologies/qore/issues/9743">issue 9743</a>)
     - the listener of a stream is removed when the stream ends
     - an HTTP/2 or HTTP/3 connection that the server closes while it is being set up, for example for its first message,
       waits for the client's close frame up to the close timeout, as at any other time
@@ -952,7 +955,8 @@ public class WebSocketConnection {
         limit is set, @ref AsyncSocketIo::AbstractStreamContext::sendDataWithTimeout() "sendDataWithTimeout()" waits
         for a full stream send buffer to drain, and the connection is closed once the peer has taken none of the
         stream's data for the send timeout.  A frame that cannot be sent because the stream is closed (see
-        @ref isStreamClosedError()) closes the connection too, without an error for the sender.
+        @ref AsyncSocketIo::AbstractStreamContext::isStreamEndError()) closes the connection too, without an error for
+        the sender.
 
         @since %WebSocketHandler 2.8
     */
@@ -962,7 +966,7 @@ public class WebSocketConnection {
         } catch (hash<ExceptionInfo> ex) {
             # the stream or its connection is closed: the frame cannot be sent, and the connection is stopped as for a
             # client that takes nothing, so that a broadcast goes on to the other connections (qore#8432, qore#9740)
-            if (!isStreamClosedError(ex)) {
+            if (!AsyncSocketIo::AbstractStreamContext::isStreamEndError(ex)) {
                 rethrow;
             }
             handler.logInfo("WebSocket stream closed by the client or its connection; disconnecting: %s",
@@ -973,17 +977,6 @@ public class WebSocketConnection {
                 handler.logError("error disconnecting the WebSocket client: %s", log_get_masked_exception_string(ex1));
             }
         }
-    }
-
-    #! Returns @ref True if a send failed because nothing more can be sent on the connection's stream
-    /** - \c QUIC-STREAM-CLOSED: the client's QUIC connection is closed, the client stopped the stream, or the stream
-          has ended
-        - \c QUIC-STREAM-RESET: the client reset the stream
-
-        @since %WebSocketHandler 2.13
-    */
-    private static bool isStreamClosedError(hash<ExceptionInfo> ex) {
-        return ex.err == "QUIC-STREAM-CLOSED" || ex.err == "QUIC-STREAM-RESET";
     }
 
     #! Sends an encoded frame on the HTTP/2 or HTTP/3 stream; see @ref streamSendOrDrop()
@@ -4568,12 +4561,17 @@ handler.setCloseTimeout(2s);
         A connection that is closing is skipped: no message can be sent after its close frame (RFC 6455 section
         5.5.1).
 
+        No exception is raised for a client that is gone: it is disconnected.  Any other error for one client, such as a
+        message that its AsyncAPI validator refuses, does not keep the message from the other clients: the first such
+        error is raised once the message was sent to all others, and further ones are logged.
+
         Connections without active extensions or an AsyncAPI validator share a single pre-encoded frame
         for efficiency.  Connections that need per-connection transforms (e.g., permessage-deflate) are
         encoded individually via
         @ref WebSocketHandler::WebSocketConnection::send() "WebSocketConnection::send()".
 
         @since WebSocketHandler 2.3 per-connection extension transforms are now properly applied
+        @since WebSocketHandler 2.13 an error for one client no longer ends the broadcast
     */
     sendAll(data d) {
         rwl.readLock();
@@ -4581,6 +4579,7 @@ handler.setCloseTimeout(2s);
 
         # pre-encode once for connections that need no per-connection transforms
         *binary encoded;
+        *hash<ExceptionInfo> error;
 
         # push the data on all connection channels; a connection that is closing takes no message
         foreach WebSocketConnection wsc in (ch.iterator()) {
@@ -4594,14 +4593,31 @@ handler.setCloseTimeout(2s);
                     wsc.sendEncoded(encoded ?? (encoded = ws_encode_message(d)));
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # the connection started closing during the broadcast
-                if (ex.err != "WEBSOCKET-CLOSING-ERROR") {
-                    rethrow;
-                }
+                noteBroadcastError(ex, \error);
             }
         }
 
-        #if (ch) logDebug("sending data to connections: %y", ch.keys());
+        if (error) {
+            throw error.err, error.desc, error.arg;
+        }
+    }
+
+    #! Handles the error of a broadcast for one connection: keeps the first one for the sender
+    /** The error of a thread that is being stopped ends the broadcast
+    */
+    private:internal noteBroadcastError(hash<ExceptionInfo> ex, reference<*hash<ExceptionInfo>> error) {
+        if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+            throw ex.err, ex.desc, ex.arg;
+        }
+        # the connection started closing during the broadcast
+        if (ex.err == "WEBSOCKET-CLOSING-ERROR") {
+            return;
+        }
+        if (error) {
+            logError("error sending a broadcast to a WebSocket connection: %s", log_get_masked_exception_string(ex));
+            return;
+        }
+        error = ex;
     }
 
     #! sends a message to the given connection ID
