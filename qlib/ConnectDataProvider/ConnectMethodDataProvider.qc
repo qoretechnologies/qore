@@ -285,18 +285,36 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
             hash<Connect::ConnectCallOptions> call_opts) {
         Connect::ConnectClientStream stream = client.serverStream(m_service, m_method,
             req, call_opts);
-        bool finished = False;
-        on_exit if (!finished) {
-            stream.finish();
+        list<auto> results = readMessages(stream);
+        hash<Connect::ConnectCallResult> result = stream.finish();
+        if (result.error) {
+            throw "CONNECT-ERROR", result.error.message, result.error;
+        }
+        return results;
+    }
+
+    #! Sends all messages of a request and ends them; the call is cancelled if one cannot be sent
+    /** The server must neither take the messages sent until then as the complete request nor wait for more
+        (qoretechnologies/qore#9738)
+    */
+    private static sendMessages(Connect::ConnectClientStream stream, auto req) {
+        on_error {
+            stream.cancel();
+        }
+        if (req.messages) {
+            map stream.write($1), req.messages;
+        }
+        stream.writesDone();
+    }
+
+    #! Reads all messages of a response; the call is cancelled if this fails
+    private static list<auto> readMessages(Connect::ConnectClientStream stream) {
+        on_error {
+            stream.cancel();
         }
         list<auto> results = ();
         while (*auto msg = stream.read()) {
             results += msg;
-        }
-        hash<Connect::ConnectCallResult> result = stream.finish();
-        finished = True;
-        if (result.error) {
-            throw "CONNECT-ERROR", result.error.message, result.error;
         }
         return results;
     }
@@ -306,16 +324,8 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
             hash<Connect::ConnectCallOptions> call_opts) {
         Connect::ConnectClientStream stream = client.clientStream(m_service, m_method,
             call_opts);
-        bool finished = False;
-        on_exit if (!finished) {
-            stream.finish();
-        }
-        if (req.messages) {
-            map stream.write($1), req.messages;
-        }
-        stream.writesDone();
+        sendMessages(stream, req);
         hash<Connect::ConnectCallResult> result = stream.finish();
-        finished = True;
         if (result.error) {
             throw "CONNECT-ERROR", result.error.message, result.error;
         }
@@ -327,20 +337,9 @@ public class ConnectMethodDataProvider inherits DataProvider::AbstractDataProvid
             hash<Connect::ConnectCallOptions> call_opts) {
         Connect::ConnectClientStream stream = client.bidiStream(m_service, m_method,
             call_opts);
-        bool finished = False;
-        on_exit if (!finished) {
-            stream.finish();
-        }
-        if (req.messages) {
-            map stream.write($1), req.messages;
-        }
-        stream.writesDone();
-        list<auto> results = ();
-        while (*auto msg = stream.read()) {
-            results += msg;
-        }
+        sendMessages(stream, req);
+        list<auto> results = readMessages(stream);
         hash<Connect::ConnectCallResult> result = stream.finish();
-        finished = True;
         if (result.error) {
             throw "CONNECT-ERROR", result.error.message, result.error;
         }

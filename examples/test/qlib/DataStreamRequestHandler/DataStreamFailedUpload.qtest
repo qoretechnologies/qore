@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A Connect request whose last record is an error is a failed upload for the handler, however the body is received
+    (qore#9738)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires yaml
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires ../../TestCertificates.qm
+
+%exec-class DataStreamFailedUploadTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! Gives each upload to the test: its data, and each report of its end
+class UploadStream inherits AbstractDataStreamRequestHandler {
+    private {
+        Queue events;
+        list<auto> items = ();
+        list<string> ends = ();
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah, Queue events) : AbstractDataStreamRequestHandler(cx, ah) {
+        self.events = events;
+    }
+
+    private nothing recvDataImpl(auto data) {
+        items += data;
+    }
+
+    private nothing recvDataDoneImpl(*string err) {
+        ends += err ?? "complete";
+    }
+
+    #! called when the whole request has been received
+    hash<auto> getResponseHeaderMessageImpl() {
+        events.push({"items": items, "ends": ends});
+        return getErrorResponse() ?? {"code": 200, "body": {"items": items.size()}};
+    }
+
+    private auto sendDataImpl() {
+    }
+}
+
+class UploadHandler inherits RestHandler::RestHandler {
+    private {
+        Queue events;
+    }
+
+    constructor(Queue events) : RestHandler(NOTHING) {
+        self.events = events;
+    }
+
+    AbstractRestStreamRequestHandler streamPostUp(hash<auto> cx, *hash<auto> ah) {
+        return new UploadStream(cx, ah, events);
+    }
+}
+
+#! Gives its streams the body whole
+class WholeBodyHandler inherits UploadHandler {
+    constructor(Queue events) : UploadHandler(events) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return False;
+    }
+}
+
+public class DataStreamFailedUploadTest inherits QUnit::Test {
+    private {
+        # a server for each way to receive a body, and its URL for each HTTP version
+        hash<string, HttpServer> servers;
+        hash<string, hash<string, string>> urls;
+        Queue events();
+
+        const Headers = {
+            "Content-Type": "application/connect+yaml",
+            "Connect-Protocol-Version": "1",
+        };
+        const ErrorRecord = '{"error": {"code": "internal", "message": "SOURCE-ERROR: failed"}}';
+    }
+
+    constructor() : Test("DataStreamFailedUploadTest", "1.0", \ARGV) {
+        foreach string version in ("1.1", "2", "3") {
+            foreach string received in ("as it arrives", "whole") {
+                foreach bool streamed in ((True, False)) {
+                    addTestCase(sprintf("HTTP/%s: body %s, received %s", version,
+                        streamed ? "sent in parts" : "sent whole", received),
+                        \uploadTest(), (version, received, streamed));
+                }
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        startServer("as it arrives", new UploadHandler(events));
+        startServer("whole", new WholeBodyHandler(events));
+    }
+
+    globalTearDown() {
+        map $1.stop(), servers.iterator();
+        remove servers;
+    }
+
+    private startServer(string received, UploadHandler handler) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        servers{received} = server;
+        server.setDefaultHandler("upload", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        hash<string, string> u = {"1.1": "http://127.0.0.1:" + server.addListener(opts).port};
+        opts += {
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        u."2" = "https://127.0.0.1:" + server.addListener(opts).port;
+        if (Option::HAVE_HTTP3) {
+            u."3" = "https://127.0.0.1:" + server.addQuicListener(opts).port;
+        }
+        urls{received} = u;
+        server.waitForAsyncIo();
+    }
+
+    private uploadTest(string version, string received, bool streamed) {
+        if (!urls{received}{version}) {
+            testSkip("needs HTTP/3");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": {"1.1": "h1", "2": "h2", "3": "h3"}{version},
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        # with and without compressed records
+        foreach string encoding in ("", "gzip") foreach string record in (ErrorRecord, "{}") {
+            string label = (record == "{}" ? "complete" : "failed") + " " + encoding;
+            hash<auto> hdr = Headers;
+            if (encoding) {
+                hdr."Connect-Content-Encoding" = encoding;
+            }
+            code frame = binary sub (string str) {
+                binary data = binary(make_yaml(str));
+                return encoding ? connect_frame_message(gzip(data), CONNECT_FLAG_COMPRESSED)
+                    : connect_frame_message(data);
+            };
+            list<binary> records = (
+                frame("first"),
+                frame("second"),
+                connect_frame_message(binary(record), CONNECT_FLAG_END_STREAM),
+            );
+            HttpClientStreamHandle stream = mgr.acquireStream(urls{received}{version});
+            if (streamed) {
+                stream.startStreaming("POST", "/?action=up", hdr, True);
+                map stream.sendData($1, False), records;
+                stream.writesDone();
+            } else {
+                stream.startStreaming("POST", "/?action=up", hdr, False, records[0] + records[1] + records[2]);
+            }
+            assertEq({
+                "items": ("first", "second"),
+                "ends": (label =~ /failed/ ? "internal: SOURCE-ERROR: failed" : "complete",),
+            }, events.get(Guard), label);
+            while (True) {
+                auto data = stream.readData(Guard);
+                if (!exists data) {
+                    throw "TEST-ERROR", "no response";
+                }
+                if (data.typeCode() == NT_HASH && (data.end_stream || data.error)) {
+                    break;
+                }
+            }
+            assertEq(label =~ /failed/ ? 400 : 200, stream.getResponse().status_code, label);
+        }
+    }
+}

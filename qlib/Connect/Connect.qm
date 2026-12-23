@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -472,6 +472,13 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_7 Connect Module Version 1.7
+    - @ref Connect::ConnectClientStream::finish() "ConnectClientStream::finish()" cancels the call and returns the error
+      if the last message was not sent, for example because it could not be encoded or the server did not take it in
+      time, and returns \c canceled after \c cancel(); before, the server could take
+      the messages sent until then as the complete request, and no error was returned
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
 
     @section connect_v1_6 Connect Module Version 1.6
     - the data of a server stream on HTTP/2 and HTTP/3 that waits for the client is bounded by the minimum rate of its
