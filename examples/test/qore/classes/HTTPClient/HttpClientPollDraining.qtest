@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - GOAWAY on an HTTP/2 connection that a poll operation of an HTTPClient has acquired
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    A server that ends an HTTP/2 connection with GOAWAY keeps it open for the requests in progress: the connection
+    drains, and takes no new request.  A poll operation of an HTTPClient that acquired the connection before, and has not
+    sent its request yet, sends it on another connection; a persistent client has no other one and fails (qore#9700).
+*/
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../RawHttp2TestServer.qm
+
+%exec-class HttpClientPollDrainingTest
+
+public class HttpClientPollDrainingTest inherits QUnit::Test {
+    private {
+        #! hang guard for what the test waits for; never waited out when the test passes
+        /** It ends a wait before the idle timeout of a connection and the debug hold points do (60 seconds)
+        */
+        const Guard = 30s;
+        #! the timeouts of the clients: much longer than the guard, so that they end nothing that the test waits for
+        const ClientTimeout = 10m;
+    }
+
+    constructor() : Test("HttpClientPollDrainingTest", "1.0", \ARGV) {
+        addTestCase("GOAWAY before the request of a redirect is sent", \redirectTest());
+        addTestCase("GOAWAY before the operation finds its connection ready", \connectTest());
+        addTestCase("a server that ends every connection", \repeatedTest());
+        set_return_value(main());
+    }
+
+    #! runs the code in another thread; its result or its error is pushed on the queue returned
+    private static Queue start(code c) {
+        Queue results();
+        background sub () {
+            try {
+                results.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+        }();
+        return results;
+    }
+
+    #! drives a poll operation to its end and returns the response body
+    private static string drive(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), Guard);
+        }
+        return string(op.getOutput()."response-body");
+    }
+
+    #! accepts the next connection in another thread
+    private static Queue accept(RawHttp2Listener listener) {
+        return start(auto sub () { return listener.accept(Guard); });
+    }
+
+    private RawHttp2Connection getConnection(Queue accepted) {
+        auto conn = accepted.get(Guard);
+        assertEq(NT_OBJECT, conn.typeCode(), sprintf("the server has the connection: %y", conn));
+        return conn;
+    }
+
+    private HTTPClient getClient(RawHttp2Listener listener) {
+        HTTPClient hc({"url": listener.getUrl(), "timeout": ClientTimeout, "connect_timeout": ClientTimeout});
+        hc.setHttp2Mode("h2c");
+        return hc;
+    }
+
+    #! ends the connection for new requests and returns when the client knows of it
+    private drain(RawHttp2Connection conn, int last_stream_id) {
+        Counter draining(1);
+        call_function("dbg_http_hold_at", "h2-draining", draining, new Counter());
+        conn.goaway(last_stream_id);
+        assertEq(0, draining.waitForZero(Guard), "the client saw GOAWAY");
+    }
+
+    #! starts a request to "/other" that shares the connection that a poll operation is making
+    /** The request reports that it took a connection from the client's pool that is not ready yet: only the operation
+        can have made it, and both use it.  To be called before the server accepts the connection.
+
+        @return the queue with the result of the request
+    */
+    private Queue shareConnecting(HTTPClient hc, string label) {
+        Counter waiting(1);
+        call_function("dbg_http_hold_at", "pool-hit-wait", waiting, new Counter());
+        Queue rv = start(auto sub () { return hc.get("/other"); });
+        assertEq(0, waiting.waitForZero(Guard), label + ": the request waits for the connection of the operation");
+        return rv;
+    }
+
+    #! answers a request with a redirect to "/ok"
+    private static redirect(RawHttp2Connection conn, int sid) {
+        # ":status" (entry 8) and "location" (entry 46) of the HPACK static table as literals without indexing
+        conn.sendFrame(FrameHeaders, FlagEndHeaders | FlagEndStream, sid, parse_hex_string("0803") + binary("302")
+            + parse_hex_string("0f1f03") + binary("/ok"));
+    }
+
+    private skipIfNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points need a debug build of the library");
+        }
+    }
+
+    redirectTest() {
+        skipIfNoDebug();
+        on_exit call_function("dbg_http_hold_clear");
+        foreach bool persistent in ((False, True)) {
+            string label = persistent ? "persistent" : "not persistent";
+            RawHttp2Listener listener();
+            on_exit listener.close();
+            Queue accepted = accept(listener);
+            HTTPClient hc = getClient(listener);
+            hc.connect();
+            RawHttp2Connection conn = getConnection(accepted);
+            # ends the operation if it does not end by itself
+            on_exit conn.close();
+            if (persistent) {
+                hc.setPersistent();
+            }
+            # a request in progress keeps the connection open
+            Queue other = start(auto sub () { return hc.get("/other"); });
+            int other_sid = conn.readRequest(Guard);
+            AbstractPollOperation op = hc.startPollSendRecv("POST", "/redirect", "body");
+            int sid = conn.readRequest(Guard);
+
+            Counter reached(1);
+            Counter release(1);
+            call_function("dbg_http_hold_at", "acquired", reached, release);
+            redirect(conn, sid);
+            Queue results = start(string sub () { return drive(op); });
+            {
+                on_exit release.dec();
+                assertEq(0, reached.waitForZero(Guard), label + ": the operation has the connection");
+                if (!persistent) {
+                    accepted = accept(listener);
+                }
+                drain(conn, sid);
+            }
+            if (persistent) {
+                assertEq("PERSISTENCE-ERROR", results.get(Guard), label);
+                assertTrue(hc.isPersistent());
+                # the other round of the loop is the control: the server accepts the connection of a client that is not
+                # persistent
+                assertFalse(listener.hasPendingConnection(), "no other connection was made");
+            } else {
+                RawHttp2Connection conn2 = getConnection(accepted);
+                on_exit conn2.close();
+                conn2.respond(conn2.readRequest(Guard), "second");
+                assertEq("second", results.get(Guard), label);
+            }
+            conn.respond(other_sid, "first");
+            assertEq("first", other.get(Guard), label + ": the request in progress is answered");
+        }
+    }
+
+    #! the connection becomes ready and drains before the operation is driven
+    connectTest() {
+        skipIfNoDebug();
+        on_exit call_function("dbg_http_hold_clear");
+        # the body of the request is sent whether or not redirects are followed
+        foreach bool passthru in ((False, True)) {
+            RawHttp2Listener listener();
+            on_exit listener.close();
+            HTTPClient hc = getClient(listener);
+            hc.setRedirectPassthru(passthru);
+            # the server accepts the connection only after the operation was started
+            AbstractPollOperation op = hc.startPollSendRecv("POST", "/ok", "body");
+            Queue other = shareConnecting(hc, sprintf("redirect passthru: %y", passthru));
+            RawHttp2Connection conn = getConnection(accept(listener));
+            on_exit conn.close();
+            int other_sid = conn.readRequest(Guard);
+            drain(conn, other_sid);
+
+            Queue accepted = accept(listener);
+            Queue results = start(string sub () { return drive(op); });
+            RawHttp2Connection conn2 = getConnection(accepted);
+            on_exit conn2.close();
+            hash<auto> frame;
+            do {
+                frame = conn2.readFrame(Guard);
+            } while (frame.type != FrameData || !frame.payload);
+            assertEq("body", frame.payload.toString());
+            conn2.respond(frame.stream_id, "second");
+            assertEq("second", results.get(Guard));
+            conn.respond(other_sid, "first");
+            assertEq("first", other.get(Guard), "the request in progress is answered");
+        }
+    }
+
+    #! the number of connections that are used for one request is limited
+    repeatedTest() {
+        skipIfNoDebug();
+        on_exit call_function("dbg_http_hold_clear");
+        RawHttp2Listener listener();
+        on_exit listener.close();
+        HTTPClient hc = getClient(listener);
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/ok");
+        list<RawHttp2Connection> conns = ();
+        on_exit map $1.close(), conns;
+        list<Queue> others = ();
+        list<int> sids = ();
+        # the operation is driven only after its connection became ready and drained; each connection has a request in
+        # progress, which keeps it open
+        for (int i = 1; i <= 4; ++i) {
+            # the operation makes its first connection since its start, and each other one since the last continuePoll()
+            others += shareConnecting(hc, "connection " + i);
+            RawHttp2Connection conn = getConnection(accept(listener));
+            conns += conn;
+            sids += conn.readRequest(Guard);
+            drain(conn, sids.last());
+            if (i < 4) {
+                assertEq(NT_HASH, op.continuePoll().typeCode(), sprintf("connection %d: another one is used", i));
+            } else {
+                assertThrows("HTTP-CLIENT-CONNECT-ERROR", "4 connections", \op.continuePoll());
+            }
+        }
+        assertFalse(op.goalReached());
+        for (int i = 0; i < 4; ++i) {
+            conns[i].respond(sids[i], "first");
+            assertEq("first", others[i].get(Guard), "the request in progress is answered");
+        }
+    }
+}

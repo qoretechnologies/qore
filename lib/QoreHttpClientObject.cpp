@@ -11310,6 +11310,8 @@ public:
 
         //! True when the acquisition of a redirect connection has finished; valid in Phase::WAITING_REDIRECT
         bool task_done = false;
+        //! The number of connections that started to drain before the request could be sent on them (qore#9700)
+        int drained = 0;
         //! The connection acquired for the next request of a redirect chain (referenced), or nullptr
         /** It is installed by continuePollLocked() on the thread that drives the operation: submitting a request can
             wait for the async I/O thread, which must never happen on a callback worker with op_lock held, because
@@ -11865,7 +11867,11 @@ public:
             request->task_conn = nullptr;
             assert(conn);
             Phase next_phase = Phase::DONE;
-            if (installRedirectConnection(conn, next_phase, xsink)) {
+            int rc = installRedirectConnection(conn, next_phase, xsink);
+            if (rc > 0) {
+                return reacquireConnection(acquire, xsink);
+            }
+            if (rc) {
                 // the disconnect of the user is reported first; otherwise the request was not sent, as the connection
                 // of a persistent client was closed (qore#9677)
                 if (!mapUserDisconnectError(xsink)) {
@@ -11888,7 +11894,7 @@ public:
         // Phase 1: WAITING_CONNECT — wait for pending_conn to transition
         // READY (then submit the request) or CLOSED (surface error).
         if (phase == Phase::WAITING_CONNECT) {
-            return continueWaitingConnect(xsink);
+            return continueWaitingConnect(xsink, acquire);
         }
 
         if (future && future->isDone()) {
@@ -12113,7 +12119,10 @@ public:
 
     //! Handles WAITING_CONNECT phase.  Waits for notifier readiness, then
     //! submits the request and transitions to WAITING_RESPONSE.
-    DLLLOCAL QoreHashNode* continueWaitingConnect(ExceptionSink* xsink) {
+    /** @param xsink exception sink
+        @param acquire output: see continuePollLocked(); set when the connection cannot take the request any more
+    */
+    DLLLOCAL QoreHashNode* continueWaitingConnect(ExceptionSink* xsink, bool& acquire) {
         // The first controller pass arms the notifier fd; later passes are
         // driven by the async controller when the notifier becomes readable.
         // Public poll-operation users may also call continuePoll() manually
@@ -12129,14 +12138,15 @@ public:
             clearPendingUnlocked(xsink);
             return nullptr;
         }
-        bool decided = pending_conn->isClosed() || pending_conn->isReady();
+        // a connection that was ready and drains already signals the notifier no more (qore#9700)
+        bool decided = pending_conn->isReady() || pending_conn->isDraining() || pending_conn->isClosed();
         if (!decided) {
             waiting_connect_armed = true;
             return getSocketPollInfoHash(xsink, SOCK_POLLIN);
         }
         waiting_connect_armed = false;
 
-        // Connection reached a decided state (READY or CLOSED).
+        // Connection reached a decided state (READY, DRAINING or CLOSED).
         if (pending_conn->isClosed()) {
             recordConnectTiming();
             if (!mapUserDisconnectError(xsink)) {
@@ -12164,6 +12174,10 @@ public:
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
             return nullptr;
+        }
+
+        if (pending_conn->isDraining()) {
+            return reacquireConnection(acquire, xsink);
         }
 
         // READY: an ALPN-negotiating connection is transitional and cannot carry
@@ -12205,6 +12219,9 @@ public:
             }
             // decided between the check and the registration — fall through and
             // let the state checks below handle it
+        }
+        if (pending_conn->isDraining()) {
+            return reacquireConnection(acquire, xsink);
         }
         if (pending_conn->isClosed() && !pending_conn->wasReady()) {
             recordConnectTiming();
@@ -12278,6 +12295,9 @@ public:
         pending_mgr = nullptr;
         if (*xsink || stream_id < 0) {
             // submitRequestWithAction deref'd the action on failure
+            if (refusedAsDraining(pending_conn, xsink)) {
+                return reacquireConnection(acquire, xsink);
+            }
             mapUserDisconnectError(xsink);
             done = true;
             phase = Phase::DONE;
@@ -12644,6 +12664,63 @@ public:
             dv ? dv.c_str() : "connection closed before the redirected request could be sent");
     }
 
+    //! Returns true if a connection refused the submit of the request because it drains, and clears the error
+    /** Nothing was sent then (qore#9700).  A disconnect of the client and a cancellation of the thread are reported as
+        such
+    */
+    DLLLOCAL bool refusedAsDraining(HttpClientConnectionBase* conn, ExceptionSink* xsink) const {
+        if (!*xsink || !conn->isDraining() || clientDisconnected() || qore_http_manager_ops::isCancelPending()) {
+            return false;
+        }
+        xsink->clear();
+        return true;
+    }
+
+    //! Has the current request sent on another connection, as the server ends the one acquired for it (qore#9700)
+    /** Called with op_lock held when the connection drains and nothing of the request was sent.  The connection is
+        released, not closed, as it can have requests of other threads in progress; the next one is acquired like the
+        connection for a redirect, a limited number of times.  A persistent client has no other connection.
+
+        @param acquire output: set to true if a connection must be acquired (see continuePollLocked())
+        @param xsink exception sink
+
+        @return the poll information, or nullptr if an exception was raised, which ends the operation
+    */
+    DLLLOCAL QoreHashNode* reacquireConnection(bool& acquire, ExceptionSink* xsink) {
+        // the most connections that drain before one request is sent
+        constexpr int MaxDrained = 3;
+        assert(request);
+        assert(!*xsink);
+        ReferenceHolder<QoreHashNode> poll_info(xsink);
+        if (request->pin) {
+            qore_http_manager_ops::raisePinnedClosed(xsink);
+        } else if (++request->drained > MaxDrained) {
+            xsink->raiseException("HTTP-CLIENT-CONNECT-ERROR", "the server ended %d connections in succession before "
+                "the request could be sent", request->drained);
+        } else {
+            // the body of a request whose redirects are not followed is kept with the pending request only
+            if (!request->body) {
+                request->body = pending_body;
+                pending_body = nullptr;
+            }
+            poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+        }
+        clearPendingUnlocked(xsink);
+        if (*xsink) {
+            done = true;
+            phase = Phase::DONE;
+            return nullptr;
+        }
+        if (future) {
+            future->deref(xsink);
+            future = nullptr;
+        }
+        phase = Phase::WAITING_REDIRECT;
+        request->task_done = false;
+        acquire = true;
+        return poll_info.release();
+    }
+
     //! Starts the next request of a redirect chain on an acquired connection
     /** Called with op_lock held by continuePollLocked(), on the thread that drives the operation.  Mirrors
         startPollSendRecvConnMgr(): a ready connection receives the request immediately; otherwise the request is
@@ -12653,7 +12730,8 @@ public:
         @param next_phase output: the phase for the request
         @param xsink exception sink
 
-        @return 0 for OK, -1 if an exception was raised
+        @return 0 for OK, 1 if the connection drains and the request was not sent (see reacquireConnection()), -1 if an
+        exception was raised
     */
     DLLLOCAL int installRedirectConnection(HttpClientConnectionBase* conn, Phase& next_phase,
             ExceptionSink* xsink) {
@@ -12674,6 +12752,12 @@ public:
                 raiseConnectionError(conn, xsink);
                 mgr.closeAndEvict(conn, xsink);
                 return -1;
+            }
+
+            // the server ends the connection: it takes no new request, but stays open for those in progress; it is
+            // neither ready nor connecting, so there is nothing to wait for (qore#9700)
+            if (conn->isDraining()) {
+                return 1;
             }
 
             if (conn->isReady()) {
@@ -12719,7 +12803,7 @@ public:
                     request->body ? request->body->size() : 0, action.release(), xsink);
                 reservation.release();
                 if (*xsink || stream_id < 0) {
-                    return -1;
+                    return refusedAsDraining(conn, xsink) ? 1 : -1;
                 }
                 if (request->streaming_response) {
                     submitted_conn = conn_holder.release();
