@@ -442,7 +442,7 @@ void qore_cleanup() {
     // purge thread resources before deleting modules
     {
         ExceptionSink xsink;
-        purge_thread_resources(&xsink);
+        release_thread_resources(&xsink);
     }
 
     // Stop JIT background compilation before destroying programs/functions: BgCompileWork holds

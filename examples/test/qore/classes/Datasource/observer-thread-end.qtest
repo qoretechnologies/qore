@@ -27,6 +27,9 @@ class ObserverThreadEndTest inherits QUnit::Test {
             "Datasource": "DATASOURCE-TRANSACTION-EXCEPTION",
             "DatasourcePool": "DATASOURCEPOOL-LOCK-EXCEPTION",
         };
+
+        #! the number of times that a cleanup can set a resource at the end of a thread
+        const Rounds = 100;
     }
 
     constructor() : QUnit::Test("ObserverThreadEndTest", "1.0", \ARGV) {
@@ -34,10 +37,12 @@ class ObserverThreadEndTest inherits QUnit::Test {
             # each transaction is rolled back; the last observer is refused, and the transaction before it is the last
             addTestCase("the observers of two objects start transactions in each other: " + cls, \threadEndTest(),
                 ("observers", cls,
-                (map RolledBack{cls}, xrange(16)) + ("+refused THREAD-RESOURCE-ERROR", RolledBack{cls})));
-            # each round uses the connection that the round before it took
+                (map RolledBack{cls}, xrange(Rounds)) + ("+refused THREAD-RESOURCE-ERROR", RolledBack{cls})));
+            # each cleanup takes the connection, which the next one releases; the thread's data is released when the
+            # limit is reached, before the last cleanup, and uses the connection that the thread holds
             addTestCase("a held connection is used and a statement closed in the last round: " + cls, \threadEndTest(),
-                ("held", cls, (map "+held", xrange(16)) + ("+refused THREAD-RESOURCE-ERROR", "+closed")));
+                ("held", cls, (map RolledBack{cls}, xrange(Rounds - 1))
+                + ("+held", "+refused THREAD-RESOURCE-ERROR", "+closed")));
         }
         set_return_value(main());
     }
@@ -46,7 +51,8 @@ class ObserverThreadEndTest inherits QUnit::Test {
         string script = get_script_dir() + "observer-thread-end" + DirSep + "cases.q";
         foreach string mode in (ExecModeHarness::ExecModes) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
-                sprintf("%s -b --exec-mode=%s %s %s %s", TestInterpreter::qore_interpreter(), mode, script, name, cls));
+                sprintf("%s -b --exec-mode=%s %s %s %s", TestInterpreter::qore_interpreter(), mode, script, name, cls),
+                NOTHING, ExecModeHarness::TraceEnv + " QORE_EXCEPTION_REPORT_LIMIT=1000");
             assertEq(0, r.rc, mode + ": exit status: " + r.stderr);
             assertEq("end\n", r.stdout, mode + ": the main thread ended");
             list<string> events = map $1.split(": ")[0], r.stderr.split("\n"), $1 =~ /^([+]|[A-Z-]+: )/;

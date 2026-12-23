@@ -503,7 +503,7 @@ save_thread_data(h);
     family had been released before (since %Qore 3.0; issue #7398)
 
     @note At the end of a thread, data saved by the code run there (destructors, the cleanup of @ref thread_resources
-    "thread resources") is released too; after 15 rounds of the release of data and thread resources, data is not saved
+    "thread resources") is released too; after 100 rounds of the release of data and thread resources, data is not saved
     any more (without an exception; since %Qore 3.0)
 
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
@@ -543,7 +543,7 @@ save_thread_data("key1", value);
     family had been released before (since %Qore 3.0; issue #7398)
 
     @note At the end of a thread, data saved by the code run there (destructors, the cleanup of @ref thread_resources
-    "thread resources") is released too; after 15 rounds of the release of data and thread resources, data is not saved
+    "thread resources") is released too; after 100 rounds of the release of data and thread resources, data is not saved
     any more (without an exception; since %Qore 3.0)
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
@@ -1206,8 +1206,9 @@ set_thread_resource(obj);
 
     @param resource the thread resource to set
 
-    @throw THREAD-RESOURCE-ERROR the thread is ending, and its code still set thread resources or saved thread-local
-    data after 15 rounds of their release (see @ref thread_resources)
+    @throw THREAD-RESOURCE-ERROR the resources of the thread are being released, for example at its end, and its code
+    still set thread resources or saved thread-local data after 100 rounds of their release (see
+    @ref thread_resources)
 
     @see
     - @ref thread_resources
@@ -1264,8 +1265,9 @@ set_thread_resource(\func(), code);
     @param resource the thread resource handler to set
     @param argument an argument to use when calling the thread resource handler
 
-    @throw THREAD-RESOURCE-ERROR the thread is ending, and its code still set thread resources or saved thread-local
-    data after 15 rounds of their release (see @ref thread_resources)
+    @throw THREAD-RESOURCE-ERROR the resources of the thread are being released, for example at its end, and its code
+    still set thread resources or saved thread-local data after 100 rounds of their release (see
+    @ref thread_resources)
 
     @see
     - @ref thread_resources
