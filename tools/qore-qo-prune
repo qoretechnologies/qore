@@ -192,13 +192,6 @@ bool sub is_owned_file_name(string path, string name) {
     if (name =~ /^\.qcc-(batch-)?bootstrap\.stamp\.pre\.[0-9]+$/) {
         return True;
     }
-    # emitObjectFile() atomically publishes .qo files through a
-    # process-qualified temporary name. Split codegen derives its part objects
-    # and symbol-localization lists from that name. A killed qcc can leave any
-    # of these exact helper-owned forms behind.
-    if (name =~ /\.qo\.tmp\.[0-9]+(\.p[0-9]+\.o|\.(globals|loc)\.[0-9]+)?$/) {
-        return True;
-    }
     foreach string suffix in (QO_SUFFIXES) {
         if (name.endsWith(".qo" + suffix)) {
             return True;
@@ -222,6 +215,42 @@ bool sub is_owned_file_name(string path, string name) {
     return False;
 }
 
+#! Only ESRCH proves that the writer is gone. Reject invalid pid_t values before calling kill().
+bool sub writer_gone(string digits) {
+    return digits.size() <= 10 && int(digits) <= 2147483647 && kill(int(digits), 0) == -1 && errno() == ESRCH;
+}
+
+#! Recognize qcc's interrupted atomic writes only for regular files, never for symlinks.
+bool sub abandoned_qcc_file(string path, string name, hash<string, bool> known) {
+    if (name.find(".tmp.") == -1) {
+        return False;
+    }
+    # write_depfile_atomic() and writeDepfileAtomic(). Match the object even if the build has not yet
+    # published it. A .qo suffix on an unregistered name is not evidence that qcc wrote its depfile.
+    *list<string> m = name =~ x/\A(.+\.qo)\.d\.tmp\.([1-9][0-9]*)\z/s;
+    if (m) {
+        return exists known{path + DirSep + m[0]} && writer_gone(m[1]);
+    }
+    # A batch compile also writes a depfile for the entire group.
+    m = name =~ x/\A(\.qcc-batch-bootstrap\.stamp\.d)\.tmp\.([1-9][0-9]*)\z/;
+    if (m) {
+        return exists known{path + DirSep + m[0]} && writer_gone(m[1]);
+    }
+    # write_generated_file_if_changed() keeps mkostemp's random suffix as well as the writer PID.
+    m = name =~ x/\A\.(.+\.qo\..+)\.tmp\.([1-9][0-9]*)\.[A-Za-z0-9]{6}\z/s;
+    if (m) {
+        return exists known{path + DirSep + m[0]} && writer_gone(m[1]);
+    }
+    # emitObjectFile() and split codegen's part objects and localization lists. Pre-manifest builds
+    # can also have these beside a published object.
+    m = name =~ x/\A(.+\.qo)\.tmp\.([1-9][0-9]*)(?:\.p[0-9]+\.o|\.(?:globals|loc)\.\2)?\z/s;
+    if (m) {
+        string object_path = path + DirSep + m[0];
+        return (exists known{object_path} || hlstat(object_path).type == "REGULAR") && writer_gone(m[1]);
+    }
+    return False;
+}
+
 bool sub is_transient_dir_name(string name) {
     # A DIRECTORY at a lock path is the shape an older lock protocol published;
     # the current one publishes a regular file. Recognising it as transient is
@@ -238,53 +267,19 @@ list<string> sub list_names(string path) {
     return dir.listNames();
 }
 
-#! Validates that a stale managed directory holds only helper-owned files before it is removed
-/** A file is helper-owned if its name is one that the helpers write (see is_owned_file_name()) or if the previous
-    configure registered it as an expected file (\a previous_files): the build registers every file that it writes in
-    a managed directory, so a file that the name rules do not know yet, as the stamp of a group's source symbol
-    manifest was not (qore#6153), is still recognized as the build's own when its group is removed.
-*/
-sub validate_owned_tree(string path, reference<list<string>> unexpected, hash<string, bool> previous_files) {
-    foreach string name in (list_names(path)) {
-        string entry_path = path + DirSep + name;
-        *hash<StatInfo> info = hlstat(entry_path);
-        if (!exists info) {
-            prune_error("cannot inspect managed path: " + entry_path);
+#! Refuse a replacement at a path previously selected for removal.
+bool sub still_present(string path, hash<StatInfo> checked) {
+    *hash<StatInfo> current = hlstat(path);
+    if (!exists current) {
+        if (errno() == ENOENT) {
+            return False;
         }
-        if (info.type == "SYMBOLIC-LINK") {
-            if (!exists previous_files{entry_path} && !is_owned_file_name(path, name)) {
-                push unexpected, entry_path;
-            }
-        } else if (info.type == "DIRECTORY") {
-            if (name == "source-content" || name == GENERATION_DIR_NAME) {
-                validate_owned_tree(entry_path, \unexpected, previous_files);
-            } else if (!is_transient_dir_name(name)) {
-                push unexpected, entry_path;
-            }
-        } else if (info.type != "REGULAR"
-                || (!exists previous_files{entry_path} && !is_owned_file_name(path, name))) {
-            push unexpected, entry_path;
-        }
+        prune_error("cannot inspect stale artifact: " + path);
     }
-}
-
-sub remove_tree(string path) {
-    *hash<StatInfo> info = hlstat(path);
-    if (!exists info) {
-        return;
+    if (current.dev != checked.dev || current.inode != checked.inode || current.type != checked.type) {
+        prune_error("stale artifact changed during pruning: " + path);
     }
-    if (info.type != "DIRECTORY") {
-        if (unlink(path) && errno() != ENOENT) {
-            prune_error(sprintf("cannot remove stale artifact %s: %s", path, strerror()));
-        }
-        return;
-    }
-    foreach string name in (list_names(path)) {
-        remove_tree(path + DirSep + name);
-    }
-    if (rmdir(path) && errno() != ENOENT) {
-        prune_error(sprintf("cannot remove stale managed directory %s: %s", path, strerror()));
-    }
+    return True;
 }
 
 sub atomic_write_if_changed(string path, string content) {
@@ -416,50 +411,48 @@ hash<string, int> sub reconcile(string plan_path, string state_path) {
     hash<string, bool> expected_dirs = managed_dirs;
     expected_dirs{output_root} = True;
     expected_dirs{script_root} = True;
-    hash<string, bool> stale_files = {};
-    hash<string, bool> stale_dirs = {};
+    hash<string, hash<StatInfo>> stale_files = {};
+    hash<string, hash<StatInfo>> stale_dirs = {};
     list<string> unexpected = ();
 
-    code scan_current;
-    scan_current = sub(string path) {
+    # Record the exact entries seen during validation, including in groups dropped by this configure.
+    # A previous registration also covers helper outputs the name rules do not yet know (qore#6153).
+    hash<string, bool> known = previous_files + expected_files;
+    code scan;
+    scan = sub(string path, bool removed, bool in_scratch) {
         foreach string name in (list_names(path)) {
             string entry_path = path + DirSep + name;
             *hash<StatInfo> info = hlstat(entry_path);
             if (!exists info) {
                 prune_error("cannot inspect managed path: " + entry_path);
             }
-            if (info.type == "SYMBOLIC-LINK") {
-                if (exists expected_files{entry_path}) {
+            if (info.type == "DIRECTORY") {
+                if (!removed && exists expected_dirs{entry_path}) {
+                    scan(entry_path, False, False);
                     continue;
                 }
-                if (exists previous_files{entry_path} || is_owned_file_name(path, name)) {
-                    stale_files{entry_path} = True;
+                # A temporary preload or lock directory owns its contents, but only those seen now.
+                bool scratch = in_scratch || is_transient_dir_name(name);
+                if (scratch || (removed ? (name == "source-content" || name == GENERATION_DIR_NAME)
+                        : (inlist(path, roots) || exists previous_dirs{entry_path}))) {
+                    stale_dirs{entry_path} = info;
+                    scan(entry_path, True, scratch);
                 } else {
                     push unexpected, entry_path;
                 }
-            } else if (info.type == "DIRECTORY") {
-                if (exists expected_dirs{entry_path}) {
-                    scan_current(entry_path);
-                } else if (is_transient_dir_name(name)) {
-                    stale_dirs{entry_path} = True;
-                } else if (inlist(path, roots) || exists previous_dirs{entry_path}) {
-                    validate_owned_tree(entry_path, \unexpected, previous_files);
-                    stale_dirs{entry_path} = True;
-                } else {
-                    push unexpected, entry_path;
-                }
-            } else if (exists expected_files{entry_path}) {
+            } else if (!removed && exists expected_files{entry_path}) {
                 continue;
-            } else if (info.type == "REGULAR"
-                    && (exists previous_files{entry_path} || is_owned_file_name(path, name))) {
-                stale_files{entry_path} = True;
+            } else if (in_scratch || ((info.type == "REGULAR" || info.type == "SYMBOLIC-LINK")
+                    && (exists previous_files{entry_path} || is_owned_file_name(path, name)
+                        || (info.type == "REGULAR" && abandoned_qcc_file(path, name, known))))) {
+                stale_files{entry_path} = info;
             } else {
                 push unexpected, entry_path;
             }
         }
     };
-    scan_current(output_root);
-    scan_current(script_root);
+    scan(output_root, False, False);
+    scan(script_root, False, False);
 
     if (unexpected) {
         hash<string, bool> unique_unexpected = map {$1: True}, unexpected;
@@ -468,7 +461,7 @@ hash<string, int> sub reconcile(string plan_path, string state_path) {
     }
 
     foreach string path in (sort(stale_files.keys())) {
-        if (unlink(path) && errno() != ENOENT) {
+        if (still_present(path, stale_files{path}) && unlink(path) && errno() != ENOENT) {
             prune_error(sprintf("cannot remove stale artifact %s: %s", path, strerror()));
         }
     }
@@ -477,7 +470,11 @@ hash<string, int> sub reconcile(string plan_path, string state_path) {
         return depth_cmp ? depth_cmp : right <=> left;
     });
     foreach string path in (sorted_dirs) {
-        remove_tree(path);
+        # A concurrent writer may have added a file since validation. Let rmdir fail and keep the
+        # previous manifest for the next configure. Never enumerate the directory again for deletion.
+        if (still_present(path, stale_dirs{path}) && rmdir(path) && errno() != ENOENT) {
+            prune_error(sprintf("cannot remove stale managed directory %s: %s", path, strerror()));
+        }
     }
 
     atomic_write_if_changed(state_path,

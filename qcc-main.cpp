@@ -7206,7 +7206,10 @@ static bool write_generated_file_if_changed(const std::string& path,
     if (dir.empty()) {
         dir = ".";
     }
-    std::string pattern = dir + "/." + basename_no_ext(path) + ".tmp.XXXXXX";
+    // Keep the full destination name and writer PID so qore-qo-prune can identify an interrupted
+    // sidecar write without guessing from a random suffix or disturbing a concurrent writer.
+    std::string pattern = dir + "/." + path.substr(path.find_last_of("/\\") + 1)
+        + ".tmp." + std::to_string(getpid()) + ".XXXXXX";
     std::vector<char> tmp(pattern.begin(), pattern.end());
     tmp.push_back('\0');
     // close-on-exec atomically (qore#8715)
