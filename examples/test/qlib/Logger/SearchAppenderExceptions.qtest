@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP bulk log requests to a loopback listener
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires json
+%requires HttpServer
+%requires HttpServerUtil
+%requires OpenSearchLoggerAppender
+%requires ElasticSearchLoggerAppender
+%exec-class SearchAppenderExceptions
+
+class CyclicArgument {
+    public {
+        auto link;
+    }
+}
+
+class BrokenEvent inherits LoggerEvent {
+    private {
+        auto value;
+    }
+
+    constructor(auto v) : LoggerEvent("test", "test", LoggerLevel::getLevelError(), "fail") {
+        value = v;
+    }
+
+    string getMessage() {
+        throw value, value, value;
+    }
+}
+
+class BulkHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue requests();
+        int status = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests.push(body.toString());
+        return <HttpResponseInfo>{
+            "code": status,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json({"errors": False}),
+        };
+    }
+}
+
+class SearchAppenderExceptions inherits QUnit::Test {
+    constructor() : Test("search appender exception arguments", "1.0", \ARGV) {
+        addTestCase("OpenSearch", sub () { checkAppender(True); });
+        addTestCase("ElasticSearch", sub () { checkAppender(False); });
+        set_return_value(main());
+    }
+
+    private checkAppender(bool open_search) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("http", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        BulkHandler handler();
+        server.setDefaultHandler("bulk", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hash<auto> opts = {
+            "url": sprintf("http://127.0.0.1:%d/", port),
+            "index": "test",
+            "batch_size": 1,
+        };
+        LoggerAppender appender = open_search
+            ? new OpenSearchLoggerAppender::OpenSearchLoggerAppender("open", new LoggerLayoutPattern("%m"), opts)
+            : new ElasticSearchLoggerAppender::ElasticSearchLoggerAppender("elastic", new LoggerLayoutPattern("%m"), opts);
+        appender.open();
+        on_exit appender.close();
+        Logger logger("local", LoggerLevel::getLevelInfo());
+        logger.addAppender(appender);
+        foreach auto arg in ({"a": 1}, ("item", 3), "plain", 42, 0, False, "", {}, ()) {
+            hash<auto> ex = send(logger, handler, arg);
+            assertTrue(ex.hasKey("arg"));
+            assertEq(arg, ex.arg);
+        }
+        hash<auto> masked = send(logger, handler, {"nested": {"password": "discard-me", "ok": 4}});
+        assertEq("<masked>", masked.arg.nested.password);
+        assertEq(4, masked.arg.nested.ok);
+        foreach auto code in (123, 0, False, {"reason": "bad"}, ("bad", 1)) {
+            assertEq(code, send(logger, handler, "plain", code).type);
+        }
+        assertEq("<masked>", send(logger, handler, "plain", sub () {}).type);
+        CyclicArgument cycle();
+        cycle.link = cycle;
+        on_exit cycle.link = NOTHING;
+        assertEq("<masked>", send(logger, handler, sub () {}).arg);
+        assertEq("<masked>", send(logger, handler, {"callback": sub () {}}).arg);
+        foreach auto arg in (cycle, <deadbeef>) {
+            hash<auto> ex = send(logger, handler, arg);
+            assertTrue(ex.hasKey("arg"));
+            assertTrue(make_json(ex.arg).size() < 1024);
+        }
+        string long_arg = sprintf("%0100000d", 1);
+        assertEq(long_arg, send(logger, handler, long_arg).arg);
+        foreach auto value in (123, 1.25, date("2026-01-02"), {"reason": "bad"}, ("bad", 1), cycle, NOTHING) {
+            hash<auto> info = send(logger, handler, value, value, value);
+            if (exists value) {
+                assertTrue(info.hasKey("type"));
+                assertTrue(info.hasKey("arg"));
+                assertEq(info.type, info.arg);
+            } else {
+                assertFalse(info.hasKey("arg"));
+            }
+            # A failed message formatter must not enqueue a document or break the next event.
+            appender.post(new BrokenEvent(value));
+            assertEq("ok", send(logger, handler, "ok").arg);
+        }
+        # A JSON encoding failure and a failed request must not reach the caller or prevent the next log.
+        appender.processEventImpl(LoggerAppender::EVENT_LOG, {"message": sub () {}});
+        handler.status = 400;
+        assertEq(9, send(logger, handler, 9).arg);
+        handler.status = 200;
+        assertEq("next", send(logger, handler, "next").arg);
+    }
+
+    private hash<auto> send(Logger logger, BulkHandler handler, auto arg, auto code = "FAIL",
+            auto desc = "description") {
+        try {
+            throw code, desc, arg;
+        } catch (hash<ExceptionInfo> ex) {
+            logger.error("failed", ex);
+        }
+        string body = handler.requests.get(5s);
+        assertFalse(body.contains("discard-me"));
+        list<string> lines = split("\n", trim(body));
+        assertEq(2, lines.size());
+        hash<auto> doc = parse_json(lines[1]);
+        if (code === "FAIL") {
+            assertEq("FAIL", doc.exception.type);
+        }
+        assertEq(log_get_masked_exception_desc({"desc": desc}), doc.exception.message);
+        return doc.exception;
+    }
+}

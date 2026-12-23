@@ -44,7 +44,7 @@
 %requires json
 
 module ElasticSearchLoggerAppender {
-    version = "1.3";
+    version = "1.4";
     desc = "ElasticSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -181,6 +181,11 @@ module ElasticSearchLoggerAppender {
     }
     @endcode
 
+    String exception codes and arguments are masked without truncation. For other values,
+    \c exception.type and \c exception.arg contain masked excerpts from
+    @ref Logger::log_get_masked_excerpt() "log_get_masked_excerpt()". Objects and binary values are described
+    without their contents. An excerpt that cannot be encoded as JSON is replaced with \c "<masked>".
+
     The \c host field is not written by an appender that code restricted from external information
     (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") created, as the hostname is information about the host
     that such code may not read; it is decided when the appender is created, so an appender of the host writes it
@@ -204,6 +209,11 @@ module ElasticSearchLoggerAppender {
     \c exception and \c host), so that a constant field can never replace event data.
 
     @section elasticsearchloggerappenderrelnotes Release Notes
+
+    @subsection elasticsearchloggerappenderv14 v1.4
+    - exception codes and arguments are masked, using bounded excerpts for non-string values with
+      @ref Logger::log_get_masked_excerpt() "log_get_masked_excerpt()", with a placeholder for values that JSON
+      cannot represent (issue 9754)
 
     @subsection elasticsearchloggerappenderv13 v1.3
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -468,7 +478,10 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
                 openImpl();
                 break;
             case LoggerAppender::EVENT_LOG:
-                addToBuffer(params);
+                # Serialization has already reported a failed event.
+                if (exists params) {
+                    addToBuffer(params);
+                }
                 break;
             case LoggerAppender::EVENT_CLOSE:
                 closeImpl();
@@ -478,10 +491,15 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
 
     #! Serializes a log event into a document hash
     /** @param event the log event to serialize
-        @return a hash suitable for indexing in ElasticSearch
+        @return NOTHING on failure, otherwise a hash suitable for indexing in ElasticSearch
     */
     public auto serializeImpl(Logger::LoggerEvent event) {
-        return createDocument(event);
+        try {
+            return createDocument(event);
+        } catch (hash<ExceptionInfo> ex) {
+            handleError(ex, 1);
+            return NOTHING;
+        }
     }
 
     #! Returns rendered-history search capabilities for this appender
@@ -756,27 +774,27 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         flushCounter.add();
         on_exit flushCounter.done();
 
-        string indexName = resolveIndexName();
-        string bulkBody = "";
-
-        foreach hash<auto> doc in (batch) {
-            # Action line
-            hash<auto> action = {"index": {"_index": indexName}};
-            if (pipeline) {
-                action.index.pipeline = pipeline;
-            }
-            bulkBody += make_json(action) + "\n";
-            # Document line
-            bulkBody += make_json(doc) + "\n";
-        }
-
         try {
+            string indexName = resolveIndexName();
+            string bulkBody = "";
+
+            foreach hash<auto> doc in (batch) {
+                # Action line
+                hash<auto> action = {"index": {"_index": indexName}};
+                if (pipeline) {
+                    action.index.pipeline = pipeline;
+                }
+                bulkBody += make_json(action) + "\n";
+                # Document line
+                bulkBody += make_json(doc) + "\n";
+            }
+
             hash<auto> response = rest.restDoRawRequest("POST", "_bulk", bulkBody, {
                 "Content-Type": "application/x-ndjson",
             }).body;
             handleBulkResponse(response, batch.size());
         } catch (hash<ExceptionInfo> ex) {
-            handleError(ex, batch);
+            handleError(ex, batch.size());
         }
     }
 
@@ -805,11 +823,25 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
     }
 
     #! Handles errors during bulk operations
-    private handleError(hash<ExceptionInfo> ex, list<hash<auto>> batch) {
-        # Log to stderr to avoid recursion
-        if (SandboxManager::isTerminalIoAllowed()) {
-            stderr.printf("ElasticSearchLoggerAppender error: %s: %s (%d events lost)\n",
-                ex.err, log_get_masked_exception_desc(ex), batch.size());
+    private handleError(hash<ExceptionInfo> ex, int lost) {
+        # A closed stderr or a failure to format the diagnostic must not break the caller.
+        try {
+            if (SandboxManager::isTerminalIoAllowed()) {
+                stderr.printf("ElasticSearchLoggerAppender error: %s: %s (%d events lost)\n",
+                    log_get_masked_exception_desc({"desc": ex.err}), log_get_masked_exception_desc(ex), lost);
+            }
+        } catch () {
+            # No other diagnostic channel here without risking recursive logging.
+        }
+    }
+
+    # Mask before buffering. Keep complete strings and check nested excerpts for unencodable values.
+    private auto exceptionValue(auto value) {
+        try {
+            auto masked = value.typeCode() == NT_STRING ? log_mask_data(value) : log_get_masked_excerpt(value);
+            return make_json(masked).size() ? masked : "<masked>";
+        } catch () {
+            return "<masked>";
         }
     }
 
@@ -1133,13 +1165,14 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         # Add exception info if available
         *hash<ExceptionInfo> ex = event.getThrowableInfo();
         if (ex) {
-            doc.exception = {
-                "type": ex.err,
-                "message": ex.desc,
+            hash<auto!> info = {
+                "type": exceptionValue(ex.err),
+                "message": log_get_masked_exception_desc(ex),
             };
-            if (ex.arg) {
-                doc.exception.arg = ex.arg;
+            if (exists ex.arg) {
+                info.arg = exceptionValue(ex.arg);
             }
+            doc.exception = info;
         }
 
         # Add host info; the host name is external information that the code logging may not read (qore#9153)
