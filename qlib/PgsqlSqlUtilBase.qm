@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.23
+%requires SqlUtil >= 3.25
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.25";
+    version = "1.26";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -328,6 +328,15 @@ $function$
 /** @page pgsql_relnotes Release Notes
 
 
+    @section pgsqlsqlutilbasev1_26 PgsqlSqlUtilBase v1.26
+    - an operator other than equality raises \c WHERE-ERROR for a list given for an array column, which was not handled
+      as one value; see @ref pgsql_array_column_values
+    - the closure of \c getBulkUpdateClosure() refuses a list as the value of one row, also a list in the condition with
+      a single value to set, before any row is updated, except for \c vector and \c halfvec columns, whose value is a
+      list; see
+      @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
+
     @section pgsqlsqlutilbasev1_25 PgsqlSqlUtilBase v1.25
     - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
       as in a single-row operation (<a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
@@ -337,15 +346,6 @@ $function$
     - the check constraints of a table are read in the order of their names, so an alignment drops them in this order;
       before, the server chose the order (<a href="https://github.com/qoretechnologies/qore/issues/9714">issue
       9714</a>)
-
-    @section pgsqlsqlutilbasev1_25 PgsqlSqlUtilBase v1.25
-    - an operator other than equality raises \c WHERE-ERROR for a list given for an array column, which was not handled
-      as one value; see @ref pgsql_array_column_values
-    - the closure of \c getBulkUpdateClosure() refuses a list as the value of one row, also a list in the condition with
-      a single value to set, before any row is updated, except for \c vector and \c halfvec columns, whose value is a
-      list; see
-      @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
-      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
 
     @section pgsqlsqlutilbasev1_24 PgsqlSqlUtilBase v1.24
     - aligning a table whose description declares a unique index and a primary key or unique constraint that uses it

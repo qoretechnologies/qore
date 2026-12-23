@@ -1111,7 +1111,7 @@ DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=orac
         parsed, has a form that is not a literal value or is not one string in balanced curly brackets (the error
         never gives the option string)
 
-        @since %DataProvider 3.31 the options are read as literal values only (issue 9695)
+        @since %DataProvider 3.33 the options are read as literal values only (issue 9695)
     */
     static AbstractDataProvider getFactoryObjectFromString(string name) {
         hash<FactoryInfo> info = DataProvider::getFactoryInfoFromString(name);
@@ -1143,7 +1143,7 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
         parsed, has a form that is not a literal value or is not one string in balanced curly brackets (the error
         never gives the option string)
 
-        @since %DataProvider 3.31 the options are read as literal values only (issue 9695)
+        @since %DataProvider 3.33 the options are read as literal values only (issue 9695)
     */
 
 

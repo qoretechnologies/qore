@@ -6477,7 +6477,7 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
         @throw UPDATE-ERROR a value to set of a row is a list
         @throw WHERE-ERROR a compared value of a row is a list
 
-        @since %SqlUtil 3.23.0
+        @since %SqlUtil 3.25.0
     */
     private checkBulkUpdateLists(hash<auto> set_data, hash<auto> cond_data) {
         checkBulkUpdateListsIntern("UPDATE-ERROR", ListAssignmentOp, set_data);
@@ -10079,7 +10079,7 @@ string sql = table.getSelectSql(sh, \args);
 
         @return @ref True "True" if the inner list can be bound as one argument
 
-        @since %SqlUtil 3.23.0
+        @since %SqlUtil 3.25.0
     */
     final bool takesListArgument(hash<QueryInfo> info, list<auto> value) {
         return value.size() == 1 && value[0].typeCode() == NT_LIST && bindsListArgumentImpl()
@@ -10095,7 +10095,7 @@ string sql = table.getSelectSql(sh, \args);
 
         @return the description
 
-        @since %SqlUtil 3.23.0
+        @since %SqlUtil 3.25.0
     */
     final string getListValueErrorDesc(hash<QueryInfo> info, *string column, int size) {
         *hash<ListValueContext> ctx = info.list_context;
@@ -10145,7 +10145,7 @@ string sql = table.getSelectSql(sh, \args);
     #! Returns @ref True "True" if a value of the column is a list, such as for an array column
     /** A driver with such columns overrides this method and @ref bindsListArgumentImpl()
 
-        @since %SqlUtil 3.23.0
+        @since %SqlUtil 3.25.0
     */
     private bool columnTakesListImpl(AbstractColumn col) {
         return False;
@@ -10154,7 +10154,7 @@ string sql = table.getSelectSql(sh, \args);
     #! Returns @ref True "True" if the driver binds a list as one argument
     /** The answer applies to the columns for which @ref columnTakesListImpl() returns @ref True "True"
 
-        @since %SqlUtil 3.23.0
+        @since %SqlUtil 3.25.0
     */
     private bool bindsListArgumentImpl() {
         return False;

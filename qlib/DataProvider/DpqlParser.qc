@@ -305,7 +305,7 @@ public class DpqlParser {
 
         @since %DataProvider 3.11 the description gives the position of the first diagnostic before its message, as a
         message is a sentence that says how to make the text valid
-        @since %DataProvider 3.31 a list or hash literal with an expression (\c %EVAL=) or a placeholder that reads a
+        @since %DataProvider 3.33 a list or hash literal with an expression (\c %EVAL=) or a placeholder that reads a
         file or a URL (such as <tt>$&lt;...&gt;</tt> or <tt>$json&lt;...&gt;</tt>) raises \c DPQL-PARSE-ERROR
         (\c DPQL-E013) for all calling code, as a literal holds only literal values and inline data (see
         @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()"); before, it raised

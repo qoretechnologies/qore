@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.16";
+    version = "3.17";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -416,6 +416,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 */
 /** @page connectionproviderrelnotes Release Notes
 
+    @section connectionprovider_3_17 ConnectionProvider 3.17
+    - a string \c headers option is shown (in the information and the safe options of a connection) as it is read by
+      @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": the file or URL of a placeholder is
+      not read and an expression with \c %EVAL= is not run to show it, and such an option is redacted as a whole
+      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
+
     @section connectionprovider_3_16 ConnectionProvider 3.16
     - added @ref ConnectionProvider::HttpConnection::HttpClientIoConnectionOptions "HttpConnection::HttpClientIoConnectionOptions"
       excluding HTTP options unsupported by \c HttpClientIo (\c encode_chars, \c error_passthru, \c pre_encoded_urls,
@@ -431,10 +437,6 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached, so that
       sandboxed code cannot change it unchecked (see @ref sandbox_process_wide_registries;
       (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
-    - a string \c headers option is shown (in the information and the safe options of a connection) as it is read by
-      @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": the file or URL of a placeholder is
-      not read and an expression with \c %EVAL= is not run to show it, and such an option is redacted as a whole
-      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
 
     @section connectionprovider_3_14 ConnectionProvider 3.14
     - security fix: a safe connection URL and the \c url and \c url_hash of the information of a connection mask

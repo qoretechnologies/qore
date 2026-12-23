@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.11
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.32
+%requires(reexport) DataProvider >= 3.33
 
 %allow-weak-references
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -149,6 +149,11 @@ RestHandler handler(NOTHING, swagger);
 /** @page swagger_relnotes Swagger Module Release Notes
 
 
+    @section swagger_2_15 Swagger v2.15
+    - a copy of a recursive object type that is made while the type is built has all of its fields, also the read-only
+      ones of a response
+      (<a href="https://github.com/qoretechnologies/qore/issues/9671">issue 9671</a>)
+
     @section swagger_2_14 Swagger v2.14
     - Clients and servers now use the declared \c collectionFormat for array parameters in
       <tt>application/x-www-form-urlencoded</tt> and <tt>multipart/form-data</tt> request bodies (qore#9681).
@@ -158,9 +163,6 @@ RestHandler handler(NOTHING, swagger);
       items. Clients reject an item containing its separator. Use \c multi to send one field or part per item.
       Nested arrays use the format of each level. An array of files or objects raises an error when the
       field is supplied or has a default. An optional field of this kind can be omitted if it has no default.
-    - a copy of a recursive object type that is made while the type is built has all of its fields, also the read-only
-      ones of a response
-      (<a href="https://github.com/qoretechnologies/qore/issues/9671">issue 9671</a>)
 
     @section swagger_2_13 Swagger v2.13
     - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see

@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.23
+%requires SqlUtil >= 3.25
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern

@@ -141,7 +141,7 @@ public class HashDataType inherits QoreDataType {
         impossible.
 
         @see finishBuildingFields()
-        @since DataProvider 3.32
+        @since DataProvider 3.33
     */
     beginBuildingFields() {
         checkChange("fields");
@@ -149,7 +149,7 @@ public class HashDataType inherits QoreDataType {
     }
 
     #! Returns @ref True if the fields of this type, or of the type that it follows, are still being added (qore#9671)
-    /** @since DataProvider 3.32
+    /** @since DataProvider 3.33
     */
     bool isBuildingFields() {
         # a type that was destroyed before its build ended gives no object
@@ -159,7 +159,7 @@ public class HashDataType inherits QoreDataType {
     #! Registers a type that gets the fields of this type when @ref finishBuildingFields() is called (qore#9671)
     /** @param follower a copy or derived HashDataType constructed while this type is still being built
 
-        @since DataProvider 3.32
+        @since DataProvider 3.33
     */
     registerBuildingFollower(HashDataType follower) {
         HashDataType root = building_source ?? self;
@@ -179,7 +179,7 @@ public class HashDataType inherits QoreDataType {
         @param commit if @ref True, sync the completed fields and @c default_other_field_type onto every still-attached
         follower; if @ref False (aborted build), only clear transient build state
 
-        @since DataProvider 3.32
+        @since DataProvider 3.33
     */
     finishBuildingFields(bool commit = True) {
         if (!building_fields) {

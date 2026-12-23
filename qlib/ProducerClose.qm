@@ -28,7 +28,7 @@ module ProducerClose {
     # the close requests that the module registers with a host are module code that the host's thread capability
     # runs, which must be code that may control threads
     domains = "THREAD_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "The close contract of the producers of callbacks";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -123,10 +123,12 @@ code<nothing()> sub register_producer_close(code<nothing()> request_close) { ...
 
     @section producerclose_relnotes ProducerClose Module Release Notes
 
-    @subsection producerclose_1_1 ProducerClose v1.1
+    @subsection producerclose_1_2 ProducerClose v1.2
     - @ref ProducerClose::ProducerCloseRun::startCountedThread() "startCountedThread()" also ends the count of
       a submission that the thread starter releases without running (<a
       href="https://github.com/qoretechnologies/qore/issues/9807">issue 9807</a>)
+
+    @subsection producerclose_1_1 ProducerClose v1.1
     - a run also completes when a thread that ends a part of it (a thread of the run, a callback or a hold) is cancelled
       (@ref Qore::Thread::cancel_thread() "cancel_thread()"): the part stayed counted then, and the run, and a host that
       waited for it, stayed open (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
@@ -388,7 +390,7 @@ public class ProducerCloseRun {
         took the work, False if the submission was abandoned. It must not wait for the thread.
         @return the thread ID returned by the starter
         @throw the starter's exception, unchanged. A saved worker that has not started yet becomes a no-op.
-        @since ProducerClose 1.1
+        @since ProducerClose 1.2
     */
     int startCountedThread(*code<int(code<nothing()>)> starter, code<nothing()> worker, code<nothing(bool)> done) {
         ProducerSubmission submission(self, worker, done);

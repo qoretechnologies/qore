@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.24.0";
+    version = "3.25.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -817,6 +817,21 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
+    @section sqlutilv3_25_0 SqlUtil v3.25.0
+    - a list as a compared value was not handled as one value and is refused with \c WHERE-ERROR for each operator that
+      takes one value, also with one element or none, and among the values of an \c "in" expression; use
+      @ref SqlUtil::op_in() "op_in()" for a list of values (see @ref where_clauses_lists, also for the array columns
+      of PostgreSQL, which take a list as before)
+    - a list as a value to set in an update is refused with \c UPDATE-ERROR, and in an expression of a select list or
+      an update with \c EXPRESSION-ERROR; the closure of
+      @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()" takes lists of rows
+      as before, and refuses a list as the value of one row before any row is updated
+    - added @ref SqlUtil::sqlutil_bind_value() "sqlutil_bind_value()", with which an operator adds a value to the
+      arguments of a query, and @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", which it uses for a
+      list
+    - an \c "in" or \c "not in" expression without values supports a value in its first argument, also in an expression
+      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
+
     @section sqlutilv3_24_0 SqlUtil v3.24.0
     - @ref SqlUtil::AbstractTable::UpsertSelectFirst updates a column when the value changes between SQL NULL
       (including NOTHING and Oracle empty text) and zero, false or a non-NULL empty string, and ignores
@@ -835,21 +850,6 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       reference a table of the same name in another schema: they are dropped before the key that they reference changes
       and added again, and the other ones are left as they are
       (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
-
-    @section sqlutilv3_23_0 SqlUtil v3.23.0
-    - a list as a compared value was not handled as one value and is refused with \c WHERE-ERROR for each operator that
-      takes one value, also with one element or none, and among the values of an \c "in" expression; use
-      @ref SqlUtil::op_in() "op_in()" for a list of values (see @ref where_clauses_lists, also for the array columns
-      of PostgreSQL, which take a list as before)
-    - a list as a value to set in an update is refused with \c UPDATE-ERROR, and in an expression of a select list or
-      an update with \c EXPRESSION-ERROR; the closure of
-      @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()" takes lists of rows
-      as before, and refuses a list as the value of one row before any row is updated
-    - added @ref SqlUtil::sqlutil_bind_value() "sqlutil_bind_value()", with which an operator adds a value to the
-      arguments of a query, and @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()", which it uses for a
-      list
-    - an \c "in" or \c "not in" expression without values supports a value in its first argument, also in an expression
-      (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
 
     @section sqlutilv3_22_0 SqlUtil v3.22.0
     - a table that the process-wide table cache keeps, and the serializers and resolvers that the module's
@@ -4909,7 +4909,7 @@ public namespace SqlUtil {
     public const string COP_ROW_NUMBER = "row_number";
 
     #! Describes the operator and the column that a list was given to; see @ref SqlUtil::QueryInfo "QueryInfo"
-    /** @since %SqlUtil 3.23.0
+    /** @since %SqlUtil 3.25.0
     */
     public hashdecl ListValueContext {
         #! The table that generates the SQL of the operator
@@ -4978,7 +4978,7 @@ public namespace SqlUtil {
         /** Set only while the SQL for a list is generated; it names the operator and the column if
             @ref SqlUtil::sqlutil_list_argument() "sqlutil_list_argument()" refuses the list
 
-            @since %SqlUtil 3.23.0
+            @since %SqlUtil 3.25.0
         */
         *hash<ListValueContext> list_context;
     }
@@ -7277,7 +7277,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         - @ref where_clauses_lists
         - @ref sqlutil_list_argument(), with which an operator that is used often adds a value faster
 
-        @since %SqlUtil 3.23.0
+        @since %SqlUtil 3.25.0
     */
     public sub sqlutil_bind_value(reference<hash<QueryInfo>> info, *string column, auto value,
             string err = "WHERE-ERROR") {
@@ -7310,7 +7310,7 @@ int rows_updated = t.update(("counter": uop_divide(2)));
 
         @see @ref where_clauses_lists
 
-        @since %SqlUtil 3.23.0
+        @since %SqlUtil 3.25.0
     */
     public list<auto> sub sqlutil_list_argument(hash<QueryInfo> info, *string column, list<auto> value,
             string err = "WHERE-ERROR") {

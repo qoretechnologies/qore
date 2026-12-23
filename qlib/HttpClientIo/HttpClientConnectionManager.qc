@@ -5165,7 +5165,7 @@ printf("%d connection(s) migrated\n", migrated);
         @return @ref True if this manager connects through another proxy, or through one if \a proxy_url is not given,
         or without a proxy if it is
 
-        @since HttpClientIo 1.11 (qore#9741)
+        @since HttpClientIo 1.13 (qore#9741)
     */
     bool hasOtherProxy(*string proxy_url) {
         return (opts.proxy_url ?? "") != (proxy_url ?? "");

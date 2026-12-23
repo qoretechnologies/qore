@@ -1073,7 +1073,7 @@ public class RestDiagnostics {
             "response-body": True, "response-body-raw": True};
 
         #! The fields of an OAuth2 token response or of its error, which an error can name (qore#9741)
-        /** @since RestClient 2.20
+        /** @since RestClient 2.21
         */
         const TokenResponseKeys = ("access_token", "token_type", "expires_in", "refresh_token", "scope", "id_token",
             "error", "error_description", "error_uri");
@@ -1332,7 +1332,7 @@ public class RestDiagnostics {
         @return the value; the other values of the request are kept, as a token response can rightly have them, such as
         the refresh token
 
-        @since RestClient 2.20 (qore#9741)
+        @since RestClient 2.21 (qore#9741)
     */
     static auto redactSignature(auto value, string header, string signature) {
         # in a message body, the keys that look like the name of a credential, such as "access_token", are kept
@@ -1369,7 +1369,7 @@ public class RestDiagnostics {
         and the number of the other keys: the token endpoint chooses their names, which can be a value of the request,
         such as its signature
 
-        @since RestClient 2.20 (qore#9741)
+        @since RestClient 2.21 (qore#9741)
     */
     static string getTokenResponseKeys(hash<auto> response) {
         list<string> known = map $1, TokenResponseKeys, response.hasKey($1);
@@ -1386,7 +1386,7 @@ public class RestDiagnostics {
         @throw URLENCODED-PARSE-ERROR the body is not valid form data; the error does not show it, as it can have a
         value of the request, such as its signature
 
-        @since RestClient 2.20 (qore#9741)
+        @since RestClient 2.21 (qore#9741)
     */
     static hash<auto> parseTokenResponseForm(string body, *bool query) {
         *hash<auto> rv;
@@ -1416,7 +1416,7 @@ public class RestDiagnostics {
         @note Without \a unsigned_text, no error shows the body or the content type: the token endpoint chooses them,
         and they can have a value of the request, such as its signature or the client secret
 
-        @since RestClient 2.20 (qore#9741)
+        @since RestClient 2.21 (qore#9741)
     */
     static auto parseTokenResponse(auto content_type, string body, string err, *string unsigned_text) {
         # remove modifiers from the content type
@@ -1442,7 +1442,7 @@ public class RestDiagnostics {
 
         @throw JSON-PARSE-ERROR the body is not valid JSON; the error does not show it
 
-        @since RestClient 2.20 (qore#9741)
+        @since RestClient 2.21 (qore#9741)
     */
     static auto parseTokenResponseJson(string body) {
         try {
@@ -4145,7 +4145,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
 
         @throw PERMISSION-DENIED the object is not the token
 
-        @since RestClient 2.20
+        @since RestClient 2.21
     */
     final noteConnectionTransportFor(object access) {
         RestClientSignerAccess::check(access);
@@ -8656,7 +8656,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.2
         @since %RestClient 2.18 the exception for sandboxed callers
         @since %RestClient 2.19 the \c url key and a signer that returns no value
-        @since %RestClient 2.20 the settings of the signer
+        @since %RestClient 2.21 the settings of the signer
     */
     setAltTokenSigner(code signer, string signer_header) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
@@ -8677,7 +8677,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @param client_url the URL of the client
         @param token_url the alternative token URL of the client: a URL, or a path on the server of the client
 
-        @since %RestClient 2.20 (qore#9741)
+        @since %RestClient 2.21 (qore#9741)
     */
     static *string getTokenSignerOrigin(string client_url, *string token_url) {
         if (!token_url.val()) {
@@ -12586,7 +12586,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         @since %RestClient 2.2
         @since %RestClient 2.18 the exception for sandboxed callers
-        @since %RestClient 2.20 the settings of the signer
+        @since %RestClient 2.21 the settings of the signer
     */
     setAltTokenSigner(code signer, string signer_header) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");

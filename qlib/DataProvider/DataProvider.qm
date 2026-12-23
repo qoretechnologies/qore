@@ -2325,6 +2325,28 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_33 DataProvider v3.33
+    - a DPQL list or hash literal and the option string of a DPQL action (<tt>\@app/action{...}</tt>) are read with
+      @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": an expression (\c %EVAL=) and a
+      placeholder that reads a file or a URL raise \c DPQL-PARSE-ERROR (\c DPQL-E013) in a literal and
+      \c PARSE-ERROR in an option string for all calling code, instead of being evaluated or read (or raising
+      \c PERMISSION-DENIED for restricted code) (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
+      9695</a>)
+    - the options of a factory string (@ref DataProvider::DataProvider::getFactoryObjectFromString()
+      "DataProvider::getFactoryObjectFromString()" and
+      @ref DataProvider::DataProvider::getFactoryObjectFromStringUseEnv() "getFactoryObjectFromStringUseEnv()") are
+      read with @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": an expression and a
+      placeholder that reads a file or a URL raise \c PROVIDER-ERROR, and the error of an option string that cannot
+      be parsed never gives the option string (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
+      9695</a>)
+    - a factory string and a DPQL provider spec (\c dpql-set-context) hold one option string, which starts at the
+      first \c "{" if it comes before the first \c "/", and is followed by nothing or a \c "/" path; with or without
+      an option string, a child name in the path may hold path parameters such as \c "{id}" or \c "{name}.json" (a
+      name of letters, digits, \c "_", \c "." and \c "-" in curly brackets, as in
+      \c "swagger{schema=...}/pets/{id}/get" or \c "factory/pets/{id}"): any other curly bracket (of an option
+      string that is not closed, that a \c "}" in a quoted value ends early, or of a second one; also in the name of a
+      factory, a connection or a child data provider) raises \c PROVIDER-ERROR or \c CONTEXT-ERROR, which names only
+      the text before the first \c "{", so that the errors that give the name never give option text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
     - a copy or variant of a @ref DataProvider::HashDataType "HashDataType" that is made while the fields of the type
       are still being added gets the fields that are added later (see
       @ref DataProvider::HashDataType::beginBuildingFields() "beginBuildingFields()" and
@@ -2389,28 +2411,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       sandboxed code created if it holds nothing that a sandbox governs, which is then marked as registered, and the
       catalog refuses it if it does
       (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-    - a DPQL list or hash literal and the option string of a DPQL action (<tt>\@app/action{...}</tt>) are read with
-      @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": an expression (\c %EVAL=) and a
-      placeholder that reads a file or a URL raise \c DPQL-PARSE-ERROR (\c DPQL-E013) in a literal and
-      \c PARSE-ERROR in an option string for all calling code, instead of being evaluated or read (or raising
-      \c PERMISSION-DENIED for restricted code) (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
-      9695</a>)
-    - the options of a factory string (@ref DataProvider::DataProvider::getFactoryObjectFromString()
-      "DataProvider::getFactoryObjectFromString()" and
-      @ref DataProvider::DataProvider::getFactoryObjectFromStringUseEnv() "getFactoryObjectFromStringUseEnv()") are
-      read with @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": an expression and a
-      placeholder that reads a file or a URL raise \c PROVIDER-ERROR, and the error of an option string that cannot
-      be parsed never gives the option string (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
-      9695</a>)
-    - a factory string and a DPQL provider spec (\c dpql-set-context) hold one option string, which starts at the
-      first \c "{" if it comes before the first \c "/", and is followed by nothing or a \c "/" path; with or without
-      an option string, a child name in the path may hold path parameters such as \c "{id}" or \c "{name}.json" (a
-      name of letters, digits, \c "_", \c "." and \c "-" in curly brackets, as in
-      \c "swagger{schema=...}/pets/{id}/get" or \c "factory/pets/{id}"): any other curly bracket (of an option
-      string that is not closed, that a \c "}" in a quoted value ends early, or of a second one; also in the name of a
-      factory, a connection or a child data provider) raises \c PROVIDER-ERROR or \c CONTEXT-ERROR, which names only
-      the text before the first \c "{", so that the errors that give the name never give option text
-      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
 
     @section dataprovider_v3_30 DataProvider v3.30
     - fixed @ref DataProvider::DpqlSerializer "DpqlSerializer" and @ref DataProvider::DpqlTokenizer "DpqlTokenizer"

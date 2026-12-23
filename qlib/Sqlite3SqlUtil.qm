@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.23
+%requires SqlUtil >= 3.25
 
 # compare_version()
 %requires Util >= 1.0

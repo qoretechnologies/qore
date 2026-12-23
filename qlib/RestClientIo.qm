@@ -28,9 +28,9 @@
 
 %requires Logger >= 1.5
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.20
+%requires(reexport) RestClient >= 2.21
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.11
+%requires(reexport) HttpClientIo >= 1.13
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires Swagger >= 2.9
@@ -4921,7 +4921,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             request, which the credentials make themselves, as its request holds the secret; its output has the
             \c "code", \c "response-body" and \c "info" keys of the response (qoretechnologies/qore#7248); a client
             with a token signer (see @ref setAltTokenSigner()) also returns only the \c "poll" key for a request to the
-            \c oauth2_alt_token_url, as the request holds the signature (since %RestClientIo 1.11)
+            \c oauth2_alt_token_url, as the request holds the signature (since %RestClientIo 1.12)
 
             @throw OAUTH2-SIGNER-SETTINGS-ERROR the token URL is on another server than when the token signer was set
 

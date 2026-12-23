@@ -30,7 +30,7 @@
 
 %requires Util >= 3.2
 %requires(reexport) FtpPollerUtil >= 1.1
-%requires ProducerClose >= 1.1
+%requires ProducerClose >= 1.2
 %requires(reexport) DataProvider >= 3.3
 %requires Logger >= 1.3
 
