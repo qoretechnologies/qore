@@ -612,11 +612,17 @@ DLLLOCAL void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& 
 
     \a what and \a class_name: see qore_registered_mark_walk_new()
 
+    \a recorded: if not nullptr, gets a reference to each value that a store of a builtin method of another thread
+    recorded on the pin of an object marked (see qore_registered_store_mark()): the walk marks them, and a registration
+    checks them too, as they may not be in the object yet when it is checked again (qore#9569); also set if the walk
+    fails
+
     @return 0 if the graphs are marked, -1 if not (\a fail says why; the objects marked stay marked)
 */
 DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
         QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait = false, bool checked = false,
-        const char* what = nullptr, const char* class_name = nullptr) noexcept;
+        const char* what = nullptr, const char* class_name = nullptr,
+        std::vector<QoreValue>* recorded = nullptr) noexcept;
 
 //! Marks the graphs of \a values before a change stores them in a registered object of class \a class_name, or a
 //! registration registers them (\a class_name nullptr); see qore_sandbox_mark_registered_values() (qore#7882)

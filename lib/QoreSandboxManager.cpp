@@ -7834,6 +7834,12 @@ public:
         roots.back() = v.refSelf();
     }
 
+    //! the values that stores recorded on the pins of the objects marked are given to \a out once they are read,
+    //! referenced (qore#9569)
+    void setRecordedOut(std::vector<QoreValue>* out) {
+        recorded_out = out;
+    }
+
     int run(const qore_object_private* locked, bool no_wait) noexcept override {
         assert(!blocked_obj && !blocked_cvv);
         this->locked = locked;
@@ -7979,6 +7985,8 @@ private:
     //! the values that stores of builtin methods of other threads recorded on the pins of the objects marked, which
     //! they store in them, referenced: read as contents of the object when it is read (qore#9569)
     std::unordered_map<const QoreObject*, std::vector<QoreValue>> pin_values;
+    //! if not nullptr, gets the references of pin_values once the object has been read (qore#9569)
+    std::vector<QoreValue>* recorded_out = nullptr;
     //! the objects read, whose pending bit is cleared once the whole graph is marked (they are referenced in keep)
     std::vector<qore_object_private*> read_objs;
     std::unordered_set<const void*> visited;
@@ -9214,8 +9222,13 @@ private:
         if (has_pin_values) {
             pin_i = pin_values.find(obj);
             assert(pin_i != pin_values.end());
-            for (QoreValue& v : pin_i->second) {
-                releaseReadNoThrow(v);
+            if (recorded_out) {
+                // moved, with the allocation first; the check that follows the walk checks them (qore#9569)
+                recorded_out->insert(recorded_out->end(), pin_i->second.begin(), pin_i->second.end());
+            } else {
+                for (QoreValue& v : pin_i->second) {
+                    releaseReadNoThrow(v);
+                }
             }
             pin_values.erase(pin_i);
         }
@@ -10156,10 +10169,12 @@ namespace {
 //! The body of qore_sandbox_mark_registered_values(); \a publication: see QoreRegisteredGraphMarker (qore#9012)
 int qore_mark_registered_values_intern(const QoreValue* values, size_t count, bool governed,
         QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait, bool checked, const char* what,
-        const char* class_name, bool publication) noexcept {
+        const char* class_name, bool publication, std::vector<QoreValue>* recorded = nullptr) noexcept {
     try {
-        std::unique_ptr<QoreRegisteredMarkWalk> walk(new QoreRegisteredGraphMarker(governed, checked, what,
-            class_name, publication));
+        QoreRegisteredGraphMarker* marker = new QoreRegisteredGraphMarker(governed, checked, what, class_name,
+            publication);
+        std::unique_ptr<QoreRegisteredMarkWalk> walk(marker);
+        marker->setRecordedOut(recorded);
         for (size_t i = 0; i < count; ++i) {
             walk->addValue(values[i]);
         }
@@ -10183,9 +10198,9 @@ int qore_mark_registered_values_intern(const QoreValue* values, size_t count, bo
 
 int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
         QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait, bool checked, const char* what,
-        const char* class_name) noexcept {
+        const char* class_name, std::vector<QoreValue>* recorded) noexcept {
     return qore_mark_registered_values_intern(values, count, governed, fail, xsink, no_wait, checked, what,
-        class_name, false);
+        class_name, false, recorded);
 }
 
 int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed, const char* what,
@@ -10674,6 +10689,49 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
     }
 }
 
+//! The values of a registration or a publication that are checked once their graph is marked: the values given, and
+//! those that stores of builtin methods of other threads recorded on the pins of the objects marked (qore#9569)
+/** A store records what it will put in the object that it pins (see QoreRegisteredStore): the marks cover it, but the
+    check of the object does not see it until the store has ended.  It is checked here in the same way, also if it is
+    then not stored (fails closed)
+*/
+struct QoreRegistrationValues {
+    //! the values given (not referenced), followed by the recorded ones (referenced)
+    std::vector<QoreValue> all;
+    //! the values recorded that were not added to \c all yet, referenced
+    std::vector<QoreValue> recorded;
+
+    QoreRegistrationValues(const QoreValue* values, size_t count, ExceptionSink* xsink)
+            : all(values, values + count), given(count), xsink(xsink) {
+    }
+
+    QoreRegistrationValues(const QoreRegistrationValues&) = delete;
+    QoreRegistrationValues& operator=(const QoreRegistrationValues&) = delete;
+
+    ~QoreRegistrationValues() {
+        for (size_t i = given; i < all.size(); ++i) {
+            all[i].discard(xsink);
+        }
+        for (QoreValue& v : recorded) {
+            v.discard(xsink);
+        }
+    }
+
+    //! adds the values recorded since the last call; returns true if there were any (may throw std::bad_alloc)
+    bool addRecorded() {
+        if (recorded.empty()) [[likely]] {
+            return false;
+        }
+        all.insert(all.end(), recorded.begin(), recorded.end());
+        recorded.clear();
+        return true;
+    }
+
+private:
+    const size_t given;
+    ExceptionSink* xsink;
+};
+
 //! Checks the marked graph of a registration or a publication of code that no sandbox governs again (qore#6948)
 /** The marking walk does not reach every value that the check accepts (the contents of a queue, the values of a
     visitor that is not registrable, an object attached after the walk read its container): each walk of the check
@@ -10682,11 +10740,13 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
     is protected from then on; a change made before a mark is seen by the walk that follows it.  A value that keeps
     changing is refused.
 
+    @param values the values to check; those that stores recorded on the pins of the objects marked are added
+
     @param final_list the objects and variables of the last walk (referenced; the caller releases them)
 
     @return 0 for OK, a code of qore_registration_raise() (\a desc is set), or -1 if an exception was raised
 */
-static int qore_host_recheck_marked(const char* what, const QoreValue* values, size_t count, bool publication,
+static int qore_host_recheck_marked(const char* what, QoreRegistrationValues& values, bool publication,
         std::string& desc, QoreRegisteredObjectList& final_list, ExceptionSink* xsink) {
     // the objects and variables that a walk found already: each is marked once, and the walks end when one finds no
     // other (an object that the marking walk leaves unmarked, as it marks no object of some builtin classes, is not
@@ -10703,9 +10763,10 @@ static int qore_host_recheck_marked(const char* what, const QoreValue* values, s
     try {
         for (int round = 0; ; ++round) {
             final_list.release(xsink);
+            values.addRecorded();
             int rc = publication
-                ? qore_publication_check(values, count, false, &final_list, desc)
-                : qore_process_wide_registration_decision(values, count, &desc, &final_list);
+                ? qore_publication_check(values.all.data(), values.all.size(), false, &final_list, desc)
+                : qore_process_wide_registration_decision(values.all.data(), values.all.size(), &desc, &final_list);
             if (rc) {
                 return rc;
             }
@@ -10748,7 +10809,7 @@ static int qore_host_recheck_marked(const char* what, const QoreValue* values, s
             }
             QoreRegisteredMarkFailure fail;
             if (qore_sandbox_mark_registered_values(unmarked.data(), unmarked.size(), false, fail, xsink,
-                    publication, false, what, nullptr)) {
+                    publication, false, what, nullptr, &values.recorded)) {
                 if (*xsink) {
                     return -1;
                 }
@@ -10792,7 +10853,9 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
     // it marks one that fails: an object that the publication refuses, attached since the check, is never marked, nor
     // what it holds (qore#9012)
     QoreRegisteredMarkFailure fail;
-    if (qore_mark_registered_values_intern(values, count, false, fail, xsink, true, false, what, nullptr, true)) {
+    QoreRegistrationValues marked(values, count, xsink);
+    if (qore_mark_registered_values_intern(values, count, false, fail, xsink, true, false, what, nullptr, true,
+            &marked.recorded)) {
         if (*xsink) {
             return -1;
         }
@@ -10846,13 +10909,13 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
     // the graph is registered: what a sandbox governs can add only data and registered objects from now on, so this
     // check sees the graph that is published; it collects its objects for the selection
     QoreRegisteredObjectList walked;
-    rc = qore_host_recheck_marked(what, values, count, true, desc, walked, xsink);
+    rc = qore_host_recheck_marked(what, marked, true, desc, walked, xsink);
     if (rc < 0) {
         walked.release(xsink);
         return -1;
     }
     if (!rc) {
-        rc = qore_publication_strict_reach(values, count, false, pub, desc);
+        rc = qore_publication_strict_reach(marked.all.data(), marked.all.size(), false, pub, desc);
     }
     if (!rc) {
         try {
@@ -10896,11 +10959,15 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
             // cannot be marked in full (the objects marked stay marked).  The marked graph is then checked again,
             // which marks what the marking walk does not reach, so that a change made between the first check and
             // the marks is checked too (qore#6948)
-            if (qore_registered_mark_before_store(values, count, false, what, nullptr, xsink)) {
+            QoreRegistrationValues marked(values, count, xsink);
+            QoreRegisteredMarkFailure fail;
+            if (qore_sandbox_mark_registered_values(values, count, false, fail, xsink, false, false, what, nullptr,
+                    &marked.recorded)) {
+                qore_registered_raise_mark_error(fail, what, nullptr, xsink);
                 return -1;
             }
             QoreRegisteredObjectList final_list;
-            rc = qore_host_recheck_marked(what, values, count, false, desc, final_list, xsink);
+            rc = qore_host_recheck_marked(what, marked, false, desc, final_list, xsink);
             final_list.release(xsink);
             if (rc < 0) {
                 return -1;
