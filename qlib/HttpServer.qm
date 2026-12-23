@@ -30,7 +30,7 @@
 %requires FileLocationHandler
 %requires Logger >= 1.3
 %requires AsyncSocketIo
-%requires HttpServerAsyncIo >= 1.3
+%requires HttpServerAsyncIo >= 1.4
 
 %try-module sysconf
 %define NO_SYSCONF
@@ -546,6 +546,9 @@ log("started listener on %s", lh.desc);
       reset, as the hash was taken as data.  With the \c DataStream-Error field, which reports that the data is not
       complete, the response is still reset, with the error \c DATASTREAM-SEND-ERROR; requires HttpServerUtil 1.18
       (<a href="https://github.com/qoretechnologies/qore/issues/10017">issue 10017</a>)
+    - an \c after_send callback that the server's connection refuses (a callback of a sandboxed %Program on a server
+      that a process-wide registration accepted; see @ref sandbox_registered_objects) is logged as an error; the
+      response is sent, and the callback is called with @ref False "False"
 
     @section http1_17 HttpServer 1.17
     - the default number of idle connection threads (@ref HttpServer::HttpServerOptionInfo::idle_threads
@@ -14913,9 +14916,16 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             after_send.notify(False);
             return;
         }
-        watch(sub (bool sent) {
-            after_send.notify(sent);
-        });
+        try {
+            watch(sub (bool sent) {
+                after_send.notify(sent);
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection's operation refused the callback: the response is sent all the same (qore#9746)
+            logErrorIntern("cannot report the transmission result of the response on stream %d to its after_send "
+                "callback: %s: %s", header_info.stream_id, ex.err, log_get_masked_exception_desc(ex));
+            after_send.notify(False);
+        }
     }
 
     #! Sends a multiplexed response from a handler pool thread using the protocol-appropriate submit API

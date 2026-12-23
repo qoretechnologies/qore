@@ -4898,6 +4898,9 @@ handler.setCloseTimeout(2s);
     }
 
     #! called when a connection is established; the default implementation creates a WebSocketConnection object
+    /** If a process-wide registration accepted the server, the object cannot be made while sandboxed code is on the call
+        stack; see @ref sandbox_registered_objects
+    */
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         return new WebSocketConnection(self);
     }

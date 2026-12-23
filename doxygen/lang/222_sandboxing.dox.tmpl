@@ -2438,6 +2438,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     not checked when it is registered with the operation
     (<a href="https://github.com/qoretechnologies/qore/issues/9767">issue 9767</a>).
 
+    An object that host code makes for a registered server, such as the connection that
+    \c WebSocketHandler::getConnectionImpl() returns, records the sandbox that governs the thread that makes it, also
+    if the host's own function makes it while sandboxed code calls that function.  The methods of such an object act for
+    that sandbox, so they cannot store the server's objects in it once it is registered: a WebSocket connection over
+    HTTP/2 fails, for example.
+    Host code therefore makes it after the call of the sandboxed code has returned, from the data that the call
+    returned, or on a thread that the host started before; a thread started during the call inherits the sandbox.
+    @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" helps only below a trusted (governed)
+    sandbox: it is refused below restricted code and below a sandbox with an isolation domain.
+
     The value of a registration that is a callback (a method reference, or a closure created in a method) is its
     code; the object that a host callback is bound to is its context, which holds the host's own state.  A
     registration of code that no sandbox governs, and a store of such code in a registered object, therefore does not
