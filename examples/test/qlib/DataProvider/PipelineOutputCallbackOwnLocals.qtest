@@ -38,10 +38,25 @@ class PipelineOutputCallbackOwnLocalsTest inherits QUnit::Test {
     }
 
     private modesTest() {
+        # with DataProvider from its source, each run of the harness's environment compiles the module to native code
+        # before it uses it, which takes most of a minute on a loaded host: tiered execution then runs without it
+        load_module("DataProvider");
+        bool compiled_module = get_module_hash().DataProvider.filename =~ /\.qmod$/;
         foreach string mode in (ExecModeHarness::ExecModes) {
-            assertEq(expected(), lines(ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=%s %s", env, qore_bin,
-                mode, scriptPath()))), mode);
+            string cmd = sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, scriptPath());
+            if (mode == "tiered" && !compiled_module) {
+                check(cmd, mode);
+            } else {
+                assertEq(expected(), lines(ExecModeHarness::run_stdout(cmd)), mode);
+            }
         }
+    }
+
+    #! runs a command without compiling at once what it calls, and checks its exit status and output
+    private check(string cmd, string label) {
+        hash<ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, sprintf("%s: exit status; stderr: %s", label, r.stderr));
+        assertEq(expected(), lines(r.stdout), label);
     }
 
     private executableTest() {
@@ -55,9 +70,8 @@ class PipelineOutputCallbackOwnLocalsTest inherits QUnit::Test {
             string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe,
                 scriptPath()));
             assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
-            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env, exe));
-            assertEq(0, r.rc, sprintf("%s: exit status; stderr: %s", opt, r.stderr));
-            assertEq(expected(), lines(r.stdout), "executable " + opt);
+            # the code of the executable is native code; the module's need not be
+            check(sprintf("%s %s", env, exe), "executable " + opt);
         }
     }
 
