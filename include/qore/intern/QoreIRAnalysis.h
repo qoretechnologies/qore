@@ -58,7 +58,7 @@ DLLLOCAL bool qore_ir_collect_insensitive_read_params(const QoreIRFunction& func
 */
 DLLLOCAL size_t qore_ir_get_pass_work(const QoreIRFunction& func, size_t limit);
 
-//! Marks a sole-consumer load, generic += and store back to the same auto local (qore#6279).
+//! Marks a sole-consumer load, generic += and store back to the same untyped local: auto, any or auto! (qore#6279).
 //! The marks are always made in the whole function (qore#9787).
 DLLLOCAL void qore_ir_mark_auto_string_appends(QoreIRFunction& func);
 
@@ -469,6 +469,10 @@ DLLLOCAL const LocalVar* qore_ir_get_local_changed_in_place(const QoreIRInstruct
     number of checks). A write between a read and its uses in the read's block is found by a binary search in the
     writes of the block, so the analysis takes about n log n steps for a function of n instructions in all but those
     cases.
+
+    A compound assignment on the lvalue path (LValuePathCompound) counts as a write before its own use of an operand
+    read from the variable that it changes (<tt>x += x</tt>): native code releases the cached values of the variable
+    before the operation.
 
     @param func the function
     @param result the values found (LoadLocal and StoreLocal results)

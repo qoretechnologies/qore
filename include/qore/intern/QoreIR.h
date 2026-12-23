@@ -1932,9 +1932,11 @@ public:
     bool list_push_in_place = false;  // Transient: assigned local list can be mutated without a store-back
     bool list_push_local_cow = false;  // Transient: paired local push can run CoW after compiler refs are cleared
     bool string_append_in_place = false;  // Transient: uniquely owned local string can be mutated without store-back
-    bool auto_local_string_append = false;  // Transient: paired auto-local load or generic +=, guarded by runtime type
-    // Transient: the StoreLocal of the result of a generic += of an "auto" local back to the local, paired with its load
-    // and operation (qore_ir_mark_auto_string_appends()); it stores nothing after an operation made through a
+    // Transient: a load of an untyped local (auto, any or auto!) or the generic += paired with it, guarded by the
+    // runtime type
+    bool auto_local_string_append = false;
+    // Transient: the StoreLocal of the result of a generic += of an untyped local back to the local, paired with its
+    // load and operation (qore_ir_mark_auto_string_appends()); it stores nothing after an operation made through a
     // reference that the local holds, and it gives a container that the operation changed in place back to the local
     // without a share copy (qore#7421)
     bool paired_auto_add_store = false;

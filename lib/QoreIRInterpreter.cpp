@@ -761,7 +761,7 @@ static inline qore_type_t qore_ir_value_node_type(const QoreValue& value) {
     return n ? n->getType() : NT_NOTHING;
 }
 
-//! Returns true if the load of an "auto" local paired with a generic += (auto_local_string_append) borrows a value
+//! Returns true if the load of an untyped local paired with a generic += (auto_local_string_append) borrows a value
 //! of the node type \a type: the operation changes a string, a list, a hash or a binary that the local holds alone in
 //! place (qore_rt_add_assign_local_any(); qore#6279, qore#7421, qore#5578)
 static inline bool qore_ir_auto_local_add_borrows(qore_type_t type) {
@@ -17859,7 +17859,7 @@ dispatch_folded_step_host:
                 block = inv->normal_target;
                 ip = 0;
                 if (inv->auto_local_string_append) [[unlikely]] {
-                    // a generic += of an "auto" local whose load gave the reference that the local holds, which the
+                    // a generic += of an untyped local whose load gave the reference that the local holds, which the
                     // load's slot still holds, was made through it, once, as the AST interpreter makes it: the store
                     // paired with it, the first instruction of the normal target, stores nothing
                     // (QoreIRInstruction::paired_auto_add_store, qore#7421); the referenced lvalue can be another
@@ -18310,6 +18310,29 @@ dbg_dismissed_exit:
                                 locals_instantiated[local_inst->slot_id] = true;
                             }
                         }
+                        if (local_inst->auto_local_string_append) [[unlikely]] {
+                            // the += paired with this load is made on the referenced lvalue, which it gets as the
+                            // reference itself (qore_rt_add_assign_local_any(), qore#7421); the referenced value is
+                            // not read here: the operation reads it with the locks that its change takes, and a read
+                            // without them can meet a change that another thread makes through a weak reference
+                            // (qore#9670)
+                            LocalVarValue* lvv = thread_try_find_lvar(local_inst->local);
+                            if (lvv && lvv->val.getType() == NT_REFERENCE) {
+                                ReferenceNode* ref = reinterpret_cast<ReferenceNode*>(lvv->val.v.n);
+                                if (sid != UINT32_MAX && sid < locals_slot_cache.size()) {
+                                    // the slot holds the reference itself (see below); the slot of an uncached
+                                    // top-level local, which any function can assign, stays empty (qore#9644)
+                                    locals_slot_cache.release(sid, xsink);
+                                    locals_slot_cache.set(sid,
+                                        qore_ir_top_level_local_reads_from_runtime(local_inst->local)
+                                            ? QoreValue() : QoreValue(ref->refRefSelf()));
+                                }
+                                out = QoreValue(ref->refRefSelf());
+                                local_flags = IRCallFrame::LocalOwned;
+                                result_slot_owned = true;
+                                goto load_local_done;
+                            }
+                        }
                         bool needs_deref = true;
                         QoreValue val = local_inst->local->eval(needs_deref, xsink);
                         if (xsink && *xsink) {
@@ -18382,23 +18405,14 @@ dbg_dismissed_exit:
                         if (sid != UINT32_MAX && sid < locals_slot_cache.size()) {
                             locals_slot_cache.release(sid, xsink);
                             if (reference_value) {
+                                // the load paired with a += gave the reference itself above
+                                assert(!local_inst->auto_local_string_append);
                                 if (!uncached_top_level) {
                                     // the slot holds the reference itself, which the fast path above reads through on
                                     // every load; for an IR-only local an empty slot would read as no value
                                     locals_slot_cache.set(sid, reference_value->refRefSelf());
                                 } else {
                                     locals_slot_cache.set(sid, QoreValue());
-                                }
-                                if (local_inst->auto_local_string_append) [[unlikely]] {
-                                    // the += paired with this load is made on the referenced lvalue, which it gets as
-                                    // the reference itself (qore_rt_add_assign_local_any(), qore#7421)
-                                    if (needs_deref && val.needsRef()) {
-                                        val.discard(xsink);
-                                    }
-                                    out = QoreValue(reference_value->refRefSelf());
-                                    local_flags = IRCallFrame::LocalOwned;
-                                    result_slot_owned = true;
-                                    goto load_local_done;
                                 }
                             } else if ((is_weak_ref_local || weak_container_local) && is_ir_only_local) [[unlikely]] {
                                 qore_ir_set_weak_reference_slot(locals_slot_cache, sid, local_inst->local);
@@ -23650,7 +23664,7 @@ load_local_done:
             }
             case QoreIROpcode::AddAssignAny:
                 if (inst->auto_local_string_append) [[unlikely]] {
-                    // a generic += of an "auto" local paired with its load and its store
+                    // a generic += of an untyped local paired with its load and its store
                     // (qore_ir_mark_auto_string_appends()): the helper changes a string, a list or a hash that the
                     // local holds alone in place, and an operation whose load gave the reference that the local holds
                     // is made through it, once, as the AST interpreter makes it, and the paired store, the next
@@ -29796,7 +29810,9 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                 }
                 vtype = v.getType();
             } else if (qore_value_is_nothing(right)) {
-                return QoreValue();
+                // the lvalue is left as it is, and its value is that of the operation, as for any other lvalue: NULL
+                // or no value (qore#9670)
+                return v.getReferencedValue();
             } else if (plain_default_ti != typeInfo) {
                 if (assign(QoreTypeInfo::getDefaultQoreValue(plain_default_ti), "<lvalue for += operator>")) {
                     return QoreValue();

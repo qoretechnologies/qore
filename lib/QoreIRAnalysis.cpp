@@ -1283,6 +1283,12 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
             const QoreIRInstruction* inst = insts[i].get();
             bool forwards = inst->opcode == QoreIROpcode::GuardType || inst->opcode == QoreIROpcode::GuardNotNothing
                 || inst->opcode == QoreIROpcode::Phi;
+            // a compound assignment releases the cached values of the variable that it changes before it uses its
+            // operand, so that a container is changed in place: an operand read from the same variable (x += x) is
+            // released with them if only the cache holds it, as an int that does not fit in an inline value, which
+            // each read of the variable makes anew (qore#9670)
+            const LocalVar* changed_before_use = inst->opcode == QoreIROpcode::LValuePathCompound
+                ? qore_ir_get_written_local(inst) : nullptr;
             if (!qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
                         // the use of a guard or a Phi is counted at the uses of its value
                         if (forwards) {
@@ -1293,7 +1299,11 @@ bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFunction& func,
                             return;
                         }
                         for (uint32_t r : it->second) {
-                            reads[r].uses.push_back({b, i});
+                            Read& read = reads[r];
+                            read.uses.push_back({b, i});
+                            if (changed_before_use && read.local == changed_before_use) {
+                                result.insert(r);
+                            }
                         }
                     }, &check_count, operation)) {
                 goto cancelled;
@@ -4218,7 +4228,10 @@ void qore_ir_mark_auto_string_appends(QoreIRFunction& func) {
             }
             auto& load = static_cast<QoreIRLocalInstruction&>(*instructions[i - 1]);
             const auto& write = static_cast<const QoreIRLocalInstruction&>(*store);
-            if (!load.local || load.local->getTypeInfo() != autoTypeInfo || load.local->closureUse()
+            // an untyped local (auto, any or auto!), which can also hold a reference: the load of one that does gives
+            // the operation the reference itself (qore#9670)
+            if (!load.local || QoreTypeInfo::hasType(load.local->getTypeInfo())
+                    || QoreTypeInfo::isReference(load.local->getTypeInfo()) || load.local->closureUse()
                     || load.local != write.local || write.mode != AssignmentMode::Normal
                     || load.result.id != op.operands[0].id) {
                 continue;

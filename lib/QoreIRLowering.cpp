@@ -12392,6 +12392,22 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     if (left_var && op->needsReturnValue() && assignmentValueMayBeReference(left_var, right_expr)) {
         left_var = nullptr;
     }
+    // the value of += on an untyped local (auto, any or auto!), which can hold a reference: a read of the local after
+    // the operation would read the referenced lvalue without the locks of the change, and after a destructor that the
+    // change ran; the value that the operation itself gives is not always the one that the local holds: the store
+    // converts it for any and auto! (see compoundAssignmentResult()), and copies an operand that is a container that a
+    // weak reference designates (qore#9670).  An "auto" local stores the value of any other operation as it is; the
+    // type of an auto! local is auto with a flag, which only LocalVar::getTypeInfoForLValue() tells from auto
+    bool auto_local_result = false;
+    if (left_var && op->needsReturnValue() && isLocalNonClosureVar(left_var)
+            && !QoreTypeInfo::hasType(left_var->getTypeInfo())) {
+        if (left_var->ref.id->getTypeInfoForLValue() == autoTypeInfo
+                && !qore_ir_type_may_hold_weak_reference(getExprTypeInfo(right_expr))) {
+            auto_local_result = true;
+        } else {
+            left_var = nullptr;
+        }
+    }
     // the float local and its proven operand remain: the sum is the float add of the local's value (its type's
     // default value 0.0 if it has none, as below) and the operand converted with getAsFloat()
     const bool native_float_add = float_local && left_var == float_local;
@@ -12553,6 +12569,9 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     }
     if (!storeVarRef(left_var, result, error, "plus-equals", &right_expr)) {
         return QoreIRValue();
+    }
+    if (auto_local_result) {
+        return result;
     }
     return compoundAssignmentResult(op->needsReturnValue(), left_var, op->getLeft(), result, error,
         "plus-equals result");

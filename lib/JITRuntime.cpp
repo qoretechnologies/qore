@@ -1107,9 +1107,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_add_assign_any(uint64_t left, uint64_t rig
 } QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // Only the duplicate references to this string, list, hash or binary can be dropped: the deferred tracker can keep
-// a previous value live for another SSA use, including an object with an observable destructor.  The local, or the
-// lvalue that a reference that it holds designates (the slots of a read through the reference), holds a reference of
-// its own, so the node stays alive, and a node that it then holds alone is changed in place by
+// a previous value live for another SSA use, including an object with an observable destructor.  The local holds a
+// reference of its own, so the node stays alive, and a node that it then holds alone is changed in place by
 // qore_rt_add_assign_local_any() (qore#6279, qore#7421, qore#5578)
 extern "C" DLLEXPORT void qore_rt_drop_local_string_cache(uint64_t left, uint64_t* entry,
         uint64_t* current, uint64_t* previous) {
@@ -24381,8 +24380,9 @@ QoreValue qore_compound_assign_value(LVCompoundOp op, const QoreValue& left, con
         // QoreTypeInfo::acceptAssignment()): "auto v; v += <HD>{}" must give the "hash<HD>" that the AST interpreter
         // gives.  The variables of other untyped declared types, "any" and "auto!", reach this function too; the
         // store that follows applies the variable's declared type, which strips the complex type for them as their
-        // assignment does in the AST interpreter, and the result of += and -= is read from the variable afterwards
-        // (QoreIRLowering::compoundAssignmentResult())
+        // assignment does in the AST interpreter.  The value of the operation is used only for "auto", or it is read
+        // from the variable afterwards (-=, QoreIRLowering::compoundAssignmentResult(); += on the other types whose
+        // value is used is made on the lvalue path, see QoreIRLowering::lowerPlusEquals())
         lvh.setValue(*value, autoTypeInfo);
         ValueHolder res(qore_rt_apply_lvalue_compound(lvh, op, rhs_holder, xsink), xsink);
     }

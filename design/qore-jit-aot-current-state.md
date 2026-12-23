@@ -976,6 +976,19 @@ be what the AST operator returns:
   does (`x *= y` gives what `x = x * y` gives): when the result is used, the variable is
   read again after the store (`QoreIRLowering::compoundAssignmentResult()`), and the
   lvalue path's helper (`qore_rt_apply_lvalue_compound()`) returns the lvalue's value.
+- `+=` on an untyped local, which can hold a reference, never reads the variable again: a read
+  through the reference takes no lock of the change, and it comes after the destructors that the
+  change ran. When the result is used, the local is changed on the lvalue path
+  (`QoreIRLowering::lowerPlusEquals()`), as the value that the operation itself gives is not
+  always the one that the local holds: the store converts it for an `any` or `auto!` local, and
+  it copies an operand that is a container that a weak reference designates. Only for an `auto`
+  local and an operand whose type cannot be a container is the result the value that the
+  operation gives.
+- The load paired with such a `+=` reads nothing if the local holds a reference: the operation
+  gets the reference itself and reads the referenced lvalue as part of its change. This applies
+  to every form of the load: a native cache with a reference flag, and a local read from the
+  runtime stack, such as a top-level local, a weakly assigned local or one that a store copied
+  (`QoreIRToLLVM::emitRuntimeLocalRead()`).
 - The integer operators (`%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) apply only to lvalues that
   accept and return an integer (`check_lvalue_int()`), which store the integer computed as
   it is, so they return the value they compute.
