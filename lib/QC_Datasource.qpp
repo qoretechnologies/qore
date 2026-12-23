@@ -702,6 +702,10 @@ hashdecl Qore::SQL::SqlMutationEventInfo {
     /** When this is @ref True "True" the operation can be safely replayed with the same
         \c "info.op_id" and the same reservation.  When it is @ref False "False" a consumer must not
         create a second reservation for a replay of the same operation.
+
+        It does not cover SQL text that changes data (ex: \c INSERT with \c RETURNING) given to a select method with
+        autocommit off and no open transaction: the server can have stored the change, as a select method starts no
+        transaction; start it with @ref Qore::SQL::AbstractDatasource::beginTransaction() "beginTransaction()" first.
     */
     *bool replay_safe;
 
@@ -1315,9 +1319,14 @@ db.commit();
     @throw DATASOURCE-COMMIT-OUTCOME-UNKNOWN the commit failed or the connection was aborted during commit without a
     driver exception, leaving the transaction outcome unknown (since %Qore 3.0)
 
+    @note \c DATASOURCE-COMMIT-OUTCOME-UNKNOWN always has the key \c commit_outcome_unknown with the value @ref True in
+    its argument, as the server may have committed.  A driver can set the key as well (the pgsql driver since version
+    3.7, see its documentation); with any other driver, a missing key does not say that nothing was committed.
+
     @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
     transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
-    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
+    for commit() until rollback() or a refused commit() ends the lost transaction); see the documentation of the DBI
+    driver
 
     @note When the commit fails, a transaction that is still open on the server is rolled back, or the connection is
     closed, before the connection can be used again, also after an error such as a locked database.  A commit()
@@ -1343,7 +1352,8 @@ db.rollback();
 
     @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
     transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
-    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
+    for commit() until rollback() or a refused commit() ends the lost transaction); see the documentation of the DBI
+    driver
 
     @note A request to stop the thread, for example by @ref Qore::cancel_thread() "cancel_thread()", an interrupt of
     the Program or a time limit of the sandbox, does not refuse the rollback; it takes effect at the next cancellation
@@ -1967,7 +1977,8 @@ db.beginTransaction();
 
     @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
     transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
-    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
+    for commit() until rollback() or a refused commit() ends the lost transaction); see the documentation of the DBI
+    driver
  */
 nothing Datasource::beginTransaction() {
     ds->beginTransaction(xsink);

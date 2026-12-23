@@ -917,10 +917,44 @@ ds.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id)
       determined and applied.  The database outcome, the transaction state, and the value returned
       to the caller are unaffected.  In particular an observer that throws while handling
       @ref Qore::SQL::SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS "SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS"
-      does not turn that outcome into a rollback.
+      does not turn that outcome into a rollback;
+    - \c beginTransaction() raises an exception that the observer throws while handling
+      @ref Qore::SQL::SQL_MUTATION_EVENT_TX_BEGIN "SQL_MUTATION_EVENT_TX_BEGIN" with the transaction open: the calling
+      thread keeps the transaction lock, or the connection of a pool, until it calls \c rollback() or \c commit().
+
+    An \c on_error statement after \c beginTransaction() is not reached in the last case.  Code whose observer can throw
+    at the start of a transaction therefore sets the rollback up before the call; \c rollback() without a transaction
+    does nothing:
+    @code{.py}
+{
+    on_error ds.rollback();
+    ds.beginTransaction();
+    ds.exec("insert into t (id) values (%v)", id);
+    ds.commit();
+}
+    @endcode
 
     Operations issued from inside an observer callback do not generate events, so an observer may
     query the same object without recursing.
+
+    The call that raised the event goes on with the connection and its transaction when the observer returns, and only
+    that call releases them, so an observer cannot use the object that it observes in every way:
+    - \c beginTransaction(), \c commit(), \c rollback() and \c setAutoCommit() of the object, or of a statement on it,
+      raise \c SQL-MUTATION-OBSERVER-ERROR and change nothing, unless the connection has been lost: the recovery code of
+      an application can then use the object;
+    - \c close() and \c reset() raise \c SQL-MUTATION-OBSERVER-ERROR in every case; so does deleting the object, or a
+      call of @ref Qore::throw_thread_resource_exceptions() "throw_thread_resource_exceptions()", after which the call
+      that is observed rolls the transaction back;
+    - a transaction that the observer starts and that no call continues is rolled back when the call that is observed
+      ends, which raises \c SQL-MUTATION-OBSERVER-ERROR.  This is the case when the end of a transaction is reported
+      (@ref Qore::SQL::SQL_MUTATION_EVENT_OUTCOME "SQL_MUTATION_EVENT_OUTCOME"; the reported outcome stands), for a
+      query outside a transaction, and after a lost connection;
+    - if a statement of the observer loses the connection and with it the work of the transaction, the call that is
+      observed raises an exception as well, unless the end of the transaction was reported.
+
+    An observer must not wait for another thread that needs the same connection.
+
+    An observer that stores data, such as an audit record, uses another datasource for it.
 
     @anchor sql_mutation_observer_capture
     An observer that queries the object that it observes must not hold it with a strong reference: the object holds

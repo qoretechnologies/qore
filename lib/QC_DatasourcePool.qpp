@@ -799,6 +799,9 @@ AbstractDatasource DatasourcePool::newPool(softint min = 3, softint max = 10) [f
 db.commit();
     @endcode
 
+    @throw DATASOURCE-COMMIT-OUTCOME-UNKNOWN the commit failed or the connection was aborted during commit without a
+    driver exception, leaving the transaction outcome unknown (since %Qore 3.0); see Datasource::commit() for the key
+    that marks such exceptions
 
     @note When the commit fails, a transaction that is still open on the server is rolled back, or the connection is
     closed, before the connection can be used again, also after an error such as a locked database.  A commit()

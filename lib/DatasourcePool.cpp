@@ -541,6 +541,15 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
    Datasource* ds = pool[idx];
    sl.unlock();
 
+   qore_ds_private* priv = qore_ds_private::get(*ds);
+   if (QoreDsObserverCall::isNested(priv)) {
+       // a mutation observer cleans up the resources of its thread: the call that it observes rolls the transaction
+       // back and releases the connection when it ends
+       priv->observer_end = true;
+       priv->checkNotInObserver("throw_thread_resource_exceptions", xsink, true);
+       return;
+   }
+
 #ifndef DEBUG_1
    xsink->raiseException("DATASOURCEPOOL-LOCK-EXCEPTION", "%s: TID %d terminated while in a transaction with connection %d; transaction will be automatically rolled back and the datasource returned to the pool", config.getMaskedDesc().c_str(), tid, idx);
 #else
@@ -552,6 +561,7 @@ void DatasourcePool::cleanup(ExceptionSink* xsink) {
 
    // execute rollback on Datasource before releasing to pool
    ds->rollback(xsink);
+   priv->endObservedAction(false, xsink);
 
    // grab lock to add to free list and erase thread map entry; re-find tid so a callback during rollback() that
    // already released this thread's connection cannot cause a double push onto free_list or erase of an invalid iterator
@@ -592,7 +602,14 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
             xsink->raiseException("DATASOURCEPOOL-ERROR", "%s: TID %d deleted DatasourcePool while TID %d using connection %d/%d was in a transaction", config.getMaskedDesc().c_str(), q_gettid(), tid_list[j], j + 1, cmax);
     }
 
-    if (found && pool[curr]->isInTransaction()) {
+    qore_ds_private* curr_priv = found ? qore_ds_private::get(*pool[curr]) : nullptr;
+    if (found && QoreDsObserverCall::isNested(curr_priv)) {
+        // the object is deleted in a mutation observer: the call that it observes holds a reference of the pool, rolls
+        // the transaction back and releases the connection when it ends
+        curr_priv->observer_end = true;
+        sl.unlock();
+        curr_priv->checkNotInObserver("destructor", xsink, true);
+    } else if (found && pool[curr]->isInTransaction()) {
         xsink->raiseException("DATASOURCEPOOL-LOCK-EXCEPTION", "%s: TID %d deleted DatasourcePool while in a transaction; transaction will be automatically rolled back", config.getMaskedDesc().c_str(), tid);
         // the storage is replaced when the pool grows, so the connection is read with the lock held
         Datasource* ds = pool[curr];
@@ -600,8 +617,9 @@ void DatasourcePool::destructor(ExceptionSink* xsink) {
 
         // execute rollback on Datasource before releasing to pool
         ds->rollback(xsink);
+        curr_priv->endObservedAction(false, xsink);
 
-        freeDSIfHeld(pool[curr], xsink);
+        freeDSIfHeld(ds, xsink);
     }
 
     ResolvedCallReferenceNode* old_wc = nullptr;
@@ -692,6 +710,10 @@ void DatasourcePool::freeDSIfHeld(Datasource* ds, ExceptionSink* xsink) {
         if (!tm || (i = tm->find(q_gettid())) == tm->end() || (ds && pool[i->second] != ds)) {
             return;
         }
+        if (QoreDsObserverCall::isNested(qore_ds_private::get(*pool[i->second]))) {
+            // the call that this thread's mutation observer observes releases the connection when it ends
+            return;
+        }
     }
     // only this thread (or forkCheckUnlocked() after fork()) changes its own entry
     freeDS(xsink);
@@ -707,15 +729,20 @@ void DatasourcePool::endActionIfHeld(Datasource* ds, char cmd, bool new_ds, Exce
         if (!tm || (i = tm->find(q_gettid())) == tm->end() || pool[i->second] != ds) {
             return;
         }
-        bool keep_lock = qore_ds_private::get(*ds)->keepLock();
-        if (!(cmd == DAH_RELEASE
-                || ds->wasConnectionAborted()
-                || (new_ds && (cmd == DAH_NOCHANGE) && !keep_lock))) {
-            return;
-        }
     }
-    // only this thread (or forkCheckUnlocked() after fork()) changes its own entry
-    freeDS(xsink);
+    qore_ds_private* priv = qore_ds_private::get(*ds);
+    if (QoreDsObserverCall::isNested(priv)) {
+        // the call that this thread's mutation observer observes releases the connection when it ends
+        priv->keepLock();
+        return;
+    }
+    // only this thread (or forkCheckUnlocked() after fork()) changes its own entry, and it holds the connection: the
+    // pool lock is not held while a transaction is rolled back
+    const bool end = priv->endObservedAction(new_ds && cmd == DAH_NOCHANGE, xsink);
+    const bool keep_lock = priv->keepLock();
+    if (end || cmd == DAH_RELEASE || ds->wasConnectionAborted() || (new_ds && cmd == DAH_NOCHANGE && !keep_lock)) {
+        freeDS(xsink);
+    }
 }
 
 Datasource* DatasourcePool::getDS(bool &new_ds, ExceptionSink* xsink) {
@@ -1055,7 +1082,15 @@ QoreHashNode* DatasourcePool::describe(const QoreString* sql, const QoreListNode
    return dpah->describe(sql, args, xsink);
 }
 
+int DatasourcePool::checkNotInObserver(const char* call, ExceptionSink* xsink) {
+    Datasource* ds = findAllocatedDS();
+    return ds ? qore_ds_private::get(*ds)->checkNotInObserver(call, xsink) : 0;
+}
+
 int DatasourcePool::beginTransaction(ExceptionSink* xsink) {
+    if (checkNotInObserver("beginTransaction", xsink)) {
+        return -1;
+    }
     DatasourcePoolActionHelper dpah(*this, xsink, DAH_ACQUIRE);
     if (!dpah)
         return 0;
@@ -1064,9 +1099,8 @@ int DatasourcePool::beginTransaction(ExceptionSink* xsink) {
     if (rc) {
         assert(*xsink);
         dpah.releaseNew();
-    } else {
-        assert(!*xsink);
     }
+    // an observer of the event can have raised an exception after the transaction had started
     return rc;
 }
 
@@ -1112,6 +1146,9 @@ int DatasourcePool::bulkLoadEnd(bool success, ExceptionSink* xsink) {
 }
 
 int DatasourcePool::commit(ExceptionSink* xsink) {
+    if (checkNotInObserver("commit", xsink)) {
+        return -1;
+    }
     DatasourcePoolActionHelper dpah(*this, xsink, DAH_RELEASE);
     if (!dpah)
         return -1;
@@ -1122,6 +1159,9 @@ int DatasourcePool::commit(ExceptionSink* xsink) {
 }
 
 int DatasourcePool::rollback(ExceptionSink* xsink) {
+    if (checkNotInObserver("rollback", xsink)) {
+        return -1;
+    }
     DatasourcePoolActionHelper dpah(*this, xsink, DAH_RELEASE);
     if (!dpah)
         return -1;

@@ -155,9 +155,9 @@
 
     @par Lost Connections During Commit or Rollback Raise Errors
     @ref Qore::SQL::Datasource::commit() "Datasource::commit()" and \c rollback(), and their DatasourcePool and SQLStatement
-    forms, keep the transaction state visible until the driver returns, so a driver that detects a lost connection
-    (pgsql 3.6) raises on ambiguous commits and lost rollbacks and never continues a started transaction in autocommit
-    mode (<a href="https://github.com/qoretechnologies/qore/issues/9575">issue 9575</a>).
+    forms, raise when the connection is lost, instead of continuing in autocommit mode (pgsql 3.6), and the exception's
+    argument tells when the server may have committed (pgsql 3.7;
+    <a href="https://github.com/qoretechnologies/qore/issues/9575">issue 9575</a>).
 
     @par A Failed Commit Ends the Transaction
     When @ref Qore::SQL::Datasource::commit() "Datasource::commit()" or its DatasourcePool or SQLStatement form fails, a

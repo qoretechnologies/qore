@@ -439,6 +439,7 @@ public:
 class DatasourceActionHelper {
 protected:
     ManagedDatasource& ds;
+    ExceptionSink* xsink;
     bool new_transaction = false;
     //! true if a DAH_NOCONN action gave up a connection of the parent of a child process created with fork()
     bool fork_gave_up = false;
@@ -447,7 +448,7 @@ protected:
 
 public:
     DLLLOCAL DatasourceActionHelper(ManagedDatasource& n_ds, ExceptionSink* xsink, char n_cmd = DAH_NOCHANGE) :
-        ds(n_ds), ok(n_cmd == DAH_NOCONN ? !ds.acquireLock(xsink, new_transaction, fork_gave_up) : !ds.startDBAction(xsink, new_transaction)), cmd(n_cmd) {
+        ds(n_ds), xsink(xsink), ok(n_cmd == DAH_NOCONN ? !ds.acquireLock(xsink, new_transaction, fork_gave_up) : !ds.startDBAction(xsink, new_transaction)), cmd(n_cmd) {
     }
 
     DLLLOCAL ~DatasourceActionHelper();

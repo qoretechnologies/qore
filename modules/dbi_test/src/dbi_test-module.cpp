@@ -548,11 +548,23 @@ static int dbitest_close_sink(Datasource* ds, ExceptionSink* xsink) {
 }
 #endif
 
+//! returns true if the driver of the datasource has a begin method
+static bool dbitest_has_begin(const Datasource* ds) {
+    return !strcmp(ds->getDriverName(), "dbitesttx");
+}
+
 static QoreValue dbitest_select(Datasource* ds, const QoreString* str, const QoreListNode* args,
         ExceptionSink* xsink) {
     DbiTestConn* conn = get_conn(ds);
     if (conn->faultIs("select")) {
         xsink->raiseException("DBI-TEST-SELECT-ERROR", "injected select failure");
+        return QoreValue();
+    }
+    // the server executes the statement, and the connection is lost before the answer
+    if (conn->faultIs("store-abort")) {
+        conn->serverExec(str, dbitest_has_begin(ds));
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
+        ds->connectionAborted(xsink);
         return QoreValue();
     }
     return dbitest_columns();
@@ -641,11 +653,6 @@ static QoreHashNode* dbitest_describe_meth(Datasource* ds, const QoreString* str
     return dbitest_describe();
 }
 
-//! returns true if the driver of the datasource has a begin method
-static bool dbitest_has_begin(const Datasource* ds) {
-    return !strcmp(ds->getDriverName(), "dbitesttx");
-}
-
 //! shared implementation for exec and execRaw
 static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, ExceptionSink* xsink) {
     DbiTestConn* conn = get_conn(ds);
@@ -705,6 +712,13 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
     ++conn->direct_execs;
     ++conn->calls;
 
+    // the server executes the statement, and the connection is lost before the answer
+    if (conn->faultIs("store-abort")) {
+        conn->serverExec(str, dbitest_has_begin(ds));
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
+        ds->connectionAborted(xsink);
+        return QoreValue();
+    }
     if (conn->faultIs("abort-on-exec")) {
         xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss while executing a statement");
         ds->connectionAborted(xsink);
@@ -713,6 +727,24 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
     if (conn->faultIs("exec")) {
         xsink->raiseException("DBI-TEST-EXEC-ERROR", "injected exec failure");
         return QoreValue();
+    }
+    // the server closed the idle connection: the driver connects again and executes the statement if no work of a
+    // transaction is lost
+    if (conn->faultIs("idle-drop")) {
+        conn->fault.clear();
+        const bool lost = ds->activeTransaction();
+        const bool begun = conn->tx_open && dbitest_has_begin(ds);
+        if (lost) {
+            xsink->raiseException("DBI-TEST-TRANSACTION-ERROR", "injected connection loss in a transaction");
+        }
+        ds->connectionLost(xsink);
+        conn->serverEnd(false);
+        if (lost) {
+            ds->connectionRecovered(xsink);
+            return QoreValue();
+        }
+        // the transaction is started again on the new connection
+        conn->tx_open = begun;
     }
     if (conn->refused("executing a statement", xsink)) {
         return QoreValue();
@@ -730,11 +762,23 @@ static QoreValue dbitest_execraw(Datasource* ds, const QoreString* str, Exceptio
     return dbitest_exec_intern(ds, str, xsink);
 }
 
+//! with the fault "tx-state", a commit or a rollback fails if the driver does not see the transaction that it ends
+static int dbitest_check_tx_state(Datasource* ds, const DbiTestConn* conn, ExceptionSink* xsink) {
+    if (!conn->faultIs("tx-state") || ds->isInTransaction()) {
+        return 0;
+    }
+    xsink->raiseException("DBI-TEST-STATE-ERROR", "the datasource is not in a transaction");
+    return -1;
+}
+
 static int dbitest_commit(Datasource* ds, ExceptionSink* xsink) {
     ++dbitest_calls.commits;
     DbiTestConn* conn = get_conn(ds);
     ++conn->commits;
     ++conn->calls;
+    if (dbitest_check_tx_state(ds, conn, xsink)) {
+        return -1;
+    }
     if (conn->faultIs("abort-on-commit")) {
         xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss while committing");
         ds->connectionAborted(xsink);
@@ -786,6 +830,9 @@ static int dbitest_rollback(Datasource* ds, ExceptionSink* xsink) {
     ++dbitest_calls.rollbacks;
     DbiTestConn* conn = get_conn(ds);
     ++conn->calls;
+    if (dbitest_check_tx_state(ds, conn, xsink)) {
+        return -1;
+    }
     if (conn->faultIs("rollback")) {
         xsink->raiseException("DBI-TEST-ROLLBACK-ERROR", "injected rollback failure");
         return -1;
@@ -952,6 +999,11 @@ static int dbitest_bulk_load_rows(Datasource* ds, const QoreHashNode* rows, Exce
     }
     if (conn->faultIs("bulk-rows")) {
         xsink->raiseException("DBI-TEST-BULK-LOAD-ERROR", "injected native bulk-load row failure");
+        return -1;
+    }
+    if (conn->faultIs("abort-on-bulk")) {
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss in a bulk load");
+        ds->connectionAborted(xsink);
         return -1;
     }
     if (conn->bulk_stream_started && ds->reportMutationStreamProgress(conn->bulk_consumed, xsink)) {
@@ -1136,6 +1188,12 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
     if (conn) {
         ++conn->stmt_execs;
         ++conn->calls;
+        if (s && conn->faultIs("store-abort")) {
+            conn->serverExec(&s->sql, dbitest_has_begin(ds));
+            xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
+            ds->connectionAborted(xsink);
+            return -1;
+        }
         if (conn->faultIs("abort-on-exec")) {
             xsink->raiseException("DBI-TEST-CONNECTION-ERROR",
                 "injected connection loss while executing a statement");
@@ -1198,6 +1256,13 @@ static QoreHashNode* dbitest_stmt_describe(SQLStatement* stmt, ExceptionSink* xs
 }
 
 static bool dbitest_stmt_next(SQLStatement* stmt, ExceptionSink* xsink) {
+    Datasource* ds = stmt->getDatasource();
+    DbiTestConn* conn = ds ? get_conn(ds) : nullptr;
+    if (conn && conn->faultIs("abort-on-next")) {
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss while fetching");
+        ds->connectionAborted(xsink);
+        return false;
+    }
     DbiTestStmt* s = get_stmt(stmt);
     if (!s || s->row >= 2) {
         return false;
@@ -1314,7 +1379,10 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
     methods.add(QDBI_METHOD_OPT_GET, dbitest_opt_get);
 
     methods.registerOption(DBITEST_OPT_FAULT, "the faults to inject, separated by commas: \"select\", \"exec\", "
-        "\"commit\", \"commit-silent\" (the commit fails without an exception), \"rollback\", \"abort-on-exec\", \"abort-on-commit\", \"stmt-exec\", \"stream\", "
+        "\"commit\", \"commit-silent\" (the commit fails without an exception), \"rollback\", \"tx-state\" (a "
+        "commit or a rollback fails if the driver does not see a transaction), \"abort-on-exec\", "
+        "\"store-abort\" (the server executes a statement and the connection is lost before the answer), "
+        "\"abort-on-commit\", \"stmt-exec\", \"stream\", "
         "\"bulk-unavailable\", \"bulk-begin\", \"bulk-rows\", \"commit-done\" (the commit fails "
         "after the server has committed), \"commit-rc0\" (the commit fails with an exception and the return value "
         "0), \"rollback-rc0\" (the same for a rollback), \"rollback-once\" (the first rollback on the connection "
@@ -1515,6 +1583,8 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     dbitest_add_methods(select_rows_methods, false, true, false);
     DBID_DBITEST_SELECT_ROWS = DBI.registerDriver("dbitestselectrows", select_rows_methods,
         DBI_CAP_TRANSACTION_MANAGEMENT | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_DESCRIBE);
+    dbitest_shared_rows = new QoreListNode(autoTypeInfo);
+    dbitest_shared_rows->push(dbitest_row(0), nullptr);
 
     // a driver that starts transactions with its begin method, as the PostgreSQL driver does: the simulated server
     // commits a statement outside a transaction at once
@@ -1523,8 +1593,6 @@ static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink
     tx_methods.add(QDBI_METHOD_BEGIN_TRANSACTION, dbitest_begin_transaction);
     DBID_DBITEST_TX = DBI.registerDriver("dbitesttx", tx_methods, DBI_CAP_TRANSACTION_MANAGEMENT
         | DBI_CAP_BIND_BY_VALUE | DBI_CAP_HAS_EXECRAW | DBI_CAP_HAS_SELECT_ROW | DBI_CAP_HAS_DESCRIBE);
-    dbitest_shared_rows = new QoreListNode(autoTypeInfo);
-    dbitest_shared_rows->push(dbitest_row(0), nullptr);
 }
 
 static void dbitest_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {
