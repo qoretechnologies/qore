@@ -3514,6 +3514,35 @@ static bool qore_aot_split_type_signature(const char* sig, std::vector<std::stri
     return true;
 }
 
+//! Reads one newline-prefixed type path of a function or method call (qore#9907).
+/** Only a top-level newline separates arguments. A class reference in object<...> includes a newline
+    between the module and the class path, including in nested types such as list<Box<Item>>.
+*/
+static bool qore_aot_read_call_type_path(const char*& pos, std::string& path) {
+    if (*pos != '\n') {
+        return false;
+    }
+    const char* start = ++pos;
+    size_t depth = 0;
+    for (; *pos; ++pos) {
+        if (*pos == '<') {
+            ++depth;
+        } else if (*pos == '>') {
+            if (!depth) {
+                return false;
+            }
+            --depth;
+        } else if (*pos == '\n' && !depth) {
+            break;
+        }
+    }
+    if (depth || pos == start) {
+        return false;
+    }
+    path.assign(start, pos - start);
+    return true;
+}
+
 QoreAOTStaticMethodRef::QoreAOTStaticMethodRef(const char* encoded) : method_name(encoded) {
     if (!encoded) {
         return;
@@ -3528,37 +3557,23 @@ QoreAOTStaticMethodRef::QoreAOTStaticMethodRef(const char* encoded) : method_nam
     size_t type_arg_pos = encoded_storage.rfind(type_arg_marker);
     if (type_arg_pos != std::string::npos) {
         explicit_type_args_present = true;
-        size_t count_start = type_arg_pos + type_arg_marker.size();
-        size_t count_end = encoded_storage.find('\n', count_start);
-        std::string count_text = encoded_storage.substr(count_start,
-            count_end == std::string::npos
-                ? std::string::npos : count_end - count_start);
+        const char* count_start = encoded_storage.c_str() + type_arg_pos + type_arg_marker.size();
         char* count_tail = nullptr;
-        unsigned long count = strtoul(count_text.c_str(), &count_tail, 10);
-        if (!count_tail || count_tail == count_text.c_str() || *count_tail
-                || count > 255 || (count && count_end == std::string::npos)) {
+        unsigned long count = strtoul(count_start, &count_tail, 10);
+        if (count_tail == count_start || count > 255) {
             explicit_type_args_valid = false;
         } else {
             explicit_type_arg_paths.reserve(count);
-            size_t path_start = count_end;
+            const char* pos = count_tail;
             for (unsigned long i = 0; i < count; ++i) {
-                ++path_start;
-                size_t path_end = encoded_storage.find('\n', path_start);
-                std::string path = encoded_storage.substr(path_start,
-                    path_end == std::string::npos
-                        ? std::string::npos : path_end - path_start);
-                if (path.empty()) {
+                std::string path;
+                if (!qore_aot_read_call_type_path(pos, path)) {
                     explicit_type_args_valid = false;
                     break;
                 }
                 explicit_type_arg_paths.push_back(std::move(path));
-                path_start = path_end;
-                if (path_start == std::string::npos && i + 1 < count) {
-                    explicit_type_args_valid = false;
-                    break;
-                }
             }
-            if (explicit_type_arg_paths.size() != count) {
+            if (*pos) {
                 explicit_type_args_valid = false;
             }
             // a marker without type arguments ends a reference whose signature text has the marker
@@ -3799,15 +3814,10 @@ bool qore_aot_decode_call_type_args(QoreProgram* pgm, const char* encoded, const
     inst.owner = callee_signature;
     inst.type_args.clear();
     QoreAOTTypeResolver type_resolver(pgm);
-    const char* path_start = count_tail;
+    const char* pos = count_tail;
     for (unsigned long i = 0; i < count; ++i) {
-        if (*path_start != '\n') {
-            return false;
-        }
-        ++path_start;
-        const char* path_end = strchr(path_start, '\n');
-        std::string path = path_end ? std::string(path_start, path_end - path_start) : std::string(path_start);
-        if (path.empty()) {
+        std::string path;
+        if (!qore_aot_read_call_type_path(pos, path)) {
             return false;
         }
         std::string type_error;
@@ -3818,9 +3828,8 @@ bool qore_aot_decode_call_type_args(QoreProgram* pgm, const char* encoded, const
             return false;
         }
         inst.type_args.push_back(type_arg);
-        path_start = path_end ? path_end : path_start + path.size();
     }
-    return !*path_start;
+    return !*pos;
 }
 
 static bool qore_aot_type_signature_has_weak_arg_type(const type_vec_t& arg_types) {
