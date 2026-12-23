@@ -972,7 +972,7 @@ static bool qore_ir_opens_implicit_context(const QoreIRInstruction& inst) {
     }
 }
 
-// documented in QoreIRAnalysis.h
+// documented in QoreIRAnalysis.h; the result is always complete
 void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>& open) {
     open.clear();
@@ -1000,7 +1000,6 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
     const QoreIRBasicBlock* entry = func.blocks.front().get();
     entry_state.emplace(entry, State());
     work.push_back(entry);
-    size_t count = 0;
     while (!work.empty()) {
         const QoreIRBasicBlock* block = work.back();
         work.pop_back();
@@ -1014,10 +1013,6 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         QoreIRDebugFlowCursor flow_cursor;
         for (const auto& inst_ptr : block->instructions) {
             const QoreIRInstruction* inst = inst_ptr.get();
-            if (!(++count % 100) && qore_check_cancel(nullptr, "IR open implicit context analysis")) {
-                open.clear();
-                return;
-            }
             flow_cursor.visit(inst, [&](QoreIRBasicBlock* target) {
                 enqueue(target);
             });
