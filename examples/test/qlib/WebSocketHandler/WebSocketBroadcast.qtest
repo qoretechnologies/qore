@@ -1,0 +1,1049 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# test-platform: macos - HTTP/2 and HTTP/3 connections and the wait for a full stream send buffer
+
+# WebSocketHandler::sendAll() sends a message to every client that can take it at once, and then waits for the others
+# together, at most once for the send timeout; no lock of the handler is held meanwhile.  A client that is gone, or any
+# other error for one client, does not keep the message from the others (qore#9743).
+#
+# The cases with stalled clients use clients in a process of their own, which is stopped with SIGSTOP.  The cases of the
+# order and of the hooks use a stream context that is full until the test releases it, so that they depend on no clock.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class WebSocketBroadcastTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! the number of stalled clients
+const Stalled = 8;
+
+#! the send timeout of the cases with stalled clients, in milliseconds; one after another they would take 24 s
+const StallMs = 3000;
+
+#! A stream context that takes no data while it is full; it records what it takes instead of sending it
+class ScriptContext inherits AsyncSocketIo::AbstractStreamContext {
+    public {
+        #! an error that the next sends raise
+        *string error;
+        #! run when data is taken
+        *code<nothing()> on_take;
+        #! gets a value when a send waits for room
+        Queue waiting();
+        #! the messages taken
+        Queue taken();
+    }
+
+    private {
+        *AsyncSocketIo::AbstractStreamContext real;
+        bool full = True;
+        Mutex m();
+        Condition c();
+    }
+
+    #! with no argument: for a connection without a client
+    constructor(*AsyncSocketIo::AbstractStreamContext real) {
+        self.real = real;
+    }
+
+    *AsyncSocketIo::AbstractStreamContext getReal() { return real; }
+    string getProtocol() { return real.getProtocol(); }
+    int getStreamId() { return real.getStreamId(); }
+    Socket getSocket() { return real.getSocket(); }
+    bool isOpen() { return real.isOpen(); }
+    *binary readData(int max_bytes = 0) { return real.readData(max_bytes); }
+    bool usesFrameState() { return real.usesFrameState(); }
+    *hash<auto> readFrame() { return real.readFrame(); }
+    close() { real.close(); }
+    abort() { release(); real.abort(); }
+
+    release() {
+        AutoLock al(m);
+        full = False;
+        c.broadcast();
+    }
+
+    fill() {
+        AutoLock al(m);
+        full = True;
+    }
+
+    #! ends the sends with an error, as when the stream has ended
+    fail(string err) {
+        AutoLock al(m);
+        error = err;
+        c.broadcast();
+    }
+
+    sendData(binary data, bool end_stream = False) {
+        sendUntil(data, 0);
+    }
+
+    sendDataWithTimeout(binary data, timeout timeout_ms, bool end_stream = False) {
+        sendUntil(data, timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : 0);
+    }
+
+    sendDataUntil(binary data, int deadline_us, bool end_stream = False) {
+        sendUntil(data, deadline_us);
+    }
+
+    bool trySendData(binary data, bool end_stream = False) {
+        checkError();
+        AutoLock al(m);
+        if (full) {
+            return False;
+        }
+        take(data);
+        return True;
+    }
+
+    private sendUntil(binary data, int deadline_us) {
+        checkError();
+        AutoLock al(m);
+        if (full) {
+            waiting.push(True);
+        }
+        while (full) {
+            checkError();
+            if (!deadline_us) {
+                c.wait(m);
+                continue;
+            }
+            int left = (deadline_us - clock_get_monotonic_us() + 999) / 1000;
+            if (left <= 0) {
+                throw "STREAM-SEND-TIMEOUT", "no room";
+            }
+            c.wait(m, left);
+        }
+        take(data);
+    }
+
+    private checkError() {
+        if (error) {
+            throw error, "the stream has ended";
+        }
+    }
+
+    private take(binary data) {
+        if (on_take) {
+            code<nothing()> c = on_take;
+            on_take = NOTHING;
+            m.unlock();
+            on_exit m.lock();
+            c();
+        }
+        # a short frame without a mask
+        taken.push(data.substr(2).toString());
+    }
+}
+
+#! A connection whose sends can run code of the test
+class BroadcastConnection inherits WebSocketConnection {
+    public {
+        string cid;
+        #! True if the stream of the connection is full until the test releases it
+        bool full;
+        #! gets the process ID that the client gave
+        *int pid;
+        #! run before a message of a broadcast is sent
+        *code<nothing(binary)> on_send;
+        *ScriptContext script;
+    }
+
+    private {
+        BroadcastHandler owner;
+    }
+
+    constructor(BroadcastHandler handler, string cid, bool full, *int pid) : WebSocketConnection(handler) {
+        owner = handler;
+        self.full = full;
+        self.cid = cid;
+        self.pid = pid;
+    }
+
+    enableDirectSend() {
+        WebSocketConnection::enableDirectSend();
+        if (full) {
+            script = new ScriptContext(stream_ctx);
+            stream_ctx = script;
+        }
+        owner.registered.push(self);
+    }
+
+    #! the handler gets the stream's own context, which reads the client's frames
+    *AsyncSocketIo::AbstractStreamContext getStreamContext() {
+        return script ? script.getReal() : WebSocketConnection::getStreamContext();
+    }
+
+    sendEncoded(binary msg) {
+        if (on_send) {
+            on_send(msg);
+        }
+        WebSocketConnection::sendEncoded(msg);
+    }
+
+    send(data msg) {
+        if (on_send) {
+            on_send(binary(msg));
+        }
+        WebSocketConnection::send(msg);
+    }
+
+    #! queues a frame as before direct sends are enabled
+    queueFrame(string msg) {
+        channel.send(ws_encode_message(msg));
+    }
+
+    bool needsPerConnectionEncoding() {
+        return owner.per_connection;
+    }
+
+    #! the same for all connections: the handler does not use it to tell them apart
+    string uniqueHash() {
+        return "same";
+    }
+
+    connectionClosed() {
+        owner.ended.push(self);
+        owner.live.dec();
+    }
+}
+
+#! A connection without a client, whose destructor raises an exception
+class ErrorConnection inherits BroadcastConnection {
+    constructor(BroadcastHandler handler, string cid, *ScriptContext ctx) : BroadcastConnection(handler, cid, False) {
+        if (ctx) {
+            setStreamContext(ctx);
+            WebSocketConnection::enableDirectSend();
+        }
+    }
+
+    destructor() {
+        throw "DESTRUCTOR-ERROR", "raised by the test";
+    }
+}
+
+class BroadcastHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection once it takes direct sends
+        Queue registered();
+        #! gets each connection that has ended
+        Queue ended();
+        #! the connections that have not ended
+        Counter live();
+        #! gets the ERROR messages
+        Queue errors();
+        #! gets a value when the end of a stream is held
+        Queue held();
+        #! while set, the next end of a stream is held until it gets a value
+        *Queue hold_end;
+        #! run when a client is dropped
+        *code<nothing()> on_drop;
+        #! True to encode the messages for each connection
+        bool per_connection = False;
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {"logger": new Logger("ws", LoggerLevel::getLevelInfo())}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        live.inc();
+        return new BroadcastConnection(self, cid, exists hdr."x-full",
+            hdr."x-client-pid" ? hdr."x-client-pid".toInt() : NOTHING);
+    }
+
+    logDebug(string fmt, ...) {
+        if (hold_end && fmt == "WebSocketHandler::endAsyncConnection() cid: %y H2/H3 stream closed") {
+            Queue release = remove hold_end;
+            held.push(True);
+            release.get(HangGuard);
+        }
+    }
+
+    #! adds a connection that nothing but the handler holds
+    addConnection(BroadcastConnection conn) {
+        rwl.writeLock();
+        on_exit rwl.writeUnlock();
+        ch{conn.cid} = conn;
+    }
+
+    #! removes a connection added with addConnection()
+    removeConnection(string cid) {
+        rwl.writeLock();
+        on_exit rwl.writeUnlock();
+        remove ch{cid};
+    }
+
+    logInfo(string fmt, ...) {
+        if (on_drop && fmt =~ /stream closed by the client/) {
+            on_drop();
+        }
+    }
+
+    logWarn(string fmt, ...) {
+        if (on_drop) {
+            on_drop();
+        }
+    }
+
+    logError(string fmt, ...) {
+        errors.push(vsprintf(fmt, argv));
+    }
+}
+
+#! A WebSocket client on a connection of its own, or on several of them for a stalled client's process
+class BroadcastClient {
+    private {
+        *HttpClientIo::HttpClientConnectionManager mgr;
+        *HttpClientIo::HttpClientStreamHandle stream;
+        *WebSocketClient ws;
+        Queue messages();
+        binary buf = binary();
+    }
+
+    constructor(string ver, int port, hash<auto> headers = {}) {
+        if (ver == "h1") {
+            ws = new WebSocketClient(sub (*data msg) {
+                messages.push(msg);
+            }, {"url": sprintf("ws://127.0.0.1:%d/ws", port), "headers": headers});
+            ws.connect();
+            return;
+        }
+        mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": ver,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
+        stream.startStreaming("CONNECT", "/ws", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        } + headers, True);
+        auto rh = stream.readData(HangGuard);
+        if (rh.status_code != 200) {
+            throw "CLIENT-ERROR", sprintf("the server answered %y", rh);
+        }
+    }
+
+    destructor() {
+        close();
+    }
+
+    #! closes the connection without a close handshake on HTTP/2 and HTTP/3
+    close() {
+        delete stream;
+        delete mgr;
+        if (ws) {
+            ws.disconnect();
+            delete ws;
+        }
+    }
+
+    #! resets the stream
+    reset() {
+        stream.cancel();
+    }
+
+    #! returns the next message, which must be a short one
+    *string get() {
+        if (ws) {
+            return messages.get(HangGuard);
+        }
+        while (buf.size() < 2 || buf.size() < 2 + buf[1]) {
+            auto d = stream.readData(HangGuard);
+            if (!(d instanceof binary)) {
+                return NOTHING;
+            }
+            buf += d;
+        }
+        int size = buf[1];
+        string rv = buf.substr(2, size).toString();
+        buf = buf.substr(2 + size);
+        return rv;
+    }
+}
+
+class WebSocketBroadcastTest inherits QUnit::Test {
+    private {
+        list<BroadcastClient> clients;
+        HttpServer server;
+        BroadcastHandler handler;
+        int port;
+        int plain_port;
+    }
+
+    constructor() : QUnit::Test("WebSocketBroadcast", "1.0") {
+        foreach string ver in (("h2", "h3")) {
+            addTestCase(ver + ": a broadcast waits once for all stalled clients", \testStalled(), ver);
+            addTestCase(ver + ": the end of the wait does not move with the client's progress", \testProgress(), ver);
+            addTestCase(ver + ": connections are established and end while a broadcast waits", \testNoLock(), ver);
+            addTestCase(ver + ": a client gets the broadcasts in their order", \testOrder(), ver);
+            addTestCase(ver + ": a broadcast during a send to one client", \testSendOne(), ver);
+            addTestCase(ver + ": a client that takes the message late is kept", \testLate(), ver);
+            addTestCase(ver + ": a hook that waits for a broadcast in another thread", \testHookThread(), ver);
+            addTestCase(ver + ": a hook that broadcasts", \testHookNested(), ver);
+            addTestCase(ver + ": a hook that broadcasts through another handler", \testHookOtherHandler(), ver);
+            addTestCase(ver + ": a hook that broadcasts for a client that is gone", \testHookGone(), (ver, 0));
+            addTestCase(ver + ": a hook that broadcasts for a client that is gone, with a queue limit",
+                \testHookGone(), (ver, 10));
+            addTestCase(ver + ": a hook that broadcasts for a client dropped by the queue limit", \testHookDropped(),
+                ver);
+            addTestCase(ver + ": a broadcast in a send to the same client", \testInSend(), ver);
+            addTestCase(ver + ": frames queued before direct sends stay first", \testQueued(), ver);
+            addTestCase(ver + ": a connection ends while a message to another one waits", \testEndInSendOne(), ver);
+            addTestCase(ver + ": a hook that broadcasts for a client dropped after its time", \testHookLateDrop(),
+                (ver, False));
+            addTestCase(ver + ": a hook that broadcasts for a client dropped after another send",
+                \testHookLateDrop(), (ver, True));
+            addTestCase(ver + ": an error for one client", \testError(), ver);
+        }
+        foreach string what in (("broadcast", "waiting broadcast", "single message")) {
+            addTestCase(sprintf("a %s releases a connection that has ended", what), \testRelease(), what);
+        }
+        foreach hash<auto> i in ((
+            {"ver": "h1", "how": "closed"},
+            {"ver": "h2", "how": "reset"}, {"ver": "h2", "how": "closed"},
+            {"ver": "h3", "how": "reset"}, {"ver": "h3", "how": "closed"},
+        )) {
+            foreach int limit in ((0, 10)) {
+                foreach bool per_connection in ((False, True)) {
+                    foreach bool hold in (i.ver == "h1" ? (False,) : (False, True)) {
+                        addTestCase(sprintf("%s: a client that is gone (%s%s), queue limit %d%s", i.ver, i.how,
+                            hold ? ", its end is held" : "", limit, per_connection ? ", encoded for each" : ""),
+                            \testGone(), (i.ver, i.how, limit, per_connection, hold));
+                    }
+                }
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new BroadcastHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setHandler("ws", "/ws", NOTHING, handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        plain_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        server.stop();
+        delete server;
+    }
+
+    setUp() {
+        handler.setMaxQueueSize(0);
+        handler.setSendTimeout(HangGuard);
+        handler.per_connection = False;
+        handler.on_drop = NOTHING;
+        handler.hold_end = NOTHING;
+    }
+
+    tearDown() {
+        # every case ends its connections, so that no broadcast of the next one reaches them
+        clients = ();
+        assertEq(0, handler.live.waitForZero(HangGuard), "the connections of the case have ended");
+        assertEq((), queueList(handler.errors), "no unexpected error is logged");
+        queueList(handler.registered);
+        queueList(handler.ended);
+    }
+
+    #! returns the values in a Queue
+    private static list<auto> queueList(Queue q) {
+        list<auto> rv = ();
+        while (q.size()) {
+            rv += (q.get(),);
+        }
+        return rv;
+    }
+
+    #! opens a WebSocket; returns the client and the server's connection
+    private hash<auto> open(string ver, hash<auto> headers = {}) {
+        BroadcastClient client(ver, ver == "h1" ? plain_port : port, headers);
+        clients += client;
+        BroadcastConnection conn = handler.registered.get(HangGuard);
+        return {"client": client, "conn": conn};
+    }
+
+    #! opens a WebSocket whose stream is full until it is released
+    private hash<auto> openFull(string ver) {
+        return open(ver, {"x-full": "1"});
+    }
+
+    #! broadcasts a message on a thread of its own; returns the Queue that gets "sent" or the error of the broadcast
+    private Queue broadcast(string msg) {
+        Queue result();
+        background sub () {
+            try {
+                handler.sendAll(msg);
+                result.push("sent");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        return result;
+    }
+
+    private skipWithoutDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+    }
+
+    #! the clients of a process that is stopped take nothing; the broadcast waits for all of them at the same time
+    testStalled(string ver) {
+        handler.setSendTimeout(StallMs);
+        hash<auto> first = open(ver);
+        string script = sprintf("%%modern
+%%prepend-module-path \"%s\"
+%%requires Util
+%%requires HttpClientIo
+
+list<auto> all = ();
+for (int i = 0; i < %d; ++i) {
+    HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+        \"protocol\": \"%s\",
+        \"accept_all_certs\": True,
+        \"request_timeout\": 60s,
+        \"connect_timeout\": 60s,
+    });
+    HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(\"https://127.0.0.1:%d/ws\");
+    stream.startStreaming(\"CONNECT\", \"/ws\", {
+        \":protocol\": \"websocket\",
+        \"Sec-WebSocket-Key\": get_random_string(16).toBase64(),
+        \"Sec-WebSocket-Version\": \"13\",
+        \"x-client-pid\": getpid().toString(),
+    }, True);
+    stream.readData(60s);
+    push all, (mgr, stream);
+}
+# the test ends the process
+Counter c(1);
+c.waitForZero();
+", normalize_dir(get_script_dir() + "/../../../../qlib"), Stalled, ver, port);
+        TmpFile f(NOTHING, ".qr");
+        f.file.write(script);
+        f.file.sync();
+        Counter exited(1);
+        background sub () {
+            on_exit exited.dec();
+            system(sprintf("'%s' '%s'", TestInterpreter::qore_interpreter(), f.path));
+        }();
+        *int pid;
+        on_exit exited.waitForZero();
+        on_exit {
+            if (pid) {
+                kill(pid, SIGKILL);
+            }
+        }
+        list<BroadcastConnection> stalled = ();
+        for (int i = 0; i < Stalled; ++i) {
+            BroadcastConnection conn = handler.registered.get(HangGuard);
+            pid = conn.pid;
+            stalled += conn;
+        }
+        assertGt(0, pid, "the process of the clients is known");
+        hash<auto> last = open(ver);
+        assertEq(0, kill(pid, SIGSTOP), "the clients' process is stopped");
+        # fill the send buffer of each stream, and what the connection takes before it
+        binary fill = ws_encode_message(strmul("x", 1024 * 1024));
+        foreach BroadcastConnection conn in (stalled) {
+            AsyncSocketIo::AbstractStreamContext ctx = conn.getStreamContext();
+            int sent = 0;
+            # full only if nothing was taken since the last refusal
+            while (True) {
+                if (ctx.trySendData(fill)) {
+                    ++sent;
+                    continue;
+                }
+                try {
+                    ctx.sendDataWithTimeout(fill, 200);
+                    ++sent;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("STREAM-SEND-TIMEOUT", ex.err);
+                    break;
+                }
+            }
+            assertGt(0, sent, "the stream took data before it was full");
+        }
+
+        int start = clock_get_monotonic_us();
+        Queue result = broadcast("to all");
+        assertEq("to all", first.client.get(), "the first client gets the message");
+        assertEq("to all", last.client.get(), "the last client gets the message");
+        assertEq(0, result.size(), "the clients get the message before the broadcast has waited for the others");
+        assertEq("sent", result.get(HangGuard), "the broadcast has no error");
+        int ms = (clock_get_monotonic_us() - start) / 1000;
+        assertGe(StallMs, ms, "the broadcast waits for the send timeout");
+        # one after another they take eight times the send timeout
+        assertLt(StallMs * Stalled / 2, ms, "the broadcast waits once");
+        assertEq((map True, stalled), (map $1.isForceStopped(), stalled), "the stalled clients are dropped");
+        assertFalse(first.conn.isForceStopped(), "the first client is kept");
+        assertFalse(last.conn.isForceStopped(), "the last client is kept");
+    }
+
+    #! a client that takes a little data all the time has as much time as one that takes nothing
+    testProgress(string ver) {
+        skipWithoutDebugging();
+        hash<auto> h = open(ver);
+        AsyncSocketIo::AbstractStreamContext ctx = h.conn.getStreamContext();
+        if (ver == "h2") {
+            call_function("dbg_http2_hold_stream_data", ctx.getStreamId());
+        } else {
+            call_function("dbg_quic_hold_stream_data", cast<AsyncSocketIo::Http3StreamContext>(ctx).getSessionId(),
+                ctx.getStreamId());
+        }
+        on_exit call_function(ver == "h2" ? "dbg_http2_release_stream_data" : "dbg_quic_release_stream_data");
+        # every read of the progress shows some
+        call_function("dbg_quic_simulate_stream_progress", ctx.getStreamId(), 1000000);
+        on_exit call_function("dbg_quic_simulate_stream_progress", ctx.getStreamId(), 0);
+        assertTrue(ctx.trySendData(ws_encode_message(strmul("x", 1024 * 1024 + 1))), "the send buffer is filled");
+        assertThrows("STREAM-SEND-TIMEOUT", \ctx.sendDataUntil(), (ws_encode_message("a"),
+            clock_get_monotonic_us() + 500000));
+        # a wait that is over before the send
+        assertThrows("STREAM-SEND-TIMEOUT", \ctx.sendDataUntil(), (ws_encode_message("a"), 1));
+        handler.setSendTimeout(500);
+        assertEq("sent", broadcast("b").get(HangGuard), "the broadcast ends");
+        assertTrue(h.conn.isForceStopped(), "the client is dropped");
+    }
+
+    #! the handler's connections can change, and single messages can be sent, while a broadcast waits
+    testNoLock(string ver) {
+        hash<auto> good = open(ver);
+        hash<auto> full = openFull(ver);
+        hash<auto> other = open(ver);
+        Queue result = broadcast("to all");
+        assertTrue(full.conn.script.waiting.get(HangGuard), "the broadcast waits");
+        assertEq("to all", good.client.get());
+        assertEq("to all", other.client.get(), "a client after the full one has the message already");
+
+        hash<auto> added = open(ver);
+        assertEq(4, handler.getConnectionIds().size(), "a connection is established");
+        other.client.close();
+        assertEq(True, handler.ended.get(HangGuard) === other.conn, "a connection ends");
+        handler.sendOne(added.conn.cid, "one");
+        assertEq("one", added.client.get(), "one client gets a message, and not the one of the broadcast");
+        assertEq(0, result.size(), "the broadcast waits meanwhile");
+        full.conn.script.release();
+        assertEq("sent", result.get(HangGuard), "the broadcast has no error");
+        assertEq("to all", full.conn.script.taken.get(HangGuard), "the full client gets the message");
+        assertFalse(full.conn.isForceStopped(), "the full client is kept");
+    }
+
+    #! two broadcasts wait for the same client; the second one does not overtake the first
+    testOrder(string ver) {
+        hash<auto> full = openFull(ver);
+        hash<auto> good = open(ver);
+        ScriptContext script = full.conn.script;
+        Queue result1 = broadcast("1");
+        assertTrue(script.waiting.get(HangGuard), "the first broadcast waits");
+        assertEq("1", good.client.get());
+        Queue result2 = broadcast("2");
+        assertEq("2", good.client.get(), "the second broadcast does not wait with the other client's message");
+        assertEq((0, 0), (result1.size(), result2.size()), "both broadcasts wait");
+        # a broadcast finds room while an earlier one still waits for its turn
+        script.release();
+        assertEq(("sent", "sent"), (result1.get(HangGuard), result2.get(HangGuard)));
+        assertEq(("1", "2"), (script.taken.get(HangGuard), script.taken.get(HangGuard)), "the order is kept");
+        assertFalse(handler.hasWaitingBroadcast(full.conn), "no broadcast waits for the client");
+        # the earlier broadcast is known by its entry alone, also when its thread is not sending
+        handler.addWaitingBroadcast(full.conn, 0);
+        handler.setSendTimeout(100);
+        assertEq("sent", broadcast("3").get(HangGuard));
+        assertEq("3", good.client.get());
+        assertEq(0, script.taken.size(), "the client did not get a later message before the earlier one");
+        assertTrue(full.conn.isForceStopped(), "the client is dropped when its time is over");
+    }
+
+    #! another thread waits for the client with a message of its own
+    testSendOne(string ver) {
+        hash<auto> full = openFull(ver);
+        hash<auto> good = open(ver);
+        ScriptContext script = full.conn.script;
+        Counter sent(1);
+        background sub () {
+            on_exit sent.dec();
+            handler.sendOne(full.conn.cid, "one");
+        }();
+        assertTrue(script.waiting.get(HangGuard), "the send waits");
+        Queue result = broadcast("to all");
+        assertEq("to all", good.client.get(), "the broadcast does not wait for the other send first");
+        script.release();
+        assertEq("sent", result.get(HangGuard));
+        assertEq(0, sent.waitForZero(HangGuard));
+        assertEq(("one", "to all"), (script.taken.get(HangGuard), script.taken.get(HangGuard)));
+        # the other send waits longer than the broadcast
+        script.fill();
+        sent.inc();
+        background sub () {
+            on_exit sent.dec();
+            try {
+                handler.sendOne(full.conn.cid, "one");
+            } catch (hash<ExceptionInfo> ex) {
+                handler.errors.push(ex.err);
+            }
+        }();
+        assertTrue(script.waiting.get(HangGuard), "the send waits");
+        handler.setSendTimeout(100);
+        assertEq("sent", broadcast("again").get(HangGuard), "the broadcast ends after its own time");
+        assertEq("again", good.client.get());
+        assertTrue(full.conn.isForceStopped(), "the client is dropped");
+        script.release();
+        assertEq(0, sent.waitForZero(HangGuard));
+    }
+
+    #! with no limit of the wait
+    testLate(string ver) {
+        handler.setSendTimeout(0s);
+        hash<auto> full = openFull(ver);
+        Queue result = broadcast("to all");
+        assertTrue(full.conn.script.waiting.get(HangGuard), "the broadcast waits");
+        full.conn.script.release();
+        assertEq("sent", result.get(HangGuard));
+        assertEq("to all", full.conn.script.taken.get(HangGuard));
+        assertFalse(full.conn.isForceStopped(), "the client is kept");
+    }
+
+    #! a hook of a broadcast waits for a broadcast that another thread makes: in each pass
+    testHookThread(string ver) {
+        hash<auto> first = open(ver);
+        hash<auto> full = openFull(ver);
+        hash<auto> last = open(ver);
+        handler.setSendTimeout(500);
+        Queue inner();
+        code<nothing()> hook = sub () {
+            inner.push(broadcast("inner").get(HangGuard));
+        };
+        first.conn.on_send = sub (binary msg) {
+            first.conn.on_send = NOTHING;
+            hook();
+        };
+        assertEq("sent", broadcast("outer").get(HangGuard), "the broadcast ends");
+        assertEq("sent", inner.get(HangGuard), "the broadcast in its hook ends");
+        assertEq(("inner", "outer"), sort((first.client.get(), first.client.get())));
+        assertEq(("inner", "outer"), sort((last.client.get(), last.client.get())));
+        assertTrue(full.conn.isForceStopped(), "the full client is dropped");
+
+        # the hook that is told of a dropped client
+        hash<auto> full2 = openFull(ver);
+        handler.on_drop = sub () {
+            handler.on_drop = NOTHING;
+            hook();
+        };
+        assertEq("sent", broadcast("outer").get(HangGuard), "the broadcast ends");
+        assertEq("sent", inner.get(HangGuard), "the broadcast in its hook ends");
+        assertEq(("outer", "inner"), (last.client.get(), last.client.get()));
+        assertTrue(full2.conn.isForceStopped(), "the full client is dropped");
+    }
+
+    #! a hook of a broadcast broadcasts in the same thread
+    testHookNested(string ver) {
+        hash<auto> first = open(ver);
+        hash<auto> full = openFull(ver);
+        hash<auto> last = open(ver);
+        last.conn.on_send = sub (binary msg) {
+            last.conn.on_send = NOTHING;
+            full.conn.script.release();
+            handler.sendAll("inner");
+        };
+        assertEq("sent", broadcast("outer").get(HangGuard), "the broadcast ends");
+        assertEq(("outer", "inner"), (first.client.get(), first.client.get()));
+        assertEq(("inner", "outer"), (last.client.get(), last.client.get()));
+        assertEq(("outer", "inner"), (full.conn.script.taken.get(HangGuard), full.conn.script.taken.get(HangGuard)),
+            "the client gets the messages in the order of the broadcasts");
+        assertFalse(full.conn.isForceStopped(), "the client is kept");
+        assertFalse(handler.hasWaitingBroadcast(full.conn), "no broadcast waits for the client");
+    }
+
+    #! the broadcast of a hook of another handler's broadcast, which a hook of this handler's one makes
+    testHookOtherHandler(string ver) {
+        handler.setSendTimeout(0s);
+        hash<auto> full = openFull(ver);
+        hash<auto> last = open(ver);
+        BroadcastHandler other();
+        HttpServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        srv.setHandler("ws", "/ws", NOTHING, other);
+        int other_port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        srv.waitForAsyncIo();
+        BroadcastClient client("h1", other_port);
+        BroadcastConnection conn = other.registered.get(HangGuard);
+        conn.on_send = sub (binary msg) {
+            conn.on_send = NOTHING;
+            full.conn.script.release();
+            handler.sendAll("inner");
+        };
+        last.conn.on_send = sub (binary msg) {
+            last.conn.on_send = NOTHING;
+            other.sendAll("other");
+        };
+        assertEq("sent", broadcast("outer").get(HangGuard), "the broadcast ends");
+        assertEq("other", client.get());
+        assertEq(("outer", "inner"), (full.conn.script.taken.get(HangGuard), full.conn.script.taken.get(HangGuard)),
+            "the client gets the messages in the order of the broadcasts");
+        client.close();
+        other.ended.get(HangGuard);
+    }
+
+    #! a hook for a client whose stream has ended makes a broadcast; there is no limit of the waits
+    testHookGone(string ver, int limit) {
+        handler.setSendTimeout(0s);
+        handler.setMaxQueueSize(limit);
+        hash<auto> first = open(ver);
+        hash<auto> gone = openFull(ver);
+        hash<auto> last = open(ver);
+        gone.conn.script.error = ver == "h2" ? "HTTP2-STREAM-CLOSED" : "QUIC-STREAM-CLOSED";
+        handler.on_drop = sub () {
+            handler.on_drop = NOTHING;
+            handler.sendAll("inner");
+        };
+        assertEq("sent", broadcast("outer").get(HangGuard), "the broadcast ends");
+        assertEq(("outer", "inner"), (first.client.get(), first.client.get()));
+        assertEq(("inner", "outer"), (last.client.get(), last.client.get()));
+        assertTrue(gone.conn.isForceStopped(), "the client is dropped");
+    }
+
+    #! a hook for a client that is dropped for a full buffer makes a broadcast
+    testHookDropped(string ver) {
+        handler.setSendTimeout(0s);
+        handler.setMaxQueueSize(10);
+        hash<auto> full = openFull(ver);
+        hash<auto> last = open(ver);
+        handler.on_drop = sub () {
+            handler.on_drop = NOTHING;
+            handler.sendAll("inner");
+        };
+        assertEq("sent", broadcast("outer").get(HangGuard), "the broadcast ends");
+        assertEq(("inner", "outer"), (last.client.get(), last.client.get()));
+        assertTrue(full.conn.isForceStopped(), "the client is dropped");
+    }
+
+    #! a broadcast made while the same thread writes a waiting frame to the client cannot be sent to it
+    testInSend(string ver) {
+        handler.setSendTimeout(0s);
+        hash<auto> full = openFull(ver);
+        hash<auto> last = open(ver);
+        Queue inner();
+        full.conn.script.on_take = sub () {
+            try {
+                handler.sendAll("inner");
+                inner.push("sent");
+            } catch (hash<ExceptionInfo> ex) {
+                inner.push(ex.err);
+            }
+        };
+        Queue result = broadcast("outer");
+        assertTrue(full.conn.script.waiting.get(HangGuard), "the broadcast waits");
+        full.conn.script.release();
+        assertEq("LOCK-ERROR", inner.get(HangGuard), "the send in a send to the same client is an error, as before");
+        assertEq("sent", result.get(HangGuard), "the broadcast ends");
+        assertEq("outer", full.conn.script.taken.get(HangGuard));
+        assertEq(("outer", "inner"), (last.client.get(), last.client.get()), "the other client gets both messages");
+    }
+
+    #! a frame that was queued before is sent before the one of a broadcast, and before a later single message
+    testQueued(string ver) {
+        handler.setSendTimeout(0s);
+        hash<auto> full = openFull(ver);
+        full.conn.queueFrame("queued");
+        hash<auto> last = open(ver);
+        # after the broadcast found the first client full, it has room, and another thread sends a message to it
+        last.conn.on_send = sub (binary msg) {
+            last.conn.on_send = NOTHING;
+            full.conn.script.release();
+            Counter sent(1);
+            background sub () {
+                on_exit sent.dec();
+                handler.sendOne(full.conn.cid, "one");
+            }();
+            sent.waitForZero(HangGuard);
+        };
+        assertEq("sent", broadcast("to all").get(HangGuard));
+        ScriptContext script = full.conn.script;
+        assertEq(("queued", "one", "to all"),
+            (script.taken.get(HangGuard), script.taken.get(HangGuard), script.taken.get(HangGuard)),
+            "the frame queued first is sent first");
+    }
+
+    #! the end of a connection does not wait for a message to another one
+    testEndInSendOne(string ver) {
+        hash<auto> full = openFull(ver);
+        hash<auto> other = open(ver);
+        Counter sent(1);
+        background sub () {
+            on_exit sent.dec();
+            handler.sendOne(full.conn.cid, "one");
+        }();
+        assertTrue(full.conn.script.waiting.get(HangGuard), "the send waits");
+        other.client.close();
+        assertEq(True, handler.ended.get(HangGuard) === other.conn, "a connection ends");
+        open(ver);
+        assertEq(2, handler.getConnectionIds().size(), "a connection is established");
+        full.conn.script.release();
+        assertEq(0, sent.waitForZero(HangGuard));
+        assertEq("one", full.conn.script.taken.get(HangGuard));
+    }
+
+    #! a hook for a client that is dropped after its time makes a broadcast: it does not wait for this client again
+    /** @param busy True if another thread's message waits for the client all the time
+    */
+    testHookLateDrop(string ver, bool busy) {
+        hash<auto> full = openFull(ver);
+        hash<auto> last = open(ver);
+        ScriptContext script = full.conn.script;
+        Counter sent();
+        if (busy) {
+            sent.inc();
+            background sub () {
+                on_exit sent.dec();
+                handler.sendOne(full.conn.cid, "one");
+            }();
+            assertTrue(script.waiting.get(HangGuard), "the other send waits");
+        }
+        handler.setSendTimeout(100);
+        *bool stopped;
+        handler.on_drop = sub () {
+            handler.on_drop = NOTHING;
+            stopped = full.conn.isForceStopped();
+            handler.sendAll("inner");
+        };
+        assertEq("sent", broadcast("outer").get(HangGuard), "the broadcast ends");
+        assertEq(("outer", "inner"), (last.client.get(), last.client.get()));
+        assertEq(True, stopped, "the client is dropped before the hook runs");
+        assertEq(busy ? 0 : 1, script.waiting.size(), "only the outer broadcast waited for the client");
+        script.release();
+        assertEq(0, sent.waitForZero(HangGuard));
+    }
+
+    #! a connection that ends while a message is sent to it is released with the send, and the error of its destructor
+    #! is logged, not raised for the sender
+    testRelease(string what) {
+        hash<auto> last = open("h2");
+        *ScriptContext script = what == "waiting broadcast" ? new ScriptContext() : NOTHING;
+        *ErrorConnection conn = new ErrorConnection(handler, "ended", script);
+        handler.addConnection(conn);
+        code<nothing()> end = sub () {
+            # the send now has the last reference
+            handler.removeConnection("ended");
+        };
+        if (script) {
+            script.on_take = end;
+        } else {
+            conn.on_send = sub (binary msg) {
+                end();
+            };
+        }
+        conn = NOTHING;
+        if (what == "single message") {
+            handler.sendOne("ended", "to one");
+        } else {
+            Queue result = broadcast("to all");
+            assertEq("to all", last.client.get());
+            if (script) {
+                assertTrue(script.waiting.get(HangGuard), "the broadcast waits");
+                script.release();
+            }
+            assertEq("sent", result.get(HangGuard), "the broadcast has no error");
+        }
+        list<auto> errors = queueList(handler.errors);
+        assertEq(1, errors.size(), "the error of the destructor is logged when the send returns");
+        assertRegex("DESTRUCTOR-ERROR", errors[0]);
+    }
+
+    #! an error that does not mean that the client is gone
+    testError(string ver) {
+        hash<auto> first = open(ver);
+        hash<auto> bad = open(ver);
+        hash<auto> bad2 = open(ver);
+        hash<auto> last = open(ver);
+        bad.conn.on_send = sub (binary msg) {
+            throw "FIRST-ERROR", "refused";
+        };
+        bad2.conn.on_send = sub (binary msg) {
+            throw "SECOND-ERROR", "refused";
+        };
+        assertEq("FIRST-ERROR", broadcast("to all").get(HangGuard), "the first error is raised");
+        assertEq("to all", first.client.get());
+        assertEq("to all", last.client.get(), "the client after the ones with an error gets the message");
+        list<auto> errors = queueList(handler.errors);
+        assertEq(1, errors.size(), "the other error is logged");
+        assertRegex("SECOND-ERROR", errors[0]);
+        assertFalse(bad.conn.isForceStopped(), "the connection is kept");
+        # a thread that is stopped does not go on
+        bad.conn.on_send = sub (binary msg) {
+            throw "THREAD-CANCELLED", "stopped";
+        };
+        bad2.conn.on_send = NOTHING;
+        assertEq("THREAD-CANCELLED", broadcast("again").get(HangGuard));
+        assertEq("again", first.client.get());
+        handler.sendOne(last.conn.cid, "last");
+        assertEq("last", last.client.get(), "the broadcast ended at the error");
+    }
+
+    #! the client of the second of three connections is gone when the broadcast reaches it
+    testGone(string ver, string how, int limit, bool per_connection, bool hold) {
+        handler.setMaxQueueSize(limit);
+        handler.per_connection = per_connection;
+        hash<auto> first = open(ver);
+        hash<auto> gone = open(ver);
+        hash<auto> last = open(ver);
+        Queue release();
+        on_exit release.push(True);
+        if (hold) {
+            handler.hold_end = release;
+        }
+        # the broadcast has its list of the connections, and is held before the second one
+        Queue sending();
+        Queue go();
+        on_exit go.push(True);
+        gone.conn.on_send = sub (binary msg) {
+            sending.push(True);
+            go.get(HangGuard);
+        };
+        Queue result = broadcast("to all");
+        assertTrue(sending.get(HangGuard), "the broadcast has reached the connection");
+        if (how == "reset") {
+            gone.client.reset();
+        } else {
+            gone.client.close();
+        }
+        if (hold) {
+            assertTrue(handler.held.get(HangGuard), "the end of the stream is held");
+        } else {
+            assertEq(True, handler.ended.get(HangGuard) === gone.conn, "the connection has ended");
+        }
+        go.push(True);
+        assertEq("sent", result.get(HangGuard), "the broadcast has no error");
+        assertEq("to all", first.client.get());
+        assertEq("to all", last.client.get(), "the client after the one that is gone gets the message");
+        release.push(True);
+    }
+}
