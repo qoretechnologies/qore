@@ -117,8 +117,8 @@ class BulkConditionTypesTest inherits Test {
         const SetValues = {
             "date": (Day, Day + 10h, 2024-02-29T23:30:00Z),
             "timestamp": (Day, 2024-03-31T01:30:00Z, 2024-10-27T01:30:00Z),
-            "real": (0.1, 0.1n, 16777217, NaN, Inf),
-            "double precision": (0.1, 0.1n, 1.0 / 3.0),
+            "real": (0.1, 0.1n, 16777217, NaN, -NaN, Inf - Inf, Inf),
+            "double precision": (0.1, 0.1n, 1.0 / 3.0, NaN, -NaN, Inf - Inf),
             "numeric": (0.1, 0.1n, 1.0 / 3.0, 1.255, 5.0, 5, 1e20, 1e-7, NaN, -NaN, Inf - Inf),
             "numeric(8,2)": (1.255, 1.255n, 0.1, 5.0),
             "text": (True, False, "x", 1, 0.1, 2.5, 5.0, -0.0, 1e20, 1e-5, 1e15, 1e16, 1.0 / 3.0, 0.12345678901234567,
@@ -136,6 +136,7 @@ class BulkConditionTypesTest inherits Test {
         addTestCase("the rows are those of update()", \rows());
         addTestCase("the values stored are those of update()", \stored());
         addTestCase("a compared value out of range", \outOfRange());
+        addTestCase("a value compared with a column of characters", \comparedText());
         addTestCase("the comparisons use an index", \indexes());
         set_return_value(main());
     }
@@ -249,7 +250,7 @@ class BulkConditionTypesTest inherits Test {
                     assertEq(given, bound, label + ": arguments");
                 }
             }
-            # a float compared with it is text, as for update()
+            # a float compared with it is compared as text in the single statement
             hash<auto> h = recorded("s", type);
             code c = h.table.getBulkUpdateClosure({"a": 1}, {"s": "x"});
             h.ds.take();
@@ -376,18 +377,46 @@ class BulkConditionTypesTest inherits Test {
     private outOfRange() {
         Datasource ds = database();
         on_exit ds.rollback();
-        foreach hash<auto> i in ({"smallint": 40000, "integer": 99999999999}.pairIterator()) {
+        foreach hash<auto> i in ((
+            {"key": "smallint", "value": 40000, "error": "out of range"},
+            {"key": "integer", "value": 99999999999, "error": "out of range"},
+            {"key": "integer", "value": 1.5n, "error": "invalid input syntax"},
+        )) {
             ds.exec("create table bulk_types (a integer, v " + i.key + ")");
             ds.exec("insert into bulk_types values (0, 1)");
             ds.commit();
             AbstractTable t = (new Table(ds, "bulk_types")).getTable();
             assertEq(0, t.update({"a": 1}, {"v": i.value}), i.key + ": update()");
             code c = t.getBulkUpdateClosure({"a": 1}, {"v": 1});
-            assertThrows("DBI:PGSQL:ERROR", "out of range", c, ({"a": (1, 1)}, {"v": (i.value, 1)}));
+            assertThrows("DBI:PGSQL:ERROR", i.error, c, ({"a": (1, 1)}, {"v": (i.value, 1)}));
             ds.rollback();
             assertEq(1, c({"a": (1, 1)}, {"v": (1, NULL)}), i.key + ": in range");
             delete c;
             ds.rollback();
+            ds.exec("drop table bulk_types");
+            ds.commit();
+        }
+    }
+
+    #! the array has text: this is a comparison of text, but an error of the server for update()
+    private comparedText() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        foreach string type in ("text", "varchar(30)", "char(30)") {
+            ds.exec("create table bulk_types (a integer, v " + type + ")");
+            map ds.exec("insert into bulk_types values (0, %v)", $1), ("0.1", "2.5", "5", "true");
+            ds.commit();
+            AbstractTable t = (new Table(ds, "bulk_types")).getTable();
+            code c = t.getBulkUpdateClosure({"a": 1}, {"v": "x"});
+            foreach auto v in ((2.5, 5, 5n)) {
+                string label = sprintf("%s: %y (%s)", type, v, v.type());
+                assertThrows("DBI:PGSQL:ERROR", "operator does not exist", sub () { t.update({"a": 1}, {"v": v}); });
+                ds.rollback();
+                assertEq(1, c({"a": (1, 1)}, {"v": (v, NULL)}), label);
+                assertEq(1, t.update({"a": 1}, {"v": string(v)}), label + ": the text with update()");
+                ds.rollback();
+            }
+            delete c;
             ds.exec("drop table bulk_types");
             ds.commit();
         }

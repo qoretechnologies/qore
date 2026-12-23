@@ -8929,9 +8929,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         Values are compared as with @ref SqlUtil::AbstractTable::update() "AbstractTable::update()": the time of a date
         is compared with a \c date column, a float is compared with a \c real column in double precision, and trailing
-        blanks of a string are compared with a \c char column. Only a compared value outside the range of an integer
-        column, such as 40000 for \c smallint, is an error of the server here, while it matches no row with
-        @ref SqlUtil::AbstractTable::update() "AbstractTable::update()".
+        blanks of a string are compared with a \c char column. There are two differences to
+        @ref SqlUtil::AbstractTable::update() "AbstractTable::update()". A value compared with an integer column that is
+        outside its range, such as 40000 for \c smallint, or a number with a fraction is an error of the server here,
+        while it matches no row there. A value that is not a string is compared as text with a column of characters
+        here, while it is an error of the server there.
 
         The single statement has the types of the columns when the closure is made; after the type of a column is
         altered, make a new closure.
