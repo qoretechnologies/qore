@@ -13,6 +13,8 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -64,6 +66,57 @@ class PerfBuildTargetsTest(unittest.TestCase):
             self.assertEqual({"QUnit", "Util", "process", "Mime", "Logger", "WebSocketUtil", "DataProvider",
                               "FsUtil"}, targets.modules_of([test]))
 
+    def test_candidate_lists(self):
+        with tempfile.TemporaryDirectory(prefix="qore-perf-list-") as directory:
+            root = Path(directory)
+            (root / "Optional.qm").write_text("%requires HttpServer\n%requires Util\n")
+            test = root / "t.qtest"
+            test.write_text("%try-module ./Optional.qm\n%try-module json\n%requires Util\n%requires process\n")
+
+            def candidates(*args):
+                return subprocess.check_output(
+                    [sys.executable, "-I", targets.__file__, *args, str(test)], text=True).strip().split(";")
+
+            self.assertEqual(["qore", "Util-qmod"], candidates())
+            self.assertEqual(["HttpServer-qmod", "json"], candidates("--optional"))
+
+    def test_perf_target_graph(self):
+        # A shared prerequisite runs just once, including with Make's recursive generator.
+        for generator, program in (("Unix Makefiles", "make"), ("Ninja", "ninja")):
+            with self.subTest(generator=generator), tempfile.TemporaryDirectory(prefix="qore-perf-graph-") as directory:
+                if not shutil.which("cmake") or not shutil.which(program):
+                    self.skipTest("requires cmake and " + program)
+                root = Path(directory)
+                helper = ROOT / "cmake/QorePerfTargets.cmake"
+                (root / "CMakeLists.txt").write_text(
+                    "cmake_minimum_required(VERSION 3.14)\nproject(test NONE)\n"
+                    'foreach(t shared qore Util-qmod json unrelated)\n'
+                    '    add_custom_target(${t} COMMAND "${CMAKE_COMMAND}" -E echo "built-${t}" VERBATIM)\n'
+                    'endforeach()\nadd_dependencies(Util-qmod shared)\nadd_dependencies(json shared)\n'
+                    f'include("{helper}")\n')
+
+                def configure(*args):
+                    return subprocess.run(["cmake", "-G", generator, *args, "."], cwd=root,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+                def build():
+                    return subprocess.run(["cmake", "--build", ".", "--target", "qore-perf"], cwd=root,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+                normal = configure()
+                self.assertEqual(0, normal.returncode, normal.stdout)
+                self.assertNotEqual(0, build().returncode)
+                good = configure("-DQORE_PERF_TARGETS=qore;Util-qmod", "-DQORE_PERF_OPTIONAL_TARGETS=json;absent")
+                self.assertEqual(0, good.returncode, good.stdout)
+                self.assertIn("optional performance target absent", good.stdout)
+                result = build()
+                self.assertEqual(0, result.returncode, result.stdout)
+                self.assertCountEqual(["shared", "qore", "Util-qmod", "json"],
+                                      re.findall(r"^built-([\w-]+)$", result.stdout, re.M))
+                bad = configure("-DQORE_PERF_TARGETS=qore;Missing-qmod")
+                self.assertNotEqual(0, bad.returncode)
+                self.assertIn("required performance target Missing-qmod", bad.stdout)
+
     def test_targets(self):
         self.assertEqual("QUnit-qmod", targets.target_of("QUnit"))
         self.assertEqual("DataProvider-qmod", targets.target_of("DataProvider"))
@@ -90,12 +143,11 @@ class PerfBuildTargetsTest(unittest.TestCase):
                              env={"PATH": "/usr/bin:/bin", "QORE_EXCLUDE_PERF_TESTS": "1"})
         self.assertEqual(0, out.returncode, out.stderr)
         self.assertEqual(sorted(perf_tests()), sorted(str(ROOT / line) for line in out.stdout.split()))
-        self.assertRegex(
-            build,
-            r"perf-build-targets\.py build \$\{PERF_TESTS\}\)",
-        )
+        for flag, name in (("", "PERF_TARGETS"), ("--optional ", "PERF_OPTIONAL_TARGETS")):
+            self.assertIn(name + "=$(python3 -I test/docker_test/perf-build-targets.py " + flag + "${PERF_TESTS})", build)
+            self.assertIn('"-DQORE_' + name + '=${' + name + '}"', build)
         self.assertNotIn("whole-tree-checks.txt", build)
-        self.assertRegex(build, r"make -j\$\{MAKE_JOBS\} \$\{PERF_TARGETS\}")
+        self.assertRegex(build, r"make -j\$\{MAKE_JOBS\} qore-perf\n")
         self.assertRegex(test, r"qore_ci_suite \"[^\"]*\" \./run_tests\.sh -P\n")
         # the partial build is not installed
         self.assertNotRegex(test, r"(?m)^\s*cmake --install")

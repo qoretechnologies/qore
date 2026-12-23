@@ -107,6 +107,8 @@ if [ -z "${PERF_TESTS}" ]; then
     echo "no performance tests found"
     exit 1
 fi
+PERF_TARGETS=$(python3 -I test/docker_test/perf-build-targets.py ${PERF_TESTS})
+PERF_OPTIONAL_TARGETS=$(python3 -I test/docker_test/perf-build-targets.py --optional ${PERF_TESTS})
 mkdir -p build
 cd build
 # Remove intermediate object files on every exit (including failed builds) so artifacts:when:always stays
@@ -122,14 +124,13 @@ qore_qmod_cache_setup "${QORE_SRC_DIR}"
 # Compile against the native module directory of this CI image.
 QORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS-$(qore --module-dir)}
 cmake .. -DCMAKE_BUILD_TYPE=Release \
+    "-DQORE_PERF_TARGETS=${PERF_TARGETS}" "-DQORE_PERF_OPTIONAL_TARGETS=${PERF_OPTIONAL_TARGETS}" \
     "-DQORE_EXTERNAL_MODULE_DIRS=${QORE_EXTERNAL_MODULE_DIRS}" -DQORE_QCC_TEST_HOOKS=ON -DSINGLE_COMPILATION_UNIT=1 -DCMAKE_INSTALL_PREFIX=${INSTALL_PREFIX} \
     -DQORE_STACK_USAGE_REPORT=ON ${QMOD_CACHE_ARG:+"${QMOD_CACHE_ARG}"}
-PERF_TARGETS=$(cd ${QORE_SRC_DIR} && python3 -I test/docker_test/perf-build-targets.py build ${PERF_TESTS})
-echo "-- targets: ${PERF_TARGETS} --"
 # the compiler output is kept in build.log for check-build-warnings: the only x86_64 release build with gcc (see
 # ci-build-log.sh)
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
-qore_ci_build_logged build.log make -j${MAKE_JOBS} ${PERF_TARGETS}
+qore_ci_build_logged build.log make -j${MAKE_JOBS} qore-perf
 # the frames of the per-call path of interpreted code against their budgets: each byte more is a byte more at each
 # level of a recursion (issue #5852); this is the release build with the compiler the budgets are calibrated for.  A
 # build of a compiler major version (an image with another GCC) or target without budgets is SKIPPED with 77, which the

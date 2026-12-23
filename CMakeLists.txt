@@ -5315,6 +5315,8 @@ endif()
     add_dependencies(docs docs-lang-final)
 endif()
 
+include(cmake/QorePerfTargets.cmake)
+
 # print info
 message(STATUS "")
 message(STATUS "Implicit link libraries and flags detected for C++: ${CMAKE_CXX_IMPLICIT_LINK_LIBRARIES}")
