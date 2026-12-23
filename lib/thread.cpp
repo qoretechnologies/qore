@@ -28351,37 +28351,49 @@ void clear_all_program_thread_local_data() {
     QoreReleaseBound task_bound(QoreReleaseBound::RB_TASK_CLEAR);
     QoreReleaseBoundScope bound_scope(&task_bound);
 
-    // while the task's thread_local values are released, the destructors that the release runs cannot give the
-    // thread's thread_local variables values, as at the end of a thread (see thread_local_vars_finalizing()): a
-    // destructor that gave a variable a value whose destructor gave it a value again kept the release going for ever
-    // between two tasks of a ThreadPool or AsyncIoController worker, and stopWait() never returned; the thread is not
-    // finalized, so the clearing of its other data below and its next task assign them again
-    {
-        ThreadLocalVarClearingHelper tlvch(*td);
-        td->releaseThreadLocalVars(nullptr);
-    }
+    // released in rounds: the code that a round runs (destructors and the cleanup of thread resources) can store new
+    // values after the place where the round released their kind; each further round is a pass of the bound, which
+    // refuses the values of a Program whose code stores new ones in too many passes, so that the release ends
+    for (bool first = true; ; first = false) {
+        if (!first) {
+            bound_scope.nextPass();
+        }
 
-    // clear thread-local hash (tld) in all programs this thread has data in
-    {
-        ExceptionSink xsink;
-        td->tpd->clearAllProgramThreadData(&xsink);
-        xsink.handleExceptions();
-    }
+        // while the task's thread_local values are released, the destructors that the release runs cannot give the
+        // thread's thread_local variables values, as at the end of a thread (see thread_local_vars_finalizing()): a
+        // destructor that gave a variable a value whose destructor gave it a value again kept the release going for
+        // ever between two tasks of a ThreadPool or AsyncIoController worker, and stopWait() never returned; the
+        // thread is not finalized, so the clearing of its other data below and its next task assign them again
+        {
+            ThreadLocalVarClearingHelper tlvch(*td);
+            td->releaseThreadLocalVars(nullptr);
+        }
 
-    // purge thread resources
-    {
-        ExceptionSink xsink;
-        purge_thread_resources(&xsink);
-        xsink.handleExceptions();
-    }
+        bool again;
 
-    // the code run above can have assigned variables, or looked them up, which gave the thread entries without
-    // values: they are released as the values of the task were
-    {
-        ThreadLocalVarClearingHelper tlvch(*td);
-        td->releaseThreadLocalVars(nullptr);
+        // clear thread-local hash (tld) in all programs this thread has data in
+        {
+            ExceptionSink xsink;
+            td->tpd->clearAllProgramThreadData(&xsink);
+            // the data is gone now, but the destructors of the values of the exceptions can save data again
+            again = xsink.isException();
+            xsink.handleExceptions();
+        }
+
+        // purge thread resources, if there are any: their cleanup can save data and assign variables
+        if (!td->trlist->empty() || td->trlist->prev) {
+            ExceptionSink xsink;
+            purge_thread_resources(&xsink);
+            xsink.handleExceptions();
+            again = true;
+        }
+
+        // the code run since the release of the variables can have assigned them, or looked them up, which gave the
+        // thread entries without values
+        if (!again && td->tlvmap.empty()) {
+            break;
+        }
     }
-    td->tlvmap.clear();
     // the next task of the thread did not make the commit that failed
     td->failed_commits.clear();
 }

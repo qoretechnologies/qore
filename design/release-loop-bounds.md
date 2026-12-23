@@ -112,6 +112,10 @@ release that meets many existing values, each of which stores one value, counts 
   to open again. Each owner can stop it once, and the governed owners together once more. A purge that a cleanup
   function runs does not stop.
 - `ThreadProgramData::clearAllProgramThreadData()`: the hashes of the thread's families.
+- `clear_all_program_thread_local_data()`: each round releases the `thread_local` values, then the thread-local data,
+  then the thread resources. Another round follows if resources were cleaned up, if the thread-local data's release
+  raised an exception (whose values are destroyed when it has been reported) or if a `thread_local` variable has an
+  entry again; each is a pass. A task that leaves no values and no resources has one round.
 - `qore_program_private::clearProgramThreadData()`: the entries that have data when the pass starts. Only the clearing
   thread's own entry gets data again while `tclear` is set.
 - `qore_program_private::freeFamilyThreadData()`: swaps the registry.

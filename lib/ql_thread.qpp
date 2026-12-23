@@ -518,9 +518,11 @@ save_thread_data(h);
     the destructors of its values read the values not freed yet (the keys of the values freed before are gone) and
     can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
-    release is repeated while data is left, and data saved during its last repetition is not saved (without an
+    release (also the one of a worker thread of the @ref Qore::AsyncIoController "AsyncIoController" after a
+    callback) is repeated while data is left, and data saved during its last repetition is not saved (without an
     exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
-    family had been released before (since %Qore 3.0; issue #7398).  See @ref thread_release_passes for the
+    family had been released before (since %Qore 3.0; issue #7398), or when the cleanup of a
+    @ref thread_resources "thread resource" of the task saved the data.  See @ref thread_release_passes for the
     limit of the repetitions.
 
     @note At the end of a thread and when a %Program is deleted, data saved by the destructors and the
@@ -570,9 +572,11 @@ save_thread_data("key1", value);
     the destructors of its values read the values not freed yet (the keys of the values freed before are gone) and
     can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
-    release is repeated while data is left, and data saved during its last repetition is not saved (without an
+    release (also the one of a worker thread of the @ref Qore::AsyncIoController "AsyncIoController" after a
+    callback) is repeated while data is left, and data saved during its last repetition is not saved (without an
     exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
-    family had been released before (since %Qore 3.0; issue #7398).  See @ref thread_release_passes for the
+    family had been released before (since %Qore 3.0; issue #7398), or when the cleanup of a
+    @ref thread_resources "thread resource" of the task saved the data.  See @ref thread_release_passes for the
     limit of the repetitions.
 
     @note At the end of a thread and when a %Program is deleted, data saved by the destructors and the

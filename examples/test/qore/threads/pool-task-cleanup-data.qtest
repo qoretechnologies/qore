@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class PoolTaskCleanupDataTest
+
+#! Thread data saved by the cleanup of one pool task is gone before the next task starts
+/** A worker thread of a ThreadPool or of the AsyncIoController releases the values of its task between two tasks: the
+    thread_local values, the thread-local data and the thread resources.  The cleanup routines of the resources, the
+    destructors of the values and those of the values of the exceptions raised by them can save data and assign
+    variables: these values are released as well, before the next task starts.  A routine that stores a value each time
+    is refused after a number of passes, so that the release ends.  A worker of the AsyncIoController that calls the
+    abort() and then the onComplete() of an operation releases the values of abort() before it calls onComplete().
+
+    Each case of pool-task-cleanup-data/cases.q runs in a process of its own, in each execution mode.
+*/
+class PoolTaskCleanupDataTest inherits QUnit::Test {
+    public {
+        #! what the next task finds
+        const Clean = ("+same thread: True", "+next task: data: none, variable: none, usable: True");
+
+        #! for each case: the events other than "+pass", in order, and the exceptions reported
+        const Expected = {
+            "data": {"events": Clean, "errors": ()},
+            "variable": {"events": Clean, "errors": ()},
+            "variable-saves": {"events": Clean, "errors": ()},
+            "marks": {"events": ("+cleanup of the last mark",) + Clean, "errors": ()},
+            "mark-below": {"events": (Clean[0], "+cleanup before the next task: True", Clean[1]), "errors": ()},
+            "data-assigns": {"events": Clean, "errors": ()},
+            "error": {"events": ("+cleanup after the error",) + Clean, "errors": ("CLEANUP-ERROR",)},
+            "exception-value": {"events": Clean, "errors": ("DATA-ERROR",)},
+            "renew": {"events": ("+refused THREAD-RESOURCE-ERROR",) + Clean, "errors": ()},
+            "renew-variable": {"events": ("+refused THREAD-RESOURCE-ERROR",) + Clean, "errors": ()},
+            "own": {"events": ("+own \"own data\" \"own value\"",) + Clean, "errors": ()},
+            "left": {"events": Clean, "errors": ()},
+            "abort": {"events": Clean, "errors": (), "kinds": ("async",)},
+        };
+
+        #! the highest number of runs of a routine that stores a value without end
+        /** The task sets the resource for the first run; each of the 100 passes that can store sets it for one more
+        */
+        const MaxPasses = 101;
+    }
+
+    private {
+        string cases;
+    }
+
+    constructor() : QUnit::Test("PoolTaskCleanupData", "1.0", \ARGV) {
+        cases = get_script_dir() + DirSep + "pool-task-cleanup-data" + DirSep + "cases.q";
+        foreach string kind in ("pool", "async") {
+            foreach string name in (keys Expected) {
+                # a case without "kinds" runs with both kinds of workers
+                if (Expected{name}.kinds && !inlist(kind, Expected{name}.kinds)) {
+                    continue;
+                }
+                addTestCase(sprintf("the next task finds no values: %s: %s", kind, name), \caseTest(), (name, kind));
+            }
+        }
+        set_return_value(main());
+    }
+
+    #! runs a case in each execution mode
+    caseTest(string name, string kind) {
+        hash<auto> expected = Expected{name};
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                sprintf("%s -b --exec-mode=%s %s %s %s", TestInterpreter::qore_interpreter(), mode, cases, name, kind));
+            assertEq(0, r.rc, mode + ": exit status: " + r.stderr);
+            list<string> lines = map $1, r.stdout.split("\n"), $1 =~ /^\+/;
+            assertEq(expected.events, (map $1, lines, $1 != "+pass"), mode + ": events");
+            # the exceptions of the release are reported
+            assertEq(expected.errors, (map ($1 =~ x/(CLEANUP-ERROR|DATA-ERROR): /)[0], r.stderr.split("\n"),
+                $1 =~ /(CLEANUP-ERROR|DATA-ERROR): /), mode + ": exceptions: " + r.stderr);
+            int passes = (map $1, lines, $1 == "+pass").size();
+            if (name =~ /^renew/) {
+                # the routine runs again before it is refused
+                assertRange(passes, 2, MaxPasses, mode + ": passes");
+            } else {
+                assertEq(0, passes, mode + ": passes");
+            }
+        }
+    }
+
+    #! checks that a number is in a range
+    private assertRange(int n, int low, int high, string label) {
+        assertTrue(n >= low && n <= high, sprintf("%s: %d is in %d..%d", label, n, low, high));
+    }
+}

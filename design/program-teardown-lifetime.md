@@ -508,8 +508,8 @@ variable (`ThreadData::eraseDeletedThreadLocalVars()`).  A thread that ends, or 
 (`ThreadData::releaseThreadLocalVars()`).  The destructors that the release runs cannot assign the thread's
 variables then (`thread_local_vars_finalizing()`: `ThreadData::finalizing` while the thread ends,
 `ThreadData::tlv_clearing` while a ThreadPool or AsyncIoController worker releases the values of its task in
-`clear_all_program_thread_local_data()`, which releases the values again after clearing its other data: the code
-clearing the thread resources and the thread-local data of the Programs can assign the variables), so a second pass
+`clear_all_program_thread_local_data()`, which releases the values again in a new round when the code clearing the
+thread resources and the thread-local data of the Programs has assigned the variables), so a second pass
 finds no value: the clearing between tasks allowed it,
 and a destructor giving a variable a value whose destructor gave it a value again kept the worker releasing values for
 ever, and `ThreadPool::stopWait()` waiting for it.  The registry's lock is a leaf lock: no value is released under it.
