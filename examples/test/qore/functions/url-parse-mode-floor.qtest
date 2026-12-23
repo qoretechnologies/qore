@@ -76,15 +76,13 @@ class UrlParseModeFloorTest inherits QUnit::Test {
     }
 
     invalidTest() {
-        bool called;
+        bool called = False;
         auto v = 5;
-        # TODO(run): the exact error is to be confirmed with a run on the library of this change
         try {
             call_with_url_parse_mode_floor(v, sub () { called = True; });
             fail("no exception for a value that is no mode");
         } catch (hash<ExceptionInfo> ex) {
-            assertTrue(ex.err == "CALL-WITH-URL-PARSE-MODE-FLOOR-ERROR" || ex.err == "RUNTIME-TYPE-ERROR"
-                || ex.err == "RUNTIME-OVERLOAD-ERROR", ex.err + ": " + ex.desc);
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err, ex.desc);
         }
         assertFalse(called, "the code is not called");
         assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the mode after");
