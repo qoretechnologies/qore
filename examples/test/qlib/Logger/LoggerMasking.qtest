@@ -41,10 +41,49 @@ const Structured = (
     NOTHING,
 );
 
+#! an object whose class has methods of the names of pseudo-methods: none may run when a value is masked
+class PseudoMethodBox {
+    public {
+        #! the methods that ran
+        list<string> ran = ();
+    }
+
+    int typeCode() {
+        push ran, "typeCode";
+        return NT_STRING;
+    }
+
+    int size() {
+        push ran, "size";
+        return 1;
+    }
+
+    string type() {
+        push ran, "type";
+        return "string";
+    }
+
+    string className() {
+        push ran, "className";
+        return "LoggerEventParameter";
+    }
+
+    string fullType() {
+        push ran, "fullType";
+        return "hash<ExceptionInfo>";
+    }
+
+    string substr(int start, int len) {
+        push ran, "substr";
+        return "x";
+    }
+}
+
 public class LoggerMaskingTest inherits QUnit::Test {
     constructor() : QUnit::Test("LoggerMasking", "1.0", \ARGV) {
         addTestCase("the Logger masking functions mask credentials", \maskTest());
         addTestCase("the description of an exception of any type is masked", \exceptionDescTest());
+        addTestCase("the masking functions run no method of an object that they mask", \pseudoMethodTest());
         addTestCase("the Logger and HttpServerUtil masking functions give the results of HttpServerUtil 1.9 or stricter",
             \wrapperTest());
         addTestCase("large base64 payload masking performance and key edge cases (qore#9637)",
@@ -91,6 +130,25 @@ public class LoggerMaskingTest inherits QUnit::Test {
         assertEq(LogQueryMasking::NameMasked, mask.getMode());
         assertTrue(mask.isSensitive("custom"));
         assertEq("/x?custom=<masked>", mask.maskTarget("/x?custom=" + Secret));
+    }
+
+    pseudoMethodTest() {
+        PseudoMethodBox box();
+        # the object alone and in a hash and a list, as the exception argument of an event has it
+        foreach auto v in (box, {"box": box}, ("a", box), {"name": "password", "value": box},
+                {"query_log_mask": box, "box": box}) {
+            string label = sprintf("%y", v);
+            log_get_masked_excerpt(v);
+            log_get_value_summary(v);
+            log_mask_value(v);
+            log_get_masked_exception_string({"err": box, "desc": "failed", "arg": v});
+            log_get_masked_exception_desc({"err": "ERR", "desc": v});
+            assertEq((), box.ran, label);
+        }
+        assertEq("PseudoMethodBox object", log_get_masked_excerpt(box));
+        assertEq("object", log_get_value_summary(box));
+        assertEq("<masked: object of class PseudoMethodBox>", log_mask_value(box));
+        assertEq((), box.ran, "the results");
     }
 
     exceptionDescTest() {

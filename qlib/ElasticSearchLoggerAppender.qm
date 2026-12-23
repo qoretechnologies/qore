@@ -774,27 +774,46 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
         flushCounter.add();
         on_exit flushCounter.done();
 
+        # events of the batch that were dropped and reported alone: not lost again if the request fails
+        int dropped = 0;
         try {
             string indexName = resolveIndexName();
             string bulkBody = "";
 
+            int sent = 0;
             foreach hash<auto> doc in (batch) {
                 # Action line
                 hash<auto> action = {"index": {"_index": indexName}};
                 if (pipeline) {
                     action.index.pipeline = pipeline;
                 }
-                bulkBody += make_json(action) + "\n";
-                # Document line
-                bulkBody += make_json(doc) + "\n";
+                # Document line; one that cannot be written as JSON (text that is not valid in its encoding) must not
+                # take the other events with it
+                string line;
+                try {
+                    line = make_json(doc);
+                } catch (hash<ExceptionInfo> ex1) {
+                    ++dropped;
+                    # an override that raises does not take the other events with it
+                    try {
+                        handleError(ex1, 1);
+                    } catch () {
+                    }
+                    continue;
+                }
+                bulkBody += make_json(action) + "\n" + line + "\n";
+                ++sent;
+            }
+            if (!sent) {
+                return;
             }
 
             hash<auto> response = rest.restDoRawRequest("POST", "_bulk", bulkBody, {
                 "Content-Type": "application/x-ndjson",
             }).body;
-            handleBulkResponse(response, batch.size());
+            handleBulkResponse(response, sent);
         } catch (hash<ExceptionInfo> ex) {
-            handleError(ex, batch.size());
+            handleError(ex, batch.size() - dropped);
         }
     }
 
@@ -838,7 +857,9 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
     # Mask before buffering. Keep complete strings and check nested excerpts for unencodable values.
     private auto exceptionValue(auto value) {
         try {
-            auto masked = value.typeCode() == NT_STRING ? log_mask_data(value) : log_get_masked_excerpt(value);
+            # examined with a function only: a pseudo-method called on the value would run the code of whoever raised
+            # the exception (the closure of a hash key of its name, or a method of an object's class)
+            auto masked = typename(value) == "string" ? log_mask_data(value) : log_get_masked_excerpt(value);
             return make_json(masked).size() ? masked : "<masked>";
         } catch () {
             return "<masked>";

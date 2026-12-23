@@ -2897,7 +2897,7 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
     */
     private:internal takeArchiveName(auto name) {
         AutoLock al(pending_lock);
-        if (name.typeCode() != NT_STRING || !pending_archives{name}) {
+        if (log_type_code(name) != NT_STRING || !pending_archives{name}) {
             throw "LOGGER-ERROR", sprintf("%y is not the file name of a pending archive event of this appender",
                 name);
         }
@@ -3978,7 +3978,7 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
         if (!masks) {
             return value;
         }
-        switch (value.typeCode()) {
+        switch (log_type_code(value)) {
             case NT_STRING:
                 return MaskingLoggerWrapper::maskText(value, masks);
 
@@ -4147,7 +4147,7 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
 
     #! Returns the value of a LoggerEventParameter argument as Logger renders it, or the argument itself
     private static auto evalParameter(auto arg) {
-        if (arg.typeCode() != NT_OBJECT || arg.className() != "LoggerEventParameter") {
+        if (log_type_code(arg) != NT_OBJECT || get_class_name(arg) != "LoggerEventParameter") {
             return arg;
         }
         try {
@@ -4350,7 +4350,7 @@ public class LoggerUtil {
         budget.
     */
     static auto getArgSummary(auto v) {
-        int tc = v.typeCode();
+        int tc = log_type_code(v);
         if (tc == NT_HASH) {
             int budget = MaxSummaryTotalElements;
             return getHashSummary(v, 0, \budget);
@@ -4406,7 +4406,7 @@ public class LoggerUtil {
                 string sk = i.key.size() > MaxSummaryLogStringSize
                     ? i.key[0..MaxSummaryLogStringSize] + "..." : i.key;
                 auto val = i.value;
-                int tc = val.typeCode();
+                int tc = log_type_code(val);
                 if (tc == NT_HASH) {
                     budget = rem;
                     rv{sk} = getHashSummary(val, depth + 1, \budget);
@@ -4438,7 +4438,7 @@ public class LoggerUtil {
             ++count;
             string sk = k.size() > MaxSummaryLogStringSize ? k[0..MaxSummaryLogStringSize] + "..." : k;
             auto val = v{k};
-            int tc = val.typeCode();
+            int tc = log_type_code(val);
             if (tc == NT_HASH) {
                 budget = rem;
                 rv{sk} = getHashSummary(val, depth + 1, \budget);
@@ -4489,7 +4489,7 @@ public class LoggerUtil {
             }
             --rem;
             ++count;
-            int tc = e.typeCode();
+            int tc = log_type_code(e);
             if (tc == NT_HASH) {
                 budget = rem;
                 push rv, getHashSummary(e, depth + 1, \budget);
@@ -4721,7 +4721,7 @@ public auto sub log_mask_query_args(auto args, LogQueryMasking mode = LogQueryMa
 
 # masks the arguments of a request; see log_mask_query_args()
 auto sub log_mask_query_args_intern(auto args, LogQueryMasking mode, *hash<string, bool> names) {
-    if (args.typeCode() == NT_HASH && mode != LogQueryMasking::Full) {
+    if (log_type_code(args) == NT_HASH && mode != LogQueryMasking::Full) {
         hash<auto!> rv = {};
         foreach hash<auto> item in (args.pairIterator()) {
             bool sensitive = False;
@@ -5925,7 +5925,7 @@ public string sub log_get_masked_exception_string(hash<auto> ex) {
     try {
         return get_exception_string(log_mask_value(ex));
     } catch () {
-        return sprintf("<masked exception: %s>", ex.err.typeCode() == NT_STRING ? log_mask_data(ex.err) : "unknown");
+        return sprintf("<masked exception: %s>", log_type_code(ex.err) == NT_STRING ? log_mask_data(ex.err) : "unknown");
     }
 }
 
@@ -5956,7 +5956,7 @@ public string sub log_get_masked_exception_desc(hash<auto> ex) {
     try {
         # an exception can be a hashdecl instance without a description key (qore#9047)
         auto desc = ex.hasKey("desc") ? ex.desc : NOTHING;
-        switch (desc.typeCode()) {
+        switch (log_type_code(desc)) {
             case NT_NOTHING:
                 return "";
             case NT_STRING:
@@ -6012,13 +6012,31 @@ public auto sub log_get_masked_excerpt(auto value) {
 
 # the most elements of all hashes and lists in an excerpt; see log_get_masked_excerpt()
 const LogExcerptMaxElements = 100;
+# the type codes of the values that the masking functions examine, by the names that typename() gives them
+const LogTypeCodes = {
+    "nothing": NT_NOTHING,
+    "string": NT_STRING,
+    "binary": NT_BINARY,
+    "hash": NT_HASH,
+    "list": NT_LIST,
+    "object": NT_OBJECT,
+};
+
+# returns the type code of a value as typeCode() does for the types that the masking functions examine (NT_INT for
+# the others, which they do not examine): a value is examined with functions only, as a method of its class (a
+# pseudo-method called on an object) would run the code of whoever gave the value, such as the code that raised an
+# exception
+int sub log_type_code(auto v) {
+    return LogTypeCodes{typename(v)} ?? NT_INT;
+}
+
 # the size of each string of an excerpt that is masked; see log_get_masked_excerpt()
 const LogExcerptMaskSize = 1024;
 
 # returns an excerpt of a value: strings and key names cut to the given size, at most the given number of elements of
 # each hash and list and the budget in all; see log_get_masked_excerpt()
 auto sub log_get_excerpt(auto v, reference<int> budget, int max_string, int max_elements) {
-    switch (v.typeCode()) {
+    switch (log_type_code(v)) {
         case NT_STRING:
             return v.size() > max_string ? v.substr(0, max_string) + "..." : v;
         case NT_BINARY:
@@ -6110,7 +6128,7 @@ logger.debug("REST POST %y body: %s", log_mask_url(path), log_get_value_summary(
     @since Logger 1.3, as the implementation of \c http_get_value_summary() of the \c HttpServerUtil module
 */
 public string sub log_get_value_summary(auto value) {
-    switch (value.typeCode()) {
+    switch (log_type_code(value)) {
         case NT_NOTHING:
             return "no value";
         case NT_HASH: {
@@ -6133,7 +6151,7 @@ public string sub log_get_value_summary(auto value) {
         case NT_BINARY:
             return sprintf("binary of %d byte%s", value.size(), value.size() == 1 ? "" : "s");
     }
-    return value.type();
+    return typename(value);
 }
 
 #! returns a copy of a string with the credentials that URLs in it can carry masked
@@ -6265,7 +6283,7 @@ bool sub log_is_sensitive_pair(hash<auto> h) {
     foreach hash<auto> item in (h.pairIterator()) {
         # a key that is not valid text is not a name key; a name that is not valid text is sensitive (fails closed)
         if (item.key.isEncodingValid() && item.key =~ /^(?:name|key|field|param|parameter|property|header|attribute)$/i
-                && item.value.typeCode() == NT_STRING
+                && log_type_code(item.value) == NT_STRING
                 && (!item.value.isEncodingValid() || log_is_sensitive_key(item.value))) {
             return True;
         }
@@ -6293,7 +6311,7 @@ bool sub log_is_sensitive_pair_quick(hash<auto> h) {
             continue;
         }
         auto name = h{key};
-        if (name.typeCode() == NT_STRING && (name.size() > LogPairQuickMaxName || !name.isEncodingValid()
+        if (log_type_code(name) == NT_STRING && (name.size() > LogPairQuickMaxName || !name.isEncodingValid()
                 || log_is_sensitive_key(name))) {
             return True;
         }
@@ -6539,14 +6557,14 @@ bool sub log_is_request_target_key(string key) {
 # if it is that of a request target
 auto sub log_mask_value_intern(auto value, int depth, LogUrlKeyKind url, bool target, LogQueryMasking query_mode,
         *hash<string, bool> query_names) {
-    switch (value.typeCode()) {
+    switch (log_type_code(value)) {
         case NT_HASH: {
             if (depth >= 32) {
                 return "<masked: nested too deeply>";
             }
             # a request context gives the masking of the server that the request came to (its "query_log_mask"
             # key): it applies to the request targets in the context, where it is stricter
-            if (value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
+            if (value.hasKey("query_log_mask") && log_type_code(value.query_log_mask) == NT_HASH) {
                 try {
                     hash<auto> mask = value.query_log_mask;
                     # an unrecognized mode masks every query value
@@ -6593,7 +6611,7 @@ auto sub log_mask_value_intern(auto value, int depth, LogUrlKeyKind url, bool ta
             # a list of a sensitive name and its value, as ("password", "..."), has the value masked; the name is
             # masked too, as a string taken for a sensitive name can be a value with a credential, such as the first
             # of two URLs of a URL-bearing header (qore#8885)
-            if (value.size() == 2 && value[0].typeCode() == NT_STRING && log_is_sensitive_key(value[0])
+            if (value.size() == 2 && log_type_code(value[0]) == NT_STRING && log_is_sensitive_key(value[0])
                     && exists value[1]) {
                 return (log_mask_value_intern(value[0], depth + 1, url, target, query_mode, query_names),
                     "<masked>");
