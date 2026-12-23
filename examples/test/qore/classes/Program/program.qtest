@@ -762,10 +762,10 @@ class Complete inherits AbstractBase { string get() { return \"complete\"; } }",
             assertEq(NOTHING, p.parse("class X { private copy(X obj) {}}", ""));
         }
 
-        # it is legal to declare a static copy() method
+        # it is illegal to declare a static copy() method
         {
             Program p(PO_NEW_STYLE|PO_STRICT_ARGS|PO_REQUIRE_TYPES);
-            assertEq(NOTHING, p.parse("class X { static copy(X obj) {}}", ""));
+            assertThrows("ILLEGAL-STATIC-METHOD", \p.parse(), ("class X { static copy(X obj) {}}", ""));
         }
     }
 
