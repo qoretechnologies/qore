@@ -259,6 +259,12 @@ struct con_info {
             return -1;
         }
         host = url.getHost() ? url.getHost()->c_str() : "";
+        // a host that starts with a '#' or a '?' is no host: the compatibility reading takes the fragment or the query
+        // that follows an empty authority for it (ex: "#x" of "http://#x"), where the strict reading has no host; it
+        // can never be a host name, so the URL is used as a URL without a host (a proxy URL is refused, qore#9707)
+        if (!host.empty() && (host[0] == '#' || host[0] == '?')) {
+            host.clear();
+        }
 
         // an explicit port 0 was read as no port (qore#8710)
         if (url.hasPort() && !url.getPort()) {
