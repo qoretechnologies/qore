@@ -775,6 +775,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     @section sqlutilv3_28_0 SqlUtil v3.28.0
     - @ref SqlUtil::op_in() "op_in()" and @ref SqlUtil::op_in_select() "op_in_select()" work in the conditions of a
       join with every driver (<a href="https://github.com/qoretechnologies/qore/issues/9763">issue 9763</a>)
+    - the \c prepend expression gives the same text with two bound values as with columns or literals
+      (<a href="https://github.com/qoretechnologies/qore/issues/9793">issue 9793</a>)
     - the closure of @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
       supports rows with @ref null or an operator in different places: a row whose values need another statement than
       those of the first row, as it has a value where the first row has @ref null or an operator, or an operator where
@@ -7657,8 +7659,9 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "return_type": AbstractDataProviderTypeMap."string",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
+                # the arguments are bound in the order in which the SQL has them
                 string exp1 = info.table.getExpressionArg(\info, role, args[1], AbstractDataProviderTypeMap."string");
+                string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
                 return sprintf("%s || %s", exp1, exp0);
             },
         },

@@ -7733,6 +7733,8 @@
       (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
     - fixed @ref SqlUtil::op_in() "op_in()" in the conditions of a join in @ref sqlutilintro "SqlUtil"
       (<a href="https://github.com/qoretechnologies/qore/issues/9763">issue 9763</a>)
+    - fixed the \c prepend expression in @ref sqlutilintro "SqlUtil" with two bound values, whose order in the text was
+      wrong (<a href="https://github.com/qoretechnologies/qore/issues/9793">issue 9793</a>)
     - fixed @ref SqlUtil::op_in() "op_in()" on SQLite with dates, which failed with a syntax error, and with numbers
       and floats, which compared otherwise than the same values bound
       (<a href="https://github.com/qoretechnologies/qore/issues/6634">issue 6634</a>); see @ref sqlite3sqlutilv12
