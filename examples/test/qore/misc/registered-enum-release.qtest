@@ -20,12 +20,19 @@ class EnumBox {
     }
 }
 
+class EnumHolder {
+    public {
+        auto v;
+    }
+}
+
 # The registration walk temporarily owns each member and each captured value (qore#9762).
 class RegisteredEnumReleaseTest inherits QUnit::Test {
     constructor() : QUnit::Test("RegisteredEnumRelease", "1.0", \ARGV) {
         addTestCase("object members", \members());
         addTestCase("closure captures", \captures());
         addTestCase("captured references", \references());
+        addTestCase("walks that start again", \retries());
         set_return_value(main());
     }
 
@@ -69,6 +76,62 @@ class RegisteredEnumReleaseTest inherits QUnit::Test {
 
     references() {
         checkBalance(\RegisteredEnumReleaseTest::byRef());
+    }
+
+    #! the walk of a write that holds the object's lock, which starts again when it finds a variable or an object busy
+    retries() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        EnumHolder h();
+        string key = "registered-enum-retry";
+        set_app_registry(key, h);
+        on_exit set_app_registry(key, NOTHING);
+        code variable_busy = sub () {
+            int hook = 0;
+            call_function("dbg_registration_closure_busy", -2, sub () { ++hook; });
+            on_exit call_function("dbg_registration_closure_busy", -1);
+            store(h, capture());
+            assertEq(1, hook, "the variable was busy once");
+        };
+        code reference_busy = sub () {
+            call_function("dbg_registration_reference_busy", 1);
+            on_exit call_function("dbg_registration_reference_busy", 0);
+            store(h, byRef());
+        };
+        code object_busy = sub () {
+            call_function("dbg_registration_walk_busy");
+            store(h, box());
+        };
+        foreach hash<auto> i in ({
+            "no value busy": sub () { store(h, capture()); store(h, byRef()); store(h, box()); },
+            "a captured variable": variable_busy,
+            "the target of a captured reference": reference_busy,
+            "an object": object_busy,
+        }.pairIterator()) {
+            code c = i.value;
+            c();
+            c();
+            list<auto> before = declarationCounts();
+            for (int n = 0; n < 10; ++n) {
+                c();
+            }
+            assertEq(before, declarationCounts(), i.key);
+        }
+    }
+
+    #! stores an object with the value in the registered object
+    private store(EnumHolder h, auto v) {
+        EnumHolder parent();
+        parent.v = v;
+        h.v = parent;
+        assertTrue(SandboxManager::isRegisteredObject(parent));
+        h.v = NOTHING;
+    }
+
+    private static list<auto> declarationCounts() {
+        return (call_function("dbg_enum_decl_reference_count", Label::First),
+            call_function("dbg_enum_decl_reference_count", Count::One));
     }
 
     checkBalance(code make) {
