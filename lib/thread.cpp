@@ -6346,27 +6346,48 @@ std::string get_ns_path(const char* name) {
     return td->getNsPath(name);
 }
 
+//! Returns the list of the thread that holds a resource, or nullptr: the list of the last mark, or one below it that
+//! is being purged
+/** A list below the last mark is purged when a Program is deleted, and when a cleanup purges all the resources of the
+    thread; the cleanups of its resources then find the others there.  A list that is not purged keeps its resources
+    out of reach until its mark is reached.
+*/
+template <typename T>
+static ThreadResourceList* find_thread_resource_list(ThreadData* td, T* resource) {
+    for (ThreadResourceList* tr = td->trlist; tr; tr = tr->prev) {
+        if ((tr == td->trlist || tr->isPurging()) && tr->check(resource)) {
+            return tr;
+        }
+    }
+    return nullptr;
+}
+
 void set_thread_resource(AbstractThreadResource* atr) {
     ThreadData* td = thread_data.get();
-    td->trlist->set(atr);
+    if (!find_thread_resource_list(td, atr)) {
+        td->trlist->set(atr);
+    }
 }
 
 int remove_thread_resource(AbstractThreadResource* atr) {
-    ThreadData* td = thread_data.get();
-    return td->trlist->remove(atr);
+    ThreadResourceList* tr = find_thread_resource_list(thread_data.get(), atr);
+    return tr ? tr->remove(atr) : -1;
 }
 
 bool check_thread_resource(AbstractThreadResource* atr) {
-    ThreadData* td = thread_data.get();
-    return td->trlist->check(atr);
+    return find_thread_resource_list(thread_data.get(), atr);
 }
 
 void set_thread_resource(const ResolvedCallReferenceNode* rcr, const QoreValue arg) {
-    thread_data.get()->trlist->set(rcr, arg);
+    ThreadData* td = thread_data.get();
+    if (!find_thread_resource_list(td, rcr)) {
+        td->trlist->set(rcr, arg);
+    }
 }
 
 int remove_thread_resource(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink) {
-    return thread_data.get()->trlist->remove(rcr, xsink);
+    ThreadResourceList* tr = find_thread_resource_list(thread_data.get(), rcr);
+    return tr ? tr->remove(rcr, xsink) : -1;
 }
 
 void mark_thread_resources() {
@@ -6376,12 +6397,32 @@ void mark_thread_resources() {
 }
 
 
+// purges the resources set since the last mark, and those that the cleanup sets meanwhile, then removes the mark;
 // returns 0 if the last mark has been cleared, -1 if there are more marks to check
 static int purge_thread_resources_to_mark(ThreadData* td, ExceptionSink* xsink) {
-    td->trlist->purge(xsink);
+    ThreadResourceList* tr = td->trlist;
+    while (true) {
+        // the list on the top is that of the mark, or that of a mark that the cleanup set above it
+        ThreadResourceList* top = td->trlist;
+        top->purge(xsink);
+        if (top != td->trlist || !top->empty()) {
+            // the cleanup set a mark or resources: they are purged as well
+            continue;
+        }
+        if (top == tr) {
+            break;
+        }
+        assert(!top->isPurging());
+        td->trlist = top->prev;
+        delete top;
+    }
 
-    if (td->trlist->prev) {
-        ThreadResourceList* tr = td->trlist;
+    // the list is not removed while another purge of it runs (this one is run by the cleanup of one of its resources):
+    // that purge goes on with it
+    if (tr->isPurging()) {
+        return 0;
+    }
+    if (tr->prev) {
         td->trlist = tr->prev;
         delete tr;
         return -1;
@@ -6398,16 +6439,26 @@ int purge_thread_resources_to_mark(ExceptionSink* xsink) {
 void purge_thread_resources(ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
     while (purge_thread_resources_to_mark(td, xsink));
+    // there are lists left if another purge of the list on the top runs: neither that list nor those below it can be
+    // removed before it ends
+    for (ThreadResourceList* tr = td->trlist->prev; tr; tr = tr->prev) {
+        tr->purge(xsink);
+    }
 }
 
 void purge_pgm_thread_resources(const QoreProgram* pgm, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
 
-    ThreadResourceList* tr = td->trlist;
-    while (tr) {
-        tr->purge(pgm, xsink);
-        tr = tr->prev;
-    }
+    // the cleanup of the Program's resources can set others of the Program: repeated until there is none left
+    bool purged;
+    do {
+        purged = false;
+        for (ThreadResourceList* tr = td->trlist; tr; tr = tr->prev) {
+            if (tr->purge(pgm, xsink)) {
+                purged = true;
+            }
+        }
+    } while (purged);
 }
 
 void parse_try_module_inc() {

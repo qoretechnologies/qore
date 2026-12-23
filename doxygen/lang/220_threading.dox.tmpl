@@ -358,6 +358,31 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
       thread-resource cleanup routines for all thread resources set since the last explicit call to
       @ref Qore::mark_thread_resources() "mark_thread_resources()"
 
+    @subsection thread_resource_cleanup_changes Changing Thread Resources in a Cleanup Routine
+
+    A cleanup routine can use all the thread resource functions:
+    - a resource that it removes is not cleaned up
+    - a resource that it sets is cleaned up as well before the thread or the outermost cleanup function ends, also if
+      it sets its own resource again; a cleanup routine that always sets a resource therefore never ends
+    - a resource that is still set and not cleaned up yet is not set twice
+    - a cleanup function that it calls cleans up the resources that are left; as the cleanup that runs the routine
+      still uses the resources of its mark, that mark is not removed by the inner call, and
+      @ref Qore::throw_thread_resource_exceptions_to_mark() "throw_thread_resource_exceptions_to_mark()" returns
+      @ref False for it
+    - when it deletes a @ref Qore::Program "Program" object, the resources of that Program that are left are cleaned up
+      before the Program is deleted
+
+    These rules hold for the resources that are being cleaned up.  A resource that was set before the last call to
+    @ref Qore::mark_thread_resources() "mark_thread_resources()" is not found, by a cleanup routine or by any other
+    code, until the resources of its own mark are cleaned up.
+
+    When a @ref Qore::Program "Program" object is deleted, the resources that its code set in the current thread are
+    cleaned up in the same way; other resources that their cleanup routines set stay set.
+
+    An exception in a cleanup routine does not keep the others from being run: a cleanup function throws the
+    exceptions of all of them when they have run, and at the end of a thread they are reported.  The order in which
+    the resources of a thread are cleaned up is not defined.
+
     @see @ref Qore::Thread::AbstractThreadResource "AbstractThreadResource" for an example of custom thread resource
     handling
 
