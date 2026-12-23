@@ -1941,14 +1941,17 @@ static std::string mask_status_message(std::string msg) {
 //
 // The body is passed in with any Content-Encoding already decoded by the
 // operation (with the rules of the blocking API), preserving the contract
-// that poll-API callers don't see the compressed bytes.
+// that poll-API callers don't see the compressed bytes.  Without with_body,
+// the output has no body: that of an operation that ends with the response
+// header can come with the first data of the body, which arrived together with
+// the header over HTTP/2 or HTTP/3 (qore#9724).
 //
 // Only called from @c HttpClientConnMgrPollOp::getOutput.
 //
 // See LEGACY RESPONSE SHAPE ADAPTERS block above for the rationale and
 // the full list of callers — do not reuse this function for anything else.
 static QoreHashNode* toLegacyPollApiOutputShape(const QoreHashNode* src, const SimpleValueQoreNode* decoded_body,
-        ExceptionSink* xsink) {
+        bool with_body, ExceptionSink* xsink) {
     ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
     QoreValue sc = src->getKeyValue("status_code");
     if (!sc.isNullOrNothing()) {
@@ -1962,7 +1965,7 @@ static QoreHashNode* toLegacyPollApiOutputShape(const QoreHashNode* src, const S
     QoreValue hdrs_v = src->getKeyValue("headers");
     if (decoded_body) {
         body_ref = decoded_body->refSelf();
-    } else {
+    } else if (with_body) {
         QoreValue body = src->getKeyValue("body");
         if (body.hasNode()) {
             body_ref = body.getInternalNode()->refSelf();
@@ -12375,6 +12378,11 @@ public:
         if (request->decode_state > 0) {
             return 0;
         }
+        if (request->streaming_response) {
+            // the body is not returned; the part of it that arrived with the header cannot be decoded (qore#9724)
+            request->decode_state = 1;
+            return 0;
+        }
         ExceptionSink peek_xsink;
         ValueHolder rv(future->get(0, &peek_xsink), &peek_xsink);
         if (peek_xsink || rv->getType() != NT_HASH) {
@@ -13010,7 +13018,8 @@ public:
                     return QoreValue();
                 }
                 QoreHashNode* src = rv.get<QoreHashNode>();
-                out = toLegacyPollApiOutputShape(src, request ? *request->decoded_body : nullptr, &xsink);
+                out = toLegacyPollApiOutputShape(src, request ? *request->decoded_body : nullptr,
+                    !request || !request->streaming_response, &xsink);
                 if (out && request && !xsink) {
                     addRequestInfo(*out, &xsink);
                 }

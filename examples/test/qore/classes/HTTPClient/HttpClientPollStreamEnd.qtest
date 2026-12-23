@@ -15,6 +15,7 @@
 %requires HttpServer
 %requires ../../../TestCertificates.qm
 %requires ../../../TestConnectionCount.qm
+%requires ../../../RawHttp2TestServer.qm
 
 %exec-class HttpClientPollStreamEndTest
 
@@ -170,6 +171,10 @@ class StreamEndHandler inherits AbstractHttpRequestHandler {
             case "/slow":
                 go.get(ClientTimeout);
                 break;
+            case "/gzip":
+                # does not fit in one datagram: the client gets a part of it with the header
+                return makeResponse(200, gzip(get_random_bytes(20000)),
+                    {"Content-Type": "text/plain", "Content-Encoding": "gzip"});
             case "/redirect":
                 return makeResponse(302, "", {"Location": "/complete"});
             case "/open": {
@@ -238,6 +243,8 @@ public class HttpClientPollStreamEndTest inherits QUnit::Test {
         addTestCase("HTTP/2 and HTTP/3: the operation is driven by the controller", \controllerTest());
         addTestCase("HTTP/2 and HTTP/3: a persistent client", \persistentTest());
         addTestCase("HTTP/2 and HTTP/3: the stream cannot be cancelled", \cancelErrorTest());
+        addTestCase("HTTP/2: body data that arrives with the header is not returned", \http2BodyTest());
+        addTestCase("HTTP/3: body data that arrives with the header is not returned", \http3BodyTest());
         set_return_value(main());
     }
 
@@ -596,6 +603,64 @@ public class HttpClientPollStreamEndTest inherits QUnit::Test {
                     assertEq(new_id + " /complete", handler.requests.get(Guard), label);
                 }
             }
+        }
+    }
+
+    #! checks the output of an operation, which ends with the response header
+    private checkOutput(AbstractPollOperation op, string label) {
+        assertEq(200, drive(op), label);
+        hash<auto> h = op.getOutput();
+        assertTrue(h.info."response-headers"."content-type".equalPartial("text/plain"), label);
+        assertFalse(exists h."response-body", label + ": no body");
+        assertFalse(exists h.info."response-body", label + ": no body in info");
+    }
+
+    http2BodyTest() {
+        # HPACK: the status 200 and the content type, given with its size
+        binary header = <880f100a> + binary("text/plain");
+        foreach hash<auto> i in ((
+            {"label": "text", "header": header, "data": binary("text")},
+            # these cannot be decoded whole: the operation does not try to
+            {"label": "a compressed body that is not whole", "header": header + <0f0b04> + binary("gzip"),
+                "data": gzip(get_random_bytes(1000)).substr(0, 100)},
+            {"label": "a character that is not whole", "header": <880f1019> + binary("text/plain; charset=utf-8"),
+                "data": <c3>},
+        )) {
+            RawHttp2TestServer::RawHttp2Listener listener();
+            on_exit listener.close();
+            HTTPClient hc({"url": listener.getUrl(), "timeout": ClientTimeout, "connect_timeout": ClientTimeout});
+            on_exit delete hc;
+            hc.setHttp2Mode("h2c");
+            Queue conns();
+            Queue accepted = start(auto sub () { conns.push(listener.accept(Guard)); return "ok"; });
+            hc.connect();
+            assertEq("ok", accepted.get(Guard), i.label);
+            RawHttp2TestServer::RawHttp2Connection conn = conns.get(Guard);
+            on_exit conn.close();
+            AbstractPollOperation op = hc.startPollSendAndStream("GET", "/");
+            submitted(op);
+            int id = conn.readRequest(Guard);
+            # the whole response is sent in one write, so that the client gets it together
+            conn.sendFrames((
+                RawHttp2TestServer::RawHttp2Connection::makeFrame(RawHttp2TestServer::FrameHeaders,
+                    RawHttp2TestServer::FlagEndHeaders, id, i.header),
+                RawHttp2TestServer::RawHttp2Connection::makeFrame(RawHttp2TestServer::FrameData,
+                    RawHttp2TestServer::FlagEndStream, id, i.data),
+            ));
+            checkOutput(op, i.label);
+        }
+    }
+
+    http3BodyTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        foreach string path in (("/complete", "/gzip")) {
+            HTTPClient hc(getOptions("3"));
+            on_exit delete hc;
+            hc.connect();
+            checkOutput(hc.startPollSendAndStream("GET", path), path);
+            handler.requests.get(Guard);
         }
     }
 }
