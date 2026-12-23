@@ -144,6 +144,16 @@
 
     get_url_parse_mode() returns the mode in effect for the calling code.
 
+    @anchor url_parse_mode_floor
+    call_with_url_parse_mode_floor() calls code with a floor of the mode: while the code runs in the current thread,
+    the code of the calling Program reads URLs in the stricter of the mode above and the floor.  The code of a user
+    module that it calls follows the calling Program and gets the floor too, as does a call back into the code of the
+    calling Program from another Program; the code of other Programs (a host called back, the initialization of a
+    module loaded meanwhile) keeps its own mode, and threads that it starts do not get the floor.  Code that reads a URL
+    later than it is given (ex: a stream that opens its location at the first write) records the mode of the code that
+    gave it with get_url_parse_mode() and reads the URL with this floor, so that the URL is read in the mode of the
+    code that gave it, also when less strict code uses the stream.
+
     @par Example:
     @code{.py}
 %ifdef HAVE_URL_PARSE_MODE

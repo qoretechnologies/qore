@@ -2300,18 +2300,67 @@ std::string qore_msg_host_text(const QoreString& host) {
 std::atomic<int> qore_global_url_parse_mode{QORE_URL_PARSE_COMPAT};
 std::atomic<bool> qore_url_parse_mode_program_set{false};
 
-int qore_get_url_parse_mode() {
-    // the Program is looked up only once a Program has set a mode, so that the common case costs one atomic load
-    if (qore_url_parse_mode_program_set.load(std::memory_order_acquire)) {
-        const QoreProgram* pgm = qore_get_calling_program();
-        if (pgm) {
-            int mode = qore_program_get_url_parse_mode(pgm);
-            if (mode >= 0) {
-                return mode;
-            }
+namespace {
+//! The innermost URL parse mode floor of the thread (QoreUrlParseModeFloor), or nullptr
+thread_local QoreUrlParseModeFloor* q_url_parse_mode_floor = nullptr;
+}
+
+// a thread without a user Program has no calling Program: its floor is recorded with nullptr, and it applies to code
+// that again has none (nullptr matches nullptr)
+QoreUrlParseModeFloor::QoreUrlParseModeFloor(int floor) : pgm(qore_get_calling_program()), floor(floor),
+        prev(q_url_parse_mode_floor) {
+    assert(floor >= QORE_URL_PARSE_COMPAT && floor <= QORE_URL_PARSE_STRICT);
+    q_url_parse_mode_floor = this;
+}
+
+QoreUrlParseModeFloor::~QoreUrlParseModeFloor() {
+    // the floors of a thread end in the reverse order of their creation (they are scoped objects)
+    assert(q_url_parse_mode_floor == this);
+    q_url_parse_mode_floor = prev;
+}
+
+int QoreUrlParseModeFloor::getFloor(const QoreProgram* pgm) {
+    int rv = -1;
+    // normally zero or one entry: a floor of another Program is skipped, so that the floor of a Program applies again
+    // in a call back into its code from the scope of a floor of another Program
+    for (const QoreUrlParseModeFloor* f = q_url_parse_mode_floor; f; f = f->prev) {
+        if (f->pgm == pgm && f->floor > rv) {
+            rv = f->floor;
         }
     }
-    return qore_global_url_parse_mode.load(std::memory_order_acquire);
+    return rv;
+}
+
+bool QoreUrlParseModeFloor::active() {
+    return q_url_parse_mode_floor != nullptr;
+}
+
+int qore_get_url_parse_mode() {
+    // the floors of the thread are checked before the shortcut below, which skips the Program lookup: a floor applies
+    // only to the code of the Program that it was set for
+    int floor = -1;
+    const QoreProgram* pgm = nullptr;
+    bool pgm_known = false;
+    if (QoreUrlParseModeFloor::active()) {
+        pgm = qore_get_calling_program();
+        pgm_known = true;
+        floor = QoreUrlParseModeFloor::getFloor(pgm);
+    }
+    int mode = -1;
+    // the Program is looked up only once a Program has set a mode, so that the common case costs the thread-local read
+    // above and one atomic load
+    if (qore_url_parse_mode_program_set.load(std::memory_order_acquire)) {
+        if (!pgm_known) {
+            pgm = qore_get_calling_program();
+        }
+        if (pgm) {
+            mode = qore_program_get_url_parse_mode(pgm);
+        }
+    }
+    if (mode < 0) {
+        mode = qore_global_url_parse_mode.load(std::memory_order_acquire);
+    }
+    return floor > mode ? floor : mode;
 }
 
 static const char* q_url_parse_mode_name(int mode) {

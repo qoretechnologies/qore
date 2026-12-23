@@ -2903,6 +2903,52 @@ enum<UrlParseMode> get_url_parse_mode() {
     return QoreValue::makeEnum(member);
 }
 
+//! Calls code with a floor of the URL parse mode of the calling code and returns what it returns
+/** While \a c runs in the current thread, the code of the @ref Qore::Program "Program" that calls this function
+    reads URLs in the stricter of its @ref url_parse_modes "URL parse mode" (see @ref get_url_parse_mode()) and
+    \a floor: a floor never makes the mode less strict.  The floor applies to the code of that Program, also to the
+    code of a user module that it calls, which follows the calling Program (see @ref url_parse_modes), and in a call
+    back into the code of that Program from the code of another Program, also inside a floor that the other Program
+    set: the strictest floor of the calling Program applies.  The code of other Programs that \a c calls (the code of
+    a host called back, the initialization of a module loaded while it runs) reads URLs in its own mode, and threads
+    that \a c starts or hands work to do not get the floor.  The floor ends when \a c returns or raises an
+    exception.
+
+    Code that defers the reading of a URL (ex: an output stream that opens its location at the first write) records
+    the mode of its creator with @ref get_url_parse_mode() and reads the URL later with this function, so that the
+    URL is read in the mode of the code that gave it, also when less strict code writes to the stream.
+
+    @par Example:
+    @code{.py}
+UrlParseMode mode = get_url_parse_mode();
+# ... later, possibly in less strict code:
+hash<UrlInfo> h = call_with_url_parse_mode_floor(mode, sub () { return parse_url(url); });
+    @endcode
+
+    @param floor the URL parse mode that the calling code reads URLs in at least while \a c runs
+    @param c the code to call, with no arguments
+
+    @return the value that \a c returns
+
+    @throw CALL-WITH-URL-PARSE-MODE-FLOOR-ERROR \a floor is not a URL parse mode; \a c is not called then
+
+    @see
+    - get_url_parse_mode()
+    - @ref url_parse_modes
+
+    @since %Qore 3.0
+*/
+auto call_with_url_parse_mode_floor(enum<UrlParseMode> floor, code c) [flags=NAMED_ARGS] {
+    int64 floor_val = floor.getAsBigInt();
+    if (floor_val < QORE_URL_PARSE_COMPAT || floor_val > QORE_URL_PARSE_STRICT) {
+        return xsink->raiseException("CALL-WITH-URL-PARSE-MODE-FLOOR-ERROR", "invalid URL parse mode %lld; valid "
+            "modes are: UrlParseMode::Compat (0), UrlParseMode::Warn (1) and UrlParseMode::Strict (2)",
+            (long long)floor_val);
+    }
+    QoreUrlParseModeFloor mode_floor(static_cast<int>(floor_val));
+    return c->invoke(nullptr, xsink);
+}
+
 //! Sets the queue that the warnings of the URL parse mode @ref Qore::UrlParseMode "UrlParseMode::Warn" are pushed to
 /** @par Example:
     @code{.py}

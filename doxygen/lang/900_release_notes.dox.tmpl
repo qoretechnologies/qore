@@ -2423,6 +2423,11 @@
     accepts (see @ref url_parse_modes; the default is planned to become strict;
     <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>, <a href="https://github.com/qoretechnologies/qore/issues/8796">issue 8796</a>).
 
+    @par A Floor of the URL Parse Mode for a Call
+    @ref Qore::call_with_url_parse_mode_floor() "call_with_url_parse_mode_floor()" calls code with a floor of the URL
+    parse mode of the calling Program, so that a URL read later than it was given is read in the mode of the code
+    that gave it (see @ref url_parse_mode_floor).
+
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a

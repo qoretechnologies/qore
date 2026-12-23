@@ -2479,8 +2479,45 @@ DLLLOCAL inline int q_url_parse_mode_options(int mode) {
 }
 
 //! Returns the URL parse mode of the caller: the mode of the calling Program if it sets one, else the process-wide
-//! mode (qore#8827)
+//! mode (qore#8827), or the floor of a QoreUrlParseModeFloor of the thread if that is stricter and the calling
+//! Program is the one that the floor was set for
 DLLLOCAL int qore_get_url_parse_mode();
+
+//! Sets a floor of the URL parse mode of the code of the calling Program in the current thread while it exists
+/** While the object exists, qore_get_url_parse_mode() gives the stricter of the mode that it gives without it and the
+    floor, as long as the calling Program is the one that called the library when the object was created: the code of
+    a user module that this Program calls follows it (the calling Program is still this one), and gets the floor too;
+    the code of other Programs (the code of a host called back, the initialization of a module loaded meanwhile) keeps
+    its own mode, and other threads, also the ones started meanwhile, are not affected.  The floors of a thread form
+    a chain, so that the floor of a Program applies again in a call back into its code from inside the scope of a
+    floor of another Program; a floor never makes the mode less strict: the strictest floor of the chain for the
+    calling Program applies.  The object leaves the chain when it is destroyed.
+*/
+class QoreUrlParseModeFloor {
+public:
+    //! sets the floor (a QORE_URL_PARSE_* mode) for the calling Program in the current thread
+    DLLLOCAL QoreUrlParseModeFloor(int floor);
+
+    //! removes the floor from the chain of the thread
+    DLLLOCAL ~QoreUrlParseModeFloor();
+
+    QoreUrlParseModeFloor(const QoreUrlParseModeFloor&) = delete;
+    QoreUrlParseModeFloor& operator=(const QoreUrlParseModeFloor&) = delete;
+
+    //! returns the strictest floor of the chain of the thread for the given Program, or -1 if there is none
+    DLLLOCAL static int getFloor(const QoreProgram* pgm);
+
+    //! returns True if the thread has a floor
+    DLLLOCAL static bool active();
+
+private:
+    //! the Program that the floor applies to
+    const QoreProgram* pgm;
+    //! the floor
+    int floor;
+    //! the enclosing floor of the thread, if any
+    QoreUrlParseModeFloor* prev;
+};
 
 //! Returns the URL parse mode in effect for a Program that sets one, or -1 if it sets none (it follows the
 //! process-wide mode)
