@@ -254,7 +254,8 @@ string sub write_kept() {
             "object": other,
         };
         foreach hash<auto> i in (values.pairIterator()) {
-            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { registered.v = i.value; });
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "cannot all be marked as registered: it (is|holds) a closure or "
+                "call reference that runs the code of a sandboxed Program", sub () { registered.v = i.value; });
             assertNothing(registered.v, i.key + ": nothing was stored");
         }
         # the host's own code is stored
