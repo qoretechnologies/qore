@@ -7330,10 +7330,6 @@ printf("%d connection(s) migrated\n", migrated);
                         }
                         # no caller waits for the winner: it is pooled only within the pool's limit (qore#8956)
                         pooled = poolRaceWinnerLocked(key, w);
-                        if (pooled) {
-                            w.setControllerRef(controller);
-                            submitConnectionToController(key, w);
-                        }
                     }
                     if (pooled) {
                         log(LoggerLevel::DEBUG, "happy eyeballs: pooled %s connection %d, the winner of the race for "
@@ -8247,7 +8243,9 @@ printf("%d connection(s) migrated\n", migrated);
                 "(max_connections_per_host %d)", http_client_msg_key(key), opts.max_connections_per_host);
             pooled_conn = takeAtLimitForAsyncLocked(key);
             if (!pooled_conn) {
-                # if this fails, the connection is not in the pool, and is closed above
+                # the reason of the close of a connection that could not be pooled and submitted (see
+                # poolConnectionLocked()); if this fails, the connection is not in the pool, and is closed above
+                unpooled_reason = "its I/O operation could not be submitted to the I/O controller";
                 pooled = poolConnectionLocked(key, new_conn);
                 # Reserve+release under the same lock so the pool-scan path can't
                 # grab the sole slot mid-insert (mirrors the sync tail); released
@@ -9001,8 +8999,6 @@ printf("%d connection(s) migrated\n", migrated);
             } else {
                 pooled = True;
                 callAsyncRaceStepHook(key, "pooled");
-                winner.setControllerRef(controller);
-                submitConnectionToController(key, winner);
                 if (winner.tryReserveStream()) {
                     winner.releaseStreamReservation();
                 }
@@ -9022,7 +9018,10 @@ printf("%d connection(s) migrated\n", migrated);
         are pooled for later requests only while the pool of the origin holds fewer than \c max_connections_per_host
         open connections (see @ref countOpenPooledLocked(); connections that requests created while the race ran, for
         example), so that a race never takes the pool of its origin beyond the limit (qore#8913, qore#8956).  The
-        caller submits a winner that was pooled to the I/O controller, and closes one that was not with
+        winner is pooled and submitted to the I/O controller in one step (see @ref poolConnectionLocked()), so that a
+        winner whose submission fails is not left in the pool (where requests would wait for it, as the controller never
+        polls it): the exception is raised to the caller, whose error handling closes the winner; the caller closes a
+        winner that the full pool refused with
         @ref closeUnpooledRaceWinner() once it has released the pool's lock.
 
         @param key the pool key
@@ -9036,11 +9035,10 @@ printf("%d connection(s) migrated\n", migrated);
         if (atConnectionLimitLocked(key)) {
             return False;
         }
-        if (!pool.hasKey(key)) {
-            pool{key} = ();
-        }
-        push pool{key}, winner;
-        return True;
+        # pooled and submitted in one step under the same lock, as a new connection is: a winner whose submission fails
+        # is taken out of the pool again, where requests would wait for it, as the controller never polls it; the
+        # caller's error handling closes it
+        return poolConnectionLocked(key, winner);
     }
 
     #! Internal: closes the winner of a happy-eyeballs race that was not pooled, as the pool of its origin was full
@@ -9607,8 +9605,19 @@ printf("%d connection(s) migrated\n", migrated);
             removeConnectionFromPool(key, conn);
             return;
         }
-        # Re-submit with initial=False to suppress redundant log line
-        submitConnectionToController(key, conn, False);
+        # Re-submit with initial=False to suppress redundant log line; a connection that cannot be submitted again is
+        # closed and leaves the pool, so that no request waits for a connection that the controller never polls
+        try {
+            submitConnectionToController(key, conn, False);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s: %s", conn.getConnectionId(),
+                ex.err, log_get_masked_exception_desc(ex));
+            # the reason is logged and given by getStats(): its description is masked as in the log message
+            recordClose(conn, sprintf("its I/O operation could not be submitted again: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex)));
+            try { conn.close(); } catch () {}
+            removeConnectionFromPool(key, conn);
+        }
     }
 
     #! Internal: removes a connection from the pool

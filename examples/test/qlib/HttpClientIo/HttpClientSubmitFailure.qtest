@@ -1,0 +1,653 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - connections over TLS and QUIC whose submission to the async I/O controller fails, and the wake-up of the requests that wait for them
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a connection whose I/O operation cannot be submitted to the async I/O controller is closed and is
+    never left in the pool of the connection manager: the controller never polls it, so it would never connect, and
+    the requests that found it in the pool waited for it until their time ran out.  The submission fails in a
+    subclass of the manager, before or after the controller took the operation, for:
+    - the connection that a synchronous request creates, also while another request waits for the pool's lock
+    - the connection that an async acquisition creates
+    - the winner of an async happy-eyeballs race, also with a second caller waiting for the race
+    - the winner of a synchronous race that went on in the background
+    - the HTTP/2 candidate of a synchronous and of an async race
+
+    In each case the caller gets the error of the submission, the manager holds no connection, stream, race or
+    claim afterwards, and the next request is answered on a new connection.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires Logger
+%requires AsyncSocketIo
+# the gated HTTP/1.1 TLS server of the races
+%requires AsyncRaceTestServer
+
+%exec-class HttpClientSubmitFailureTest
+
+#! A rule for a submission that fails; see SubmitFailManager::failSubmission()
+hashdecl SubmitFailRule {
+    #! the protocol of the connection
+    string protocol;
+    #! the submission of the connection that fails, counted from 1
+    int nth = 1;
+    #! @ref True if the base class submits the operation before the error is raised
+    bool after = False;
+    #! called before the error is raised, with the pool's lock held
+    *code hold;
+    #! the description of the error, if not the default one
+    *string desc;
+}
+
+#! An operation that completes at once: run after the pass that the I/O thread of its socket is in
+class BarrierPollOperation inherits AbstractPollOperation<auto> {
+    private {
+        bool done;
+    }
+
+    string getGoal() {
+        return "barrier";
+    }
+
+    string getState() {
+        return done ? "complete" : "ready";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        done = True;
+        return NOTHING;
+    }
+
+    auto getOutput() {
+        return True;
+    }
+
+    abort() {
+    }
+}
+
+#! Keeps the messages that the manager logs
+class CloseLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("close-log", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        msgs += params;
+    }
+}
+
+#! A connection manager whose submissions of connections to the I/O controller fail by rule
+class SubmitFailManager inherits HttpClientConnectionManager {
+    public {
+        const SubmitError = "TEST-SUBMIT-ERROR";
+    }
+
+    private:internal {
+        Mutex m();
+        list<hash<SubmitFailRule>> rules = ();
+        #! connection ID -> number of submissions
+        hash<string, int> submissions = {};
+        #! connection ID -> connection
+        hash<string, HttpClientConnection> made = {};
+        #! the submissions that failed
+        list<hash<auto>> failed = ();
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Adds a rule; each rule fails one submission
+    failSubmission(hash<SubmitFailRule> rule) {
+        AutoLock al(m);
+        push rules, rule;
+    }
+
+    #! Returns the submissions that failed
+    list<hash<auto>> getFailed() {
+        AutoLock al(m);
+        return failed;
+    }
+
+    #! Returns True if every rule fired
+    bool rulesDone() {
+        AutoLock al(m);
+        return !rules;
+    }
+
+    #! Returns the connections that the manager submitted, of the given protocol if any
+    list<HttpClientConnection> getMade(*string protocol) {
+        AutoLock al(m);
+        return (select made.values() ?? (), !protocol || $1.getProtocol() == protocol) ?? ();
+    }
+
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        *hash<SubmitFailRule> rule;
+        int nth;
+        {
+            AutoLock al(m);
+            string id = string(conn.getConnectionId());
+            made{id} = conn;
+            nth = ++submissions{id};
+            foreach hash<SubmitFailRule> r in (rules) {
+                if (r.protocol == conn.getProtocol() && r.nth == nth) {
+                    rule = r;
+                    splice rules, $#, 1;
+                    break;
+                }
+            }
+            if (rule) {
+                push failed, {"id": conn.getConnectionId(), "protocol": conn.getProtocol(), "nth": nth,
+                    "initial": initial, "locked": pool_lock.writeLockOwner()};
+            }
+        }
+        if (!rule) {
+            HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+            return;
+        }
+        if (rule.after) {
+            HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+        }
+        if (rule.hold) {
+            rule.hold();
+        }
+        throw SubmitError, rule.desc ?? sprintf("submission %d of %s connection %d refused", nth, conn.getProtocol(),
+            conn.getConnectionId());
+    }
+
+    #! Starts a synchronous happy-eyeballs race whose caller's deadline has passed already
+    /** The race is handed over to the background at its first wait
+
+        @return the error raised to the caller of the race
+    */
+    hash<ExceptionInfo> startBackgroundRace(string url) {
+        hash<auto> url_info = parseRequestUrl(url);
+        string key = getPoolKey(url_info);
+        int claim;
+        bool handed_over = False;
+        on_exit if (claim && !handed_over) {
+            releaseCreation(key, claim);
+        }
+        {
+            AutoLock al(create_mutex);
+            if (creating{key}) {
+                throw "TEST-ERROR", sprintf("the creation of %s is claimed already", key);
+            }
+            claim = claimCreationLocked(key);
+        }
+        try {
+            createConnectionHappyEyeballs(url_info, key, clock_get_monotonic_us(), claim, \handed_over);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!handed_over) {
+                rethrow;
+            }
+            return ex;
+        }
+        throw "TEST-ERROR", "the race returned a winner to a caller whose deadline had passed";
+    }
+
+    #! Returns the pool's lock
+    RWLock getPoolLock() {
+        return pool_lock;
+    }
+
+    #! Returns the connections in the pool of the key
+    list<HttpClientConnection> getPooled(string key) {
+        AutoReadLock al(pool_lock);
+        return pool{key} ?? ();
+    }
+
+    #! Returns the claim of the creation of the key, if any
+    *int getClaim(string key) {
+        AutoLock al(create_mutex);
+        return creating{key};
+    }
+
+    #! Returns True if an async happy-eyeballs race for the key is in flight
+    bool hasAsyncRace(string key) {
+        AutoLock al(async_race_lock);
+        return async_races.hasKey(key);
+    }
+
+    #! Waits until nothing is in flight; returns True if nothing is in flight
+    bool waitInFlightDone(timeout to) {
+        return !in_flight.waitForZero(to);
+    }
+
+    #! Returns the pool key of a URL
+    string getKey(string url) {
+        return getPoolKey(parseRequestUrl(url));
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+}
+
+class HttpClientSubmitFailureTest inherits QUnit::Test {
+    public {
+        #! the bound of every wait, so that a case that does not end fails instead of hanging
+        const GuardMs = 20000;
+
+        #! the time limits of the connections and requests: longer than any wait of a case, so that a request that
+        #! waits for a connection that is never polled fails the case by its error
+        const LongTimeout = 60s;
+    }
+
+    constructor() : Test("HttpClientSubmitFailureTest", "1.0") {
+        addTestCase("a synchronous request whose connection is refused before the controller takes it",
+            \syncTest(), (False,));
+        addTestCase("a synchronous request whose connection is refused after the controller took it",
+            \syncTest(), (True,));
+        addTestCase("an async acquisition whose connection is refused before the controller takes it",
+            \asyncTest(), (False,));
+        addTestCase("an async acquisition whose connection is refused after the controller took it",
+            \asyncTest(), (True,));
+        addTestCase("the winner of an async race is refused, with a second caller waiting for the race",
+            \asyncRaceWinnerTest());
+        addTestCase("the winner of a race that went on in the background is refused", \backgroundRaceWinnerTest());
+        addTestCase("the HTTP/2 candidate of a synchronous race is refused", \syncRaceH2Test());
+        addTestCase("the HTTP/2 candidate of an async race is refused", \asyncRaceH2Test());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("a request that waits for the pool's lock while a submission fails gets a connection",
+                \syncWaiterTest());
+        }
+        addTestCase("a connection that cannot be submitted again is closed with its reason masked",
+            \resubmitMaskedTest());
+        set_return_value(main());
+    }
+
+    #! Waits until the I/O thread of the socket of a connection has ended the pass that it is in
+    /** Every operation on one socket runs on the same I/O thread, in order: an operation submitted for the socket
+        completes after the pass that the thread is in
+    */
+    private waitIoPass(HttpClientConnection conn) {
+        object<Queue<hash<SocketPollResultInfo>>> q = getGlobalAsyncIoController().submit(
+            <SocketPollOperationInfo>{
+                "sock": conn.getSocket(),
+                "spop": new BarrierPollOperation(),
+                "owner": "barrier",
+                "key": sprintf("barrier:%d", conn.getConnectionId()),
+            });
+        hash<SocketPollResultInfo> r = q.get(GuardMs);
+        assertEq(NOTHING, r.ex, "premise: the barrier completes");
+    }
+
+    #! The connection of a request cannot be submitted again when its I/O operation completes; the error of the
+    #! submission has a URL with a password
+    /** The completion of the operation of the pooled connection is given to the manager as the controller gives it
+    */
+    resubmitMaskedTest() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        SubmitFailManager mgr = newManager("h1");
+        on_exit mgr.closeAll();
+        CloseLogAppender app();
+        Logger logger("submit", LoggerLevel::getLevelAll());
+        logger.addAppender(app);
+        mgr.setLogger(logger);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code, "premise: the request is answered");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "premise: the connection is pooled");
+        HttpClientConnection conn = in_pool[0];
+        string secret = "SECRETPW9668";
+        mgr.failSubmission(<SubmitFailRule>{"protocol": "h1", "nth": 2,
+            "desc": sprintf("refused for https://user:%s@example.com/x", secret)});
+        # the I/O thread wakes the request before it ends the pass of the response: the completion is given after
+        # that pass, when the connection waits for the next response (as the controller gives it)
+        waitIoPass(conn);
+        mgr.handleConnectionResult(key, conn, <SocketPollResultInfo>{
+            "sock": conn.getSocket(),
+            "spop": conn.getPollOperation(),
+        });
+        list<hash<auto>> failed = mgr.getFailed();
+        assertEq(1, failed.size(), "premise: one submission failed");
+        assertFalse(failed[0].initial, "premise: it was a submission again");
+        list<hash<auto>> closes = (select mgr.getStats().recent_closes, $1.connection_id == failed[0].id) ?? ();
+        assertEq(1, closes.size(), "the close of the connection is recorded once");
+        assertRegex("^its I/O operation could not be submitted again: " + SubmitFailManager::SubmitError,
+            closes[0].reason, "the recorded reason of the close");
+        assertEq(-1, closes[0].reason.find(secret), "no password in the recorded reason: " + closes[0].reason);
+        string log = app.msgs.join("\n");
+        assertNeq(-1, log.find("could not be submitted again"), "premise: the failure is logged");
+        assertEq(-1, log.find(secret), "no password in the log");
+        assertEq((), mgr.getPooled(key), "the connection left the pool");
+    }
+
+    #! The connection that a synchronous request creates cannot be submitted
+    syncTest(bool after) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        SubmitFailManager mgr = newManager("h1");
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        mgr.failSubmission(<SubmitFailRule>{"protocol": "h1", "after": after});
+        assertThrows(SubmitFailManager::SubmitError, \mgr.request(), (url, "GET", "/"));
+        checkFailedUnderLock(mgr, 1);
+        checkCloseReason(mgr, "its creation failed");
+        checkNothingLeft(mgr, key);
+        checkNextRequest(mgr, url, key, 2);
+    }
+
+    #! The connection that an async acquisition creates cannot be submitted
+    asyncTest(bool after) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        SubmitFailManager mgr = newManager("h1");
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        mgr.failSubmission(<SubmitFailRule>{"protocol": "h1", "after": after});
+        hash<auto> rv = acquireAsync(mgr, url);
+        assertEq(SubmitFailManager::SubmitError, rv.err.err, sprintf("the caller gets the error; got: %y",
+            rv.err ?? rv));
+        checkFailedUnderLock(mgr, 1);
+        checkCloseReason(mgr, "its I/O operation could not be submitted to the I/O controller");
+        checkNothingLeft(mgr, key);
+        checkNextRequest(mgr, url, key, 2);
+    }
+
+    #! The winner of an async race cannot be submitted when it is pooled; two callers wait for the race
+    /** The server refuses HTTP/2 via ALPN, so the race's HTTP/1.1 candidate wins; its second submission (the first
+        was its own, as a candidate) is the one that pools it.  The TLS handshakes wait for the server's gate, so that
+        the second caller joins the race before it can end
+    */
+    asyncRaceWinnerTest() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        SubmitFailManager mgr = newManager("auto");
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        mgr.failSubmission(<SubmitFailRule>{"protocol": "h1", "nth": 2});
+        list<hash<auto>> callers = (acquireAsync(mgr, url), acquireAsync(mgr, url));
+        foreach hash<auto> rv in (callers) {
+            assertEq(NOTHING, rv.err, sprintf("caller %d waits for the race", $# + 1));
+            assertTrue(exists rv.notifier, sprintf("caller %d has a notifier", $# + 1));
+        }
+        assertTrue(mgr.hasAsyncRace(key), "the race is in flight");
+        server.open();
+        foreach hash<auto> rv in (callers) {
+            settle(mgr, rv);
+            HttpClientConnection tracked = rv.conn;
+            assertEq("h3", tracked.getProtocol(), "the caller tracks the HTTP/3 candidate");
+            assertFalse(tracked.lostRace(), sprintf("caller %d is not sent to the pool", $# + 1));
+            assertEq(SubmitFailManager::SubmitError, tracked.getRaceError().err,
+                sprintf("caller %d gets the error of the race; got: %y", $# + 1, tracked.getRaceError()));
+        }
+        assertTrue(mgr.rulesDone(), "the winner's submission was refused");
+        checkFailedUnderLock(mgr, 1);
+        checkNothingLeft(mgr, key);
+        checkNextRequest(mgr, url, key);
+    }
+
+    #! The winner of a synchronous race that went on in the background cannot be submitted when it is pooled
+    backgroundRaceWinnerTest() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        SubmitFailManager mgr = newManager("auto");
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        mgr.failSubmission(<SubmitFailRule>{"protocol": "h1", "nth": 2});
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(url);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "the caller's deadline ends its part of the race: " + err.desc);
+        server.open();
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the race in the background ends");
+        assertTrue(mgr.rulesDone(), "the winner's submission was refused");
+        checkFailedUnderLock(mgr, 1);
+        checkNothingLeft(mgr, key);
+        checkNextRequest(mgr, url, key);
+    }
+
+    #! The HTTP/2 candidate of a synchronous race cannot be submitted
+    syncRaceH2Test() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        SubmitFailManager mgr = newManager("auto");
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        mgr.failSubmission(<SubmitFailRule>{"protocol": "h2"});
+        assertThrows(SubmitFailManager::SubmitError, \mgr.request(), (url, "GET", "/"));
+        assertTrue(mgr.rulesDone(), "the HTTP/2 candidate's submission was refused");
+        checkFailedUnderLock(mgr, 0);
+        checkNothingLeft(mgr, key);
+        checkNextRequest(mgr, url, key);
+    }
+
+    #! The HTTP/2 candidate of an async race cannot be submitted
+    asyncRaceH2Test() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        SubmitFailManager mgr = newManager("auto");
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        mgr.failSubmission(<SubmitFailRule>{"protocol": "h2"});
+        hash<auto> rv = acquireAsync(mgr, url);
+        if (rv.err) {
+            assertEq(SubmitFailManager::SubmitError, rv.err.err, sprintf("the caller gets the error; got: %y",
+                rv.err));
+        } else {
+            settle(mgr, rv);
+            assertEq(SubmitFailManager::SubmitError, rv.conn.getRaceError().err,
+                sprintf("the caller gets the error of the race; got: %y", rv.conn.getRaceError()));
+        }
+        assertTrue(mgr.rulesDone(), "the HTTP/2 candidate's submission was refused");
+        checkFailedUnderLock(mgr, 0);
+        checkNothingLeft(mgr, key);
+        checkNextRequest(mgr, url, key);
+    }
+
+    #! A request that waits for the pool's lock while the submission of another request's connection fails
+    /** The submission of the first request's connection waits, with the pool's lock held, until the second request
+        waits for the lock; then it fails.  The second request then creates a connection of its own
+    */
+    syncWaiterTest() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        SubmitFailManager mgr = newManager("h1");
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Queue in_submit();
+        Counter release(1);
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        mgr.failSubmission(<SubmitFailRule>{
+            "protocol": "h1",
+            "hold": sub () {
+                in_submit.push(True);
+                release.waitForZero(GuardMs);
+            },
+        });
+        Queue first();
+        Queue second();
+        Queue go();
+        Counter done(2);
+        background sub () {
+            on_exit done.dec();
+            try {
+                first.push(mgr.request(url, "GET", "/"));
+            } catch (hash<ExceptionInfo> ex) {
+                first.push(ex);
+            }
+        }();
+        int tid = background sub () {
+            on_exit done.dec();
+            if (!go.get(GuardMs)) {
+                return;
+            }
+            try {
+                second.push(mgr.request(url, "GET", "/"));
+            } catch (hash<ExceptionInfo> ex) {
+                second.push(ex);
+            }
+        }();
+        on_exit {
+            go.push(False);
+            done.waitForZero();
+        }
+        assertTrue(in_submit.get(GuardMs), "the first request's connection is being submitted");
+        call_function("dbg_lock_wait_arm", mgr.getPoolLock(), tid);
+        go.push(True);
+        call_function("dbg_lock_wait_wait", GuardMs);
+        # the second request waits for the pool's lock: the first submission fails now
+        release.dec();
+        auto rv1 = first.get(GuardMs);
+        assertEq(SubmitFailManager::SubmitError, rv1.err, sprintf("the first request gets the error; got: %y", rv1));
+        auto rv2 = second.get(GuardMs);
+        assertEq(200, rv2.status_code, sprintf("the second request is answered; got: %y", rv2));
+        assertEq(0, done.waitForZero(GuardMs), "the requests end");
+        assertEq(2, mgr.getMade().size(), "the second request made a connection of its own");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "the pool holds the second request's connection only");
+        assertEq(HttpClientConnectionState::Ready, in_pool[0].getConnectionState(), "it is ready");
+        hash<auto> stats = mgr.getStats();
+        assertEq(1, stats.total_connections);
+        assertEq(0, stats.total_active_streams, "no stream is left");
+    }
+
+    #! Checks the submissions that failed: those of a connection that is pooled, with the pool's lock held
+    private checkFailedUnderLock(SubmitFailManager mgr, int locked) {
+        list<hash<auto>> failed = mgr.getFailed();
+        assertEq(1, failed.size(), "one submission failed");
+        if (locked) {
+            assertTrue(failed[0].locked, "the submission of a connection to pool is made with the pool's lock held");
+        }
+    }
+
+    #! Checks the recorded reason of the close of the connection whose submission failed
+    private checkCloseReason(SubmitFailManager mgr, string reason) {
+        int id = mgr.getFailed()[0].id;
+        list<hash<auto>> closes = (select mgr.getStats().recent_closes, $1.connection_id == id) ?? ();
+        assertEq(1, closes.size(), "the close of the connection is recorded once");
+        assertEq(reason, closes[0].reason, "the recorded reason of the close");
+    }
+
+    #! Checks that the manager holds no connection, stream, race or claim, and that every connection is closed
+    private checkNothingLeft(SubmitFailManager mgr, string key) {
+        assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is in flight");
+        assertEq((), mgr.getPooled(key), "the pool of the origin is empty");
+        hash<auto> stats = mgr.getStats();
+        assertEq(0, stats.total_connections, "no connection is counted");
+        assertEq(0, stats.total_active_streams, "no stream is counted");
+        assertFalse(mgr.hasAsyncRace(key), "no race is in flight");
+        assertEq(NOTHING, mgr.getClaim(key), "no claim is left");
+        foreach HttpClientConnection conn in (mgr.getMade()) {
+            assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                sprintf("the %s connection %d is closed", conn.getProtocol(), conn.getConnectionId()));
+        }
+    }
+
+    #! The next request is answered on a new connection
+    private checkNextRequest(SubmitFailManager mgr, string url, string key, *int made) {
+        int before = mgr.getMade().size();
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code, "the next request is answered");
+        assertEq("h1", resp.protocol);
+        if (made) {
+            assertEq(made, mgr.getMade().size(), "the next request made a connection of its own");
+        } else {
+            assertGt(before, mgr.getMade().size(), "the next request made a connection of its own");
+        }
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "the pool holds the new connection");
+        assertEq(HttpClientConnectionState::Ready, in_pool[0].getConnectionState(), "the new connection is ready");
+    }
+
+    private hash<auto> acquireAsync(SubmitFailManager mgr, string url) {
+        *HttpClientConnection conn;
+        try {
+            *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+            return {"conn": conn, "notifier": n};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"conn": conn, "err": ex};
+        }
+    }
+
+    #! Waits for the notifier of an async caller, if any
+    private settle(SubmitFailManager mgr, hash<auto> rv) {
+        if (*EventNotifier n = rv.notifier) {
+            assertTrue(mgr.getController().waitForNotifier(n, GuardMs, GuardMs), "the caller is woken");
+            n.acknowledge();
+        }
+    }
+
+    #! Skips the case if HTTP/3 is not available, as there is no happy-eyeballs race then
+    private checkRace(SubmitFailManager mgr) {
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+    }
+
+    private SubmitFailManager newManager(string protocol) {
+        return new SubmitFailManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": LongTimeout,
+            "request_timeout": LongTimeout,
+            "max_request_retries": 0,
+        });
+    }
+}

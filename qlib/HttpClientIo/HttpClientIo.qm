@@ -345,6 +345,13 @@ if (state == HttpClientConnectionState::Draining) {
     - @ref HttpClientIo::HttpClientConnectionManager::removeLogMask() "HttpClientConnectionManager::removeLogMask()"
       removes the registration also on a thread that is cancelled, which left the mask registered
       (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - a connection whose I/O operation cannot be submitted to the I/O controller is closed and not left in the pool
+      of the @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", where requests waited for
+      it until the connect timeout of the manager; one whose operation cannot be submitted again is closed and leaves
+      the pool, and the reason of its close (see
+      @ref HttpClientIo::HttpClientConnectionManager::getStats() "HttpClientConnectionManager::getStats()") gives the
+      description of the error masked as its log message does
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
 
     @subsection httpclientio_v1_15 Version 1.15
     - the origins that TLS client credentials are bound to and the URLs checked against them are read strictly in
