@@ -1,0 +1,12 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+module InheritedDispatch {
+    version = "1.0";
+    desc = "Inherited overload resolution in compiled modules";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+}
+public namespace InheritedDispatch {
+%include dispatch.qc
+}

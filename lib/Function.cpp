@@ -6308,6 +6308,23 @@ bool QoreFunction::hasInheritedVariants() const {
     return false;
 }
 
+bool QoreFunction::hasNonPublicMethodVariants() const {
+    if (!getClass()) {
+        return false;
+    }
+    for (const auto& entry : ilist) {
+        if (entry.access() != Public) {
+            return true;
+        }
+        for (const AbstractQoreFunctionVariant* v : entry.func->vlist) {
+            if (skip_method_variant(entry.func, v, nullptr, false)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 const AbstractQoreFunctionVariant* QoreFunction::getSinglePositionalMethodVariant(unsigned nargs) const {
     if (numVariants() != 1) {
         return nullptr;

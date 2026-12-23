@@ -606,11 +606,13 @@ static QoreValue read_node_EN_STATIC_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTN
         ctx.failed = true;
         return QoreValue();
     }
-    const QoreMethod* m = qc->findStaticMethod(method_name.c_str());
+    // This expression stores only a name. Keep the local overloads for the caller's access check.
+    const QoreMethod* m = qore_aot_local_static_call(qc, QoreAOTStaticMethodRef(method_name.c_str()));
     if (!m) {
-        qore_class_private* qcp = qore_class_private::get(
-            *const_cast<QoreClass*>(qc));
-        m = qcp->parseFindLocalStaticMethod(method_name.c_str());
+        m = qc->findStaticMethod(method_name.c_str());
+    }
+    if (!m) {
+        m = qore_class_private::get(*qc)->parseFindLocalStaticMethod(method_name.c_str());
     }
     if (!m) {
         printd(0, "AOT EXPR_TREE: cannot find static method '%s::%s'\n",
