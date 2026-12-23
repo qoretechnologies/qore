@@ -1,0 +1,170 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpUtil
+%requires Logger
+%requires Mime
+%requires DataProvider
+%requires JsonRpcHandler
+%requires McpServerHandler
+
+%exec-class McpTaskLimitsTest
+
+class HeaderUserAuthenticator inherits PermissiveAuthenticator {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr, reference<hash> cx) {
+        *string user = http_get_field(hdr, "x-test-user");
+        if (user.val()) {
+            cx.user = user;
+        }
+    }
+}
+
+class LimitTestHandler inherits McpServerHandler {
+    constructor(LoggerInterface logger) : McpServerHandler(logger, new HeaderUserAuthenticator()) {
+        hash<auto> task_meta = {"execution": {"taskSupport": "required"}};
+        registerTool("noop", "completes immediately", NOTHING, \noopTool(), NOTHING, task_meta, NOTHING);
+    }
+
+    hash<auto> noopTool(*hash<auto> args) {
+        return {"content": ({"type": "text", "text": "ok"},)};
+    }
+}
+
+class McpTaskLimitsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        LimitTestHandler handler;
+        int port;
+    }
+
+    constructor() : QUnit::Test("McpTaskLimits", "1.0", \ARGV) {
+        addTestCase("per-caller limit isolates callers and total limit caps all callers", \limitsTest());
+        addTestCase("default per-caller limit is below total so one caller cannot starve others", \defaultIsolationTest());
+        addTestCase("invalid limit options raise MCP-SERVER-ARG-ERROR", \invalidOptionsTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> startServer() {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        LimitTestHandler h(logger);
+        HttpServer srv(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+        srv.setHandler("mcp", "", NOTHING, h);
+        srv.setDefaultHandler("mcp", h);
+        int p = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        srv.waitForAsyncIo();
+        return {"server": srv, "handler": h, "port": p};
+    }
+
+    private hash<auto> callTaskTool(int p, *string user, int id) {
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d/mcp", p), "error_passthru": True});
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: McpClient::McpVersion::V2026_07_28,
+            McpClient::McpMethodHeader: "tools/call",
+            McpClient::McpNameHeader: "noop",
+        };
+        if (user.val()) {
+            hdr."X-Test-User" = user;
+        }
+        string req = make_json({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": {
+                "name": "noop",
+                "arguments": {},
+                "_meta": {
+                    McpClient::MCP_MetaProtocolVersion: McpClient::McpVersion::V2026_07_28,
+                    McpClient::MCP_MetaClientInfo: {"name": "LimitTestClient", "version": "1.0"},
+                    McpClient::MCP_MetaClientCapabilities: {
+                        "extensions": {McpClient::MCP_ExtensionTasks: {}},
+                    },
+                },
+            },
+        });
+        hash<auto> info;
+        string resp = hc.post("/mcp", req, hdr, \info);
+        return parse_json(resp);
+    }
+
+    limitsTest() {
+        hash<auto> env = startServer();
+        on_exit env.server.stop();
+        LimitTestHandler h = env.handler;
+        int p = env.port;
+
+        h.setMaxTasksPerCaller(2);
+        h.setMaxTasks(3);
+        assertEq(2, h.getMaxTasksPerCaller(), "getMaxTasksPerCaller reflects configured value");
+        assertEq(3, h.getMaxTasks(), "getMaxTasks reflects configured value");
+
+        # alice can create 2 tasks
+        hash<auto> r1 = callTaskTool(p, "alice", 1);
+        assertTrue(r1.result.task.taskId.val(), "alice task 1 created");
+        hash<auto> r2 = callTaskTool(p, "alice", 2);
+        assertTrue(r2.result.task.taskId.val(), "alice task 2 created");
+
+        # alice's 3rd task is refused by the per-caller limit
+        hash<auto> r3 = callTaskTool(p, "alice", 3);
+        assertTrue(exists r3.error, "alice task 3 refused by per-caller limit");
+        assertRegex("per caller", r3.error.message, "error mentions per-caller limit");
+
+        # bob is NOT blocked by alice and can create task 3 (reaching total = 3)
+        hash<auto> r4 = callTaskTool(p, "bob", 4);
+        assertTrue(r4.result.task.taskId.val(), "bob task 1 created despite alice hitting her limit");
+
+        # charlie is blocked by the total limit (3)
+        hash<auto> r5 = callTaskTool(p, "charlie", 5);
+        assertTrue(exists r5.error, "charlie task 1 refused by total limit");
+        assertRegex("Maximum concurrent tasks \\(3\\) exceeded", r5.error.message, "error mentions total limit");
+
+        # Raising total allows charlie while alice stays capped at 2
+        h.setMaxTasks(5);
+        hash<auto> r6 = callTaskTool(p, "charlie", 6);
+        assertTrue(r6.result.task.taskId.val(), "charlie succeeds after raising total limit");
+        hash<auto> r7 = callTaskTool(p, "alice", 7);
+        assertTrue(exists r7.error, "alice still capped by per-caller limit");
+
+        # Anonymous callers share the empty-owner bucket and cannot starve authenticated callers
+        h.setMaxTasks(10);
+        h.setMaxTasksPerCaller(1);
+        hash<auto> a1 = callTaskTool(p, NOTHING, 8);
+        assertTrue(a1.result.task.taskId.val(), "anonymous task 1 created");
+        hash<auto> a2 = callTaskTool(p, NOTHING, 9);
+        assertTrue(exists a2.error, "anonymous task 2 refused by per-caller limit");
+        hash<auto> d1 = callTaskTool(p, "dave", 10);
+        assertTrue(d1.result.task.taskId.val(), "authenticated caller not starved by anonymous caller");
+    }
+
+    defaultIsolationTest() {
+        hash<auto> env = startServer();
+        on_exit env.server.stop();
+        LimitTestHandler h = env.handler;
+        assertGt(0, h.getMaxTasksPerCaller(), "default per-caller limit is positive");
+        assertLt(h.getMaxTasks(), h.getMaxTasksPerCaller(),
+            "default per-caller limit is strictly less than default total limit");
+        assertGt(0, h.getMaxTasksPerSession(), "default per-session limit is positive");
+    }
+
+    invalidOptionsTest() {
+        hash<auto> env = startServer();
+        on_exit env.server.stop();
+        LimitTestHandler h = env.handler;
+        assertThrows("MCP-SERVER-ARG-ERROR", \h.setMaxTasks(), (0,));
+        assertThrows("MCP-SERVER-ARG-ERROR", \h.setMaxTasks(), (-5,));
+        assertThrows("MCP-SERVER-ARG-ERROR", \h.setMaxTasksPerCaller(), (0,));
+        assertThrows("MCP-SERVER-ARG-ERROR", \h.setMaxTasksPerCaller(), (-1,));
+        assertThrows("MCP-SERVER-ARG-ERROR", \h.setMaxTasksPerSession(), (0,));
+        assertThrows("MCP-SERVER-ARG-ERROR", \h.setMaxTasksPerSession(), (-1,));
+    }
+}

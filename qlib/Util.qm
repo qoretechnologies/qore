@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.9";
+    version = "3.10";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -115,6 +115,11 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_10 Util 3.10
+    - @ref Util::parse_to_qore_value() and @ref Util::parse_to_qore_literal_value() now tokenize and parse nested
+      expressions in a single pass, scanning runs of ordinary characters at once so runtime is linear in both text
+      length and nesting depth (<a href="https://github.com/qoretechnologies/qore/issues/9815">issue 9815</a>)
 
     @section util_3_9 Util 3.9
     - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads the literal values
@@ -1204,51 +1209,51 @@ const int ET_CurlyBracketString = 3;
 const int ET_Eq = 4;
 const int ET_Comma = 5;
 const int ET_Placeholder = 6;
+const int ET_BracketTokens = 7;
+const int ET_CurlyBracketTokens = 8;
 const hash<string, string> EtMap = {
     ET_RawString: "raw string",
     ET_QuotedString: "quoted string",
     ET_BracketString: "bracket expression",
     ET_CurlyBracketString: "curly bracket expression",
+    ET_BracketTokens: "bracket expression",
+    ET_CurlyBracketTokens: "curly bracket expression",
     ET_Placeholder: "placeholder",
     ET_Eq: "=",
     ET_Comma: ",",
 };
 const list<string> Suffixes = ("th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th");
 
-# private scanner for parse_to_qore_value()
-/** Byte-indexed: walks UTF-8 bytes via getByte() for O(1) per-call access
-    instead of arg[i]'s O(N) char index → O(N^2) total.  Input is
-    normalized to UTF-8 once at entry; bracket/quote/placeholder tokens
-    are all ASCII so byte-wise compares are correct.  Multi-byte UTF-8
-    inside quoted/bracket bodies is preserved byte-for-byte through the
-    <tt>str += chr(b)</tt> accumulator (matches the original char-at-a-time
-    concat semantics for any UTF-8 source). */
-list<hash> sub scan_exp(string arg, *int max_depth) {
+# private single-pass scanner for parse_to_qore_value() and parse_to_qore_literal_value() (qore#9815)
+/** Tokenizes runs of ordinary characters in a single PCRE2 pass and builds a nested token tree directly without
+    cutting out and re-scanning bracket bodies at each level.  Returns {"tokens": list<hash<auto>>, "raw_toks":
+    *list<string>}.  Input is normalized to UTF-8 once at entry.
+*/
+hash<auto> sub scan_exp_tree(string arg, *int max_depth) {
     if (arg.encoding() != "UTF-8") {
         arg = convert_encoding(arg, "UTF-8");
     }
+    if (arg.empty()) {
+        return {"tokens": (), "raw_toks": ()};
+    }
 
-    list<hash> l = ();
+    *list<string> toks = regex_extract(arg, "([^,=\"'(){}\\[\\]$<>]+|[,=\"'(){}\\[\\]$<>])", RE_Global);
+    int ntoks = toks.size();
 
-    # bracket stack
-    string bracket_stack;
+    list<list<hash<auto>>> frame_tokens = ((),);
+    list<string> frame_close = ("",);
+    list<int> frame_start = (-1,);
+    int depth = 0;
 
-    # active quote character
     *string quote;
-
-    # active file ref
     *string placeholder;
-
-    int len = arg.size();
-    # the text of the current token: empty, not NOTHING, so that a quoted empty string at the start of the text is an
-    # empty string (qore#6954)
     string str = "";
 
-    for (int i = 0; i < len; ++i) {
-        int b = arg.getByte(i);
+    for (int ti = 0; ti < ntoks; ++ti) {
+        string tok = toks[ti];
         if (placeholder) {
-            if (b == ord(">")) {
-                l += {
+            if (tok == ">") {
+                push frame_tokens[depth], {
                     "type": ET_Placeholder,
                     "val": {
                         "type": remove placeholder,
@@ -1258,134 +1263,246 @@ list<hash> sub scan_exp(string arg, *int max_depth) {
                 str = "";
                 continue;
             }
-        } else {
-            if (b == ord(",")) {
-                if (!quote && !bracket_stack) {
-                    trim str;
-                    if (str.val()) {
-                        l += ("type": ET_RawString, "val": str);
-                        str = "";
+            if (depth > 0) {
+                if (tok == frame_close[depth]) {
+                    string ph_err = sprintf("Unterminated placeholder in %y", "$" +
+                        (placeholder == "string" ? "" : placeholder) + "<" + str);
+                    delete placeholder;
+                    str = "";
+                    pop frame_tokens;
+                    pop frame_close;
+                    int start_ti = pop frame_start;
+                    --depth;
+                    if (start_ti + 2 < ti && (toks[start_ti + 1] == "%STR" || toks[start_ti + 1] == "%EVAL")
+                            && toks[start_ti + 2] == "=") {
+                        string raw_inner = toks[(start_ti + 1) .. (ti - 1)].join("");
+                        push frame_tokens[depth], {
+                            "type": tok == "}" ? ET_CurlyBracketString : ET_BracketString,
+                            "val": raw_inner,
+                        };
+                    } else {
+                        push frame_tokens[depth], {
+                            "type": tok == "}" ? ET_CurlyBracketTokens : ET_BracketTokens,
+                            "tokens": (),
+                            "empty": False,
+                            "raw_start": start_ti,
+                            "raw_end": ti,
+                            "scan_err": ph_err,
+                        };
                     }
-                    l += ("type": ET_Comma);
                     continue;
                 }
-            } else if (b == ord("=")) {
-                if (!quote && !bracket_stack) {
-                    trim str;
-                    if (str.val()) {
-                        l += ("type": ET_RawString, "val": str);
-                        str = "";
+                if (tok == '"' || tok == "'" || FwdParenMap{tok}) {
+                    # rare case: quote or opening bracket inside a placeholder inside brackets;
+                    # match the outermost open bracket using quote + bracket stack only (matching scan_exp())
+                    delete placeholder;
+                    str = "";
+                    int outer_start = frame_start[1];
+                    string outer_close = frame_close[1];
+                    # unwind frames back to depth 0
+                    while (depth > 0) {
+                        pop frame_tokens;
+                        pop frame_close;
+                        pop frame_start;
+                        --depth;
                     }
-                    l += ("type": ET_Eq);
-                    continue;
-                }
-            } else if (b == ord('"') || b == ord("'")) {
-                string c = chr(b);
-                if (quote) {
-                    if (c == quote) {
-                        delete quote;
-                        if (!bracket_stack) {
-                            l += ("type": ET_QuotedString, "val": str);
-                            str = "";
+                    string bstack = outer_close;
+                    *string bq;
+                    int j = outer_start + 1;
+                    for (; j < ntoks; ++j) {
+                        string bt = toks[j];
+                        if (bq) {
+                            if (bt == bq) {
+                                delete bq;
+                            }
                             continue;
                         }
-                    }
-                } else {
-                    quote = c;
-                    if (!bracket_stack) {
-                        trim str;
-                        if (str.val()) {
-                            l += ("type": ET_RawString, "val": str);
-                            str = "";
+                        if (bt == '"' || bt == "'") {
+                            bq = bt;
+                            continue;
                         }
-                        continue;
-                    }
-                }
-            } else if (!quote) {
-                string c = chr(b);
-                *string p = FwdParenMap{c};
-                if (p) {
-                    bool first;
-                    if (!bracket_stack) {
-                        first = True;
-                        trim str;
-                        if (str.val()) {
-                            l += {"type": ET_RawString, "val": str};
-                            str = "";
+                        *string bp = FwdParenMap{bt};
+                        if (bp) {
+                            bstack += bp;
+                            if (exists max_depth && bstack.size() > max_depth) {
+                                throw LiteralValueError, sprintf("the text has lists or hashes nested more than %d "
+                                    "levels deep", MaxLiteralValueDepth), <LiteralValueErrorInfo>{"reason": "depth"};
+                            }
+                            continue;
+                        }
+                        if (ParenMap{bt} && bt == bstack[-1]) {
+                            splice bstack, -1;
+                            if (bstack.empty()) {
+                                break;
+                            }
                         }
                     }
-                    bracket_stack += p;
-                    # the literal mode of parse_to_qore_literal_value() refuses text nested more deeply than it reads,
-                    # before the body is read again at the next level
-                    if (exists max_depth && bracket_stack.size() > max_depth) {
-                        throw LiteralValueError, sprintf("the text has lists or hashes nested more than %d levels "
-                            "deep", MaxLiteralValueDepth), <LiteralValueErrorInfo>{"reason": "depth"};
+                    if (bq) {
+                        string qstr = toks[(outer_start + 1) ..].join("");
+                        throw "PARSE-ERROR", sprintf("Unterminated quoted string in %y", bq + qstr);
                     }
-                    if (first) {
-                        continue;
-                    }
-                } else if (ParenMap{c} && (c == bracket_stack[-1])) {
-                    splice bracket_stack, -1;
-                    if (!bracket_stack) {
-                        l += {
-                            "type": b == ord("}") ? ET_CurlyBracketString : ET_BracketString,
-                            "val": str,
-                        };
-                        str = "";
-                        continue;
-                    }
-                } else if (!bracket_stack && (b == ord("$"))) {
-                    # Look ahead for $TYPE< placeholder syntax: scan ASCII
-                    # letters/digits then a '<'.  Replaces the original
-                    # arg[(i+1)..] =~ x/^([a-z0-9]*<)/i regex+slice (which
-                    # mixed char and byte semantics under multi-byte input).
-                    int j = i + 1;
-                    while (j < len) {
-                        int b2 = arg.getByte(j);
-                        bool is_letter_digit = (b2 >= ord("a") && b2 <= ord("z"))
-                            || (b2 >= ord("A") && b2 <= ord("Z"))
-                            || (b2 >= ord("0") && b2 <= ord("9"));
-                        if (!is_letter_digit) {
-                            break;
+                    if (!bstack.empty()) {
+                        string rest = toks[(outer_start + 1) ..].join("");
+                        trim rest;
+                        if (rest.val()) {
+                            push frame_tokens[0], {"type": ET_RawString, "val": rest};
                         }
-                        ++j;
+                        return {"tokens": frame_tokens[0], "raw_toks": toks};
                     }
-                    if (j < len && arg.getByte(j) == ord("<")) {
-                        # the white space before a placeholder separates it, as at "," and "=": it is no value of its
-                        # own (quoted white space is a quoted string)
-                        trim str;
-                        if (str.val()) {
-                            l += {"type": ET_RawString, "val": str};
-                        }
-                        str = "";
-                        # ft = TYPE (without trailing '<'); ASCII chars only
-                        string ft = "";
-                        for (int k = i + 1; k < j; ++k) {
-                            ft += chr(arg.getByte(k));
-                        }
-                        i = j;  # advance past the '<'
-                        placeholder = ft.empty() ? "string" : ft;
-                        continue;
-                    }
+                    string raw_inner = (outer_start + 1 < j) ? toks[(outer_start + 1) .. (j - 1)].join("") : "";
+                    push frame_tokens[0], {
+                        "type": outer_close == "}" ? ET_CurlyBracketString : ET_BracketString,
+                        "val": raw_inner,
+                    };
+                    ti = j;
+                    continue;
                 }
             }
+            str += tok;
+            continue;
         }
-        str += chr(b);
+        if (quote) {
+            if (tok == quote) {
+                delete quote;
+                push frame_tokens[depth], {"type": ET_QuotedString, "val": str};
+                str = "";
+                continue;
+            }
+            str += tok;
+            continue;
+        }
+        if (tok == ",") {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            push frame_tokens[depth], {"type": ET_Comma};
+            continue;
+        }
+        if (tok == "=") {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            push frame_tokens[depth], {"type": ET_Eq};
+            continue;
+        }
+        if (tok == '"' || tok == "'") {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            quote = tok;
+            continue;
+        }
+        *string close_ch = FwdParenMap{tok};
+        if (close_ch) {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            ++depth;
+            if (exists max_depth && depth > max_depth) {
+                throw LiteralValueError, sprintf("the text has lists or hashes nested more than %d levels "
+                    "deep", MaxLiteralValueDepth), <LiteralValueErrorInfo>{"reason": "depth"};
+            }
+            push frame_tokens, ();
+            push frame_close, close_ch;
+            push frame_start, ti;
+            continue;
+        }
+        if (depth > 0 && tok == frame_close[depth]) {
+            if (str.val()) {
+                trim str;
+                if (str.val()) {
+                    push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                }
+                str = "";
+            }
+            list<hash<auto>> inner_toks = pop frame_tokens;
+            pop frame_close;
+            int start_ti = pop frame_start;
+            --depth;
+            if (start_ti + 2 < ti && (toks[start_ti + 1] == "%STR" || toks[start_ti + 1] == "%EVAL")
+                    && toks[start_ti + 2] == "=") {
+                string raw_inner = toks[(start_ti + 1) .. (ti - 1)].join("");
+                push frame_tokens[depth], {
+                    "type": tok == "}" ? ET_CurlyBracketString : ET_BracketString,
+                    "val": raw_inner,
+                };
+            } else {
+                push frame_tokens[depth], {
+                    "type": tok == "}" ? ET_CurlyBracketTokens : ET_BracketTokens,
+                    "tokens": inner_toks,
+                    "empty": start_ti + 1 == ti,
+                    "raw_start": start_ti,
+                    "raw_end": ti,
+                };
+            }
+            continue;
+        }
+        if (tok == "$") {
+            if (ti + 1 < ntoks && toks[ti + 1] == "<") {
+                if (str.val()) {
+                    trim str;
+                    if (str.val()) {
+                        push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                    }
+                    str = "";
+                }
+                placeholder = "string";
+                ++ti;
+                continue;
+            }
+            if (ti + 2 < ntoks && toks[ti + 2] == "<" && toks[ti + 1] =~ /^[a-zA-Z0-9]+\z/) {
+                if (str.val()) {
+                    trim str;
+                    if (str.val()) {
+                        push frame_tokens[depth], {"type": ET_RawString, "val": str};
+                    }
+                    str = "";
+                }
+                placeholder = toks[ti + 1];
+                ti += 2;
+                continue;
+            }
+        }
+        str += tok;
     }
 
     if (quote) {
-        throw "PARSE-ERROR", sprintf("Unterminated quoted string in %y", quote + str);
+        string qstr = depth > 0 ? toks[(frame_start[1] + 1) ..].join("") : str;
+        throw "PARSE-ERROR", sprintf("Unterminated quoted string in %y", quote + qstr);
     }
-    if (placeholder) {
+    if (depth > 0) {
+        string rest = toks[(frame_start[1] + 1) ..].join("");
+        trim rest;
+        if (rest.val()) {
+            push frame_tokens[0], {"type": ET_RawString, "val": rest};
+        }
+    } else if (placeholder) {
         throw "PARSE-ERROR", sprintf("Unterminated placeholder in %y", "$" +
             (placeholder == "string" ? "" : placeholder) + "<" + str);
+    } else if (str.val()) {
+        trim str;
+        if (str.val()) {
+            push frame_tokens[0], {"type": ET_RawString, "val": str};
+        }
     }
 
-    trim str;
-    if (str.val())
-        l += ("type": ET_RawString, "val": str);
-
-    return l;
+    return {"tokens": frame_tokens[0], "raw_toks": toks};
 }
 
 # private, non-exported function: tries to evaluate the argument as a Qore expression/value
@@ -1423,63 +1540,69 @@ auto sub parse_to_basic_value(*string arg, *bool literal) {
     if (arg.empty())
         return;
 
-    # see if there is aprocessing cmd
-    if (*list<*string> pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
-        if (pc[0] == "STR")
-            return pc[1];
-        if (literal)
-            throw_literal_eval_error();
-        # must be EVAL
-        return eval_text(pc[1], True).value;
+    int b0 = arg.getByte(0);
+    # see if there is a processing cmd
+    if (b0 == ord("%")) {
+        if (*list<*string> pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
+            if (pc[0] == "STR")
+                return pc[1];
+            if (literal)
+                throw_literal_eval_error();
+            # must be EVAL
+            return eval_text(pc[1], True).value;
+        }
     }
 
-    # see if it's an int
-    {
-        int i = int(arg);
-        if (i == arg)
-            return i;
-    }
+    if ((b0 >= ord("0") && b0 <= ord("9")) || b0 == ord("-") || b0 == ord("+") || b0 == ord(".")) {
+        # see if it's an int
+        {
+            int i = int(arg);
+            if (i == arg)
+                return i;
+        }
 
-    {
-        float f = float(arg);
-        if (f == arg) {
-            return f;
-        } else if (arg =~ /\.[0-9]*0+$/) {
-            string arg0 = arg;
-            arg0 =~ s/0+$//;
-            if (arg0 =~ /\.$/) {
-                arg0 += "0";
-            }
-            if (f == arg0) {
+        {
+            float f = float(arg);
+            if (f == arg) {
                 return f;
+            } else if (arg =~ /\.[0-9]*0+$/) {
+                string arg0 = arg;
+                arg0 =~ s/0+$//;
+                if (arg0 =~ /\.$/) {
+                    arg0 += "0";
+                }
+                if (f == arg0) {
+                    return f;
+                }
             }
         }
-    }
 
-    {
-        number n = number(arg);
-        if (n == arg) {
-            return n;
-        } else if (arg =~ /\.[0-9]*0+$/) {
-            string arg0 = arg;
-            arg0 =~ s/0+$//;
-            if (arg0 =~ /\.$/) {
-                arg0 += "0";
-            }
-            if (n == arg0) {
+        {
+            number n = number(arg);
+            if (n == arg) {
                 return n;
+            } else if (arg =~ /\.[0-9]*0+$/) {
+                string arg0 = arg;
+                arg0 =~ s/0+$//;
+                if (arg0 =~ /\.$/) {
+                    arg0 += "0";
+                }
+                if (n == arg0) {
+                    return n;
+                }
             }
         }
+
+        # see if it's a date/time value
+        if (b0 >= ord("0") && b0 <= ord("9")
+                && arg =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}([-T ][0-5][0-9]:[0-5][0-9](:[0-5][0-9](\.[0-9]+)))?/)
+            return date(arg);
     }
 
     if (arg == "True" || arg == "true")
         return True;
     if (arg == "False" || arg == "false")
         return False;
-
-    # see if it's a date/time value
-    if (arg =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}([-T ][0-5][0-9]:[0-5][0-9](:[0-5][0-9](\.[0-9]+)))?/)
-        return date(arg);
 
     return arg;
 }
@@ -1651,23 +1774,36 @@ public auto sub parse_to_qore_value(string arg) {
 # the parser of parse_to_qore_value() and parse_to_qore_literal_value(): with literal, %EVAL= and the placeholders of
 # locations raise PARSE-ERROR at every level
 auto sub parse_to_qore_value_intern(string arg, bool literal) {
-    # see if there is aprocessing cmd
-    if (*list pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
-        if (pc[0] == "STR")
-            return pc[1];
-        else if (literal)
-            throw_literal_eval_error();
-        else # must be EVAL
-            return eval_text(pc[1], True).value;
+    # see if there is a processing cmd
+    if (arg.size() >= 5 && arg.getByte(0) == ord("%")) {
+        if (*list pc = (arg =~ x/^\%(STR|EVAL)=(.*)$/s)) {
+            if (pc[0] == "STR")
+                return pc[1];
+            else if (literal)
+                throw_literal_eval_error();
+            else # must be EVAL
+                return eval_text(pc[1], True).value;
+        }
     }
 
+    hash<auto> scan = scan_exp_tree(arg, literal ? MaxLiteralValueDepth : NOTHING);
+    return parse_qore_value_tokens(scan.tokens, scan.raw_toks, literal);
+}
+
+# reconstructs the raw text of a token for PARSE-ERROR formatting (error path only)
+auto sub token_err_val(hash<auto> h, *list<string> raw_toks) {
+    if (h.type == ET_BracketTokens || h.type == ET_CurlyBracketTokens) {
+        if (h.empty) {
+            return "";
+        }
+        return raw_toks[(h.raw_start + 1) .. (h.raw_end - 1)].join("");
+    }
+    return h.val;
+}
+
+auto sub parse_qore_value_tokens(list<hash<auto>> l, *list<string> raw_toks, bool literal) {
     # keep "auto" here; recursive closure frames must not leak across calls
     auto v;
-
-    # the scan of the whole text counts every level of its nesting (a level below reads a part of it)
-    list<hash> l = scan_exp(arg, literal ? MaxLiteralValueDepth : NOTHING);
-
-    #map printf("%d: %y: %y, ", $#, EtMap{$1.type}, $1.val), l; printf("\n");
 
     bool do_break;
     bool in_hash;
@@ -1689,14 +1825,26 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
         # get the value
         auto val;
         switch (l[i+2].type) {
+            case ET_BracketTokens: {
+                if (l[i+2].scan_err) {
+                    throw "PARSE-ERROR", l[i+2].scan_err;
+                }
+                val = !l[i+2].empty
+                    ? parse_qore_value_tokens(l[i+2].tokens, raw_toks, literal) : ();
+                break;
+            }
+            case ET_CurlyBracketTokens: {
+                if (l[i+2].scan_err) {
+                    throw "PARSE-ERROR", l[i+2].scan_err;
+                }
+                val = !l[i+2].empty
+                    ? parse_qore_value_tokens(l[i+2].tokens, raw_toks, literal) : {};
+                break;
+            }
             case ET_BracketString: val = !l[i+2].val.empty()
                 ? parse_to_qore_value_intern(l[i+2].val, literal) : (); break;
             case ET_CurlyBracketString: val = !l[i+2].val.empty()
                 ? parse_to_qore_value_intern(l[i+2].val, literal) : {}; break;
-            # a raw string has no "=" (the scanner splits the text at each one outside quotes and brackets), but for
-            # the rest of a text that ends inside a bracket that is not closed: a %EVAL= is a raw string followed by
-            # "=" (a key, refused below, or a value, refused here), the whole text at a level (refused above), or in
-            # such a rest (refused by parse_to_basic_value())
             case ET_RawString: {
                 if (literal && l[i+3].type == ET_Eq && trim(l[i+2].val) == "%EVAL") {
                     throw_literal_eval_error();
@@ -1709,7 +1857,6 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             case ET_Eq: throw "PARSE-ERROR", sprintf("Cannot parse %y after %y", EtMap{ET_Eq}, EtMap{ET_Eq});
             case ET_Placeholder: val = process_placeholder(l[i+2].val.type, l[i+2].val.path, literal); break;
         }
-        #printf("do_eq() i: %d key: %y v: %y val: %y\n", i, key, v, val);
         if (!exists v) {
             v{key} = val;
             in_hash = True;
@@ -1765,7 +1912,8 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
         }
     };
 
-    for (int i = 0; i < l.size(); ++i) {
+    int n = l.size();
+    for (int i = 0; i < n; ++i) {
         hash<auto> h = l[i];
         # get preceding type
         *int pt;
@@ -1776,7 +1924,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             case ET_RawString: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
                 # check next symbol, if it's an "=" sign, then use as a hash key
                 if (l[i+1].type == ET_Eq) {
@@ -1792,12 +1940,27 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
                 do_break = False;
                 break;
             }
+            case ET_CurlyBracketTokens: {
+                if (pt && pt != ET_Comma && pt != ET_Eq) {
+                    throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type},
+                        token_err_val(h, raw_toks), EtMap{pt}, token_err_val(l[i-1], raw_toks));
+                }
+                if (h.scan_err) {
+                    throw "PARSE-ERROR", h.scan_err;
+                }
+                if (h.empty) {
+                    do_val({});
+                } else {
+                    do_val(parse_qore_value_tokens(h.tokens, raw_toks, literal));
+                }
+                do_break = True;
+                break;
+            }
             case ET_CurlyBracketString: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
-                # empty brackets are an empty hash, as after "=" (issue #7897)
                 if (h.val.empty()) {
                     do_val({});
                 } else {
@@ -1806,12 +1969,27 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
                 do_break = True;
                 break;
             }
+            case ET_BracketTokens: {
+                if (pt && pt != ET_Comma && pt != ET_Eq) {
+                    throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type},
+                        token_err_val(h, raw_toks), EtMap{pt}, token_err_val(l[i-1], raw_toks));
+                }
+                if (h.scan_err) {
+                    throw "PARSE-ERROR", h.scan_err;
+                }
+                if (h.empty) {
+                    do_val((), True);
+                } else {
+                    do_val(parse_qore_value_tokens(h.tokens, raw_toks, literal), True);
+                }
+                do_break = True;
+                break;
+            }
             case ET_BracketString: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
-                # empty parentheses are an empty list, as after "=" (issue #7897)
                 if (h.val.empty()) {
                     do_val((), True);
                 } else {
@@ -1823,7 +2001,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             case ET_QuotedString: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
                 # check next symbol, if it's an "=" sign, then use as a hash key
                 if (l[i+1].type == ET_Eq) {
@@ -1852,7 +2030,8 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             }
             case ET_Eq: {
                 if (i) {
-                    throw "PARSE-ERROR", sprintf("cannot parse %y after %y (%y)", EtMap{h.type}, EtMap{l[i-1].type}, h.val);
+                    throw "PARSE-ERROR", sprintf("cannot parse %y after %y (%y)", EtMap{h.type}, EtMap{l[i-1].type},
+                        h.val);
                 } else {
                     throw "PARSE-ERROR", sprintf("cannot parse %y at the beginning of the expression", EtMap{h.type});
                 }
@@ -1860,7 +2039,7 @@ auto sub parse_to_qore_value_intern(string arg, bool literal) {
             case ET_Placeholder: {
                 if (pt && pt != ET_Comma && pt != ET_Eq) {
                     throw "PARSE-ERROR", sprintf("cannot parse %y (%y) after %y (%y)", EtMap{h.type}, h.val,
-                        EtMap{pt}, l[i-1].val);
+                        EtMap{pt}, token_err_val(l[i-1], raw_toks));
                 }
                 do_val(process_placeholder(h.val.type, h.val.path, literal));
                 do_break = False;

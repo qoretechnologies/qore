@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.3";
+    version = "1.4";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -228,6 +228,14 @@ module McpServerHandler {
     \c subscriptions/listen stream, which only the streams of the owner get.  A task of another owner gets exactly
     the same answer as a task ID that does not exist, so a caller cannot find out whether another caller's task
     exists.  A task resumed by \c tasks/update runs with the request context of its creator.
+
+    Modern (stateless) tasks are stored in a shared store bounded by two configurable limits: 100 stored tasks in
+    total (set with @ref McpServerHandler::McpServerHandler::setMaxTasks() "setMaxTasks()") and 25 stored tasks per
+    caller (set with @ref McpServerHandler::McpServerHandler::setMaxTasksPerCaller() "setMaxTasksPerCaller()", keyed
+    by @ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()").  A modern request without an
+    authenticated principal has no owner identity, so all unauthenticated callers share a single per-caller quota of
+    25 tasks.  Finished tasks remain in the store and count toward both quotas until their TTL (5 minutes by default)
+    expires.
 
     An application that identifies its callers in another way, such as by tenant, reimplements
     @ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()" to return its owner identity, and
@@ -413,6 +421,19 @@ hash<auto> sub myTool(*hash<auto> args) {
     - a message body under a key that is not one of the body keys above is masked only by keyword
 
     @section McpServerHandler_relnotes McpServerHandler Release Notes
+
+    @subsection McpServerHandler_1_4 McpServerHandler v1.4
+    - added per-caller (default 25) and total (default 100) stored task limits for modern MCP tasks so one caller
+      cannot exhaust the shared task store for other callers; modern requests without an authenticated principal have
+      no owner identity and therefore share a single 25-task per-caller quota, and finished tasks count toward both
+      quotas until their TTL (5 minutes by default) expires; added
+      @ref McpServerHandler::McpServerHandler::setMaxTasks() "setMaxTasks()",
+      @ref McpServerHandler::McpServerHandler::getMaxTasks() "getMaxTasks()",
+      @ref McpServerHandler::McpServerHandler::setMaxTasksPerCaller() "setMaxTasksPerCaller()",
+      @ref McpServerHandler::McpServerHandler::getMaxTasksPerCaller() "getMaxTasksPerCaller()",
+      @ref McpServerHandler::McpServerHandler::setMaxTasksPerSession() "setMaxTasksPerSession()", and
+      @ref McpServerHandler::McpServerHandler::getMaxTasksPerSession() "getMaxTasksPerSession()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9783">issue 9783</a>)
 
     @subsection McpServerHandler_1_3 McpServerHandler v1.3
     - the server-sent event connections and subscription streams, and the types of the generated tool schemas, are
