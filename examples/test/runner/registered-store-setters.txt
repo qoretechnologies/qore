@@ -2,6 +2,10 @@
 # check, and why; see test_registered_store_setters.py (qore#6948).  Format: <category> <path> <Class::method(types)> - <reason>
 # Methods whose parameters hold only plain data, or none, are listed too (one by one for Program and Expression,
 # whose methods can attach code by name; by a class entry, "class <path> <Class> - <reason>", for the others).
+class lib/QC_AbstractHttpPollConnection.qpp AbstractHttpPollConnection - its methods with plain data wait for or read the state, or mark the connection as draining: they store nothing
+open lib/QC_AbstractHttpPollConnection.qpp AbstractHttpPollConnection::onConnectionReady() - qore#9746: removes the notifiers without a check that the object is registered
+open lib/QC_AbstractHttpPollConnection.qpp AbstractHttpPollConnection::registerReadyNotifier(EventNotifier[QoreEventNotifier]) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_AbstractHttpPollConnection.qpp AbstractHttpPollConnection::setClosed() - qore#9746: removes the notifiers without a check that the object is registered
 class lib/QC_Channel.qpp Channel - its methods with plain data receive values or read state: they store nothing
 open lib/QC_Channel.qpp Channel::send(T, timeout) - qore#9746: stores its argument without a check that the object is registered
 open lib/QC_Channel.qpp Channel::trySend(T) - qore#9746: stores its argument without a check that the object is registered
@@ -19,6 +23,42 @@ class lib/QC_HashListReverseIterator.qpp HashListReverseIterator - its methods w
 class lib/QC_HashPairIterator.qpp HashPairIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
 class lib/QC_HashPairReverseIterator.qpp HashPairReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
 class lib/QC_HashReverseIterator.qpp HashReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
+class lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase - its methods with plain data run the I/O of the operation, send text or binary data, set limits and timeouts or read state: they keep no code and name none
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::abort() - qore#9746: removes the values of the requests without a check that the object is registered
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::cancelStream(int) - qore#9746: removes the values of the request without a check that the object is registered
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::installEventStreamState(int, Queue[Queue], *EventNotifier[QoreEventNotifier], *data) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::installSseState(int, Queue[Queue], *EventNotifier[QoreEventNotifier], *data) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::setProtocolSwitchedListener(object) - qore#9746: stores its argument without a check that the object is registered
+transient lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::setTrailers(*hash<string, string>) - the hash holds only strings, which are kept as the trailer text of the request
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::submitRequest(string, string, *hash<auto>, *data, Promise[QorePromise], int) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::submitRequestSse(string, string, *hash<auto>, *data, Queue[Queue], int, *EventNotifier[QoreEventNotifier]) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::submitRequestStreaming(string, string, *hash<auto>, *data, object, int, bool, bool, *EventNotifier[QoreEventNotifier], bool) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http1ClientPollOperationBase.qpp Http1ClientPollOperationBase::submitRequestWithNotifier(string, string, *hash<auto>, *data, Promise[QorePromise], EventNotifier[QoreEventNotifier], int) - qore#9746: stores its argument without a check that the object is registered
+class lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase - its methods with plain data run the I/O of the operation, send text or binary data, set limits and timeouts or read state: they keep no code and name none
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::abort() - qore#9746: removes the values of the requests without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::cancelStream(int) - qore#9746: removes the values of the request without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::clearStreamQueues() - qore#9746: removes queues without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::installEventStreamState(int, Queue[Queue], *EventNotifier[QoreEventNotifier], *data) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::installFrameState(int, Queue[Queue], *data, int) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::installSseState(int, Queue[Queue], *EventNotifier[QoreEventNotifier], *data) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::registerStreamQueue(int, Queue[Queue], *EventNotifier[QoreEventNotifier]) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::submitRequest(string, string, *hash<auto>, *data, Promise[QorePromise], int) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::submitRequestSse(string, string, *hash<auto>, *data, Queue[Queue], int, *EventNotifier[QoreEventNotifier]) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::submitRequestStreaming(string, string, *hash<auto>, *data, object, int, bool, *EventNotifier[QoreEventNotifier], bool) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http2ClientPollOperationBase.qpp Http2ClientPollOperationBase::submitRequestWithNotifier(string, string, *hash<auto>, *data, Promise[QorePromise], EventNotifier[QoreEventNotifier], int) - qore#9746: stores its argument without a check that the object is registered
+class lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase - its methods with plain data run the I/O of the operation, send text or binary data, set limits and timeouts or read state: they keep no code and name none
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::abort() - qore#9746: removes the values of the requests without a check that the object is registered
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::cancelStream(int) - qore#9746: removes the values of the request without a check that the object is registered
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::installEventStreamState(int, Queue[Queue], *EventNotifier[QoreEventNotifier], *data) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::installFrameState(int, Queue[Queue], *data, int) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::installSseState(int, Queue[Queue], *EventNotifier[QoreEventNotifier], *data) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::registerStreamWithChannel(int, object, *EventNotifier[QoreEventNotifier], bool) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::registerStreamWithPromise(int, Promise[QorePromise]) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::registerStreamWithPromiseAndNotifier(int, Promise[QorePromise], EventNotifier[QoreEventNotifier]) - qore#9746: stores its argument without a check that the object is registered
+open lib/QC_Http3ClientPollOperationBase.qpp Http3ClientPollOperationBase::registerStreamWithQueue(int, Queue[Queue], *EventNotifier[QoreEventNotifier]) - qore#9746: stores its argument without a check that the object is registered
+class lib/QC_HttpClientConnectionBase.qpp HttpClientConnectionBase - its methods with plain data set or read the state, the times and the stream counters of the connection: they keep no code and name none
+uses lib/QC_HttpClientConnectionBase.qpp HttpClientConnectionBase::tryReservePendingStream(object, int) - reads the active streams of the poll operation given and stores only a counter
+class lib/QC_HttpClientPingPollOperationBase.qpp HttpClientPingPollOperationBase - its methods with plain data run the I/O of the operation, send text or binary data, set limits and timeouts or read state: they keep no code and name none
 class lib/QC_ListHashIterator.qpp ListHashIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
 class lib/QC_ListHashReverseIterator.qpp ListHashReverseIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
 class lib/QC_ListIterator.qpp ListIterator - its methods with plain data move the iterator or read the value at its position: they store nothing
@@ -227,3 +267,4 @@ gated lib/QC_SandboxManager.qpp SandboxManager::clearInterrupt() - a SandboxMana
 plain lib/QC_Socket.qpp Socket::clearStats() - clears counters, plain data; no value that names code is removed
 class lib/QC_SocketPollOperation.qpp SocketPollOperation - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
 class lib/QC_SocketPollOperationBase.qpp SocketPollOperationBase - its methods with plain data run the I/O of the operation, set limits and timeouts or read state: they keep no code and name none
+class lib/QC_WebSocketClientPollOperationBase.qpp WebSocketClientPollOperationBase - its methods with plain data run the I/O of the operation, send text or binary data, set limits and timeouts or read state: they keep no code and name none

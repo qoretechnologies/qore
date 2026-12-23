@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires DataProvider
+%requires ProviderIndexUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%try-module json
+%define NoJson
+%endtry
+
+%ifndef NoJson
+%requires RestClientIo
+%requires OpenSearchLoggerAppender
+%requires ElasticSearchLoggerAppender
+%endif
+
+%exec-class SandboxRegisteredSearchAppendersTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! a logger of the host that holds a value
+class ValueLogger inherits Logger {
+    public {
+        auto v;
+    }
+
+    constructor(string name, LoggerLevel level) : Logger(name, level) {
+    }
+}
+
+#! answers the bulk requests of an appender; holds each one while "hold" is set
+class BulkHandler inherits AbstractHttpRequestHandler {
+    public {
+        bool hold = False;
+        #! gets the protocol of each bulk request: "1.1", "2.0" or "3.0"
+        Queue entered();
+        #! releases one held request for each value
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        entered.push(cx."header-info".http3 ? "3.0" : (cx."header-info".http2 ? "2.0" : "1.1"));
+        if (hold) {
+            release.get(HangGuard);
+        }
+        return makeResponse(200, "{\"errors\": false, \"items\": []}", {"Content-Type": "application/json"});
+    }
+}
+
+#! Loggers with an appender that sends its events over HTTP are set as process-wide loggers of the host (#9868)
+class SandboxRegisteredSearchAppendersTest inherits QUnit::Test {
+    private {
+        #! the number of new loggers that are set while other threads send with them, for each protocol
+        const TrafficRounds = 10;
+
+        #! the number of threads that send
+        const Senders = 4;
+
+        #! a guard for the repetition of a busy publication
+        const MaxAttempts = 100000;
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredSearchAppendersTest", "1.0", \ARGV) {
+        addTestCase("OpenSearch", \openSearchTest());
+        addTestCase("Elasticsearch", \elasticSearchTest());
+        set_return_value(main());
+    }
+
+    openSearchTest() {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%else
+        check("OpenSearch", LoggerAppender sub (hash<auto> opts) {
+            return new OpenSearchLoggerAppender("test", new LoggerLayoutPattern("%m"), opts);
+        });
+%endif
+    }
+
+    elasticSearchTest() {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%else
+        check("Elasticsearch", LoggerAppender sub (hash<auto> opts) {
+            return new ElasticSearchLoggerAppender("test", new LoggerLayoutPattern("%m"), opts);
+        });
+%endif
+    }
+
+%ifndef NoJson
+    private check(string name, code make) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelFatal())});
+        BulkHandler handler();
+        server.setDefaultHandler("bulk", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": Option::HAVE_HTTP3,
+        }).port;
+        on_exit {
+            handler.hold = False;
+            handler.release.push(True);
+            server.stop();
+        }
+        server.waitForAsyncIo();
+
+        hash<auto> versions = {
+            "1.1": {"http_version": "1.1"},
+            "2.0": {"http_version": "2.0"},
+        };
+        if (Option::HAVE_HTTP3) {
+            versions."3.0" = {"protocol": "h3"};
+        }
+        foreach hash<auto> i in (versions.pairIterator()) {
+            string version = i.key;
+            string label = name + " HTTP/" + version;
+            # a new appender for each state, so that each has a first registration
+            code new_appender = object sub () {
+                object appender = make(i.value + {
+                    "url": sprintf("https://127.0.0.1:%d", port),
+                    "index": "test",
+                    "accept_all_certs": True,
+                    "ssl_verify_cert": False,
+                    # only the test flushes
+                    "batch_size": 100000,
+                    "flush_interval_ms": 3600000,
+                });
+                appender.open();
+                return appender;
+            };
+            notUsed(new_appender(), label);
+            pooledConnection(new_appender(), handler, version, label);
+            requestInProgress(new_appender(), handler, version, label);
+            foreach int round in (xrange(TrafficRounds)) {
+                traffic(new_appender(), handler, sprintf("%s, traffic %d", label, round));
+            }
+            tenantValue(new_appender(), label);
+        }
+    }
+
+    #! an appender that sent nothing yet
+    private notUsed(object appender, string label) {
+        on_exit appender.close();
+        setLoggers(getLogger(appender), label + ": not used");
+    }
+
+    #! an appender whose connection is idle in the pool of its client
+    private pooledConnection(object appender, BulkHandler handler, string version, string label) {
+        on_exit appender.close();
+        Logger logger = getLogger(appender);
+        logger.fatal("first");
+        appender.flush();
+        assertEq(version, handler.entered.get(HangGuard), label);
+        setLoggers(logger, label + ": a pooled connection");
+        logger.fatal("second");
+        appender.flush();
+        assertEq(version, handler.entered.get(HangGuard), label + ": still sends");
+    }
+
+    #! another thread waits for the response of a request
+    private requestInProgress(object appender, BulkHandler handler, string version, string label) {
+        on_exit appender.close();
+        Logger logger = getLogger(appender);
+        handler.hold = True;
+        logger.fatal("held");
+        Counter done(1);
+        *hash<auto> err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                appender.flush();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        }();
+        {
+            on_exit {
+                handler.hold = False;
+                handler.release.push(True);
+                assertEq(0, done.waitForZero(HangGuard), label + ": the request ended");
+            }
+            assertEq(version, handler.entered.get(HangGuard), label);
+            setLoggers(logger, label + ": in the middle of a request");
+            # the request still waits for its response: the setters did not wait for it
+            assertEq(1, done.getCount(), label);
+        }
+        assertNothing(err, label);
+    }
+
+    #! other threads log and send without a pause
+    private traffic(object appender, BulkHandler handler, string label) {
+        on_exit appender.close();
+        Logger logger = getLogger(appender);
+        Counter stop(1);
+        Counter started(Senders);
+        Counter done(Senders);
+        Queue errors();
+        code send = sub () {
+            bool signaled = False;
+            on_exit {
+                if (!signaled) {
+                    started.dec();
+                }
+                done.dec();
+            }
+            try {
+                while (stop.getCount()) {
+                    logger.fatal("event");
+                    appender.flush();
+                    if (!signaled) {
+                        signaled = True;
+                        started.dec();
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex);
+            }
+        };
+        map background send(), xrange(Senders);
+        {
+            on_exit {
+                stop.dec();
+                assertEq(0, done.waitForZero(HangGuard), label + ": the senders ended");
+            }
+            assertEq(0, started.waitForZero(HangGuard), label + ": the senders started");
+            setLoggers(logger, label);
+            assertEq(Senders, done.getCount(), label + ": the senders ran meanwhile");
+        }
+        assertTrue(errors.empty(), label + ": no sender failed");
+        handler.entered.clear();
+    }
+
+    #! a logger of the host that holds sandboxed code is still refused, for that code
+    private tenantValue(object appender, string label) {
+        on_exit appender.close();
+        Program tenant(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.parse("code sub get() { return int sub () { return 1; }; }", "tenant");
+        ValueLogger logger("test", LoggerLevel::getLevelFatal());
+        logger.addAppender(appender);
+        logger.v = tenant.callFunction("get");
+        assertThrows("DATA-PROVIDER-CALLBACK-ERROR", sub () { DataProvider::setGlobalLogger(logger); }, NOTHING, label);
+        assertThrows("PROVIDER-INDEX-REGISTRATION-DENIED", sub () { ProviderIndexUtil::setGlobalLogger(logger); },
+            NOTHING, label);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { setIoLogger(logger); }, NOTHING, label);
+        logger.v = 1;
+        setLoggers(logger, label + ": the code was removed");
+    }
+
+    #! no message of the process itself goes to the appender
+    private Logger getLogger(object appender) {
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        logger.addAppender(appender);
+        return logger;
+    }
+
+    #! sets the logger as each process-wide logger, sets it again, and removes it
+    private setLoggers(Logger logger, string label) {
+        *LoggerInterfaceBase old = AsyncIoController::getLogger();
+        on_exit {
+            AsyncIoController::setLogger(old);
+            DataProvider::setGlobalLogger();
+            ProviderIndexUtil::setGlobalLogger();
+        }
+        foreach string step in ("first", "update") {
+            try {
+                DataProvider::setGlobalLogger(logger);
+                ProviderIndexUtil::setGlobalLogger(logger);
+                setIoLogger(logger);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("%s: %s: %s: %s", label, step, ex.err, ex.desc));
+            }
+            assertTrue(logger == AsyncIoController::getLogger(), label + ": " + step);
+            assertTrue(logger == ProviderIndexUtil::getGlobalLogger(), label + ": " + step);
+        }
+    }
+
+    #! sets the logger of the I/O controller
+    /** this publication waits for no lock: it is refused as busy while another thread uses the logger, and repeated
+    */
+    private static setIoLogger(Logger logger) {
+        for (int i = 1; ; ++i) {
+            try {
+                AsyncIoController::setLogger(logger);
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SANDBOX-REGISTRATION-BUSY" || i == MaxAttempts) {
+                    rethrow;
+                }
+            }
+        }
+    }
+%endif
+}

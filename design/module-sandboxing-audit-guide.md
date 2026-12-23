@@ -667,7 +667,9 @@ judged by the rule that the class declares, and refused without one (fails close
   registration does not read its private data, as for a class with no rule
 - the private data of any other class makes its object refused to code that a sandbox governs, with an exception
   that names the class and says that its private data cannot be walked;
-  `examples/test/runner/test_private_data_rules.py` lists those classes
+  `examples/test/runner/test_private_data_rules.py` lists those classes with the reason and fails for any other class
+  without a rule.  A registration of code that no sandbox governs refuses such an object too, and every object that
+  reaches one, so a class that loggers, servers or clients keep needs a rule (qore#9868)
 
 The poll operation classes share one visitor, `qore_poll_operation_check_values()` (`lib/QorePollOperationValues.cpp`,
 qore#9732), so that host code can register an object that reaches a running `HttpServer`.  They are not registrable:
@@ -697,7 +699,8 @@ Three gaps remain:
 - the visitor of `Socket`, `qore_socket_check_values()`, gives the event and warning queues and their arguments, but not
   the queues that `Socket::registerQuicDatagramQueue()`, `registerQuicConnectStreamQueue()` and
   `registerQuicConnectStreamFrameState()` give to a QUIC session of the socket, nor the streams that a session sends: a
-  value in them is not judged (qore#9742)
+  value in them is not judged (qore#9742).  The datagram queue that an HTTP/3 stream handle of `HttpClientIo` gives to
+  the session of its client connection is one of them; the handle makes it, and it gets only binary data
 - an operation that keeps a socket without its object (the listening socket of `HttpAcceptPollOperationBase` once the
   inner accept operation is gone, for example) gives the values of the socket, but the `Socket` object itself is not
   judged, so code that kept that object can still change the socket
@@ -707,9 +710,29 @@ A running server also reaches a `Channel` (the event channel of an SSE stream): 
 `qore_channel_check_values()`, gives the values sent and not yet received, and it is not registrable either, as
 `send()` stores values without the check of a registered object.
 
-The client operations (HTTP/1, HTTP/2, HTTP/3, WebSocket, ping, FTP), `PollPipeline` and `FilePollOperation` declare no
-rule yet and stay refused; `test_private_data_rules.py` names them and fails for any other poll operation class
-without the rule.
+The client operations of HTTP/1, HTTP/2, HTTP/3, WebSocket and ping have the same visitor (qore#9868), so that host
+code can register an object that reaches a connection manager with live connections, such as a logger whose appender
+sends its events over HTTP:
+
+- the actions that complete a request implement `QoreAsyncActionValues`: they give the promise, channel, queue and
+  notifier objects of the request.  An action with an event sink, or of another type, is refused.  An action's lock is
+  held while credit is given to the HTTP/2 or QUIC session, whose callbacks take the locks of the streams, so the
+  visitor never takes it with a stream lock held: it takes references to the actions under the stream lock
+  (`QoreAsyncActionCheckRefs`), reads them after the lock is released, and releases the references on a worker, as the
+  last one can run a destructor
+- `AbstractHttpPollConnection` and `HttpClientConnectionBase` have a visitor of their own,
+  `qore_http_poll_connection_check_values()`, which gives the objects of the ready notifiers that are registered.  They
+  are recorded in the connection's link under a lock under which nothing else is locked and no code runs
+- `HttpClientConnectionManagerBase` and `EventNotifier` hold no Qore values (`noQoreValues`); what a connection manager
+  keeps in Qore members is checked with the members
+
+A registration by host code waits for these locks, which are held only for the change of a field, so a request in
+progress does not refuse it.  A publication, such as `AsyncIoController::setLogger()`, waits for no lock: it can be
+refused with `SANDBOX-REGISTRATION-BUSY` while another thread uses the object, as with the locks of object members, and
+can be repeated.
+
+The FTP operations, `PollPipeline` and `FilePollOperation` declare no rule yet and stay refused;
+`test_private_data_rules.py` names them and fails for any other poll operation class without the rule.
 
 The gap (qore#7882): a class whose private data holds Qore values and is not registrable (among them `Socket`,
 `Datasource`, `DatasourcePool`, `HTTPClient`, `ThreadPool`, `Channel`, `Future`/`Promise`, the iterators and `Program`)

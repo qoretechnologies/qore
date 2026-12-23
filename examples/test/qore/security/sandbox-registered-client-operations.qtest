@@ -1,0 +1,614 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - poll operations of live HTTP/1.1, HTTP/2 and HTTP/3/QUIC client connections, read in a walk
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class SandboxRegisteredClientOperationsTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! an object of the host, which the tenant tries to register
+object sub host_operation() {
+    return new HttpClientConnectionBase();
+}
+
+#! returns a closure that captures only the value; one made in a method also captures the test object
+code sub capture(auto v) {
+    return auto sub () { return v; };
+}
+
+#! an object of the host that holds a value
+class Holder {
+    public {
+        auto v;
+    }
+
+    constructor(auto v) {
+        self.v = v;
+    }
+}
+
+#! answers "/ok" at once and holds every other request until it is released
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! gets the path of each held request
+        Queue entered();
+        #! releases one held request for each value
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path != "/ok") {
+            entered.push(cx.raw_path);
+            release.get(HangGuard);
+        }
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! The HTTP client connections and operations in the process-wide registrations of code that no sandbox governs (#9868)
+/** Host code can register an object that reaches a connection manager with live connections, such as a logger whose
+    appender sends its events with a REST client, whatever the connections do at that moment; a value of sandboxed code
+    in a connection or an operation is still refused, for that value.
+*/
+class SandboxRegisteredClientOperationsTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+        int key_seq = 0;
+        #! the sandboxed Program that makes the refused values
+        Program tenant;
+
+        #! the number of registrations made while requests run
+        const LiveRounds = 200;
+
+        #! the number of connections closed while they are registered
+        const CloseRounds = 20;
+
+        #! the number of threads that submit requests on one connection manager
+        const Submitters = 4;
+    }
+
+    public {
+        const TenantSource = "
+# holds no value, but runs the code of the sandboxed Program
+class TenantNotifier inherits EventNotifier {
+}
+
+code sub tenant_closure() {
+    return int sub () { return 1; };
+}
+
+object sub tenant_object(string kind) {
+    switch (kind) {
+        case 'promise': return new Promise();
+        case 'notifier': return new TenantNotifier();
+        case 'plain_notifier': return new EventNotifier();
+        case 'queue': return new Queue();
+        case 'manager': return new HttpClientConnectionManagerBase();
+        case 'connection': return new HttpClientConnectionBase();
+        case 'websocket': return new WebSocketClientPollOperationBase(new Socket());
+    }
+    throw 'KIND', kind;
+}
+
+string sub register(string key) {
+    try {
+        auto v = SandboxManager::callDetached(auto sub () { return host_operation(); });
+        set_app_registry(key, v);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredClientOperationsTest", "1.0", \ARGV) {
+        tenant = makeTenant();
+
+        addTestCase("connection managers: before, between and in the middle of requests", \managerTest());
+        addTestCase("many registrations while threads submit requests: none is refused", \busyManagerTest());
+        addTestCase("registrations while the connections close", \closingManagerTest());
+
+        addTestCase("a connection that is not ready: the notifiers", \connectionNotifierTest());
+        addTestCase("HTTP/1.1 operation: the values of requests", \h1ValuesTest());
+        addTestCase("HTTP/2 operation: the values of requests and stream queues", \h2ValuesTest());
+        addTestCase("HTTP/2 operation: a stream queue that is not applied yet", \h2PendingTest());
+        addTestCase("HTTP/2 operation: the queue of a frame decoder", \frameStateTest());
+        addTestCase("HTTP/3 operation: the values of requests", \h3ValuesTest());
+        addTestCase("WebSocket operation", \webSocketTest());
+        addTestCase("ping operation: the inner operation", \pingTest());
+
+        addTestCase("objects that sandboxed code created are refused", \tenantObjectsTest());
+        addTestCase("sandboxed code cannot register an operation", \governedCallerTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    #! ----- live connections -----
+
+    managerTest() {
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+        foreach string proto in (protocols(env)) {
+            HttpClientConnectionManager mgr = getManager(proto);
+            on_exit mgr.closeAll();
+            assertAccepted(mgr, proto + ": not used");
+            assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code, proto);
+            assertAccepted(mgr, proto + ": an idle connection");
+            # a request whose response has not started
+            on_exit env.handler.release.push(True);
+            HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+            stream.startStreaming("GET", "/hold-" + proto);
+            assertEq("/hold-" + proto, env.handler.entered.get(HangGuard));
+            assertAccepted(mgr, proto + ": a request in progress");
+            assertAccepted(stream, proto + ": the stream of the request");
+            assertAccepted(new Holder({"list": (mgr,)}), proto + ": in a member of an object");
+        }
+    }
+
+    busyManagerTest() {
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+        foreach string proto in (protocols(env)) {
+            HttpClientConnectionManager mgr = getManager(proto);
+            on_exit mgr.closeAll();
+            whileRequestsRun(env, mgr, sub () {
+                foreach int i in (xrange(LiveRounds)) {
+                    assertAccepted(mgr, sprintf("%s, round %d", proto, i));
+                }
+                # the check that setters of modules make
+                map SandboxManager::checkProcessWideRegistrationOf("test", mgr), xrange(LiveRounds - 1);
+            });
+            assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code, proto + ": still serves");
+        }
+    }
+
+    closingManagerTest() {
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+        foreach string proto in (protocols(env)) {
+            foreach int i in (xrange(CloseRounds)) {
+                HttpClientConnectionManager mgr = getManager(proto);
+                on_exit mgr.closeAll();
+                assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code, proto);
+                Counter start(1);
+                Counter done(1);
+                *hash<auto> err;
+                background sub () {
+                    on_exit done.dec();
+                    try {
+                        start.waitForZero(HangGuard);
+                        mgr.closeAll();
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex;
+                    }
+                }();
+                start.dec();
+                assertAccepted(mgr, sprintf("%s: closing, round %d", proto, i));
+                assertEq(0, done.waitForZero(HangGuard), "the connections are closed");
+                assertNothing(err);
+                assertAccepted(mgr, sprintf("%s: closed, round %d", proto, i));
+            }
+        }
+    }
+
+    #! ----- fields that hold values of other code -----
+
+    connectionNotifierTest() {
+        foreach hash<auto> i in ({
+            "AbstractHttpPollConnection": object sub () { return new AbstractHttpPollConnection(); },
+            "HttpClientConnectionBase": object sub () { return new HttpClientConnectionBase(); },
+        }.pairIterator()) {
+            foreach string how in ("onConnectionReady", "setClosed") {
+                object conn = i.value();
+                assertAccepted(conn, i.key + ": no notifier");
+                assertTrue(conn.registerReadyNotifier(new EventNotifier()));
+                assertAccepted(conn, i.key + ": a notifier of the host");
+                assertTrue(conn.registerReadyNotifier(tenant.callFunction("tenant_object", "notifier")));
+                assertRefused(conn, i.key + ": a notifier of sandboxed code", "TenantNotifier");
+                # the connection gives its notifiers up
+                call_object_method(conn, how);
+                assertAccepted(conn, i.key + ": after " + how);
+            }
+        }
+    }
+
+    h1ValuesTest() {
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+
+        # each value on a connection of its own, as a connection has one request at a time
+        code with_op = sub (string label, code call) {
+            HttpClientConnectionManager mgr = getManager("h1");
+            on_exit mgr.closeAll();
+            HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+            Http1ClientPollOperationBase op = getOperation(stream);
+            assertAccepted(op, label + ": no request");
+            call(op);
+        };
+
+        with_op("channel", sub (Http1ClientPollOperationBase op) {
+            Channel ch(4);
+            int sid = op.submitRequestStreaming("GET", "/hold", {"host": "x"}, NOTHING, ch, 1);
+            checkValue(op, "channel", sub (auto v) { ch.send(v); });
+            op.cancelStream(sid);
+        });
+        with_op("queue", sub (Http1ClientPollOperationBase op) {
+            Queue q();
+            int sid = op.submitRequestSse("GET", "/hold", {"host": "x"}, NOTHING, q, 1);
+            checkValue(op, "queue", sub (auto v) { q.push(v); });
+            op.cancelStream(sid);
+        });
+        with_op("promise", sub (Http1ClientPollOperationBase op) {
+            int sid = op.submitRequest("GET", "/hold", {"host": "x"}, NOTHING, new Promise(), 1);
+            assertAccepted(op, "a promise of the host");
+            op.cancelStream(sid);
+        });
+        with_op("tenant promise", sub (Http1ClientPollOperationBase op) {
+            Promise p = tenant.callFunction("tenant_object", "promise");
+            int sid = op.submitRequest("GET", "/hold", {"host": "x"}, NOTHING, p, 1);
+            assertRefused(op, "a promise of sandboxed code", "Promise");
+            op.cancelStream(sid);
+        });
+        with_op("tenant promise with notifier", sub (Http1ClientPollOperationBase op) {
+            Promise p = tenant.callFunction("tenant_object", "promise");
+            int sid = op.submitRequestWithNotifier("GET", "/hold", {"host": "x"}, NOTHING, p, new EventNotifier(), 1);
+            assertRefused(op, "a promise of sandboxed code, with a notifier", "Promise");
+            op.cancelStream(sid);
+        });
+        with_op("tenant notifier", sub (Http1ClientPollOperationBase op) {
+            EventNotifier n = tenant.callFunction("tenant_object", "notifier");
+            int sid = op.submitRequestStreaming("GET", "/hold", {"host": "x"}, NOTHING, new Channel(4), 1, False, False,
+                n);
+            assertRefused(op, "a notifier of sandboxed code", "TenantNotifier");
+            op.cancelStream(sid);
+        });
+        with_op("listener", sub (Http1ClientPollOperationBase op) {
+            op.setProtocolSwitchedListener(new Holder(1));
+            assertAccepted(op, "a listener of the host");
+            op.setProtocolSwitchedListener(new Holder(closure()));
+            assertRefused(op, "a listener that holds sandboxed code");
+            op.setProtocolSwitchedListener(new Holder(1));
+            assertAccepted(op, "the listener was replaced");
+        });
+    }
+
+    h2ValuesTest() {
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+        HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code);
+        HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+        Http2ClientPollOperationBase op = getOperation(stream);
+        hash<auto> hdr = {"host": "127.0.0.1"};
+
+        Channel ch(4);
+        int sid = op.submitRequestStreaming("GET", "/hold", hdr, NOTHING, ch, 100);
+        checkValue(op, "channel", sub (auto v) { ch.send(v); });
+        assertTrue(op.cancelStream(sid));
+        assertAccepted(op, "the request with the channel was canceled");
+
+        Queue q();
+        sid = op.submitRequestSse("GET", "/hold", hdr, NOTHING, q, 100);
+        checkValue(op, "queue", sub (auto v) { q.push(v); });
+        op.cancelStream(sid);
+
+        sid = op.submitRequest("GET", "/hold", hdr, NOTHING, tenant.callFunction("tenant_object", "promise"), 100);
+        assertRefused(op, "a promise of sandboxed code", "Promise");
+        op.cancelStream(sid);
+
+        sid = op.submitRequestWithNotifier("GET", "/hold", hdr, NOTHING,
+            tenant.callFunction("tenant_object", "promise"), new EventNotifier(), 100);
+        assertRefused(op, "a promise of sandboxed code, with a notifier", "Promise");
+        op.cancelStream(sid);
+        assertAccepted(op, "no request");
+
+        # the queue of an open stream, which the operation holds until the stream ends
+        on_exit env.handler.release.push(True);
+        sid = op.submitRequestStreaming("GET", "/hold-stream", hdr, NOTHING, new Channel(4), 100);
+        waitEntered(env, "/hold-stream");
+        Queue sq();
+        op.registerStreamQueue(sid, sq, new EventNotifier());
+        checkValue(op, "stream queue", sub (auto v) { sq.push(v); });
+        assertRefused(mgr, "the connection manager of the operation");
+        op.registerStreamQueue(sid, new Queue(), tenant.callFunction("tenant_object", "notifier"));
+        assertRefused(op, "the notifier of a stream queue", "TenantNotifier");
+        op.registerStreamQueue(sid, new Queue());
+        # the I/O thread releases the registration that it replaces when it applies the new one
+        op.cancelStream(sid);
+    }
+
+    #! the queue of a stream whose registration the I/O thread has not applied yet
+    h2PendingTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_h2_client_hold_stream_registrations()");
+        }
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+        HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code);
+        HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+        Http2ClientPollOperationBase op = getOperation(stream);
+        call_function("dbg_h2_client_hold_stream_registrations", True);
+        on_exit call_function("dbg_h2_client_hold_stream_registrations", False);
+        Queue q();
+        op.registerStreamQueue(1001, q, new EventNotifier());
+        checkValue(op, "pending stream queue", sub (auto v) { q.push(v); });
+    }
+
+    #! the queue that a WebSocket frame decoder fills
+    frameStateTest() {
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+        HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code);
+        HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+        Http2ClientPollOperationBase op = getOperation(stream);
+        on_exit env.handler.release.push(True);
+        int sid = op.submitRequestStreaming("GET", "/hold-frames", {"host": "127.0.0.1"}, NOTHING, new Channel(4),
+            100);
+        waitEntered(env, "/hold-frames");
+        Queue q();
+        op.installFrameState(sid, q);
+        checkValue(op, "frame queue", sub (auto v) { q.push(v); });
+        op.cancelStream(sid);
+    }
+
+    h3ValuesTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+        HttpClientConnectionManager mgr = getManager("h3");
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code);
+        HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+        Http3ClientPollOperationBase op = getOperation(stream);
+
+        # registered for streams that no request opened, which get no response
+        Channel ch(4);
+        op.registerStreamWithChannel(40000, ch);
+        checkValue(op, "channel", sub (auto v) { ch.send(v); });
+        op.cancelStream(40000);
+
+        Queue q();
+        op.registerStreamWithQueue(40004, q);
+        checkValue(op, "queue", sub (auto v) { q.push(v); });
+        op.cancelStream(40004);
+
+        op.registerStreamWithPromise(40008, tenant.callFunction("tenant_object", "promise"));
+        assertRefused(op, "a promise of sandboxed code", "Promise");
+        op.cancelStream(40008);
+
+        op.registerStreamWithPromiseAndNotifier(40012, tenant.callFunction("tenant_object", "promise"),
+            new EventNotifier());
+        assertRefused(op, "a promise of sandboxed code, with a notifier", "Promise");
+        op.cancelStream(40012);
+        assertAccepted(op, "no request");
+    }
+
+    webSocketTest() {
+        WebSocketClientPollOperationBase op(new Socket());
+        assertAccepted(op, "no frame");
+        op.sendText("abc");
+        assertAccepted(op, "a frame to send");
+    }
+
+    pingTest() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        code make = object sub (*code on_complete) {
+            return new HttpClientPingPollOperationBase(new DelegatingPollOperation(listener.startPollAccept(),
+                on_complete), 200, 299, "TEST-ERROR");
+        };
+        assertAccepted(make(), "control");
+        assertRefused(make(closure()), "inner operation");
+    }
+
+    #! ----- creators and callers that stay refused -----
+
+    tenantObjectsTest() {
+        foreach hash<auto> i in ({
+            "connection": "HttpClientConnectionBase",
+            # judged for its socket first
+            "websocket": "Socket",
+            "promise": "Promise",
+        }.pairIterator()) {
+            assertRefused(tenant.callFunction("tenant_object", i.key), i.value, "'" + i.value
+                + "' .*created by sandboxed");
+        }
+        # a class that holds no value and has no code of its own is accepted, as a Mutex is; one with code is not
+        assertAccepted(tenant.callFunction("tenant_object", "manager"), "a plain manager");
+        assertAccepted(tenant.callFunction("tenant_object", "plain_notifier"), "a plain notifier");
+        assertRefused(tenant.callFunction("tenant_object", "notifier"), "a notifier with code", "TenantNotifier");
+    }
+
+    governedCallerTest() {
+        assertAccepted(host_operation(), "control: the host registers it");
+        string k = key();
+        string rv = tenant.callFunction("register", k);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", rv);
+        assertRegex("class 'HttpClientConnectionBase'", rv, "the exception names the class");
+        assertNothing(get_app_registry(k));
+    }
+
+    #! ----- helpers -----
+
+    private static Program makeTenant() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.importFunction("host_operation");
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns a new closure of the sandboxed Program
+    private code closure() {
+        return tenant.callFunction("tenant_closure");
+    }
+
+    private string key() {
+        string k = sprintf("q9868-%d-%d", ++key_seq, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! waits until the handler has the given request; a request that was canceled before can come first
+    private static waitEntered(hash<auto> env, string path) {
+        while (env.handler.entered.get(HangGuard) != path) {
+        }
+    }
+
+    #! returns the operation of the connection of a stream, once the connection is ready
+    private static object getOperation(HttpClientStreamHandle stream) {
+        HttpClientConnection conn = stream.getConnection();
+        if (!conn.waitForReady(HangGuard)) {
+            throw "TEST-ERROR", "the connection is not ready";
+        }
+        return conn.getPollOperation();
+    }
+
+    #! the operation is accepted with a value of the host and refused with one of sandboxed code
+    private checkValue(object op, string label, code store) {
+        assertAccepted(op, label + ": empty");
+        store({"a": 1});
+        assertAccepted(op, label + ": a value of the host");
+        store({"a": closure()});
+        assertRefused(op, label + ": sandboxed code");
+    }
+
+    #! host code registers a closure that captures the value
+    private assertAccepted(auto v, string label) {
+        string k = key();
+        try {
+            set_app_registry(k, capture(v));
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: the registration was refused: %s: %s", label, ex.err, ex.desc));
+        }
+        assertTrue(exists get_app_registry(k), label + ": registered");
+        set_app_registry(k, NOTHING);
+    }
+
+    #! host code cannot register the value, for what it holds, and not as private data that the check cannot read
+    private assertRefused(auto v, string label, *string reason) {
+        string k = key();
+        *hash<auto> err;
+        try {
+            set_app_registry(k, capture(v));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, label + ": refused");
+        assertFalse((err.desc ?? "") =~ /cannot be (walked|checked)/, label + ": refused for the value: " + err.desc);
+        if (reason) {
+            assertRegex(reason, err.desc, label);
+        }
+        assertNothing(get_app_registry(k), label + ": not registered");
+    }
+
+    private HttpClientConnectionManager getManager(string proto) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+    }
+
+    #! starts a server for HTTP/1.1, HTTP/2 and, where QUIC is available, HTTP/3 connections
+    private hash<auto> startServer() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        HoldHandler handler();
+        server.setDefaultHandler("hold", handler);
+        hash<auto> rv = {"server": server, "handler": handler, "h3": Option::HAVE_HTTP3};
+        rv.port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": Option::HAVE_HTTP3,
+        }).port;
+        server.waitForAsyncIo();
+        rv.url = sprintf("https://127.0.0.1:%d", rv.port);
+        return rv;
+    }
+
+    private stopServer(hash<auto> env) {
+        map env.handler.release.push(True), xrange(49);
+        env.server.stop();
+    }
+
+    private list<string> protocols(hash<auto> env) {
+        return env.h3 ? ("h1", "h2", "h3") : ("h1", "h2");
+    }
+
+    #! calls the code while other threads make requests with the manager without a pause
+    private whileRequestsRun(hash<auto> env, HttpClientConnectionManager mgr, code call) {
+        Counter started(Submitters);
+        Counter done(Submitters);
+        Counter stop(1);
+        Queue errors();
+        code submit = sub () {
+            bool signaled = False;
+            on_exit {
+                if (!signaled) {
+                    started.dec();
+                }
+                done.dec();
+            }
+            try {
+                while (stop.getCount()) {
+                    mgr.acquireStream(env.url).request("POST", "/ok", {"Content-Type": "text/plain"}, "body");
+                    if (!signaled) {
+                        signaled = True;
+                        started.dec();
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(ex);
+            }
+        };
+        map background submit(), xrange(Submitters);
+        {
+            on_exit {
+                stop.dec();
+                assertEq(0, done.waitForZero(HangGuard), "the requests ended");
+            }
+            assertEq(0, started.waitForZero(HangGuard), "the requests started");
+            call();
+            # requests ran during all registrations
+            assertEq(Submitters, done.getCount());
+        }
+        assertTrue(errors.empty(), "no request failed");
+    }
+}
