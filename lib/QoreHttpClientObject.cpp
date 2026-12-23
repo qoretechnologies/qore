@@ -4451,10 +4451,11 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
                 return -1;
             }
             // the origin that the credentials are bound to is read strictly in every URL parse mode, as their other
-            // origins are (qore_httpclient_set_owned_credentials()): the compatibility reading takes text before a
-            // raw '#' or '?' for user information, so that "https://a.example#:p@b.example" would bind the
-            // credentials to b.example; a URL that the mode in effect reads with another host or port than the
-            // strict reading is refused; the URL is not given, as it can hold credentials (qore#8827)
+            // origins are (qore_httpclient_set_owned_credentials()); a URL with user information after a raw '#' or
+            // '?' ("https://a.example#:p@b.example") is refused by the parser in every mode, and a URL that the
+            // strict reading refuses (one that only the compatibility reading accepts) or that the mode in effect
+            // reads with another host or port is refused here; the URL is not given, as it can hold credentials
+            // (qore#8827, qore#9640)
             QoreURL strict_url(str, QURL_MODE_STRICT);
             if (!strict_url.isValid() || !strict_url.getHost() || !url.getHost()
                     || *strict_url.getHost() != *url.getHost() || strict_url.getPort() != url.getPort()) {

@@ -115,10 +115,11 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
         hash<auto> hdr = {
             "Accept": MimeTypeJsonLd + ", " + MimeTypeJson + ";q=0.9, */*;q=0.1",
         };
-        # the URL is loaded only if both readings of a URL read the same host, port and user information, so that the
-        # user information is sent to the host that both read: a relative reference resolved against a URL with user
-        # information can give a URL that the compatibility reading, the default mode, reads with another host
-        # (qore#8827)
+        # the URL is loaded only if both readings of a URL accept it and read the same host, port and user information,
+        # so that the user information is sent to the host that both read: a relative reference resolved against a URL
+        # with user information can give a URL whose text before its path gives another host, which parse_url()
+        # refuses in every mode, and a URL that only the compatibility reading accepts (ex: a raw '/' in its password)
+        # is refused here (qore#8827, qore#9640)
         if (!urlReadingsAgree(url)) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED, "the URL has an ambiguous authority: the strict "
                 "reading of the URL and the reading of the URL parse mode in effect do not read the same host, port "

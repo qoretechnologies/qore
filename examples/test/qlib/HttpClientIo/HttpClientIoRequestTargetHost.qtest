@@ -96,6 +96,7 @@ public class HttpClientIoRequestTargetHostTest inherits QUnit::Test {
         addTestCase("relative redirects", \redirectTest());
         addTestCase("whole URLs are refused", \wholeUrlTest());
         addTestCase("fragments are not sent", \fragmentTest());
+        addTestCase("the target of a URL that only the compatibility reading accepts", \compatTargetTest());
         set_return_value(main());
     }
 
@@ -344,4 +345,20 @@ public class HttpClientIoRequestTargetHostTest inherits QUnit::Test {
         assertThrows("HTTPCLIENT-URL-ERROR", sub () { new HttpClientRequestPollOperation(mgr, url); });
         checkNone("whole-URL HttpClientRequestPollOperation");
     }
+
+    #! the request target of a URL that only the compatibility reading accepts (a raw '/' in the password) is the path
+    #! of that reading, never text of the user information (qore#9640)
+    compatTargetTest() {
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        on_exit set_global_url_parse_mode(UrlParseMode::Strict);
+        string pw = "FAKE" + "PW9640";
+        hash<UrlInfo> h = parse_url("http://u:8o80/x:" + pw + "@" + a + "/p");
+        assertEq("/p", h.path, "the path of the compatibility reading");
+        hash<auto> r = new HttpClientRequestPollOperation(mgr, "http://u:8o80/x:" + pw + "@" + a + "/p", "GET")
+            .startAsync().get(30s);
+        assertEq(200, r.status_code);
+        assertEq("A", r.body);
+        checkA(("GET /p " + a,), "the target of the compatibility reading");
+    }
+
 }
