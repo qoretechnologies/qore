@@ -121,6 +121,17 @@ if [ -z "${QTEST_LIST}" ] && [ -z "${PY_LIST}" ]; then
 fi
 
 TEST_RC=0
+# Keep one run_tests.sh owner of the crash directory. It enforces test-parallel markers, private
+# temporary directories and per-test timeouts. Its -t option would force serial execution.
+# Reserve up to two CPUs for the Python and catalog checks alongside the Qore tests.
+. "${QORE_SRC_DIR}/test/docker_test/ci-resource-report.sh"
+jobs=$(qore_ci_test_jobs)
+qtest_jobs=1
+if [ "$jobs" -gt 3 ]; then
+    qtest_jobs=$((jobs - 2))
+fi
+qore_ci_suite_workers=$((jobs - qtest_jobs + 1))
+echo "early-checks: $jobs slots, $qtest_jobs for Qore tests"
 
 if [ -n "${QTEST_LIST}" ]; then
     # shellcheck disable=SC2086
@@ -131,7 +142,8 @@ if [ -n "${QTEST_LIST}" ]; then
         QORE_EXCLUDE_PERF_TESTS="" \
         QORE_PERF_TESTS_ONLY="" \
         QORE_MODULE_DIR="${QORE_SRC_DIR}/qlib${QORE_MODULE_DIR:+:${QORE_MODULE_DIR}}" \
-        ./run_tests.sh -t ${QTEST_LIST}
+        QORE_TEST_JOBS="$qtest_jobs" \
+        ./run_tests.sh ${QTEST_LIST}
 fi
 
 for py_check in ${PY_LIST}; do
@@ -152,6 +164,10 @@ qore_ci_suite "release notes (doxygen/check-release-notes.py)" ${RUN_AS} \
 
 qore_ci_suite "module API public headers (tools/qore-module-api-headers.py)" ${RUN_AS} \
     python3 -B "${QORE_SRC_DIR}/tools/qore-module-api-headers.py"
+
+# Join every suite before collecting cores or checking for surviving processes.
+python3 -B "${QORE_SRC_DIR}/test/docker_test/run-early-suites.py" \
+    "$qore_ci_suites_dir" "$qore_ci_suite_count" "$qore_ci_suite_workers" || TEST_RC=1
 
 # the cores of the processes the tests started are kept with those of the tests
 qore_ci_collect_cores "${QORE_SRC_DIR}/crash-dumps"

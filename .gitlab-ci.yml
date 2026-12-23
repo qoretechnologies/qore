@@ -466,7 +466,8 @@ early-checks:
     QORE_DB_CONNSTR_MYSQL: ""
     QORE_EARLY_CHECKS_TEST_OPTS: '-penable-debug'
     QORE_EXCLUDE_PERF_TESTS: ""
-    TEST_TIMEOUT: "300"
+    # Concurrent whole-tree scans can exceed ten minutes on a busy worker. Keep the 20-minute job limit.
+    TEST_TIMEOUT: "900"
   before_script: []
   script:
     - . test/docker_test/tree-tested-skip.sh

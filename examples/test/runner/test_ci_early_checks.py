@@ -145,7 +145,8 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
         (root / "build" / "qore-ci-build-artifact-info").write_text("qore_ci_build_artifact_info_version=1\n")
 
         # copy real script and ci-suites.sh / ci-job-processes.sh / ci-core-capture.sh
-        for name in ("test-early-checks.sh", "ci-suites.sh", "ci-job-processes.sh", "ci-core-capture.sh"):
+        for name in ("test-early-checks.sh", "ci-suites.sh", "ci-job-processes.sh", "ci-core-capture.sh",
+                     "ci-resource-report.sh", "run-early-suites.py"):
             dst = root / "examples" / "test" / "docker_test" / name
             shutil.copy2(DOCKER / name, dst)
         make_executable(root / "examples" / "test" / "docker_test" / "print-ci-provenance.sh", "#!/bin/sh\nexit 0\n")
@@ -181,7 +182,7 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
         checks_file.write_text(checks_text)
         return root, log_file
 
-    def _run_script(self, root):
+    def _run_script(self, root, **extra):
         env = {
             "PATH": str(root / "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
             "QORE_SRC_DIR": str(root),
@@ -191,6 +192,7 @@ class CiEarlyChecksScriptTest(unittest.TestCase):
             "QORE_EXCLUDE_PERF_TESTS": "1",
             "TMPDIR": str(root),
         }
+        env.update(extra)
         return subprocess.run(
             ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
             cwd=root,
@@ -227,7 +229,7 @@ exec "$@"
             res = self._run_script(root)
             self.assertEqual(0, res.returncode, res.stdout + "\n" + res.stderr)
             lines = log_file.read_text().splitlines()
-            self.assertTrue(any(line == "run_tests:-penable-debug:-t examples/test/a.qtest"
+            self.assertTrue(any(line == "run_tests:-penable-debug:examples/test/a.qtest"
                                 for line in lines), lines)
             self.assertIn(f"py:{root / 'build'}", lines)
             self.assertTrue(any("--check-source-tree" in line and "--enable-debug" in line
@@ -252,6 +254,72 @@ exec "$@"
             self.assertFalse(any("--exec-mode" in line for line in lines), lines)
             self.assertIn("release_notes", lines)
             self.assertIn("module_api_headers", lines)
+
+    def test_overlap_and_output(self):
+        # Both commands must reach the barrier before either can finish. No timing comparison.
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, _ = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n")
+            (root / "test/docker_test/ci-resource-report.sh").write_text("qore_ci_test_jobs() { echo 4; }\n")
+            make_executable(root / "run_tests.sh", """#!/bin/sh
+[ "$QORE_TEST_JOBS" = 2 ] || exit 5
+echo qore-start
+touch qore-ready
+for i in $(seq 1 100); do
+    if test -f python-ready; then echo qore-end; exit 0; fi
+    sleep 0.05
+done
+exit 6
+""")
+            (root / "test/b.py").write_text("""from pathlib import Path
+import time
+print("python-start", flush=True)
+Path("python-ready").touch()
+for _ in range(100):
+    if Path("qore-ready").exists():
+        break
+    time.sleep(0.05)
+else:
+    raise SystemExit(7)
+print("python-end")
+""")
+            res = self._run_script(root)
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            for name in ("qore", "python"):
+                self.assertIn(f"{name}-start\n{name}-end", res.stdout)
+
+    def test_deadline_keeps_partial_output_and_fails_queued_checks(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, log = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n")
+            make_executable(root / "run_tests.sh", """#!/bin/sh
+echo "FAIL prior-test"
+echo "starting stuck-test" >&2
+echo $$ > runner.pid
+exec sleep 5
+""")
+            res = self._run_script(root, QORE_CI_MAX_TEST_JOBS="1", QORE_EARLY_CHECKS_TIMEOUT="1")
+            self.assertNotEqual(0, res.returncode)
+            self.assertIn("FAIL prior-test\nstarting stuck-test\n", res.stdout)
+            self.assertIn("whole-tree Qore checks (run_tests.sh) FAILED (deadline reached while running)", res.stdout)
+            self.assertIn("whole-tree Python check (examples/test/b.py) FAILED (deadline reached before start)",
+                          res.stdout)
+            self.assertIn("5 suites, 5 failed", res.stdout)
+            self.assertNotIn("module_api_headers", log.read_text() if log.exists() else "")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((root / "runner.pid").read_text()), 0)
+
+    def test_signal_timeout_and_other_failures(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, log = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\nexamples/test/b.py\n",
+                                           rn_rc=3)
+            make_executable(root / "run_tests.sh", "#!/bin/sh\nkill -TERM $$\n")
+            (root / "test/b.py").write_text("import time\ntime.sleep(10)\n")
+            res = self._run_script(root, TEST_TIMEOUT="1", QORE_CI_MAX_TEST_JOBS="1")
+            self.assertNotEqual(0, res.returncode)
+            self.assertIn("1 slots, 1 for Qore", res.stdout)
+            self.assertIn("signal 15", res.stdout)
+            self.assertIn("TIMEOUT after 1s", res.stdout)
+            self.assertIn("5 suites, 3 failed", res.stdout)
+            self.assertIn("module_api_headers", log.read_text())
 
     def test_missing_check_entry_fails_fast(self):
         with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
