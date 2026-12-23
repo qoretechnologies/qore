@@ -2177,11 +2177,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       type.  If no sandbox governs that code, none governs the initializers, but the value given decides which members
       are missing and so which initializers run
 
-    At present, the conversion of the arguments of an elevated call to the types of its parameters is a part of the
-    elevated operation as well: the argument expressions are evaluated under the policy of the caller, but the
-    initializers that the conversion runs are not governed by it, and they run before the first statement of the
-    callback, also if the callback then refuses the arguments (see
-    <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>).
+    The arguments of such an elevated call are the caller's: they are evaluated and converted to the types of the
+    parameters under the policy of the caller, before the elevation, and only the code of the callback is elevated.  The
+    memory that the conversion allocates is charged to the caller, also for a trusted build, for as long as the values
+    exist.  An object that an initializer creates in this conversion stays under the sandbox of the caller as well, also
+    if the callback keeps it and the host uses it later: an elevated callback creates the objects that it keeps itself,
+    from validated arguments of simple types.
+
+    A default value of a parameter is code of the callback and is elevated: it is a fixed expression that sees no value
+    of the caller, but the caller decides if it is evaluated, as it can leave out the argument, so give a parameter of
+    an elevated callback only default values that any caller may have evaluated.
 
     Parse options alone do not govern the initializers: an initializer runs with the parse options of the %Program that
     declares the hashdecl, so only a @ref Qore::SandboxManager "SandboxManager" governs what it does.
@@ -2919,10 +2924,6 @@ SandboxManager::checkPublishedObjects({"entry": h});
       it uses can run for every reader, which sees their values (see @ref sandbox_hashdecl_initializers).
 
     Open gaps at the time of writing (the linked issue records the current state of each):
-    - The arguments of a system-policy capability, of a trusted callback called with the system policy and of a trusted
-      build are converted to the types of the parameters as a part of the elevated operation, not under the policy of
-      the caller (see @ref sandbox_hashdecl_initializers;
-      <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>).
     - Objects that a publication does not freeze and that a value reaches are still registered, not frozen, where a
       registry publishes without the strict check or the check of its values (a non-strict
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" call, the commit of a lazily

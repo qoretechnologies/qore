@@ -1335,6 +1335,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_method_private::evalNormalVariantImpl(L
         CT_UNUSED, false, nullptr, qore_get_method_pgm_context(*parent_class, spgm_holder), receiver_type_info,
         explicit_type_param_instantiation);
     if (*xsink) return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the sandboxed rule of non-public method calls (qore#7102), for every kind of variant
     if (qore_sandboxed_code_active() && qore_check_method_variant_call(self, METHV_const(variant), getName(), xsink)) {
         return QoreValue();
@@ -14708,8 +14714,10 @@ static QORE_INTERN_NOINLINE QoreValue qore_eval_missing_method(const qore_class_
                     }
                     // the parameters of a closure or of a reference to user code take the values of the call's own
                     // list over, so that a write to a parameter releases its argument (issue #5882); a closure runs
-                    // Qore code, which takes no policy
-                    if (call_args.needsDeref() && (!Lexical || ref->getType() == NT_RUNTIME_CLOSURE)) {
+                    // Qore code, which takes no policy, but it takes the step of a call of a sandbox capability
+                    // (qore#9731)
+                    if (call_args.needsDeref()
+                            && (!Lexical || (ref->getType() == NT_RUNTIME_CLOSURE && !policy.hasCallStep()))) {
                         return qore_invoke_call_ref_given_args(ref, *call_args, xsink);
                     }
                     if constexpr (Lexical) return qore_resolved_call_reference_node_ops(ref).invokeLexical(*call_args, xsink, policy);
@@ -20602,6 +20610,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalMethodImpl(Lexical
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), nullptr, explicit_type_param_instantiation);
     if (*xsink)
         return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
 
     const MethodVariant* mv = METHV_const(variant);
     if (mv->isAbstract()) {
@@ -20813,6 +20827,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalMethodTmpArgsImpl(
     if (*xsink)
         return QoreValue();
 
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the variant is reported only if it can be reused for another call with arguments of the same types
     if (resolved_variant) {
         *resolved_variant = ceh.isVariantContentDependent() ? nullptr : variant;
@@ -20880,6 +20900,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalPseudoMethodImpl(L
         CT_UNUSED, false, cctx, qc ? qore_get_method_pgm_context(*qc, spgm_holder) : nullptr);
     if (*xsink)
         return QoreValue();
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
 
     return METHV_const(variant)->evalPseudoMethod(n, ceh, xsink);
 }
@@ -20912,6 +20938,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodFunction::evalMethodImpl(Lexical
         explicit_type_param_instantiation);
     if (*xsink) {
         return QoreValue();
+    }
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
     }
     // a call through an object whose arguments deleted it (issue #6056)
     if (check_self && qore_check_static_call_receiver(check_self, variant, mname, xsink)) {
@@ -20975,6 +21007,12 @@ QORE_INTERN_ALWAYS_INLINE QoreValue StaticMethodFunction::evalMethodTmpArgsImpl(
     if (*xsink)
         return QoreValue();
 
+    if constexpr (Lexical) {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+    }
     // the variant is reported only if it can be reused for another call with arguments of the same types
     if (resolved_variant) {
         *resolved_variant = ceh.isVariantContentDependent() ? nullptr : variant;
@@ -21015,7 +21053,8 @@ static QoreValue eval_normal_method_named(const NormalMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, mname, args, self, qore_class_private::get(*qc), cctx,
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), nullptr, explicit_type_param_instantiation, false,
         arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     const MethodVariant* mv = METHV_const(variant);
@@ -21059,7 +21098,8 @@ static QoreValue eval_pseudo_method_named(const NormalMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, f.getName(), args, nullptr,
         qc ? qore_class_private::get(*qc) : nullptr, cctx, qc ? qore_get_method_pgm_context(*qc, spgm_holder) : nullptr,
         nullptr, nullptr, false, arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     return METHV_const(variant)->evalPseudoMethod(n, ceh, xsink);
@@ -21085,7 +21125,8 @@ static QoreValue eval_static_method_named(const StaticMethodFunction& f, Excepti
     CodeEvaluationHelper ceh(xsink, rc, &f, variant, f.getName(), args, nullptr, qore_class_private::get(*qc), cctx,
         qore_get_method_pgm_context(*qc, spgm_holder, pgm_ctx), receiver_type_info, explicit_type_param_instantiation,
         false, arg_names, policy);
-    if (*xsink) {
+    // a call that only converts its arguments ends here (qore#9731)
+    if (*xsink || policy.convertsArgsOnly()) {
         return QoreValue();
     }
     // a call through an object whose arguments deleted it (issue #6056)

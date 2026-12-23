@@ -1594,12 +1594,13 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
         const AbstractQoreFunctionVariant*& variant, const char* n_name, const QoreListNode* args, QoreObject* self,
         const qore_class_private* n_qc, qore_call_t n_ct, bool is_copy, const qore_class_private* cctx,
         QoreProgram* pgm_ctx, const QoreTypeInfo* n_explicit_receiver_type_info,
-        const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags)
+        const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
+        const QoreClosureBase* n_closure)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
         loc(take_runtime_call_location()),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
-        explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
+        explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
     // Qore code must never be started on an async I/O thread answering a fast route
     QORE_ASSERT_NOT_IN_FAST_ROUTE();
     if (self && !self->isValid()) {
@@ -2282,6 +2283,35 @@ static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFu
     }
 }
 
+//! checks the functional domains of a variant found when the call is made
+/** @return 0 for OK, -1 if the call is refused; an exception is raised unless the filter QRFV_ONLY_USER is given
+*/
+static QORE_INTERN_ALWAYS_INLINE int qore_check_found_variant_domains(const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, unsigned variant_filter, const QoreParseOptions& ppo,
+        const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code, const QoreCallerCode* caller_code,
+        const QoreCallRefCreatorOptions* call_ref_creator, QoreProgram* pgm, ExceptionSink* xsink) {
+    // the domains of a builtin method variant of a call that entered another Program or that is made through a call
+    // reference are also checked against the restrictions of the caller (qore#7543)
+    if (int64 vflags = variant->getFunctionality()) {
+        // the external-information restriction that a host grant lends is not checked (see
+        // qore_relieve_lent_caller_domains()), and module code that runs for a closure or an object of
+        // restricted code has the restriction of its provenance, as for a variant fixed when the code was
+        // parsed
+        int64 denied = qore_relieve_lent_caller_domains(qore_get_runtime_variant_denied_domains(variant,
+            vflags, ppo, user_dom_po, call_ref_creator, user_dom_code, caller_code, pgm));
+        if (!denied && !variant->isUser()) {
+            denied = qore_get_provenance_denied_domains(vflags, pgm, caller_code, call_ref_creator);
+        }
+        if (denied) {
+            if (!(variant_filter & QRFV_ONLY_USER)) {
+                raise_invalid_function_access(xsink, func, variant, denied);
+            }
+            return -1;
+        }
+    }
+    return 0;
+}
+
 //! returns the restriction classes that refuse the builtin member code of the uncontrolled-API domain of \a cls to
 //! code with the options \a po, as for a builtin method of the class (qore#7832)
 /** The classes that the runtime of the class does not enforce, as for PO_NO_UNCONTROLLED_APIS, without those that the
@@ -2656,8 +2686,18 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     // receiver that is current; the parameter types of the candidates are substituted with the callee's receiver,
     // which the search takes as an argument (qore#5892)
     bool runtime_resolved = !variant;
-    if (runtime_resolved && findVariantImpl<LexicalInvocation, NAMED>(func, variant, cctx, invocation_policy,
-            self)) {
+    if constexpr (LexicalInvocation) {
+        // the variant was selected when the arguments were converted; converted values can match another variant
+        // better (qore#9731)
+        if (invocation_policy.callsConverted()) [[unlikely]] {
+            if (takeConvertedArguments(func, variant, self, runtime_resolved)) {
+                return;
+            }
+            assert(variant);
+        }
+    }
+    if (runtime_resolved && (!LexicalInvocation || !invocation_policy.callsConverted())
+            && findVariantImpl<LexicalInvocation, NAMED>(func, variant, cctx, invocation_policy, self)) {
         return;
     }
     if (receiver_type_info) {
@@ -2852,7 +2892,8 @@ CodeEvaluationHelper::PreparedCall AbstractQoreFunctionVariant::prepareLexicalIn
             LexicalUserArgumentFilter{static_cast<UserSignature*>(sig)}, invocation_policy);
     }
     return ceh.prepareCallArgumentsImpl<true>(func, variant, sig, is_copy, cctx, self, runtime_resolved,
-        LexicalNativeArgumentFilter{invocation_policy}, invocation_policy);
+        LexicalNativeArgumentFilter{invocation_policy.withCallStep(LexicalSemanticPolicy::CS_NONE)},
+        invocation_policy);
 }
 
 QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::setBuiltinNoArgs(const AbstractFunctionSignature* sig) {
@@ -2866,6 +2907,11 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         const AbstractQoreFunctionVariant*& variant, AbstractFunctionSignature* sig, bool is_copy,
         const qore_class_private* cctx, QoreObject* self, bool runtime_resolved, FilterPolicy policy,
         LexicalSemanticPolicy invocation_policy) {
+    if constexpr (LexicalInvocation) {
+        if (invocation_policy.callsConverted()) [[unlikely]] {
+            return prepareConvertedCall(func, variant, sig, is_copy, self, runtime_resolved, policy);
+        }
+    }
     variant_needs_type_param_substitution = sig && sig->needsTypeParameterSubstitution();
     if ((variant_needs_type_param_substitution || sig->declaresTypeParameters() || explicit_type_param_instantiation)
             && setTypeParamInstantiation(variant, sig)) {
@@ -2938,6 +2984,12 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
                 return variant->prepareCallArguments(*this, func, variant, is_copy, cctx, self, true);
             }
         }
+        if constexpr (LexicalInvocation) {
+            if (invocation_policy.convertsArgsOnly()) [[unlikely]] {
+                recordConvertedArguments(func, variant, self, false);
+                return {};
+            }
+        }
         // the variant is fixed: a sandbox that governs the call refuses an uncontrolled API before any default
         // argument is evaluated (qore#5741), and the restrictions of the code making the call are checked as for a
         // variant found at run time
@@ -2956,6 +3008,15 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         setBuiltinNoArgs(sig);
         return {sig->getReturnTypeInfo(), true};
     }
+    if constexpr (LexicalInvocation) {
+        // the domains of the variant and the default values belong to the call that runs it (qore#9731)
+        if (invocation_policy.convertsArgsOnly()) [[unlikely]] {
+            if (!prepareDefaultArgsImpl<ARG_OTHER>(xsink, sig, variant, is_copy, self, nullptr, policy)) {
+                recordConvertedArguments(func, variant, self, true);
+            }
+            return {};
+        }
+    }
     // the variant was found at run time, which checked its domains: a sandbox that governs the call refuses an
     // uncontrolled API before any default argument is evaluated (qore#5741)
     if (check_sandbox_uncontrolled_api(func, variant, nullptr, xsink)) {
@@ -2969,6 +3030,196 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
     }
     setBuiltinNoArgs(sig);
     // Reuse this signature instead of a second virtual getSignature() dispatch at the end of init().
+    return {sig->getReturnTypeInfo(), true};
+}
+
+//! the innermost record of a sandbox capability called on this thread (qore#9731)
+static thread_local constinit QoreCallArgumentRecord* qore_pending_argument_record = nullptr;
+
+QoreCallArgumentRecord::QoreCallArgumentRecord(ExceptionSink* xsink)
+        : xsink(xsink), previous(qore_pending_argument_record) {
+    qore_pending_argument_record = this;
+}
+
+QoreCallArgumentRecord::~QoreCallArgumentRecord() {
+    assert(qore_pending_argument_record == this);
+    // no longer pending while the values are released, which can run destructors
+    qore_pending_argument_record = previous;
+    clear();
+}
+
+void QoreCallArgumentRecord::clear() {
+    if (args) {
+        QoreListNode* l = args;
+        args = nullptr;
+        l->deref(xsink);
+    }
+    if (variant) {
+        const_cast<AbstractQoreFunctionVariant*>(variant)->deref();
+        variant = nullptr;
+    }
+}
+
+int QoreCallArgumentRecord::getCallPolicy(LexicalSemanticPolicy& policy, ExceptionSink* xsink) const {
+    assert(!*xsink);
+    // code that takes its arguments as they are is called with the step too: if another thread has put code with typed
+    // parameters in its place, that code finds no arguments here (see takeConvertedArguments())
+    if (state == State::Converted || state == State::Untyped) {
+        policy = policy.withCallStep(LexicalSemanticPolicy::CS_CALL_CONVERTED);
+        return 0;
+    }
+    // every kind of call reference converts its arguments or says that it takes them as they are; the code is not
+    // called otherwise (an object that another thread deletes meanwhile can end the call without an exception), as its
+    // arguments would be converted with the elevated policy
+    xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the arguments of the capability could not be converted");
+    return -1;
+}
+
+void QoreCallArgumentRecord::noteUntyped() {
+    QoreCallArgumentRecord* record = qore_pending_argument_record;
+    assert(record && record->state == State::Empty);
+    if (record && record->state == State::Empty) {
+        record->state = State::Untyped;
+    }
+}
+
+bool QoreCallArgumentRecord::needed(const QoreListNode* args) {
+    if (!args) {
+        return false;
+    }
+    ConstListIterator i(args);
+    while (i.next()) {
+        QoreValue v = i.getValue();
+        if (v.isEnum()) {
+            return true;
+        }
+        // only types are listed here for which no conversion of QoreTypeSpec::acceptInputImpl() runs Qore code or reads
+        // another value through the value:
+        // - of the cases of the type specs, only the plain types, the soft lists and the types of no value accept such
+        //   a value; the cases of classes, hashdecls, typed hashes, lists, buffers, references and enums refuse it
+        //   (that of a list reads an object only)
+        // - the conversion functions of the plain types (the "map" of a QoreAcceptSpec, QoreTypeInfo.h) make a value of
+        //   one of these types or a character from it: the conversions between numbers, strings and dates, the decoding
+        //   of a binary value from a string, and the check of a date for being absolute or relative
+        // - a soft list makes a list of the value, converted to the element type by the same rules, or an empty list of
+        //   no value (qore_list_private::newComplexListFromValue())
+        // a new type of value, or one that gets such a conversion, therefore takes the conversion step
+        switch (v.getType()) {
+            case NT_NOTHING:
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_STRING:
+            case NT_DATE:
+            case NT_BINARY:
+                break;
+            default:
+                return true;
+        }
+    }
+    return false;
+}
+
+__attribute__((noinline, cold)) void CodeEvaluationHelper::recordConvertedArguments(const QoreFunction* func,
+        const AbstractQoreFunctionVariant* variant, const QoreObject* self, bool runtime_resolved) {
+    assert(!*xsink);
+    // a capability that the conversion called has removed its own record
+    QoreCallArgumentRecord* record = qore_pending_argument_record;
+    if (!record || record->state != QoreCallArgumentRecord::State::Empty) {
+        assert(false);
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the converted arguments of the capability could not be "
+            "recorded");
+        return;
+    }
+    // what can fail (std::bad_alloc) comes first: the record holds nothing then
+    if (!type_param_instantiation.type_args.empty()) {
+        record->type_args = type_param_instantiation;
+        record->type_arg_decls.add(type_param_instantiation.type_args);
+    }
+    record->type_args_current = generic_frame & GF_RESTORE_TYPE_PARAM_INSTANTIATION;
+    record->runtime_resolved = runtime_resolved;
+    record->func = func;
+    record->self = self;
+    record->closure = closure;
+    const_cast<AbstractQoreFunctionVariant*>(variant)->ref();
+    record->variant = variant;
+    record->args = tmp.getReferencedValue();
+    record->state = QoreCallArgumentRecord::State::Converted;
+}
+
+__attribute__((noinline, cold)) int CodeEvaluationHelper::takeConvertedArguments(const QoreFunction* func,
+        const AbstractQoreFunctionVariant*& variant, const QoreObject* self, bool& runtime_resolved) {
+    QoreCallArgumentRecord* record = qore_pending_argument_record;
+    // the code that is called can depend on the object or hash of the call reference, which another thread can change
+    // between the two calls
+    if (!record || record->state != QoreCallArgumentRecord::State::Converted || record->func != func
+            || record->self != self || record->closure != closure) {
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the code of the capability was replaced while the "
+            "arguments of the call were converted");
+        return -1;
+    }
+    record->state = QoreCallArgumentRecord::State::Taken;
+    // the record keeps the variant for the whole call
+    variant = record->variant;
+    runtime_resolved = record->runtime_resolved;
+    // the arguments are the call's own from here on
+    tmp.assign(true, record->args);
+    record->args = nullptr;
+
+    type_param_instantiation = record->type_args;
+    if (record->type_args_current) {
+        // as setTypeParamInstantiation() makes the inferred type arguments current
+        for (const QoreTypeInfo* arg : type_param_instantiation.type_args) {
+            if (qore_type_needs_decl_pin(arg)) {
+                markTypeUnsafe();
+                break;
+            }
+        }
+        assert(!(generic_frame & GF_RESTORE_TYPE_PARAM_INSTANTIATION));
+        old_type_param_instantiation = runtime_set_type_param_instantiation(&type_param_instantiation);
+        generic_frame |= GF_RESTORE_TYPE_PARAM_INSTANTIATION;
+    }
+
+    // the functional domains of a variant found when the call is made are checked as the search checks them, with the
+    // policy that the code runs with
+    QoreProgram* current_pgm = ::getProgram();
+    if (runtime_resolved && current_pgm && qore_check_found_variant_domains(func, variant, 0,
+            runtime_get_parse_options(), &caller_runtime_po, &caller_code, &caller_code, call_ref_po, current_pgm,
+            xsink)) {
+        assert(*xsink);
+        return -1;
+    }
+    return 0;
+}
+
+template <typename FilterPolicy>
+__attribute__((noinline, cold)) CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareConvertedCall(
+        const QoreFunction* func, const AbstractQoreFunctionVariant* variant, AbstractFunctionSignature* sig,
+        bool is_copy, QoreObject* self, bool runtime_resolved, FilterPolicy policy) {
+    variant_needs_type_param_substitution = sig && sig->needsTypeParameterSubstitution();
+    // the checks of prepareCallArgumentsImpl() for the variant
+    if (runtime_resolved) {
+        if (check_sandbox_uncontrolled_api(func, variant, nullptr, xsink)) {
+            return {};
+        }
+    } else {
+        auto fixed = [this] () -> QoreFixedCallCaller {
+            return {&caller_runtime_po, call_ref_po, &caller_code, &caller_code};
+        };
+        if (check_sandbox_uncontrolled_api(func, variant, fixed, xsink)) {
+            return {};
+        }
+    }
+    // the default values are evaluated here; the values supplied are converted already
+    if (prepareDefaultArgsImpl<ARG_DEF | ARG_OTHER | ARG_CONVERTED>(xsink, sig, variant, is_copy, self, nullptr,
+            policy)) {
+        return {};
+    }
+    if (processDefaultArgs(xsink, func, variant, sig, is_copy, self)) {
+        return {};
+    }
+    setBuiltinNoArgs(sig);
     return {sig->getReturnTypeInfo(), true};
 }
 
@@ -3399,6 +3650,13 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
                 if (arg_exists && pti->acceptsRuntimeValueWithoutFilter(n)) {
                     continue;
                 }
+                if constexpr (ArgType & ARG_CONVERTED) {
+                    // a reference was bound when the arguments were converted: binding it again would convert a value
+                    // that another thread has assigned to its target since (qore#9731)
+                    if (QoreTypeInfo::mayBindReference(pti) && !QoreTypeInfo::isDeadValue(n)) {
+                        continue;
+                    }
+                }
                 // test for change or incompatibility
                 auto edit = tmp.editEntry(i);
                 QoreValue& p = edit.get();
@@ -3408,10 +3666,25 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
                     }
                     (*saved)->emplace_back(i, p.refSelf());
                 }
+#ifdef DEBUG
+                // the ordinary conversion leaves a converted value as it is
+                std::string converted_type;
+                if constexpr (ArgType & ARG_CONVERTED) {
+                    if (arg_exists && !n.isNothing()) {
+                        converted_type = p.getFullTypeName();
+                    }
+                }
+#endif
                 policy.input(pti, i, sig->getName(i), p, xsink);
                 if (*xsink) {
                     return -1;
                 }
+#ifdef DEBUG
+                if constexpr (ArgType & ARG_CONVERTED) {
+                    // an object that was deleted since is no value
+                    assert(converted_type.empty() || p.isNothing() || converted_type == p.getFullTypeName());
+                }
+#endif
             }
         }
     }
@@ -6253,25 +6526,12 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
 
         // pgm could be zero if called from a foreign thread with no current Program
         if (pgm) {
-            // check the functional domains of the variant; those of a builtin method variant of a call that entered
-            // another Program or that is made through a call reference are also checked against the restrictions of
-            // the caller (qore#7543)
-            if (int64 vflags = variant->getFunctionality()) {
-                // the external-information restriction that a host grant lends is not checked (see
-                // qore_relieve_lent_caller_domains()), and module code that runs for a closure or an object of
-                // restricted code has the restriction of its provenance, as for a variant fixed when the code was
-                // parsed
-                int64 denied = qore_relieve_lent_caller_domains(qore_get_runtime_variant_denied_domains(variant,
-                    vflags, ppo, user_dom_po, call_ref_creator, user_dom_code, caller_code, pgm));
-                if (!denied && !variant->isUser()) {
-                    denied = qore_get_provenance_denied_domains(vflags, pgm, caller_code, call_ref_creator);
-                }
-                if (denied) {
-                    if (!(variant_filter & QRFV_ONLY_USER)) {
-                        raise_invalid_function_access(xsink, this, variant, denied);
-                    }
-                    return 0;
-                }
+            // a call that only converts its arguments runs nothing of the variant: the call that runs it checks the
+            // domains, with the policy that the code runs with (qore#9731)
+            if ((!LexicalInvocation || !invocation_policy.convertsArgsOnly())
+                    && qore_check_found_variant_domains(this, variant, variant_filter, ppo, user_dom_po,
+                        user_dom_code, caller_code, call_ref_creator, pgm, xsink)) {
+                return 0;
             }
 
             assert(!(variant->getParseOptions(ppo) & (PO_REQUIRE_TYPES|PO_STRICT_ARGS))
@@ -9132,7 +9392,8 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalFunctionImpl(const Abstrac
         // the call's semantic policy (a legacy AST call) is applied by the helper (see initImpl())
         CodeEvaluationHelper ceh(xsink, rc, this, variant, fname, call_pgm_entry.getArgs(args), nullptr, nullptr,
             nullptr, exec_pgm, nullptr, explicit_type_param_instantiation, call_flags, *arg_names, invocation_policy);
-        if (*xsink) {
+        // a call that only converts its arguments ends here, also in the calls below (qore#9731)
+        if (*xsink || invocation_policy.convertsArgsOnly()) {
             return QoreValue();
         }
         return invocation_policy.isDefault() ? variant->evalFunction(xsink, ceh)
@@ -9140,7 +9401,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalFunctionImpl(const Abstrac
     } else if constexpr (LexicalInvocation) {
         CodeEvaluationHelper ceh(invocation_policy, xsink, rc, this, variant, fname, call_pgm_entry.getArgs(args), nullptr, nullptr,
             CT_UNUSED, false, nullptr, exec_pgm, nullptr, explicit_type_param_instantiation, call_flags);
-        if (*xsink) {
+        if (*xsink || invocation_policy.convertsArgsOnly()) {
             return QoreValue();
         }
         return variant->evalLexicalFunction(xsink, ceh);
@@ -9204,7 +9465,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalFunctionTmpArgsImpl(const 
         // the call's semantic policy (a legacy AST call) is applied by the helper (see initImpl())
         CodeEvaluationHelper ceh(xsink, rc, this, variant, fname, args, nullptr, nullptr, nullptr, exec_pgm, nullptr,
             explicit_type_param_instantiation, call_flags, *arg_names, invocation_policy);
-        if (*xsink) {
+        if (*xsink || invocation_policy.convertsArgsOnly()) {
             return QoreValue();
         }
         return invocation_policy.isDefault() ? variant->evalFunction(xsink, ceh)
@@ -9212,7 +9473,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreFunction::evalFunctionTmpArgsImpl(const 
     } else if constexpr (LexicalInvocation) {
         CodeEvaluationHelper ceh(invocation_policy, xsink, rc, this, variant, fname, args, nullptr, nullptr, CT_UNUSED, false, nullptr,
             exec_pgm, nullptr, explicit_type_param_instantiation, call_flags);
-        if (*xsink) {
+        if (*xsink || invocation_policy.convertsArgsOnly()) {
             return QoreValue();
         }
         return variant->evalLexicalFunction(xsink, ceh);
@@ -14153,6 +14414,40 @@ QoreValue UserClosureFunction::evalClosureBody(const QoreClosureBase& closure_ba
 
     //printd(5, "UserClosureFunction::evalClosure() this: %p (%s) variant: %p args: %p self: %p\n", this, getName(), variant, args, self);
     return UCLOV_const(variant)->evalClosure(ceh, closure_base, self, xsink, true);
+}
+
+__attribute__((noinline, cold)) QoreValue UserClosureFunction::evalClosureStep(const QoreClosureBase& closure_base,
+        QoreProgram* pgm, const QoreListNode* args, const name_vec_t* arg_names, QoreObject* self,
+        const qore_class_private* class_ctx, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    assert(policy.hasCallStep());
+    RuntimeConfig& rc = rc_get_current_ref();
+    // closures cannot be overloaded
+    assert(vlist.singular());
+    // as in evalClosureNamed(), the names are bound by the variant search of the call
+    const AbstractQoreFunctionVariant* variant = arg_names ? nullptr : first();
+    QoreForeignCodeProgramHold foreign_hold;
+    if (closure_base.runsForeign() && enterForeignClosureProgram(foreign_hold, first(), pgm, xsink)) {
+        return QoreValue();
+    }
+    QoreClosureTypeContextHelper type_context(&closure_base);
+    const QoreClosureTypeContext* closure_type_context = closure_base.getTypeContext();
+    const QoreTypeInfo* receiver_type_info = closure_type_context ? closure_type_context->receiver_type_info : nullptr;
+    auto run = [&] (CodeEvaluationHelper& ceh) -> QoreValue {
+        // a call that only converts its arguments ends here (qore#9731)
+        if (*xsink || policy.convertsArgsOnly()) {
+            return QoreValue();
+        }
+        assert(variant);
+        return UCLOV_const(variant)->evalClosure(ceh, closure_base, self, xsink, true);
+    };
+    if (arg_names) {
+        CodeEvaluationHelper ceh(xsink, rc, this, variant, "<anonymous closure>", args, nullptr, class_ctx, nullptr,
+            pgm, receiver_type_info, nullptr, 0, *arg_names, policy, &closure_base);
+        return run(ceh);
+    }
+    CodeEvaluationHelper ceh(policy, xsink, rc, this, variant, "<anonymous closure>", args, nullptr, class_ctx,
+        CT_USER, false, nullptr, pgm, receiver_type_info, nullptr, 0, &closure_base);
+    return run(ceh);
 }
 
 QoreValue UserClosureFunction::evalClosureNamed(const QoreClosureBase& closure_base, QoreProgram* pgm,

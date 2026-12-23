@@ -392,11 +392,10 @@ it calls, but not in these cases:
 |The initialization of a library module that sandboxed code causes to be loaded|No sandbox (module initialization barrier); the limits of the loading call count the work. A module that is not library code is initialized under the sandbox of the code that loads it
 |A value of sandboxed code that the host's code converts later, with no sandbox on the stack|None; the value decides which members are missing
 
-Open gap (qore#9731): the arguments of these three elevated calls are converted inside the barrier as well. An argument
-expression is evaluated by the caller, under its policy, but the value is converted to the parameter type when the
-variant is called, before the first statement of the callback.
+The arguments of these three elevated calls are evaluated and converted to the parameter types under the policy of the
+caller, before the elevation (qore#9731; see "Arguments of an elevated call" in `design/sandbox-provenance.md`). Default
+values of the parameters are fixed expressions of the callback and are elevated; a caller decides only if they run.
 
-Elevated code has parameters without a type or with simple types, validates the arguments and converts them after that.
 `callWithFilesystemRoot()`, `callGoverned()`, `callGovernedComposed()`, `callDetached()` and `bindCall()` convert the
 arguments under the policy that they apply to the call, and a `createSystemThreadCall()` capability takes no arguments.
 

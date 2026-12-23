@@ -254,6 +254,14 @@ QoreValue QoreClosureNode::dispatchNamed(const QoreListNode* args, const name_ve
     return closure->execNamed(*this, pgm, args, arg_names, 0, class_ctx, xsink);
 }
 
+QoreValue QoreClosureNode::dispatchStep(const QoreListNode* args, const name_vec_t* arg_names,
+        LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    QoreSandboxProvenanceHelper provenance(this);
+    // see dispatchValue()
+    ClosureTlpdEnsureHelper tlpd_helper(xsink, pgm);
+    return closure->execStep(*this, pgm, args, arg_names, nullptr, class_ctx, policy, xsink);
+}
+
 bool QoreClosureNode::getAsBoolImpl() const {
     // check if we should do perl-style boolean evaluation
     if (qore_get_native_semantic_policy().strictBoolean())
@@ -297,6 +305,16 @@ QoreValue QoreObjectClosureNode::dispatchNamed(const QoreListNode* args, const n
     QoreProgram* pgm = obj->getProgram();
     ClosureTlpdEnsureHelper tlpd_helper(xsink, pgm);
     return closure->execNamed(*this, pgm, args, arg_names, obj, class_ctx, xsink);
+}
+
+QoreValue QoreObjectClosureNode::dispatchStep(const QoreListNode* args, const name_vec_t* arg_names,
+        LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    QoreSandboxProvenanceHelper provenance(this);
+    // see dispatchValue()
+    QoreClosureSelfContextHelper csch(obj);
+    QoreProgram* pgm = obj->getProgram();
+    ClosureTlpdEnsureHelper tlpd_helper(xsink, pgm);
+    return closure->execStep(*this, pgm, args, arg_names, obj, class_ctx, policy, xsink);
 }
 
 QoreObject* QoreObjectClosureNode::refSelfForBackground(ExceptionSink* xsink) const {

@@ -94,6 +94,19 @@ DLLLOCAL QoreValue qore_call_ref_invoke_named(const ResolvedCallReferenceNode* r
 
 class QoreListNodeEvalOptionalRefHolder;
 
+//! ends the step of a call of a sandbox capability that converts the arguments, for code that takes them as they are
+//! (qore#9731; see QoreCallArgumentRecord)
+DLLLOCAL void qore_note_untyped_call_arguments();
+
+//! calls code with the policies of the callers' sandboxes masked (SandboxManager::callWithSystemPolicy())
+/** the arguments are converted to the types of the parameters under the policies of the callers (qore#9731)
+
+    @param call the code to call
+    @param args the evaluated arguments, or nullptr
+*/
+DLLLOCAL QoreValue qore_call_with_system_policy(const ResolvedCallReferenceNode* call, const QoreListNode* args,
+        ExceptionSink* xsink);
+
 class ResolvedCallReferenceNodeIntern : public ResolvedCallReferenceNode, public CallReferenceNodeLocation {
 public:
     QoreValue dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const override = 0;
@@ -102,8 +115,14 @@ public:
         return dispatchValue(args, xsink);
     }
 
+    //! a reference that does not override this method runs its own code with the arguments as they are
     QoreValue dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink,
             const LexicalSemanticPolicy& policy) const override {
+        // the conversion step of a call of a sandbox capability has nothing to convert (qore#9731)
+        if (policy.convertsArgsOnly()) {
+            qore_note_untyped_call_arguments();
+            return QoreValue();
+        }
         return dispatchValue(args, xsink);
     }
 

@@ -2434,8 +2434,9 @@ hash<NetworkSecurityConfigInfo> SandboxManager::getNetworkConfiguration() {
     help; the method calls a capability from createSystemPolicyCall() instead, as shown there
 
     @param call the code to call with the barrier established
-    @param call_args optional arguments to @p call; if they come from sandboxed code, the parameters of
-    @p call should have no type or simple types (see @ref sandbox_hashdecl_initializers)
+    @param call_args optional arguments to @p call; they are converted to the types of the parameters of @p call before
+    the barrier is established, under the policy of the sandboxed code that this call is made for (see
+    @ref sandbox_hashdecl_initializers); default values of the parameters are evaluated inside the barrier
 
     @return the return value of @p call
 
@@ -2463,15 +2464,7 @@ auto rv = SandboxManager::callWithSystemPolicy(read_credential);
 */
 static auto SandboxManager::callWithSystemPolicy(code call, *softlist<auto> call_args)
         [dom=UNCONTROLLED_API] {
-    QoreSandboxPolicyBarrierHelper barrier;
-    if (!barrier) {
-        xsink->raiseException("SANDBOX-BARRIER-ERROR",
-            "cannot establish a sandbox policy barrier: no thread data");
-        return QoreValue();
-    }
-    ReferenceHolder<QoreListNode> arglist(call_args ? call_args->listRefSelf() : nullptr,
-        xsink);
-    return call->invoke(*arglist, xsink);
+    return qore_call_with_system_policy(call, call_args, xsink);
 }
 
 //! Calls the given code with its file-system access confined to a directory
@@ -2693,11 +2686,10 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
     @note The argument expressions of a call to the returned capability are evaluated by the caller, under the caller's
     own sandbox, before the capability runs; the caller's local variables, including those captured by its closures,
     can be passed to it
-    @note Declare the parameters of @p call without a type or with simple types, validate the arguments, and convert
-    them to types that contain a @ref hashdecl "hashdecl" after that (see @ref sandbox_hashdecl_initializers): the
-    conversion of the arguments to the types of the parameters is at present a part of the capability, not of the
-    evaluation by the caller, and is made before the first statement of @p call
-    (<a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>)
+    @note The arguments are also converted to the types of the parameters of @p call under the caller's own sandbox,
+    before the capability runs, including the member initializers of a @ref hashdecl "hashdecl" that the conversion
+    runs (see @ref sandbox_hashdecl_initializers).  The default values of the parameters are a part of the fixed
+    operation: they are evaluated with the system policy when the caller leaves out the argument
     @note This is the mechanism for a method that a sandboxed Program's subclass inherits from a trusted class. An
     object that a sandboxed Program creates carries its sandbox (its provenance), so every method of the object runs
     under it, including one inherited from a trusted class and called by trusted code with no sandbox on its stack:
@@ -2843,10 +2835,13 @@ static code SandboxManager::createSystemPolicyCall(code call, int domains) [dom=
       become code, or the caller's code would run without its sandbox: no source to parse or expression to evaluate,
       no module name or path to load, no include, no parse define, no class, function or method name resolved at run
       time, and no callback or object of the caller stored in what it builds
-    - declare the parameters of the callback without a type or with simple types, validate the arguments, and convert
-      them to types that contain a @ref hashdecl "hashdecl" after that: the conversion to the types of the parameters
-      is at present a part of the build (see @ref sandbox_hashdecl_initializers;
-      <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>)
+    - the arguments are evaluated and converted to the types of the parameters by the caller, under its own sandbox,
+      before the build starts (see @ref sandbox_hashdecl_initializers); an argument that the build keeps stays
+      charged to the memory limit of the caller's sandbox until it is released.  The default values of the parameters
+      are a part of the build: they are evaluated in it when the caller leaves out the argument
+    - an object that a member initializer creates in this conversion belongs to the caller: it stays under the sandbox
+      of the caller, also when the build keeps it and the host uses it later, so its methods can raise a sandbox
+      exception then.  The build creates the objects that it keeps itself, from validated arguments of simple types
     - a build that fails (an exception, a caller's time budget that expires) must not leave partial state that later
       callers use: build into local variables and publish the result only when it is complete
     - unlike createSystemPolicyCall(), which masks only the policy of the caller for a fixed operation, this capability

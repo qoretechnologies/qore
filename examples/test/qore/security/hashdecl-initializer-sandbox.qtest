@@ -156,8 +156,9 @@ class HostApi {
 #! Code that is given a type or a typed value of a hashdecl can have its member initializers run (qore#9726)
 /** The rule is that of the language: the conversion of a value to the type initializes the members that the value does
     not give, and the code that made the conversion sees their values.  The policy in force where the conversion is made
-    governs what the initializers do: that of the sandbox for the conversions of sandboxed code and of the host code
-    that it calls, that of the operation for the conversions of elevated code, that of the host for values that the host
+    governs what the initializers do: that of the sandbox for the conversions of sandboxed code, of the host code that
+    it calls and of the arguments that it gives to elevated code, that of the operation for the conversions of elevated
+    code, that of the host for values that the host
     converts later, and none in the initialization of a library module.  TypedHash::doCast() and
     AbstractMember::getDefaultValue(), which evaluate the initializers of the declaration that they are called for,
     check the calling code instead.
@@ -387,26 +388,24 @@ auto sub read_default(object api) {
         assertTrue(removeMarker(), "process started");
     }
 
-    #! Pins today's behavior, which changes with qore#9731
-    /** The arguments of an elevated operation are converted to the types of its parameters as a part of the operation,
-        not under the policy of the caller, which refuses the operations of the initializers here
-    */
+    #! The arguments of an elevated operation are converted under the policy of the caller (qore#9731)
+    /** See also elevated-call-arguments.qtest */
     testElevatedArguments() {
         Program p = getProgram(False, False);
         HostApi api();
         foreach string op in (keys api.elevated) {
             host_calls = 0;
             assertEq(1, p.callFunction("elevated", api, op), op + ": argument");
-            checkOperations(True, op + ": argument");
+            checkOperations(False, op + ": argument");
         }
-        # the initializers run before the operation can check the value
+        # also if the operation refuses the value
         host_calls = 0;
         assertThrows("REFUSED", sub () { p.callFunction("elevated_refusal", api); });
-        checkOperations(True, "refused argument");
+        checkOperations(False, "refused argument");
         # a callback of the host that is called with the system policy
         host_calls = 0;
         assertEq(1, p.callFunction("with_system_policy", api), "callWithSystemPolicy(): argument");
-        checkOperations(True, "callWithSystemPolicy(): argument");
+        checkOperations(False, "callWithSystemPolicy(): argument");
     }
 
     testElevatedResults() {

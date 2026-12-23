@@ -8316,6 +8316,12 @@ public:
 
     DLLLOCAL void doThreadInit(ExceptionSink* xsink);
 
+    //! returns true if the Program has thread initialization code
+    DLLLOCAL bool hasThreadInit() const {
+        AutoLocker al(tlock);
+        return thr_init;
+    }
+
     DLLLOCAL const QoreClass* runtimeFindClass(const char* class_name, ExceptionSink* xsink) const;
 
     //! Compiled metadata keeps canonical lookup semantics, including pending declarations and parse access guards.

@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes or are qcc executables
+# test-platform: macos - the JIT and AOT code generation and linking of elevated calls in the worker
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ElevatedCallArgumentsCompiledTest
+
+#! The arguments of an elevated call are converted under the policy of the caller, also in compiled code (qore#9731)
+/** The worker, a program of trusted code, makes elevated operations of functions, methods and closures, and sandboxed
+    code calls them, also through code of the worker.  It is run in each execution mode and as qcc executables;
+    elevated-call-arguments.qtest has all cases.
+*/
+class ElevatedCallArgumentsCompiledTest inherits QUnit::Test {
+    public {
+        const Callbacks = ("function", "default value", "overload", "generic function", "method", "static method",
+            "closure", "closure of an object");
+
+        const Calls = ("call", "call_named", "call_function_with", "call_host");
+    }
+
+    private {
+        string worker = get_script_dir() + "/elevated-call-arguments-compiled-worker.q";
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir tmp("elevated-call-arguments-compiled-");
+        string input;
+    }
+
+    constructor() : QUnit::Test("ElevatedCallArgumentsCompiledTest", "1.0", \ARGV) {
+        input = tmp.path + DirSep + "input";
+        File f();
+        f.open2(input, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("input");
+        f.close();
+        addTestCase("every execution mode", \modesTest());
+        addTestCase("qcc executables", \compiledTest());
+        set_return_value(main());
+    }
+
+    modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            check(sprintf("%s -b --enable-debug --exec-mode=%s %s", quote(qore_bin), mode, quote(worker)), mode);
+        }
+    }
+
+    compiledTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        # the library that qcc and the executables run with: that of the interpreter
+        string libdir = quote(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        string env = sprintf("LD_LIBRARY_PATH=%s:$LD_LIBRARY_PATH DYLD_LIBRARY_PATH=%s:$DYLD_LIBRARY_PATH "
+            "QORE_LIBDIR=%s ", libdir, libdir, libdir);
+        foreach string opt in ("0", "3") {
+            string exe = sprintf("%s/worker-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s%s -O%s -o %s %s 2>&1", env, quote(qcc_bin), opt, quote(exe),
+                quote(worker)), \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (!rc) {
+                # -b must be the first argument of a compiled program
+                check(env + quote(exe) + " -b", "qcc -O" + opt);
+            }
+        }
+    }
+
+    #! runs the worker and compares its results
+    private check(string command, string desc) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", command,
+            quote(input)));
+        assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+        assertEq(expectedOutput(), r.stdout, desc);
+        assertEq("", r.stderr, desc + ": stderr");
+    }
+
+    #! returns the output of the worker
+    private static string expectedOutput() {
+        string rv;
+        foreach string callback in (Callbacks) {
+            string events = "1: ";
+            # the elements of the list have no hashdecl type in the generic function: no conversion
+            if (callback != "generic function") {
+                events += "initializer refused, ";
+            }
+            if (callback == "default value") {
+                events += "default allowed, ";
+            }
+            events += "body allowed\n";
+            foreach string operation in ("system policy", "trusted build") {
+                rv += (foldl $1 + $2, (map sprintf("%s: %s: %s: %s", callback, operation, $1, events), Calls));
+            }
+            rv += sprintf("%s: callWithSystemPolicy(): call: %s", callback, events);
+        }
+        rv += "reference: system policy: 2: initializer refused, body allowed\n";
+        rv += "reference: trusted build: 2: initializer refused, body allowed\n";
+        # the iterator is used once: one value, two calls of next()
+        foreach hash<auto> i in ({"call_iterator": 12, "call_builtin_iterator": 1}.pairIterator()) {
+            rv += (foldl $1 + $2, (map sprintf("%s: %s: %d: initializer refused, body allowed\n", i.key, $1, i.value),
+                ("system policy", "trusted build", "callWithSystemPolicy()")));
+        }
+        return rv;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}
