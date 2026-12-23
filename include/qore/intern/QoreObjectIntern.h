@@ -199,8 +199,7 @@ DLLLOCAL int qore_registered_store_mark(const QoreObject* obj, bool refuse_gover
 //! Returns true if code that a sandbox governs attaches code to \a obj by name now (a pin of the change), or did when
 //! it was not registered (qore#9569)
 /** Tested under the lock of the entry of \a obj, as qore_registered_store_mark() tests it, but without marking
-    \a obj: for an object that a walk accepts without marking it (the opaque handle of a sandboxed Program), which a
-    change that is being made into it would otherwise reach once the change ends
+    \a obj: for an object that a walk accepts without marking it (the opaque handle of a sandboxed Program)
 
     @param attach_desc if not null, gets the description of a change that is being made (the description of one that
     ended is qore_object_governed_attach_desc())

@@ -8238,9 +8238,9 @@ private:
         // fails as busy otherwise, as for any lock that it cannot wait for
         if (!checked) {
             // not one that code that a sandbox governs attached code to by name when it was not registered, nor one
-            // that it is attaching code to now: a governed parse into it can have made it a handle, which is not
-            // marked, so the change would reach it once it ends; tested under the lock of the entry of the pin table,
-            // as the pins are when the object is marked (qore#9569)
+            // that it is attaching code to now; tested under the lock of the entry of the pin table, as the pins are
+            // when the object is marked, and before the wait below, so that no walk waits for such a change
+            // (qore#9569)
             std::string attach_desc;
             if (qore_registered_store_governed_attach(obj, &attach_desc)) [[unlikely]] {
                 setGovernedAttachFailure(obj, attach_desc.empty() ? nullptr : &attach_desc);
@@ -8253,6 +8253,12 @@ private:
                 return -1;
             }
             if (handle) {
+                // again for a handle, as such a change can have started while the walk waited for the lock; one of
+                // another object is tested when it is marked (qore#9569)
+                if (qore_registered_store_governed_attach(obj, &attach_desc)) [[unlikely]] {
+                    setGovernedAttachFailure(obj, attach_desc.empty() ? nullptr : &attach_desc);
+                    return -1;
+                }
                 // kept referenced with the visited nodes, as below
                 keep.push_back(QoreValue());
                 obj->ref();
