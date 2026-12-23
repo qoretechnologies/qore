@@ -219,8 +219,10 @@ sub set(object o, string np) {
                             string label = sprintf("%s, %s, %s, made by %s, %s, %s", c.key, i.key, how, maker, path,
                                 mode);
                             unlink(target);
-                            # the HL7 v2 provider needs a path; it is refused to a creator without the file system
-                            hash<auto> opts = c.key =~ /^Hl7/ ? {"path": d + "/allowed/f"} : {};
+                            # with a path that the class changes after the provider has prepared it, except if it is
+                            # refused to the creator; the HL7 v2 provider needs one
+                            hash<auto> opts = c.key =~ /^Hl7/ || i.key != "file system" ? {"path": d + "/allowed/f"}
+                                : {};
                             *string err;
                             try {
                                 object o = maker == "other code" ? cls.newObject(opts, how, path)
