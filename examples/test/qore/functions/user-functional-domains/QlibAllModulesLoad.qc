@@ -117,6 +117,8 @@ try {
         qlib_dir = realpath(get_script_dir() + "/../../../../../qlib");
 
         addPartCase(1, "every qlib module loads in a restricted Program or is not meant for it", \testAllModules());
+        addPartCase(1, "the module that writes to file locations loads without external information",
+            \testExternalInfo());
         addPartCase(1, "unmatched load errors fail classification", \testUnmatchedLoadErrorFails());
         addPartCase(1, "the list of modules that are not meant for restricted Programs names existing modules",
             \testListNamesModules());
@@ -278,6 +280,12 @@ try {
         assertEq(mods.size(), res.size());
         list<string> failures = collectAllModulesFailures(mods, res);
         assertEq((), failures, failures.join("\n"));
+    }
+
+    #! FileLocationHandler reads the current directory, which needs the functional domain EXTERNAL_INFO (qore#9760)
+    testExternalInfo() {
+        list<string> mods = ("FileLocationHandler",);
+        assertEq({"FileLocationHandler": "loaded"}, loadAll(mods, "PO_NO_EXTERNAL_INFO"));
     }
 
     testUnmatchedLoadErrorFails() {

@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.9";
+    version = "3.10";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -49,7 +49,8 @@ module FileLocationHandler {
     };
     # the module's own code registers its default handlers (process-wide: the handler registration and connection
     # filter APIs declare PROCESS, so a restricted caller cannot use them), starts the background threads of its
-    # stream I/O, and reads the current directory to bind a relative output path when a write provider is created
+    # stream I/O, and reads the current directory to bind a relative output path when a write provider is created, and
+    # to find a file again that a cancelled write has to remove
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EXTERNAL_INFO";
 }
 
@@ -261,6 +262,8 @@ string text = h.getTextFile("ftps", "ftp.example.com/data.txt", {"ssl_verify_cer
       its media type, and HTTP response details
     - @subpage filelocationhandler_http "HTTP and REST Locations": how HTTP and REST locations are retrieved, and
       their error, timeout, and redirect behavior
+    - @subpage filelocationhandler_cancel "Completing and Cancelling a Write": how a stream write is completed, and how
+      it is given up without leaving partial data that look complete
     - @subpage filelocationhandler_relnotes "Release Notes": the changes in each version
 */
 /** @page filelocationhandler_conn Named Connection Locations
@@ -547,7 +550,7 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     |text and binary reads, writes, and resources|the request is made as for the non-blocking reads, and it is driven on the calling thread until it completes
     |non-blocking reads (\c getIoPollerForLocation() and <tt>getResourcePollerForLocation()</tt>)|a poller that performs no blocking I/O: connections are established and responses are received with the event notifiers of the connection manager, and redirects are followed as the poller is driven
     |stream reads (\c getBinaryStreamFromLocation() and <tt>getStreamReaderFromLocation()</tt>)|the response headers are received before the stream is returned, so an error response raises an exception there; the body is read from the network as the stream is read, and any content encoding is decoded as it is read
-    |stream writes (<tt>getOutputStreamForLocation()</tt>)|the data written is sent as the request body while it is written (with chunked transfer encoding for HTTP/1.1); the response status is checked when the stream is closed and reported by \c OutputStreamWrapper::waitForIo()
+    |stream writes (<tt>getOutputStreamForLocation()</tt>)|the data written is sent as the request body while it is written (with chunked transfer encoding for HTTP/1.1); the response status is checked when the stream is closed and reported by \c OutputStreamWrapper::waitForIo(); a stream that is not closed does not complete the request (see @ref filelocationhandler_cancel)
 
     Requests and responses keep the behavior of the synchronous @ref Qore::HTTPClient "HTTPClient" used by earlier
     versions:
@@ -578,8 +581,143 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     encoding.  Each request made for an unbound <tt>http(s)://</tt> location uses its own connection manager, like the
     synchronous client created for each request in earlier versions.
 */
+/** @page filelocationhandler_cancel Completing and Cancelling a Write
+
+    @tableofcontents
+
+    A stream returned by
+    @ref FileLocationHandler::FileLocationHandler::getOutputStreamForLocation() "getOutputStreamForLocation()" gets its
+    data piece by piece, so the receiver must be told whether the data are complete:
+    - @ref FileLocationHandler::OutputStreamWrapper::close() "close()" says that all data have been written.  The data
+      are then complete for the receiver, whatever has happened to their source: the stream cannot know of an error
+      there
+    - @ref FileLocationHandler::OutputStreamWrapper::cancel() "cancel()" gives the write up: the receiver does not get
+      the data written until then as complete.  Call it whenever not all data can be written
+    - @ref FileLocationHandler::OutputStreamWrapper::waitForIo() "waitForIo()", called after one of them, waits for the
+      end of the transfer and raises its error, or the reason given to \c cancel().  Only this method tells whether a
+      transfer in the background was successful: \c close() does not report its errors
+
+    @par Example
+    @code{.py}
+OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(location);
+{
+    # an error of the source or of a write: the target does not get the partial data as a complete file
+    on_error {
+        os.cancel($1);
+    }
+    while (*binary data = source.read(65536)) {
+        os.write(data);
+    }
+    os.close();
+}
+# raises any error of the transfer, such as an HTTP error response
+os.waitForIo();
+    @endcode
+
+    @warning Do not call \c close() in an \c on_exit statement: it would complete the partial data of a failed source.
+
+    If a write fails, a part of its data can have been written, so it cannot be repeated: the first error stays, later
+    writes are refused with it, and \c close() gives the write up like \c cancel() and raises the error, unless the
+    transfer in the background has caused it, which \c waitForIo() reports.  This also holds for an error that a stream
+    class written in %Qore raises before it has written anything, as this cannot be known.  Only a call that the stream
+    of a local file refuses because it belongs to another thread (\c STREAM-THREAD-ERROR) changes nothing.
+
+    A copy of the stream object writes to the same stream and shares its state: if one of them is completed or
+    cancelled, all are, and a stream only counts as destroyed when its last object is destroyed and no other code, such
+    as the caller of @ref FileLocationHandler::OutputStreamWrapper::getStream() "getStream()", uses it.  A stream cannot
+    be completed while data are written to it: \c close() raises \c OUTPUT-STREAM-BUSY-ERROR then and has no effect.
+
+    @section filelocationhandler_cancel_locations What the Receiver Gets
+
+    |!Location|!After \c cancel()|!Stream destroyed without \c close() or \c cancel()
+    |<tt>http(s)://</tt>|the request is aborted before its end, so that the server does not get a complete request|like \c cancel()
+    |REST connection (<tt>conn://</tt>), and an application's file API|no request is made; it is only made when all data have been written|like \c cancel()
+    |<tt>sftp://</tt>|the remote file is removed, if the connection still exists|like \c cancel()
+    |<tt>ftp(s)://</tt>|nothing is uploaded; the upload is only made by \c close()|like \c cancel()
+    |Amazon S3 connection|the object is not created or replaced; the parts of a multipart upload are deleted|like \c cancel()
+    |Dropbox and Google Drive connections|the upload is not completed, so there is no new file|like \c cancel()
+    |\c file://|the file is removed|the file is \b kept with the data written, unless a write failed
+
+    A local file is only removed if it is a regular file, had no content when it was opened (as without the \c append
+    option) and was not replaced since: data that existed before an \c append are kept, with any data appended.
+
+    @warning A cancelled local file also stays, with the partial data, if the file-system policy in force does not allow
+    it to be read (it cannot be compared then) or to be deleted.  As \c cancel() raises no exception, code that runs
+    with such a policy must write to a temporary name and rename the file when it is complete, or check whether it is
+    still there.
+
+    @note
+    - a local file whose stream is destroyed without \c close() is kept, as code that never closes its stream has always
+      got its data; \c cancel() is the way to discard it
+    - opening a local or SFTP file for writing replaces its earlier content, which a cancelled write cannot restore
+    - if an \c ftp(s):// upload itself fails, for example as the connection is lost, the server can keep a partial file:
+      the server may treat the end of the data connection as the end of the file.  \c close() raises the error in this
+      case; the stream is not completed then, and another call uploads all data again
+
+    @section filelocationhandler_cancel_handlers Writing a File Location Handler
+
+    A handler that transfers the data in the background creates its stream with
+    @ref FileLocationHandler::OutputStreamWrapper::startTransfer() "OutputStreamWrapper::startTransfer()"; the code
+    given gets an input stream with the data and raises an exception if the write is given up:
+    @code{.py}
+private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+    # the new thread reads URLs as the caller reads them
+    UrlParseMode url_mode = get_url_parse_mode();
+    return OutputStreamWrapper::startTransfer(sub (Qore::InputStream is) {
+        call_with_url_parse_mode_floor(url_mode, sub () {
+            # read() raises an exception instead of returning the end of the data after cancel()
+            client.upload(location, is);
+        });
+    });
+}
+    @endcode
+
+    The code runs in a new thread, to which a floor of the @ref url_parse_modes "URL parse mode" does not pass: a handler
+    whose transfer reads URLs must record the mode of its caller before and set it there, as in the example; see also
+    @ref FileLocationHandler::FileLocationHandler::prepareOutputStreamForLocation() "prepareOutputStreamForLocation()".
+
+    A class derived from @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper" can reimplement
+    \c completeImpl(), \c cancelImpl() and \c dropImpl().
+
+    @since %FileLocationHandler 3.10
+*/
 /** @page filelocationhandler_relnotes Release Notes
 
+    @section filelocationhandler_v3_10 FileLocationHandler v3.10
+    - a write to a location can be given up: with the new
+      @ref FileLocationHandler::OutputStreamWrapper::cancel() "OutputStreamWrapper::cancel()", also called by
+      @ref FileLocationHandler::OutputStreamWrapper::reportError() "reportError()", the receiver does not get the data
+      written until then as complete, and a partial SFTP or local file is removed (see @ref filelocationhandler_cancel)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
+    - the request or upload of a stream to a remote location that is destroyed without
+      @ref FileLocationHandler::OutputStreamWrapper::close() "close()" is given up; it was neither ended nor given up
+      before.  A local file is still kept in this case, unless a write failed: call \c cancel() to discard it
+    - @ref FileLocationHandler::OutputStreamWrapper::close() "close()" after a failed write does not complete the data
+      and raises the error of the write, and after \c cancel() or \c reportError() the reason given; the first error
+      stays, and nothing is written after it: a failed write cannot be repeated.  An error of a transfer in the
+      background is still only reported by \c write() and
+      @ref FileLocationHandler::OutputStreamWrapper::waitForIo() "waitForIo()"
+    - if an \c ftp(s):// upload fails in @ref FileLocationHandler::OutputStreamWrapper::close() "close()", another call
+      uploads all data again to the same directory: it uploaded an empty file, or only the data written meanwhile, and
+      reported success (<a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
+    - copies of an @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper" share the state of the stream, so
+      that a copy cannot complete a transfer that failed or was cancelled, or give up one that is complete
+    - @ref FileLocationHandler::OutputStreamWrapper::close() "close()" raises \c OUTPUT-STREAM-BUSY-ERROR while data are
+      written
+    - \c close() still means that the data are complete: code that calls it after an error of the source of the data,
+      for example in an \c on_exit statement, must call \c cancel() instead
+    - added @ref FileLocationHandler::OutputStreamWrapper::startTransfer() "OutputStreamWrapper::startTransfer()" for
+      handlers that transfer data in the background; handlers that create the
+      @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper" themselves work as before, but a stream that
+      their thread refers to is not cancelled when it is dropped
+    - @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper" has the new methods \c cancel(),
+      \c completeImpl(), \c cancelImpl(), \c dropImpl(), \c writeFailed() and \c isCompleted(): a derived class with a
+      method of one of these names now overrides it, and must be checked; a \c cancel() call that was passed on to the
+      wrapped stream now calls the new method
+    - @ref FileLocationHandler::ProviderOutputStream "ProviderOutputStream" gives up its output if a record cannot be
+      written, and raises the error again when the output is completed: \c finishCreate() of the CSV, fixed-length and
+      EDIFACT write providers is not silent any more after such a record
+      (<a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
 
     @section filelocationhandler_v3_9 FileLocationHandler v3.9
     - a destination that @ref FileLocationHandler::FileLocationHandler::prepareOutputStreamForLocation()

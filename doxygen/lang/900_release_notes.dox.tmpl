@@ -3956,8 +3956,13 @@
       - the \c bool and \c int options of the handlers are checked strictly, in location strings and in the options of
         the read and write methods (see @ref filelocationhandler_option_defaults;
         <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
-      - see @ref filelocationhandler_v3_4, @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2,
-        @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
+      - a write to a location that fails or is given up no longer looks complete to the receiver: output streams can be
+        cancelled, and a stream to a remote location that is destroyed without \c close() is cancelled (see
+        @ref filelocationhandler_cancel; <a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
+      - see @ref filelocationhandler_v3_10, @ref filelocationhandler_v3_9, @ref filelocationhandler_v3_7,
+        @ref filelocationhandler_v3_6, @ref filelocationhandler_v3_5, @ref filelocationhandler_v3_4,
+        @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
+        @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
       - @ref FilePoller::FilePoller::stop() "stop()" and @ref FilePoller::FilePoller::waitStop() "waitStop()"
@@ -3996,7 +4001,10 @@
       - \c stat and \c delete read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
         before \c SIZE) so servers that refuse \c SIZE in ASCII mode no longer misclassify regular files
         (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
-      - see @ref ftpclientdataprovider_v2_1 for all changes
+      - the \c get-file-location action does not leave a part of a file that looks complete at its target if the
+        transfer fails (see @ref ftpclientdataprovider_v2_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
+      - see @ref ftpclientdataprovider_v2_1 for all other changes
 
     - @ref ftppollerintro "FtpPoller" module
       - @ref FtpPoller::FtpPoller::stop() "stop()" and @ref FtpPoller::FtpPoller::waitStop() "waitStop()"

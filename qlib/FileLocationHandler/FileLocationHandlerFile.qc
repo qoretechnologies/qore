@@ -24,6 +24,62 @@
 
 #! Contains all public definitions in the FileLocationHandler module
 public namespace FileLocationHandler {
+#! Writes to a local file and removes an incomplete one
+class FileLocationHandlerFileOutputStreamWrapper inherits OutputStreamWrapper {
+    private:internal {
+        #! The absolute path of the file
+        string path;
+
+        #! The file that the stream has opened; it is only removed if it is still this one
+        *hash<StatInfo> file;
+    }
+
+    #! Opens the file
+    constructor(string path, *bool append, int file_permissions, *string encoding)
+            : OutputStreamWrapper(new FileOutputStream(path, append, file_permissions, encoding), new WaitGroup()) {
+        self.path = path;
+        try {
+            if (!absolute_path(path)) {
+                self.path = getcwd() + DirSep + path;
+            }
+            # the file that a symbolic link refers to is removed, not the link; the number of links followed is limited
+            for (int i = 0; i < 40 && is_link(self.path); ++i) {
+                string target = readlink(self.path);
+                self.path = absolute_path(target) ? target : dirname(self.path) + DirSep + target;
+            }
+            file = hstat(self.path);
+        } catch (hash<ExceptionInfo> ex) {
+            # the code may write the file, but not look at it: a cancelled write cannot remove it then
+            @debug("cannot look at the output file: %s\n", ex.err);
+        }
+    }
+
+    #! Closes the file and removes it, unless it had content before that the stream has appended to
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        # the file is removed also if it cannot be closed, for example in another thread
+        on_exit removeFile();
+        getStream().close();
+    }
+
+    #! Closes the file; it is kept if all writes were successful
+    /** Data written with successful writes were always kept in a file, also without @ref close()
+    */
+    private dropImpl() {
+        if (writeFailed()) {
+            cancel();
+        }
+    }
+
+    #! Removes the file if it is the regular file that the stream has opened and that had no content then
+    private:internal removeFile() {
+        *hash<StatInfo> now = hstat(path);
+        # never a device, a pipe or a file that has replaced the one written to
+        if (now && file && !file.size && now.type == "REGULAR" && now.dev == file.dev && now.inode == file.inode) {
+            unlink(path);
+        }
+    }
+}
+
 #! The class for handling "file://" locations
 class FileLocationHandlerFile inherits AbstractFileLocationHandler {
     private:internal {
@@ -266,8 +322,8 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @return an output stream for writing to the file
 
         @note
-        - OutputStream::close() must be called to close the stream after writing terminates in order to avoid a
-          deadlock
+        - Call OutputStreamWrapper::close() when all data have been written, or OutputStreamWrapper::cancel() if they
+          cannot be, for example because their source failed; see @ref filelocationhandler_cancel
         - Supports environment variable substitution in \a location
     */
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
@@ -286,8 +342,8 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
 
     private static code<OutputStreamWrapper(string)> fileOpener(*hash<auto> opts) {
         return OutputStreamWrapper sub (string path) {
-            return new OutputStreamWrapper(new FileOutputStream(path, opts.append,
-                opts.file_permissions ?? DefaultFilePermissions, opts.encoding), new WaitGroup());
+            return new FileLocationHandlerFileOutputStreamWrapper(path, opts.append,
+                opts.file_permissions ?? DefaultFilePermissions, opts.encoding);
         };
     }
 

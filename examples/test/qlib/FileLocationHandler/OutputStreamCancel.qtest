@@ -1,0 +1,1558 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The receiver of a stream write gets complete data only after close(): not if the stream is cancelled, reports an
+    error or is dropped, and not after a failed write (qore#9760)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+# the cloud clients that the test loads find credentials by themselves: removed unless live calls are enabled
+%requires ../../LiveProviderTest.qm
+%requires Logger
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires FileLocationHandler
+%requires AwsRestClient
+%requires AwsS3DataProvider
+%requires DropboxRestClient
+%requires DropboxDataProvider
+%requires GoogleRestClient
+%requires GoogleDriveDataProvider
+%requires ./fake-sftp/ssh2.qm
+%requires ./FakeUploadClients.qm
+%requires ../../TestCertificates.qm
+%requires ../../TestConnectionCount.qm
+%requires ../../RawHttp2TestServer.qm
+%include ../../qore/classes/FtpServer.qc
+
+%exec-class OutputStreamCancelTest
+
+#! A wrapper that closes its stream itself
+class OwnCloseWrapper inherits OutputStreamWrapper {
+    private {
+        # keeps the transfer
+        OutputStreamWrapper transfer;
+    }
+
+    constructor(code<nothing(Qore::InputStream)> reader)
+            : OutputStreamWrapper(new BinaryOutputStream(), new WaitGroup()) {
+        transfer = OutputStreamWrapper::startTransfer(reader);
+    }
+
+    write(binary data) {
+        transfer.getStream().write(data);
+    }
+
+    close() {
+        transfer.getStream().close();
+    }
+}
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+#! Waits for the receivers of the transfers
+/** After the first transfer that does not end, the test has failed, and each other one is only given a short time, so
+    that the test ends soon, with the result of each case
+*/
+class Waiter {
+    public {
+        static bool hung = False;
+    }
+
+    #! Returns the next entry of the queue
+    static auto get(Queue q, string what) {
+        try {
+            return q.get(Waiter::hung ? 1s : Guard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            Waiter::hung = True;
+            throw "TRANSFER-HANGS", what;
+        }
+    }
+}
+
+#! A place to write to, which tells what the receiver has got in the end
+class Target {
+    public {
+        #! the two parts of the data
+        binary first = binary("first ");
+        binary second = binary("second");
+        #! what ended() returns for complete data, for a cancelled stream and for a dropped one
+        string complete = "completed first second";
+        string cancelled = "";
+        string dropped = "";
+        #! the error of close() in another thread, if any
+        *string close_elsewhere;
+        Queue events();
+        Queue started();
+    }
+
+    #! Opens a new stream
+    abstract OutputStreamWrapper open();
+
+    #! Waits until the receiver has got the first part, if it gets any before the end
+    waitStarted() {
+        Waiter::get(started, "the receiver has not got the first part of the data");
+    }
+
+    #! Returns the next event of the receiver
+    private auto nextEvent() {
+        return Waiter::get(events, "the transfer has not ended: it was neither completed nor given up");
+    }
+
+    #! Waits for the end of the transfer and returns what the receiver has got
+    abstract string ended();
+
+    shutdown() {
+    }
+
+    #! Returns all events until the client of the transfer is destroyed, which also shows that its thread has ended
+    private string untilReleased() {
+        list<string> l = ();
+        while (True) {
+            string event = nextEvent();
+            if (event == "released") {
+                return l.join(", ");
+            }
+            l += event;
+        }
+    }
+}
+
+#! An HTTP/1.1 server that reports each request
+class RawServer {
+    public {
+        int port;
+        Queue events;
+        Queue started;
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+        Mutex m();
+        bool stop = False;
+    }
+
+    constructor(Queue events, Queue started) {
+        self.events = events;
+        self.started = started;
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    shutdown() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection of its own wakes the accept call up
+        Socket wake();
+        wake.connect("127.0.0.1:" + port, Guard);
+        wake.close();
+        # a transfer that hangs keeps its connection; that error is reported already
+        if (running.waitForZero(Waiter::hung ? 1s : Guard) && !Waiter::hung) {
+            throw "TEST-ERROR", "the server did not stop";
+        }
+        listener.close();
+    }
+
+    private bool stopped() {
+        AutoLock al(m);
+        return stop;
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            Socket s = listener.accept();
+            if (stopped()) {
+                return;
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
+            }
+            running.inc();
+            background serve(s);
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit {
+            s.close();
+            running.dec();
+        }
+        try {
+            hash<auto> req = s.readHTTPHeader();
+            int code = (req.path =~ /refuse/) ? 500 : 200;
+            *binary body = readBody(s, req);
+            events.push(exists body ? "completed " + body.toString() : "incomplete");
+            if (exists body) {
+                s.sendHTTPResponse(code, "Answer", "1.1", {"Content-Type": "text/plain", "Connection": "close"}, "ok");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            events.push(ex.err);
+        }
+    }
+
+    #! returns the body, or nothing if the connection ended before the end of the body
+    private *binary readBody(Socket s, hash<auto> req) {
+        try {
+            if (exists req."content-length") {
+                return req."content-length".toInt() ? s.recvBinary(req."content-length".toInt()) : binary();
+            }
+            binary raw = binary();
+            while (raw.size() < 5 || raw.substr(-5) != binary("0\r\n\r\n")) {
+                binary data = s.recvBinary(0);
+                if (!data) {
+                    return;
+                }
+                raw += data;
+                started.push(True);
+            }
+            # the lines have the size and the data of each chunk in turn
+            string body = "";
+            list<string> lines = raw.toString().split("\r\n");
+            for (int i = 1; i < lines.size(); i += 2) {
+                body += lines[i];
+            }
+            return binary(body);
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+    }
+}
+
+class Http1Target inherits Target {
+    private {
+        RawServer server(events, started);
+    }
+
+    constructor() {
+        cancelled = dropped = "incomplete";
+    }
+
+    OutputStreamWrapper open() {
+        return FileLocationHandler::getOutputStreamForLocation("http://127.0.0.1:" + server.port
+            + "/up{http_version=1.1}");
+    }
+
+    string ended() {
+        return nextEvent();
+    }
+
+    shutdown() {
+        server.shutdown();
+    }
+}
+
+#! A handler that makes its own connection and closes it after the upload
+/** The reset of the stream can be lost when the connection is closed directly after it (qore#9816).  The server then
+    sees only the end of the connection before the end of the body, which is no complete upload either; see
+    @ref SharedHttp2Target for a connection that stays open
+*/
+class Http2Target inherits Target {
+    private {
+        *RawHttp2TestServer::RawHttp2Listener listener;
+
+        const NotCompleted = "reset or connection ended";
+    }
+
+    constructor() {
+        cancelled = dropped = NotCompleted;
+    }
+
+    OutputStreamWrapper open() {
+        shutdown();
+        # the end of an earlier connection is reported to its own queue
+        events = new Queue();
+        started = new Queue();
+        listener = new RawHttp2TestServer::RawHttp2Listener();
+        background Http2Target::serve(listener, events, started);
+        return openStream(listener.getUrl());
+    }
+
+    private OutputStreamWrapper openStream(string url) {
+        return FileLocationHandler::getOutputStreamForLocation(url + "/up{http_version=2.0,ssl_verify_cert=false}");
+    }
+
+    string ended() {
+        string event = nextEvent();
+        return event == "reset" || event == "connection ended" ? NotCompleted : event;
+    }
+
+    shutdown() {
+        if (listener) {
+            listener.close();
+        }
+    }
+
+    private static serve(RawHttp2TestServer::RawHttp2Listener listener, Queue events, Queue started) {
+        binary body = binary();
+        try {
+            RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+            while (True) {
+                hash<auto> f = conn.readFrame(Guard);
+                if (f.type == RawHttp2TestServer::FrameRstStream) {
+                    events.push("reset");
+                    return;
+                }
+                if (f.type != RawHttp2TestServer::FrameData) {
+                    continue;
+                }
+                if (f.payload) {
+                    body += f.payload;
+                    started.push(True);
+                }
+                if (f.flags & RawHttp2TestServer::FlagEndStream) {
+                    events.push("completed " + body.toString());
+                    conn.respond(f.stream_id, "ok");
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # only a real end of the connection, not a timeout for example
+            events.push(ex.err == "SOCKET-CLOSED" || (ex.err == "SOCKET-RECV-ERROR" && ex.arg == ECONNRESET)
+                ? "connection ended"
+                : sprintf("server error: %s: %s", ex.err, ex.desc));
+        }
+    }
+}
+
+#! A handler bound to a connection manager, which keeps the connection open after the upload: the stream is reset
+class SharedHttp2Target inherits Http2Target {
+    private {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h2"});
+    }
+
+    constructor() {
+        cancelled = dropped = "reset";
+    }
+
+    private OutputStreamWrapper openStream(string url) {
+        return FileLocationHandler::getHttpHandlerForClient(mgr, url).getOutputStream("http", "/up");
+    }
+
+    string ended() {
+        return nextEvent();
+    }
+
+    destructor() {
+        mgr.closeAll();
+    }
+}
+
+#! A connection manager whose requests run out of time while the data are sent
+class FailingHttpManager {
+    public {
+        bool cancelled = False;
+    }
+
+    int getRequestTimeout() {
+        return 30000;
+    }
+
+    acquireConnectionAsync() {
+    }
+
+    acquireStream() {
+    }
+
+    #! Returns itself also as the stream of the request
+    object acquireAndStartStreaming(string url, string method, string path, *hash<auto> headers, bool body_streaming) {
+        return self;
+    }
+
+    sendData(data data, bool end_stream = False) {
+        throw "HTTPCLIENT-TIMEOUT", "cannot send";
+    }
+
+    cancel() {
+        cancelled = True;
+    }
+}
+
+#! Reports how the body of each HTTP/3 request ended
+class QuicHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue events;
+        Queue started;
+    }
+
+    constructor(Queue events, Queue started) {
+        self.events = events;
+        self.started = started;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        Socket sock = cx."header-info".sock;
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        binary data = binary();
+        try {
+            while (*binary part = sock.readQuicStreamDataBlock(session_id, stream_id, Guard)) {
+                data += part;
+                started.push(True);
+            }
+            sock.submitQuicResponse(session_id, stream_id, 200, {"content-type": "text/plain"}, "ok");
+            events.push("completed " + data.toString());
+        } catch (hash<ExceptionInfo> ex) {
+            events.push(ex.err);
+        }
+        return <HttpResponseInfo>{"reply_sent": True};
+    }
+}
+
+#! A handler bound to a connection manager, which keeps the connection open after the upload
+/** The HTTP/3 cases use a connection that stays open and so do not cover a handler that makes its own connection
+*/
+class Http3Target inherits Target {
+    private {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+        });
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        int port;
+    }
+
+    constructor() {
+        cancelled = dropped = "HTTP-BODY-INCOMPLETE";
+        server.setDefaultHandler("upload", new QuicHandler(events, started));
+        port = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    OutputStreamWrapper open() {
+        return FileLocationHandler::getHttpHandlerForClient(mgr, "https://127.0.0.1:" + port).getOutputStream("https",
+            "/up");
+    }
+
+    string ended() {
+        return nextEvent();
+    }
+
+    shutdown() {
+        mgr.closeAll();
+        server.stop();
+    }
+}
+
+class TestRestClient inherits RestClientIo::RestClientIo {
+    private {
+        Queue events;
+    }
+
+    constructor(int port, Queue events) : RestClientIo({
+        "url": "http://127.0.0.1:" + port,
+        "http_version": "1.1",
+        "data": "bin",
+    }) {
+        self.events = events;
+    }
+
+    destructor() {
+        events.push("released");
+    }
+}
+
+#! A REST connection: the data are only sent when they are complete
+class RestTarget inherits Target {
+    private {
+        RawServer server(events, new Queue());
+    }
+
+    OutputStreamWrapper open() {
+        return FileLocationHandler::getRestHandlerForClient(new TestRestClient(server.port, events)).getOutputStream(
+            "conn", "/up", {"method": "POST"});
+    }
+
+    waitStarted() {
+    }
+
+    string ended() {
+        return untilReleased();
+    }
+
+    shutdown() {
+        server.shutdown();
+    }
+}
+
+class SftpTarget inherits Target {
+    constructor() {
+        cancelled = dropped = "removed";
+        events = FakeSftpServer::events;
+        started = FakeSftpServer::started;
+    }
+
+    OutputStreamWrapper open() {
+        return FileLocationHandler::getOutputStreamForLocation("sftp://user@test/dir/file.txt");
+    }
+
+    string ended() {
+        return untilReleased();
+    }
+}
+
+#! The data are only sent by close()
+class FtpTarget inherits Target {
+    private {
+        FtpServer server(0, 0, "127.0.0.1");
+        string url;
+    }
+
+    constructor() {
+        cancelled = dropped = "FTP-GET-ERROR";
+        close_elsewhere = "STREAM-THREAD-ERROR";
+        server.setFs();
+    }
+
+    OutputStreamWrapper open() {
+        url = "ftp://user:pass@127.0.0.1:" + server.getPort() + "/" + get_random_string() + ".txt";
+        return FileLocationHandler::getOutputStreamForLocation(url);
+    }
+
+    waitStarted() {
+    }
+
+    string ended() {
+        try {
+            return "completed " + FileLocationHandler::getTextFileFromLocation(url);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    shutdown() {
+        server.shutdown();
+    }
+}
+
+class FileTarget inherits Target {
+    private {
+        TmpDir dir();
+        string path;
+    }
+
+    constructor() {
+        cancelled = "no file";
+        # data written with successful writes were always kept
+        dropped = "completed first ";
+        close_elsewhere = "STREAM-THREAD-ERROR";
+    }
+
+    OutputStreamWrapper open() {
+        path = dir.path + DirSep + get_random_string();
+        return FileLocationHandler::getOutputStreamForLocation("file://" + path);
+    }
+
+    waitStarted() {
+    }
+
+    string ended() {
+        return is_file(path) ? "completed " + ReadOnlyFile::readTextFile(path) : "no file";
+    }
+}
+
+class S3Target inherits Target {
+    constructor() {
+        first = binary(strmul("a", AwsS3DataProvider::MultipartPartSize));
+        complete = "upload started, part, part, completed";
+        cancelled = dropped = "upload started, part, parts deleted";
+    }
+
+    OutputStreamWrapper open() {
+        return new AwsS3FileLocationHandler(new FakeS3(events, started)).getOutputStream("conn", "bucket/key", {});
+    }
+
+    string ended() {
+        return untilReleased();
+    }
+}
+
+#! Data that are smaller than a part are sent with one request when they are complete
+class SmallS3Target inherits S3Target {
+    constructor() {
+        first = binary("first ");
+        complete = "stored";
+        cancelled = dropped = "";
+    }
+
+    waitStarted() {
+    }
+}
+
+class DropboxTarget inherits Target {
+    constructor() {
+        first = binary(strmul("a", DropboxDataProvider::UploadChunkSize));
+        complete = "start, finish";
+        cancelled = dropped = "start";
+    }
+
+    OutputStreamWrapper open() {
+        return new DropboxFileLocationHandler(new FakeDropbox(events, started)).getOutputStream("conn", "/f.bin", {});
+    }
+
+    string ended() {
+        return untilReleased();
+    }
+}
+
+class SmallDropboxTarget inherits DropboxTarget {
+    constructor() {
+        first = binary("first ");
+        complete = "upload";
+        cancelled = dropped = "";
+    }
+
+    waitStarted() {
+    }
+}
+
+class DriveTarget inherits Target {
+    constructor() {
+        first = binary(strmul("a", GoogleDriveDataProvider::ResumableChunkSize));
+        complete = "upload started, chunk, completed";
+        # a chunk is only sent when the next one has been read
+        cancelled = dropped = "upload started";
+    }
+
+    OutputStreamWrapper open() {
+        return new GoogleDriveFileLocationHandler(new FakeDrive(events, started)).getOutputStream("conn", "f.bin", {});
+    }
+
+    string ended() {
+        return untilReleased();
+    }
+}
+
+class SmallDriveTarget inherits DriveTarget {
+    constructor() {
+        first = binary("first ");
+        complete = "stored";
+        cancelled = dropped = "";
+    }
+
+    waitStarted() {
+    }
+}
+
+#! A stream with its own way to end
+class CustomStream inherits OutputStreamWrapper {
+    public {
+        list<string> calls = ();
+    }
+
+    constructor() : OutputStreamWrapper(new BinaryOutputStream(), new WaitGroup()) {
+    }
+
+    private completeImpl() {
+        calls += "complete";
+        if (calls.size() == 1) {
+            throw "COMPLETE-ERROR", "cannot complete";
+        }
+    }
+
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        calls += "cancel " + ex.err;
+        throw "CANCEL-ERROR", "cannot cancel";
+    }
+}
+
+#! Lets the thread of its transfer report its error when the stream is cancelled
+class LateErrorWrapper inherits OutputStreamWrapper {
+    private {
+        Queue go;
+    }
+
+    constructor(Qore::OutputStream stream, WaitGroup wg, Queue go) : OutputStreamWrapper(stream, wg) {
+        self.go = go;
+    }
+
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        go.push(True);
+    }
+}
+
+public class OutputStreamCancelTest inherits QUnit::Test {
+    private {
+        const Targets = (
+            "HTTP/1.1",
+            "HTTP/2",
+            "HTTP/2 shared connection",
+            "HTTP/3",
+            "REST connection",
+            "SFTP",
+            "FTP",
+            "file",
+            "Amazon S3",
+            "Amazon S3 one part",
+            "Dropbox",
+            "Dropbox one chunk",
+            "Google Drive",
+            "Google Drive one chunk",
+        );
+    }
+
+    constructor() : Test("OutputStreamCancelTest", "1.0", \ARGV) {
+        foreach string name in (Targets) {
+            addTestCase(name + ": completed", \completedTest(), (name,));
+            addTestCase(name + ": cancelled", \cancelledTest(), (name,));
+            addTestCase(name + ": dropped", \droppedTest(), (name,));
+            addTestCase(name + ": cancelled thread", \cancelledThreadTest(), (name,));
+            addTestCase(name + ": another thread", \otherThreadTest(), (name,));
+        }
+        addTestCase("a failed SFTP transfer", \failedSftpTest());
+        addTestCase("a failed FTP upload", \failedFtpTest());
+        addTestCase("close() again after a failed FTP upload", \repeatedFtpTest());
+        addTestCase("a refused HTTP request", \refusedHttpTest());
+        addTestCase("local files", \localFileTest());
+        addTestCase("local devices", \deviceTest());
+        addTestCase("background transfers", \transferTest());
+        addTestCase("derived classes", \derivedClassTest());
+        addTestCase("streams made with the constructor", \constructorTest());
+        addTestCase("close() and an error of the transfer", \transferErrorTest());
+        addTestCase("writeAll()", \writeAllTest());
+        addTestCase("policies", \policyTest());
+        addTestCase("the URL parse mode of the caller", \urlModeTest());
+        int rc = main();
+        if (Waiter::hung) {
+            # the threads of the transfers that hang never end
+            exit(rc ?? 1);
+        }
+        set_return_value(rc);
+    }
+
+    private Target getTarget(string name) {
+        if (name == "HTTP/3" && !Option::HAVE_HTTP3) {
+            testSkip("needs HTTP/3");
+        }
+        switch (name) {
+            case "HTTP/1.1": return new Http1Target();
+            case "HTTP/2": return new Http2Target();
+            case "HTTP/2 shared connection": return new SharedHttp2Target();
+            case "HTTP/3": return new Http3Target();
+            case "REST connection": return new RestTarget();
+            case "SFTP": return new SftpTarget();
+            case "FTP": return new FtpTarget();
+            case "file": return new FileTarget();
+            case "Amazon S3": return new S3Target();
+            case "Amazon S3 one part": return new SmallS3Target();
+            case "Dropbox": return new DropboxTarget();
+            case "Dropbox one chunk": return new SmallDropboxTarget();
+            case "Google Drive": return new DriveTarget();
+            case "Google Drive one chunk": return new SmallDriveTarget();
+        }
+        throw "TEST-ERROR", name;
+    }
+
+    #! returns the error of the source
+    private static hash<ExceptionInfo> getSourceError() {
+        try {
+            throw "SOURCE-ERROR", "the source failed", {"code": 1};
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns the error of a call, or "no error"
+    private static string getError(code call, *softlist<auto> args) {
+        try {
+            call_function_args(call, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "no error";
+    }
+
+    #! runs the code in another thread, and returns its error or "no error"
+    /** The thread has released the code, and with it any stream that the code refers to, when this method returns: it
+        gets the code from a queue, so that no argument or closure of the thread holds it as well
+    */
+    private static string inThread(code call) {
+        Queue calls();
+        calls.push(call);
+        Queue result();
+        background OutputStreamCancelTest::runNext(calls, result);
+        return result.get(Guard);
+    }
+
+    #! runs the next code of the queue; the code is released before the result is given
+    private static runNext(Queue calls, Queue result) {
+        string err = OutputStreamCancelTest::getError(calls.get(Guard));
+        result.push(err);
+    }
+
+    private completedTest(string name) {
+        Target target = getTarget(name);
+        on_exit target.shutdown();
+        foreach string then in ("nothing", "cancel", "reportError") {
+            OutputStreamWrapper os = target.open();
+            os.write(target.first);
+            os.write(target.second);
+            os.close();
+            # no effect on complete data
+            if (then == "cancel") {
+                os.cancel(OutputStreamCancelTest::getSourceError());
+            } else if (then == "reportError") {
+                os.reportError({"err": "SOURCE-ERROR", "desc": "the source failed"});
+            }
+            os.waitForIo();
+            remove os;
+            assertEq(target.complete, target.ended(), then);
+            target.started.clear();
+        }
+    }
+
+    private cancelledTest(string name) {
+        Target target = getTarget(name);
+        on_exit target.shutdown();
+        foreach string how in ("reportError", "cancel", "no reason") {
+            string err = how == "no reason" ? "STREAM-CANCELLED-ERROR" : "SOURCE-ERROR";
+            OutputStreamWrapper os = target.open();
+            os.write(target.first);
+            target.waitStarted();
+            switch (how) {
+                case "reportError":
+                    os.reportError({"err": "SOURCE-ERROR", "desc": "the source failed", "arg": {"code": 1}});
+                    break;
+                case "cancel":
+                    os.cancel(OutputStreamCancelTest::getSourceError());
+                    break;
+                default:
+                    os.cancel();
+            }
+            # the first reason stays, and nothing completes the data any more
+            os.cancel(<ExceptionInfo>{"err": "OTHER-ERROR", "desc": "other"});
+            assertThrows(err, \os.write(), target.second, how);
+            assertThrows(err, \os.close(), (), how);
+            try {
+                os.waitForIo();
+                fail(how);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(err, ex.err, how);
+                if (how != "no reason") {
+                    assertEq("the source failed", ex.desc, how);
+                    assertEq({"code": 1}, ex.arg, how);
+                }
+                # no other error is attached to the reason
+                assertNothing(ex.next, how);
+            }
+            remove os;
+            assertEq(target.cancelled, target.ended(), how);
+            target.started.clear();
+        }
+    }
+
+    private droppedTest(string name) {
+        Target target = getTarget(name);
+        on_exit target.shutdown();
+        # dropped at the end of a block, and by an exception, which stays the only one
+        {
+            OutputStreamWrapper os = target.open();
+            os.write(target.first);
+            target.waitStarted();
+        }
+        assertEq(target.dropped, target.ended(), "end of block");
+        target.started.clear();
+        try {
+            OutputStreamWrapper os = target.open();
+            os.write(target.first);
+            target.waitStarted();
+            throw "SOURCE-ERROR", "the source failed";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOURCE-ERROR", ex.err);
+            assertNothing(ex.next);
+        }
+        assertEq(target.dropped, target.ended(), "exception");
+    }
+
+    private cancelledThreadTest(string name) {
+        Target target = getTarget(name);
+        on_exit target.shutdown();
+        foreach bool cancel in ((True, False)) {
+            string label = cancel ? "cancel()" : "dropped";
+            assertEq("THREAD-CANCELLED", OutputStreamCancelTest::inThread(sub () {
+                OutputStreamWrapper os = target.open();
+                if (cancel) {
+                    on_error os.cancel($1);
+                    writeAndCancelThread(target, os);
+                } else {
+                    writeAndCancelThread(target, os);
+                }
+            }), label);
+            assertEq(cancel ? target.cancelled : target.dropped, target.ended(), label);
+            target.started.clear();
+        }
+    }
+
+    #! writes the first part, and raises the error of a cancelled thread
+    private static writeAndCancelThread(Target target, OutputStreamWrapper os) {
+        os.write(target.first);
+        target.waitStarted();
+        # a thread cannot cancel itself; the wait ends when the other thread has cancelled this one
+        int tid = gettid();
+        background cancel_thread(tid, "test");
+        new Counter(1).waitForZero(Guard);
+        throw "TEST-ERROR", "the thread was not cancelled";
+    }
+
+    private otherThreadTest(string name) {
+        Target target = getTarget(name);
+        on_exit target.shutdown();
+        {
+            OutputStreamWrapper os = target.open();
+            os.write(target.first);
+            target.waitStarted();
+            assertEq("no error", OutputStreamCancelTest::inThread(sub () {
+                os.cancel(OutputStreamCancelTest::getSourceError());
+            }));
+            assertThrows("SOURCE-ERROR", \os.close());
+            assertThrows("SOURCE-ERROR", \os.waitForIo());
+        }
+        assertEq(target.cancelled, target.ended(), "cancel()");
+        target.started.clear();
+        {
+            OutputStreamWrapper os = target.open();
+            os.write(target.first);
+            os.write(target.second);
+            assertEq(target.close_elsewhere ?? "no error", OutputStreamCancelTest::inThread(\os.close()));
+            if (target.close_elsewhere) {
+                # not completed there, and still possible in the thread of the stream
+                os.close();
+            }
+            os.waitForIo();
+        }
+        assertEq(target.complete, target.ended(), "close()");
+        target.started.clear();
+        # the other thread releases the last reference to the stream
+        Queue streams();
+        {
+            OutputStreamWrapper os = target.open();
+            os.write(target.first);
+            target.waitStarted();
+            streams.push(os);
+        }
+        assertEq("no error", OutputStreamCancelTest::inThread(sub () {
+            OutputStreamWrapper os = streams.get(Guard);
+        }));
+        assertEq(target.dropped, target.ended(), "dropped in another thread");
+    }
+
+    #! writes until the error of the background transfer is raised
+    private static writeUntilError(OutputStreamWrapper os) {
+        binary data = binary(strmul("x", 65536));
+        while (True) {
+            os.write(data);
+        }
+    }
+
+    failedSftpTest() {
+        # a file that cannot be opened is not removed; the server's error is raised by each call
+        FakeSftpServer::files."/dir/denied.txt" = binary("old");
+        {
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation("sftp://user@test/dir/denied.txt");
+            assertThrows("SFTPCLIENT-PUT-ERROR", "permission denied", \writeUntilError(), os);
+            os.close();
+            assertThrows("SFTPCLIENT-PUT-ERROR", "permission denied", \os.waitForIo());
+        }
+        assertEq("released", FakeSftpServer::events.get(Guard));
+        assertEq(binary("old"), FakeSftpServer::files."/dir/denied.txt");
+
+        # no new connection is made to remove the file
+        {
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation("sftp://user@test/dir/lost.txt");
+            assertThrows("SFTPCLIENT-PUT-ERROR", "connection lost", \writeUntilError(), os);
+            os.close();
+            assertThrows("SFTPCLIENT-PUT-ERROR", "connection lost", \os.waitForIo());
+        }
+        assertEq("released", FakeSftpServer::events.get(Guard));
+
+        # an error of the removal does not replace the reason
+        {
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(
+                "sftp://user@test/dir/unremovable.txt");
+            os.write(binary("first "));
+            FakeSftpServer::started.get(Guard);
+            os.cancel(OutputStreamCancelTest::getSourceError());
+            assertThrows("SOURCE-ERROR", \os.waitForIo());
+        }
+        assertEq("removed", FakeSftpServer::events.get(Guard));
+        assertEq("released", FakeSftpServer::events.get(Guard));
+    }
+
+    failedFtpTest() {
+        FtpServer server(0, 0, "127.0.0.1");
+        on_exit server.shutdown();
+        server.setFs();
+        OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation("ftp://user:pass@127.0.0.1:"
+            + server.getPort() + "/f.txt");
+        os.write(binary("first "));
+        # the connection ends before the transfer
+        server.setBroken("stor", 1ms);
+        string err = OutputStreamCancelTest::getError(\os.close());
+        assertNeq("no error", err);
+        # the stream was not completed
+        os.cancel(OutputStreamCancelTest::getSourceError());
+        assertThrows("SOURCE-ERROR", \os.close());
+    }
+
+    #! After a failed upload, another close() stores all data in the right directory or raises an error
+    repeatedFtpTest() {
+        FtpServer server(0, 0, "127.0.0.1");
+        on_exit server.shutdown();
+        server.setFs();
+        Queue commands();
+        *code hook;
+        server.setCommandHook(sub (string cmd) {
+            commands.push(cmd);
+            if (hook) {
+                hook(cmd);
+            }
+        });
+        # returns the commands that choose the place of a file
+        code get_place = list<string> sub () {
+            list<string> rv = ();
+            while (!commands.empty()) {
+                rv += commands.get();
+            }
+            return map $1, rv, $1 =~ /^(CWD|STOR) /;
+        };
+        string url = sprintf("ftp://user:pass@127.0.0.1:%d/", server.getPort());
+        {
+            FtpClient ftp(url);
+            ftp.mkdir("dir");
+        }
+        string name;
+        # the connection ends before the transfer, or the server does not take the file
+        hash<string, code> failures = {
+            "lost": sub () { server.setBroken("stor", 1ms); },
+            "refused": sub () { server.setRefused("STOR", name); },
+        };
+        code recover = sub () {
+            server.clearBroken();
+            server.clearRefused();
+        };
+        int i = 0;
+        foreach hash<auto> failure in (failures.pairIterator()) {
+            code fail = failure.value;
+            foreach string more in ("", "second ") {
+                foreach string how in ("the same object", "a copy", "a copy made after the failure") {
+                    foreach int count in (1, 2) {
+                        string label = sprintf("%s %d times, then data %y, with %s", failure.key, count, more, how);
+                        name = sprintf("f%d.txt", ++i);
+                        string location = url + "dir/" + name;
+                        OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(location);
+                        OutputStreamWrapper other = how == "a copy" ? os.copy() : os;
+                        string expected = "first ";
+                        os.write(binary(expected));
+                        fail();
+                        for (int n = 0; n < count; ++n) {
+                            assertNeq("no error", OutputStreamCancelTest::getError(\os.close()), label);
+                            assertFalse(os.isCompleted(), label);
+                            if (more) {
+                                os.write(binary(more));
+                                expected += more;
+                            }
+                        }
+                        recover();
+                        if (how == "a copy made after the failure") {
+                            other = os.copy();
+                        }
+                        commands.clear();
+                        other.close();
+                        other.waitForIo();
+                        assertTrue(os.isCompleted(), label);
+                        # the upload uses a new connection, which begins in another directory
+                        assertEq(("CWD /dir", "STOR " + name), get_place(), label);
+                        assertEq(expected, FileLocationHandler::getTextFileFromLocation(location), label);
+                    }
+                }
+            }
+            # the data that a failed upload has left are not uploaded after cancel(), or without another close()
+            foreach bool cancel in (True, False) {
+                name = sprintf("f%d.txt", ++i);
+                {
+                    OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(url + "dir/" + name);
+                    os.write(binary("first "));
+                    fail();
+                    assertNeq("no error", OutputStreamCancelTest::getError(\os.close()));
+                    recover();
+                    commands.clear();
+                    if (cancel) {
+                        os.cancel(OutputStreamCancelTest::getSourceError());
+                        assertThrows("SOURCE-ERROR", \os.close());
+                    }
+                }
+                assertTrue(commands.empty(), failure.key);
+            }
+        }
+        # another thread deletes the object during the upload, and the connection is lost: a copy still has all data
+        {
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(url + "dir/deleted");
+            OutputStreamWrapper other = os.copy();
+            os.write(binary("first "));
+            server.setBroken("stor", 1ms);
+            hook = sub (string cmd) {
+                if (cmd =~ /^STOR/) {
+                    delete os;
+                }
+            };
+            assertNeq("no error", OutputStreamCancelTest::getError(\os.close()));
+            remove hook;
+            recover();
+            commands.clear();
+            assertFalse(other.isCompleted());
+            other.close();
+            assertEq(("CWD /dir", "STOR deleted"), get_place());
+            assertEq("first ", FileLocationHandler::getTextFileFromLocation(url + "dir/deleted"));
+        }
+        # the server is gone: each call raises an error, and none completes the stream
+        OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(url + "dir/gone");
+        os.write(binary("first "));
+        server.shutdown();
+        for (int n = 0; n < 3; ++n) {
+            assertNeq("no error", OutputStreamCancelTest::getError(\os.close()));
+            assertFalse(os.isCompleted());
+        }
+    }
+
+    refusedHttpTest() {
+        Queue events();
+        RawServer server(events, new Queue());
+        on_exit server.shutdown();
+        OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation("http://127.0.0.1:" + server.port
+            + "/refuse{http_version=1.1}");
+        os.write(binary("first "));
+        # the answer may already be known when close() returns: only waitForIo() reports it
+        os.close();
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "500", \os.waitForIo());
+        assertEq("completed first ", events.get(Guard));
+
+        # an error of the client has the code that HTTPClient gives it
+        FailingHttpManager mgr();
+        os = FileLocationHandler::getHttpHandlerForClient(mgr, "http://127.0.0.1").getOutputStream("http", "/up");
+        os.write(binary("first "));
+        os.close();
+        assertThrows("SOCKET-TIMEOUT", "cannot send", \os.waitForIo());
+        assertTrue(mgr.cancelled);
+    }
+
+    localFileTest() {
+        TmpDir dir();
+        string path = dir.path + DirSep + "file";
+        code open = OutputStreamWrapper sub (string location) {
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(location);
+            os.write(binary("new"));
+            return os;
+        };
+        code write_file = sub (string content) {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(content);
+        };
+
+        # the earlier content is lost when the file is opened, so the file is removed as well
+        write_file("old");
+        open(path).cancel();
+        assertFalse(is_file(path), "existing file");
+
+        # data that were there before are kept
+        write_file("old");
+        open(path + "{append=true}").cancel();
+        assertEq("oldnew", ReadOnlyFile::readTextFile(path), "append");
+        unlink(path);
+        open(path + "{append=true}").cancel();
+        assertFalse(is_file(path), "append to a new file");
+
+        # the file is removed, not the link to it
+        string link = dir.path + DirSep + "link";
+        symlink("file", link);
+        open(link).cancel();
+        assertTrue(is_link(link), "symbolic link");
+        assertFalse(is_file(path), "target of the symbolic link");
+
+        # another file at the path is not removed
+        {
+            OutputStreamWrapper os = open(path);
+            rename(path, path + ".moved");
+            write_file("other");
+            os.cancel();
+            assertEq("other", ReadOnlyFile::readTextFile(path), "replaced file");
+            unlink(path);
+            unlink(path + ".moved");
+        }
+
+        # a relative path refers to the directory in which the file was opened
+        {
+            string cwd = getcwd();
+            chdir(dir.path);
+            on_exit chdir(cwd);
+            OutputStreamWrapper os = open("file");
+            chdir(cwd);
+            os.cancel();
+            assertFalse(is_file(path), "relative path");
+        }
+
+        # a failed write: not completed by close(), and not kept if the stream is dropped
+        foreach bool close in ((True, False)) {
+            {
+                OutputStreamWrapper os = open(path);
+                # the stream was closed by other code
+                os.getStream().close();
+                assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.write(), binary("x"));
+                assertTrue(is_file(path));
+                if (close) {
+                    assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.close());
+                    assertFalse(is_file(path), "closed");
+                    assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.write(), binary("x"));
+                }
+            }
+            assertFalse(is_file(path), close ? "closed" : "dropped");
+        }
+
+        # the same if another thread releases the last reference to the stream
+        Queue streams();
+        {
+            OutputStreamWrapper os = open(path);
+            os.getStream().close();
+            assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.write(), binary("x"));
+            streams.push(os);
+        }
+        assertTrue(is_file(path));
+        assertEq("no error", OutputStreamCancelTest::inThread(sub () {
+            OutputStreamWrapper os = streams.get(Guard);
+        }));
+        assertFalse(is_file(path), "dropped in another thread");
+    }
+
+    deviceTest() {
+        if (!is_dev("/dev/full")) {
+            testSkip("needs /dev/full");
+        }
+        {
+            OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation("/dev/full");
+            assertThrows("FILE-WRITE-ERROR", \os.write(), binary("x"));
+            assertThrows("FILE-WRITE-ERROR", \os.close());
+        }
+        FileLocationHandler::getOutputStreamForLocation("/dev/null").cancel();
+        assertTrue(is_dev("/dev/full"));
+        assertTrue(is_dev("/dev/null"));
+    }
+
+    transferTest() {
+        # the reader gets the data and their end
+        Queue got();
+        code reader = nothing sub (Qore::InputStream is) {
+            try {
+                while (*binary data = is.read(6)) {
+                    got.push(data.toString());
+                }
+                got.push("end");
+            } catch (hash<ExceptionInfo> ex) {
+                got.push(ex.err);
+                rethrow;
+            }
+        };
+        {
+            OutputStreamWrapper os = OutputStreamWrapper::startTransfer(reader);
+            os.write(binary("first "));
+            os.close();
+            os.waitForIo();
+        }
+        assertEq("first ", got.get(Guard));
+        assertEq("end", got.get(Guard));
+
+        # an empty stream is complete, too
+        {
+            OutputStreamWrapper os = OutputStreamWrapper::startTransfer(reader);
+            os.close();
+            os.waitForIo();
+        }
+        assertEq("end", got.get(Guard));
+
+        # the end of a dropped stream is an error for the reader
+        OutputStreamWrapper::startTransfer(reader);
+        assertEq("BROKEN-PIPE-ERROR", got.get(Guard));
+
+        # the stream decides, not its wrapper: other code can use it, and close it
+        {
+            Qore::OutputStream stream = OutputStreamWrapper::startTransfer(reader).getStream();
+            stream.write(binary("first "));
+            stream.close();
+        }
+        assertEq("first ", got.get(Guard));
+        assertEq("end", got.get(Guard));
+        {
+            Qore::OutputStream stream = OutputStreamWrapper::startTransfer(reader).getStream();
+            stream.write(binary("first "));
+        }
+        # the reader can get the data before the pipe is broken, or not
+        string end = got.get(Guard);
+        assertEq("BROKEN-PIPE-ERROR", end == "first " ? got.get(Guard) : end);
+        # a class that replaces close()
+        {
+            OwnCloseWrapper os(reader);
+            os.write(binary("first "));
+            os.close();
+        }
+        assertEq("first ", got.get(Guard));
+        assertEq("end", got.get(Guard));
+
+        # an error of the transfer is raised by the writer, not that its pipe is broken
+        OutputStreamWrapper os = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+            throw "TRANSFER-ERROR", "the transfer failed", 1;
+        });
+        try {
+            writeUntilError(os);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TRANSFER-ERROR", ex.err);
+            assertEq(1, ex.arg);
+        }
+        os.close();
+        assertThrows("TRANSFER-ERROR", \os.waitForIo());
+
+        # the reason of the caller stays, also if the transfer gives another error for it
+        os = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+            try {
+                is.read(6);
+            } catch () {
+            }
+            throw "TRANSFER-ERROR", "the transfer failed";
+        });
+        os.cancel(OutputStreamCancelTest::getSourceError());
+        assertThrows("SOURCE-ERROR", \os.waitForIo());
+    }
+
+    derivedClassTest() {
+        CustomStream os();
+        assertThrows("COMPLETE-ERROR", \os.close());
+        # not completed, so that it can be tried again
+        os.close();
+        os.cancel();
+        assertEq(("complete", "complete"), os.calls);
+
+        # an exception of cancelImpl() is not raised
+        os = new CustomStream();
+        os.cancel();
+        assertThrows("STREAM-CANCELLED-ERROR", \os.close());
+        assertEq(("cancel STREAM-CANCELLED-ERROR",), os.calls);
+    }
+
+    constructorTest() {
+        # a handler that reports its error with setIoError()
+        StreamPipe pipe(sync_close: False);
+        WaitGroup wg();
+        wg.add();
+        OutputStreamWrapper os(pipe.getOutputStream(), wg);
+        Queue got();
+        PipeInputStream is = pipe.getInputStream();
+        background sub () {
+            on_exit wg.done();
+            try {
+                got.push(is.read(6).toString());
+                is.read(6);
+                got.push("end");
+            } catch (hash<ExceptionInfo> ex) {
+                got.push(ex.err);
+                os.setIoError(ex);
+            }
+        }();
+        os.write(binary("first "));
+        assertEq("first ", got.get(Guard));
+        os.cancel(OutputStreamCancelTest::getSourceError());
+        assertEq("SOURCE-ERROR", got.get(Guard));
+        assertThrows("SOURCE-ERROR", \os.waitForIo());
+    }
+
+    #! only write() and waitForIo() raise it, so that it does not depend on time where the caller gets it
+    transferErrorTest() {
+        # known before close(), without a write that has failed
+        foreach string how in ("startTransfer", "constructor") {
+            OutputStreamWrapper os = getFailedTransfer(how);
+            for (int i = 0; i < 2; ++i) {
+                assertThrows("TRANSFER-ERROR", "refused", \os.waitForIo(), (), how);
+            }
+            os.close();
+            assertThrows("TRANSFER-ERROR", "refused", \os.waitForIo(), (), how);
+        }
+        # known before a write fails
+        foreach string how in ("startTransfer", "constructor") {
+            OutputStreamWrapper os = getFailedTransfer(how);
+            assertThrows("TRANSFER-ERROR", \os.waitForIo(), (), how);
+            assertThrows("TRANSFER-ERROR", "refused", \writeUntilError(), os, how);
+            os.close();
+            assertThrows("TRANSFER-ERROR", "refused", \os.waitForIo(), (), how);
+        }
+        # known after a write has failed, because the thread has released the pipe before it reports its error
+        OutputStreamWrapper os = getFailedTransfer("constructor", True);
+        assertThrows("BROKEN-PIPE-ERROR", \writeUntilError(), os);
+        os.close();
+        assertThrows("TRANSFER-ERROR", "refused", \os.waitForIo());
+        # an error of the stream itself is raised by close()
+        os = new OutputStreamWrapper(new BinaryOutputStream(), new WaitGroup());
+        os.getStream().close();
+        assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.write(), binary("x"));
+        assertThrows("OUTPUT-STREAM-CLOSED-ERROR", \os.close());
+    }
+
+    #! returns the stream of a transfer that fails, as soon as it has got the first byte
+    /** @param late the error is only reported when the stream is cancelled
+    */
+    private static OutputStreamWrapper getFailedTransfer(string how, bool late = False) {
+        OutputStreamWrapper rv;
+        if (how == "startTransfer") {
+            rv = OutputStreamWrapper::startTransfer(nothing sub (Qore::InputStream is) {
+                is.read(1);
+                throw "TRANSFER-ERROR", "the server has refused the data";
+            });
+        } else {
+            StreamPipe pipe(sync_close: False);
+            WaitGroup wg();
+            wg.add();
+            *Queue go = late ? new Queue() : NOTHING;
+            rv = late ? new LateErrorWrapper(pipe.getOutputStream(), wg, go)
+                : new OutputStreamWrapper(pipe.getOutputStream(), wg);
+            Queue inputs();
+            inputs.push(pipe.getInputStream());
+            background OutputStreamCancelTest::runFailedTransfer(inputs, rv, wg, go);
+        }
+        rv.write(binary("x"));
+        return rv;
+    }
+
+    #! as handlers written before startTransfer()
+    private static runFailedTransfer(Queue inputs, OutputStreamWrapper os, WaitGroup wg, *Queue go) {
+        on_exit wg.done();
+        try {
+            {
+                PipeInputStream is = inputs.get(Guard);
+                is.read(1);
+            }
+            if (go) {
+                go.get(Guard);
+            }
+            throw "TRANSFER-ERROR", "the server has refused the data";
+        } catch (hash<ExceptionInfo> ex) {
+            os.setIoError(ex);
+        }
+    }
+
+    writeAllTest() {
+        int completed = 0;
+        code done = sub () { ++completed; };
+        # a class with its own close(), which the base class does not know to be complete
+        Queue got();
+        code reader = nothing sub (Qore::InputStream is) {
+            try {
+                got.push((new StreamReader(is)).readBinary().toString());
+            } catch (hash<ExceptionInfo> ex) {
+                got.push(ex.err);
+            }
+        };
+        ProviderOutputStream::writeAll(new OwnCloseWrapper(reader), binary("abc"), done);
+        assertEq(("abc", 1), (got.get(Guard), completed), "own close()");
+        ProviderOutputStream::writeAll(OutputStreamWrapper::startTransfer(reader), binary("abc"), done);
+        assertEq(("abc", 2), (got.get(Guard), completed), "transfer");
+        # the receiver has all data, but refuses them
+        assertThrows("TRANSFER-ERROR", \ProviderOutputStream::writeAll(),
+            (OutputStreamCancelTest::getFailedTransfer("startTransfer"), binary(), done));
+        assertEq(3, completed, "refused");
+        # the data cannot be written: the error of the transfer is raised, also if it is only known later
+        foreach string how in ("startTransfer", "constructor", "later") {
+            OutputStreamWrapper os = OutputStreamCancelTest::getFailedTransfer(how == "later" ? "constructor" : how,
+                how == "later");
+            assertThrows("TRANSFER-ERROR", "refused", \ProviderOutputStream::writeAll(),
+                (os, binary(strmul("x", 1000000)), done), how);
+            assertEq(3, completed, how);
+        }
+        # the data cannot be completed
+        CustomStream os();
+        assertThrows("COMPLETE-ERROR", \ProviderOutputStream::writeAll(), (os, binary("abc"), done));
+        assertEq((3, ("complete", "cancel COMPLETE-ERROR")), (completed, os.calls));
+    }
+
+    #! the thread of a transfer makes its requests in the URL parse mode of the code that has opened the stream
+    /** A floor of the mode does not pass to a new thread, so each handler has to take it there.  The handlers for a REST
+        connection and for an application's file API are tested in LocationUrlModeFloor.qtest
+    */
+    urlModeTest() {
+        foreach string name in ("Amazon S3", "Amazon S3 one part", "Dropbox", "Dropbox one chunk", "Google Drive",
+            "Google Drive one chunk") {
+            foreach UrlParseMode mode in (UrlParseMode::Strict, UrlParseMode::Compat) {
+                foreach string end in ("close", "cancel") {
+                    string label = sprintf("%s, %y, %s", name, mode, end);
+                    Target target = getTarget(name);
+                    on_exit target.shutdown();
+                    RequestModes::seen.clear();
+                    {
+                        OutputStreamWrapper os = call_with_url_parse_mode_floor(mode, OutputStreamWrapper sub () {
+                            return target.open();
+                        });
+                        # this code has the default mode
+                        assertEq(UrlParseMode::Compat, get_url_parse_mode(), label);
+                        os.write(target.first);
+                        if (end == "close") {
+                            os.write(target.second);
+                            os.close();
+                            os.waitForIo();
+                        } else {
+                            target.waitStarted();
+                            os.cancel();
+                        }
+                    }
+                    assertEq(end == "close" ? target.complete : target.cancelled, target.ended(), label);
+                    list<auto> modes = map RequestModes::seen.get(Guard), xrange(RequestModes::seen.size());
+                    # a small upload that is cancelled makes no request
+                    assertEq(end == "cancel" && name =~ / one /, !modes, label);
+                    assertEq((), (select modes, $1 != mode), label);
+                }
+            }
+        }
+    }
+
+    #! what a cancelled local file leaves with each policy, as documented
+    policyTest() {
+        TmpDir dir();
+        string root = realpath(dir.path);
+        string path = root + DirSep + "file";
+        foreach hash<auto> i in ({
+            "write": QSEC_WRITE | QSEC_CREATE,
+            "read and write": QSEC_READ | QSEC_WRITE | QSEC_CREATE,
+            "all": QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE,
+        }.pairIterator()) {
+            foreach string end in ("close", "cancel") {
+                string label = i.key + ", " + end;
+                SandboxManager::callWithFilesystemRoot(root, i.value, nothing sub () {
+                    OutputStreamWrapper os = FileLocationHandler::getOutputStreamForLocation(path);
+                    os.write(binary("abc"));
+                    end == "close" ? os.close() : os.cancel();
+                });
+                assertEq(end == "close" || i.key != "all", is_file(path), label);
+                unlink(path);
+            }
+        }
+    }
+}

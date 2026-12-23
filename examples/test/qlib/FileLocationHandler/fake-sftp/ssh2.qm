@@ -1,0 +1,79 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file ssh2.qm stands in for the binary ssh2 module, to test the sftp:// handler without a server
+
+/*  ssh2.qm Copyright (C) 2026 Qore Technologies, s.r.o. */
+
+%modern
+
+module ssh2 {
+    version = "99.0";
+    desc = "test double of the ssh2 module";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FakeSsh2 {
+#! The server's files and what happened to them
+public class FakeSftpServer {
+    public {
+        static hash<string, binary> files;
+        static Queue events();
+        static Queue started();
+    }
+}
+
+#! The methods that the handler uses, with the behavior of the real client
+public class SFTPClient {
+    private {
+        bool is_connected = False;
+        string dir;
+    }
+
+    constructor(string url) {
+    }
+
+    destructor() {
+        FakeSftpServer::events.push("released");
+    }
+
+    chdir(string dir) {
+        self.dir = dir;
+        is_connected = True;
+    }
+
+    bool connected() {
+        return is_connected;
+    }
+
+    #! The file is opened, which truncates it, before the first read; the read is made in the calling thread
+    int put(Qore::InputStream input_stream, string remote_path) {
+        string path = dir + "/" + remote_path;
+        if (path =~ /denied/) {
+            throw "SFTPCLIENT-PUT-ERROR", "permission denied";
+        }
+        FakeSftpServer::files{path} = binary();
+        while (*binary data = input_stream.read(16384)) {
+            if (path =~ /lost/) {
+                is_connected = False;
+                throw "SFTPCLIENT-PUT-ERROR", "connection lost";
+            }
+            FakeSftpServer::files{path} += data;
+            FakeSftpServer::started.push(True);
+        }
+        FakeSftpServer::events.push("completed " + FakeSftpServer::files{path}.toString());
+        return FakeSftpServer::files{path}.size();
+    }
+
+    removeFile(string path) {
+        if (!is_connected) {
+            FakeSftpServer::events.push("connected again");
+        }
+        remove FakeSftpServer::files{dir + "/" + path};
+        FakeSftpServer::events.push("removed");
+        if (path =~ /unremovable/) {
+            throw "SFTPCLIENT-REMOVEFILE-ERROR", "cannot remove the file";
+        }
+    }
+}
+}

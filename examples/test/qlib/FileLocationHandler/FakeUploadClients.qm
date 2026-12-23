@@ -1,0 +1,185 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a user module for OutputStreamCancel.qtest: clients of cloud storage services that answer each request themselves and
+# report it.  They are in a module, as only the code of modules is subject to a floor of the URL parse mode
+
+%modern
+
+%requires ../../LiveProviderTest.qm
+%requires AwsRestClient
+%requires DropboxRestClient
+%requires GoogleRestClient
+
+module FakeUploadClients {
+    version = "1.0";
+    desc = "clients of Amazon S3, Dropbox and Google Drive without a server (tests of FileLocationHandler)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FakeUploadClients {
+#! An offline client's OAuth2 options
+public const TokenOptions = {
+    "oauth2_client_id": "test-id",
+    "oauth2_client_secret": "test-secret",
+    "oauth2_redirect_url": "https://127.0.0.1:8011/oauth2-callback",
+    "token": "test-token",
+    "token_type": "Bearer",
+};
+
+#! The URL parse mode in which each request of the clients below is made, which is that of URLs read for it
+public class RequestModes {
+    public {
+        static Queue seen();
+    }
+}
+
+#! An Amazon S3 client without a server
+public class FakeS3 inherits AwsRestClient::AwsRestClientIo {
+    private {
+        Queue events;
+        Queue started;
+    }
+
+    constructor(Queue events, Queue started) : AwsRestClientIo({
+        "url": "https://s3.eu-central-1.amazonaws.com",
+        "aws_keyid": "AKIAIOSFODNN7EXAMPLE",
+        "aws_secret": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "aws_region": "eu-central-1",
+        "aws_service": "s3",
+        "aws_s3": True,
+        "data": "bin",
+    }) {
+        self.events = events;
+        self.started = started;
+    }
+
+    destructor() {
+        events.push("released");
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        return answer(method, path);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestAssumingXml(string method, string path, auto body,
+            *hash<auto> hdr) {
+        return answer(method, path);
+    }
+
+    private hash<RestClient::RestResponseInfo> answer(string method, string path) {
+        RequestModes::seen.push(get_url_parse_mode());
+        # parsed bodies, so that no xml module is needed
+        auto body = "";
+        if (path =~ /uploads/) {
+            events.push("upload started");
+            body = {"InitiateMultipartUploadResult": {"UploadId": "ID"}};
+        } else if (path =~ /partNumber/) {
+            events.push("part");
+            started.push(True);
+        } else if (method == "POST") {
+            events.push("completed");
+            body = {"CompleteMultipartUploadResult": {"ETag": "x-2"}};
+        } else if (method == "DELETE") {
+            events.push("parts deleted");
+        } else {
+            events.push("stored");
+        }
+        return <RestClient::RestResponseInfo>{"status_code": 200, "headers": {"etag": "x"}, "body": body};
+    }
+}
+
+#! A Dropbox client without a server
+public class FakeDropbox inherits DropboxRestClient::DropboxRestClientIo {
+    private {
+        Queue events;
+        Queue started;
+    }
+
+    constructor(Queue events, Queue started) : DropboxRestClientIo(TokenOptions) {
+        self.events = events;
+        self.started = started;
+    }
+
+    destructor() {
+        events.push("released");
+    }
+
+    DropboxRestClient::DropboxRestClientIo getContentClient() {
+        return self;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
+        return answer(target.path);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        return answer(path);
+    }
+
+    private hash<RestClient::RestResponseInfo> answer(string path) {
+        RequestModes::seen.push(get_url_parse_mode());
+        events.push(basename(path));
+        started.push(True);
+        return <RestClient::RestResponseInfo>{"status_code": 200, "headers": {}, "body": {"session_id": "ID"}};
+    }
+}
+
+#! A Google Drive client without a server
+public class FakeDrive inherits GoogleRestClient::GoogleRestClientIo {
+    private {
+        Queue events;
+        Queue started;
+    }
+
+    constructor(Queue events, Queue started) : GoogleRestClientIo(TokenOptions + {"api_profile": "drive"}) {
+        self.events = events;
+        self.started = started;
+    }
+
+    destructor() {
+        events.push("released");
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        return answer("POST", path, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restPut(string path, auto body, *hash<auto> hdr) {
+        return answer("PUT", path, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
+        return answer(method, target.path, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        return answer(method, path, hdr);
+    }
+
+    private hash<RestClient::RestResponseInfo> answer(string method, string path, *hash<auto> hdr) {
+        RequestModes::seen.push(get_url_parse_mode());
+        hash<RestClient::RestResponseInfo> rv = <RestClient::RestResponseInfo>{"status_code": 200, "headers": {},
+            "body": {"id": "ID"}};
+        if (path =~ /uploadType=resumable/) {
+            events.push("upload started");
+            started.push(True);
+            rv.headers.location = "https://www.googleapis.com/upload/drive/v3/files?upload_id=ID";
+        } else if (*string range = hdr."Content-Range") {
+            if (range =~ /\*$/) {
+                events.push("chunk");
+                rv.status_code = 308;
+                rv.headers.range = "bytes=0-" + (range =~ x/-([0-9]+)/)[0];
+                throw "REST-RESPONSE-ERROR", "HTTP 308 response received", rv;
+            }
+            events.push("completed");
+        } else {
+            events.push("stored");
+        }
+        return rv;
+    }
+}
+}

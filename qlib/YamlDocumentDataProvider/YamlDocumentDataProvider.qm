@@ -21,7 +21,7 @@
 %requires qore >= 2.3
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler >= 3.9
+%requires(reexport) FileLocationHandler >= 3.10
 %requires yaml
 
 %modern
@@ -29,7 +29,7 @@
 module YamlDocumentDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "User module providing YAML document stream data providers";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -232,6 +232,13 @@ while (iter.next()) {
 - @ref YamlDocumentDataProvider::YamlDocumentWriteDataProviderFactory "YamlDocumentWriteDataProviderFactory"
 
 @section yamldocumentdataprovider_relnotes Release Notes
+
+@subsection yamldocumentdataprovider_v1_4 YamlDocumentDataProvider v1.4
+    - A failed @ref YamlDocumentDataProvider::YamlDocumentWriteDataProvider::commit() "commit()" to a location does not
+      leave a part of the data there that looks complete (see @ref filelocationhandler_cancel)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
+    - A record that cannot be converted leaves nothing in the data; it left an empty document before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9760">issue 9760</a>)
 
 @subsection yamldocumentdataprovider_v1_3 YamlDocumentDataProvider v1.3
     - the \c path of a write provider that was deserialized or whose path a derived class changed is read when it is
