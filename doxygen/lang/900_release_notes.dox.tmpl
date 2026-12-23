@@ -7115,6 +7115,10 @@
     - fixed parsing of namespaced typed hash literals like \c <Qore::StatInfo>{}
       (<a href="https://github.com/qoretechnologies/qore/issues/5147">issue 5147</a>)
 
+    - the cleanup of a @ref thread_resources "thread resource" can remove and set other thread resources and call the
+      cleanup functions, and an exception in one no longer keeps the others from being run (see
+      @ref thread_resource_cleanup_changes)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9789">issue 9789</a>)
     - fixed a crash, or a leaked open connection, when a thread holding a
       @ref Qore::SQL::Datasource "Datasource" connection exited after the Datasource object was destroyed
 

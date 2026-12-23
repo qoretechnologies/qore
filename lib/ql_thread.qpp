@@ -1029,7 +1029,8 @@ nothing throw_thread_resource_exceptions() [dom=THREAD_CONTROL] {
 /**
     When exceptions are thrown by this function, thread-local resources are also cleaned up at the same time.
 
-    @return @ref True if there are additional thread resource marks to process, @ref False if there are no more
+    @return @ref True if there are additional thread resource marks to process, @ref False if there are no more, or if
+    a cleanup routine of the resources of this mark called the function (see @ref thread_resource_cleanup_changes)
 
     @par Example:
     @code{.py}
