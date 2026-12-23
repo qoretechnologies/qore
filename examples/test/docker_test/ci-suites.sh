@@ -26,6 +26,7 @@
 
 qore_ci_suites_dir=
 qore_ci_suite_count=0
+qore_ci_suite_workers=
 qore_ci_suite_skip_ok=
 
 #! qore_ci_suite NAME COMMAND...: runs a suite to its end and records its status for qore_ci_suites_summary
@@ -38,6 +39,11 @@ qore_ci_suite() {
     qore_ci_suite_count=$((qore_ci_suite_count + 1))
     qore_ci_suite_log="${qore_ci_suites_dir}/${qore_ci_suite_count}.log"
     qore_ci_suite_status="${qore_ci_suites_dir}/${qore_ci_suite_count}.status"
+    # Early checks queue external commands only. Keep argument boundaries without shell evaluation.
+    if [ -n "${qore_ci_suite_workers}" ]; then
+        printf '%s\0' "$qore_ci_suite_name" "$@" > "${qore_ci_suites_dir}/${qore_ci_suite_count}.args"
+        return 0
+    fi
     echo "=== suite ${qore_ci_suite_count}: ${qore_ci_suite_name} ==="
     # the group is a subshell of the pipe: set -e of the calling script would end it at a failed command, before its
     # status is written, so it is turned off there; the suite's status is the one it writes, and the status of the
