@@ -944,6 +944,34 @@ void qore_enum_decl_private::setLocationPath(const std::string& ns_path) {
     }
 }
 
+void qore_enum_decl_private::recordNamespaceInfoIntern(const qore_ns_private* n) {
+    assert(n);
+    n->getPath(decl_ns_path);
+    decl_ns_visible = n->isExportedPath();
+    has_decl_ns_info = true;
+}
+
+void qore_enum_decl_private::updateNamespaceVisibilityOnDeleteIntern(const qore_ns_private* n) noexcept {
+    assert(n);
+    decl_ns_visible = n->isExportedPath();
+    has_decl_ns_info = true;
+}
+
+bool qore_enum_decl_private::getNamespaceInfo(std::string& out_path, bool& visible) const {
+    std::lock_guard<std::mutex> al(nsLock());
+    if (const qore_ns_private* n = ns.load(std::memory_order_relaxed)) {
+        n->getPath(out_path);
+        visible = n->isExportedPath();
+        return true;
+    }
+    if (!has_decl_ns_info) {
+        return false;
+    }
+    out_path = decl_ns_path;
+    visible = decl_ns_visible;
+    return true;
+}
+
 std::string QoreEnumDecl::getNamespacePath(bool anchored) const {
     std::string path;
     if (priv->hasNamespace()) {
@@ -963,8 +991,18 @@ std::string QoreEnumDecl::getNamespacePath(bool anchored) const {
             return path;
         }
     }
-    // an enum without a namespace (or whose namespace has been destroyed meanwhile) has the path that it was declared
-    // with
+    // after the namespace is cleared, keep the stored namespace path (qore#8784)
+    if (priv->getStoredNamespacePath(path)) {
+        if (!path.empty()) {
+            path += "::";
+        }
+        if (anchored) {
+            path.insert(0, "::");
+        }
+        path += priv->getName();
+        return path;
+    }
+    // an enum without a namespace has the path that it was declared with
     path = priv->getPath();
     if (path.compare(0, 2, "::") == 0) {
         path.erase(0, 2);

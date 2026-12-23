@@ -913,8 +913,53 @@ public:
     //! (see ns_cell)
     DLLLOCAL void setNamespace(qore_ns_private* n) {
         std::lock_guard<std::mutex> al(nsLock());
+        if (n) {
+            recordNamespaceInfoIntern(n);
+        }
         ns_cell->ns.store(n, std::memory_order_release);
     }
+
+    //! Sets the namespace of a copied hashdecl during qore_ns_private copy construction without dereferencing the
+    //! half-constructed target namespace \a n; copies stored path/visibility from \a src (qore#8784)
+    DLLLOCAL void setNamespaceCopy(qore_ns_private* n, const typed_hash_decl_private& src) {
+        std::string src_path;
+        bool src_vis = true;
+        bool src_has = src.getNamespaceInfo(src_path, src_vis);
+        std::lock_guard<std::mutex> al(nsLock());
+        if (src_has) {
+            ns_cell->ns_path = std::move(src_path);
+            ns_cell->ns_visible = src_vis;
+            ns_cell->has_ns_info = true;
+        }
+        ns_cell->ns.store(n, std::memory_order_release);
+    }
+
+    //! Refreshes stored namespace path and visibility if the hashdecl is currently in \a n (qore#8784)
+    DLLLOCAL void refreshNamespaceInfo(const qore_ns_private* n) {
+        std::lock_guard<std::mutex> al(nsLock());
+        if (n && ns_cell->ns.load(std::memory_order_relaxed) == n) {
+            recordNamespaceInfoIntern(n);
+        }
+    }
+
+    //! Returns true and copies the stored namespace path (without leading "::") if recorded (qore#8784)
+    DLLLOCAL bool getStoredNamespacePath(std::string& out_path) const {
+        std::lock_guard<std::mutex> al(nsLock());
+        if (!ns_cell->has_ns_info) {
+            return false;
+        }
+        out_path = ns_cell->ns_path;
+        return true;
+    }
+
+    //! Returns true and writes the namespace path (without leading "::") and export visibility (qore#8784)
+    DLLLOCAL bool getNamespaceInfo(std::string& out_path, bool& visible) const;
+
+    //! Records ns_path and ns_visible in ns_cell from \a n; called with nsLock() held (qore#8784)
+    DLLLOCAL void recordNamespaceInfoIntern(const qore_ns_private* n);
+
+    //! Refreshes ns_visible (no allocation) when \a n is being destroyed; called with nsLock() held (qore#8784)
+    DLLLOCAL void updateNamespaceVisibilityOnDeleteIntern(const qore_ns_private* n) noexcept;
 
     //! Returns the namespace of the hashdecl, or nullptr, for code that keeps it alive
     /** The parser, which holds the parse lock of the Program that owns the namespace, or code that runs in that
@@ -964,7 +1009,8 @@ public:
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         qore_decl_ns_clear_lock(nsLock(), name.c_str());
         std::lock_guard<std::mutex> al(nsLock(), std::adopt_lock);
-        if (ns_cell->ns.load(std::memory_order_relaxed) == n) {
+        if (n && ns_cell->ns.load(std::memory_order_relaxed) == n) {
+            updateNamespaceVisibilityOnDeleteIntern(n);
             ns_cell->ns.store(nullptr, std::memory_order_release);
         }
     }
@@ -1279,6 +1325,12 @@ protected:
     struct NamespaceCell {
         //! the namespace; written under the lock of the cell (nsLock())
         std::atomic<qore_ns_private*> ns{nullptr};
+        //! stored namespace path (without leading "::") kept after ns is cleared; guarded by nsLock() (qore#8784)
+        std::string ns_path;
+        //! true once ns_path and ns_visible have been recorded from a namespace; guarded by nsLock() (qore#8784)
+        bool has_ns_info = false;
+        //! true if the declaring namespace and all its ancestors are exported; guarded by nsLock() (qore#8784)
+        bool ns_visible = true;
     };
     //! the parent namespace, shared by a generic hashdecl and its concrete declarations, which can outlive it
     /** A hashdecl can outlive its namespace (a hash<T> value or a Program that imported it keeps it while the namespace

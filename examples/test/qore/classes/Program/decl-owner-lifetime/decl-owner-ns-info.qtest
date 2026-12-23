@@ -22,8 +22,8 @@
     (serialization, reflection, getNamespacePath()) in other threads never read a freed namespace; reflection objects
     read the namespace of their declaration when they are used, in their Program, and fail once it is deleted.
 
-    The path of a declaration of a deleted Program is not kept: a hashdecl's is its name, an enum's the path it was
-    declared with and a class's empty (see the "after" checks; a decision on keeping it is pending, qore#8592).
+    A class, a hashdecl and an enum keep their declaring namespace path and export visibility once their namespace is
+    cleared (qore#8784), without keeping any pointer to the deleted namespace.
 
     A reader is held at a hold point of the library after it has found that the declaration has a namespace and
     before it reads it (dbg_hold_decl_ns_loaded()) while the main thread deletes the Program, and released either when
@@ -57,7 +57,7 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         #! the paths that the declarations of heldReaderTest() have once their namespace is cleared, by kind; the enum
         #! of the runtime namespace (rtenum) keeps the path of the namespace that it was located in (qore#8847), see
         #! heldReaderTest()
-        const PathsAfter = {"hashdecl": "H", "enum": "DbgNsS::E", "class": ""};
+        const PathsAfter = {"hashdecl": "DbgNsS::H", "enum": "DbgNsS::E", "class": "DbgNsS::C"};
     }
 
     constructor() : QUnit::Test("declaration namespace info", "1.0") {
@@ -177,12 +177,16 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertEq("DbgNsS::C", classPath(s));
         assertTrue(s._index.firstValue()._class_data.hasKey("DbgNsS::C"));
         delete p;
-        # the hashdecl has its name, the enum the path that it was declared with, and the class no path
-        assertEq("H", hashPath(Serializable::serializeToData(h)), "after");
+        # the hashdecl, enum, and class keep their namespace path and visibility after the Program is deleted (qore#8784)
+        assertEq("DbgNsS::H", hashPath(Serializable::serializeToData(h)), "after");
         s = Serializable::serializeToData(e);
         assertEq({"_enum": "DbgNsS::E", "_member": "B"}, s._data, "after");
-        assertEq("", call_function("dbg_class_namespace_path", c), "after");
-        assertNothing(call_function("dbg_decl_ns_info", "object", c, ""), "after");
+        assertEq("DbgNsS::C", call_function("dbg_class_namespace_path", c), "after");
+        assertEq(NsS, call_function("dbg_decl_ns_info", "object", c, ""), "after");
+        # round-trip deserialization of the typed hash and enum in a fresh Program with the same declarations (qore#8784)
+        Program p2 = getProgram("DbgNsInfoS2", " auto sub deser(binary b) { return Serializable::deserialize(b); }");
+        assertEq({"a": 1}, p2.callFunction("deser", Serializable::serialize(h)), "deser hashdecl after delete");
+        assertEq(2, p2.callFunction("deser", Serializable::serialize(e)), "deser enum after delete");
     }
 
     #! a thread that reads the path of a hashdecl, an enum or a class of a Program (serialization,
@@ -225,18 +229,13 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
                 # its namespace (before the reader is released in mode 1, before the namespace tree is destroyed)
                 assertEq(kind == "rtenum" ? name + "::DbgRtHoldE" : PathsAfter{kind}, rv.value, label);
                 assertEq(mode ? "purge" : "test", rv.released_by, label);
-                if (kind =~ /enum$/) {
-                    # an enum has the same path with and without its namespace, so that the reader finds none after
-                    # the teardown is observed apart: QoreEnumDecl::getNamespacePath() reaches point 10 only once it
-                    # has found a namespace, which runHeld() has waited for before the teardown
-                    call_function("dbg_hold_decl_ns_loaded", self, 10, 0, PathReaderNames{kind}, MAXINT);
-                    on_exit call_function("dbg_release_decl_ns_loaded");
-                    assertEq(rv.value, reader(), label);
-                    assertEq(0, call_function("dbg_decl_ns_loaded_info").reached, label);
-                } else {
-                    # read again after the teardown
-                    assertEq(rv.value, reader(), label);
-                }
+                # all four kinds keep their path after teardown and no longer hold a namespace pointer (qore#8784):
+                # confirm the hold point (3/9/10) is never reached after teardown
+                int pt = kind == "hashdecl" ? 9 : (kind =~ /enum$/ ? 10 : 3);
+                call_function("dbg_hold_decl_ns_loaded", self, pt, 0, PathReaderNames{kind}, MAXINT);
+                on_exit call_function("dbg_release_decl_ns_loaded");
+                assertEq(rv.value, reader(), label);
+                assertEq(0, call_function("dbg_decl_ns_loaded_info").reached, label);
             }
         }
     }
@@ -295,8 +294,8 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             ) {
             assertThrows("PROGRAM-ERROR", query, NOTHING, "query " + $#);
         }
-        # the class has no namespace path without its Program's namespace tree
-        assertEq("", call_function("dbg_class_namespace_path", c));
+        # the class keeps its stored namespace path after its Program's namespace tree is deleted (qore#8784)
+        assertEq("DbgNsS::C", call_function("dbg_class_namespace_path", c));
     }
 
     #! a class of a Program shared with another Program (a copy of its namespace merged into the other one at run
@@ -319,10 +318,11 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertEq("DbgShared", ns.getPathName());
         assertEq("DbgSharedQ", ns.getClass("DbgSharedQ").getName());
         delete p;
-        # the class is the class of the deleted Program, which has no namespace any more
-        assertEq("", cl.getPathName());
-        assertEq("", call_function("dbg_class_namespace_path", o));
-        assertNothing(call_function("dbg_decl_ns_info", "object", o, ""));
+        # the class keeps its stored namespace path and visibility after its declaring Program is deleted (qore#8784),
+        # while getNamespace() still fails because no pointer to the deleted namespace remains
+        assertEq("DbgShared::DbgSharedC", cl.getPathName());
+        assertEq("DbgShared::DbgSharedC", call_function("dbg_class_namespace_path", o));
+        assertEq({"path": "DbgShared", "visible": True}, call_function("dbg_decl_ns_info", "object", o, ""));
         assertThrows("UNKNOWN-NAMESPACE", \cl.getNamespace());
     }
 
@@ -448,8 +448,8 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertEq("DbgNsM", info.path);
         assertEq("DbgNsM::DbgRtM", call_function("dbg_class_namespace_path", o));
         delete p;
-        assertNothing(call_function("dbg_decl_ns_info", "object", o, ""));
-        assertEq("", call_function("dbg_class_namespace_path", o));
+        assertEq({"path": "DbgNsM", "visible": True}, call_function("dbg_decl_ns_info", "object", o, ""));
+        assertEq("DbgNsM::DbgRtM", call_function("dbg_class_namespace_path", o));
     }
 
     #! the namespace info of declarations whose namespace is merged at parse time into a namespace of the Program
@@ -490,9 +490,14 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertEq("DbgPm::Sub::S2", call_function("dbg_class_namespace_path", s2));
         assertEq("DbgPq::D", call_function("dbg_class_namespace_path", d));
         delete p;
-        foreach hash<auto> i in ({"label": "B", "obj": b}, {"label": "S2", "obj": s2}, {"label": "D", "obj": d}) {
-            assertNothing(call_function("dbg_decl_ns_info", "object", i.obj, ""), i.label);
-            assertEq("", call_function("dbg_class_namespace_path", i.obj), i.label);
+        foreach hash<auto> i in (
+                {"label": "B", "obj": b, "ns": "DbgPm", "path": "DbgPm::B"},
+                {"label": "S2", "obj": s2, "ns": "DbgPm::Sub", "path": "DbgPm::Sub::S2"},
+                {"label": "D", "obj": d, "ns": "DbgPq", "path": "DbgPq::D"},
+            ) {
+            assertEq({"path": i.ns, "visible": False}, call_function("dbg_decl_ns_info", "object", i.obj, ""),
+                i.label);
+            assertEq(i.path, call_function("dbg_class_namespace_path", i.obj), i.label);
         }
     }
 
@@ -510,9 +515,12 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertEq({"path": "DeclOwnerMod", "visible": True},
             call_function("dbg_decl_ns_info", "class", p, "DeclOwnerMod::DeclOwnerModClass"));
         object d = p.callFunction("make", "DbgNsS::Priv::D");
+        object pic = p.callFunction("make", "DbgNsS::Priv::PubIn::PIC");
         delete p;
-        # the class has no namespace after the teardown
-        assertNothing(call_function("dbg_decl_ns_info", "object", d, ""));
+        # the classes keep their stored namespace path and visibility after the teardown (qore#8784)
+        assertEq({"path": "DbgNsS::Priv", "visible": False}, call_function("dbg_decl_ns_info", "object", d, ""));
+        assertEq({"path": "DbgNsS::Priv::PubIn", "visible": False},
+            call_function("dbg_decl_ns_info", "object", pic, ""));
     }
 
     #! the walk of the namespace of a declaration in the Program that declares it (qore_program_find_decl_namespace()
@@ -658,7 +666,7 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         hash<auto> g = p.callFunction("get_g");
         assertEq("DbgNsGenRt::DbgRtGen<int>", hashPath(Serializable::serializeToData(g)));
         delete p;
-        assertEq("DbgRtGen<int>", hashPath(Serializable::serializeToData(g)), "after");
+        assertEq("DbgNsGenRt::DbgRtGen<int>", hashPath(Serializable::serializeToData(g)), "after");
         assertEq(1, g.a, "after");
     }
 
@@ -808,8 +816,13 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         # the root namespace of S released the reader when it waited for it, and then waited for its lock
         assertEq("thread-wait", call_function("dbg_decl_ns_loaded_info").released_by);
         assertNothing(rv.ex);
-        # the namespace of the class was cleared when the reader read it again under the lock
-        assertTrue(rv.value);
+        # the namespace of the class was cleared when the reader read it again under the lock, and its stored
+        # visibility (False: DbgCxH is private) keeps the class hidden from the restricted caller (qore#8784)
+        assertFalse(rv.value);
+        assertEq({"path": "DbgCxN::DbgCxH", "visible": False}, call_function("dbg_decl_ns_info", "object", o, ""));
+        # once S has released the class and target is NOTHING, the module boundary no longer applies (see
+        # deletingClassExportTest())
+        assertTrue(reader(), "no module boundary once S has released the class");
     }
 
     #! the export boundary of a class whose source Program is being deleted (no reference can be taken to it while the

@@ -504,8 +504,53 @@ public:
 
     DLLLOCAL void setNamespace(qore_ns_private* n) {
         std::lock_guard<std::mutex> al(nsLock());
+        if (n) {
+            recordNamespaceInfoIntern(n);
+        }
         ns.store(n, std::memory_order_release);
     }
+
+    //! Sets the namespace of a copied enum during qore_ns_private copy construction without dereferencing the
+    //! half-constructed target namespace \a n; copies stored path/visibility from \a src (qore#8784)
+    DLLLOCAL void setNamespaceCopy(qore_ns_private* n, const qore_enum_decl_private& src) {
+        std::string src_path;
+        bool src_vis = true;
+        bool src_has = src.getNamespaceInfo(src_path, src_vis);
+        std::lock_guard<std::mutex> al(nsLock());
+        if (src_has) {
+            decl_ns_path = std::move(src_path);
+            decl_ns_visible = src_vis;
+            has_decl_ns_info = true;
+        }
+        ns.store(n, std::memory_order_release);
+    }
+
+    //! Refreshes stored namespace path and visibility if the enum is currently in \a n (qore#8784)
+    DLLLOCAL void refreshNamespaceInfo(const qore_ns_private* n) {
+        std::lock_guard<std::mutex> al(nsLock());
+        if (n && ns.load(std::memory_order_relaxed) == n) {
+            recordNamespaceInfoIntern(n);
+        }
+    }
+
+    //! Returns true and copies the stored namespace path (without leading "::") if recorded (qore#8784)
+    DLLLOCAL bool getStoredNamespacePath(std::string& out_path) const {
+        std::lock_guard<std::mutex> al(nsLock());
+        if (!has_decl_ns_info) {
+            return false;
+        }
+        out_path = decl_ns_path;
+        return true;
+    }
+
+    //! Returns true and writes the namespace path (without leading "::") and export visibility (qore#8784)
+    DLLLOCAL bool getNamespaceInfo(std::string& out_path, bool& visible) const;
+
+    //! Records decl_ns_path and decl_ns_visible from \a n; called with nsLock() held (qore#8784)
+    DLLLOCAL void recordNamespaceInfoIntern(const qore_ns_private* n);
+
+    //! Refreshes decl_ns_visible (no allocation) when \a n is being destroyed; called with nsLock() held (qore#8784)
+    DLLLOCAL void updateNamespaceVisibilityOnDeleteIntern(const qore_ns_private* n) noexcept;
 
     //! Returns the namespace of the enum, or nullptr, for code that keeps it alive
     /** The parser, which holds the parse lock of the Program that owns the namespace, or code that runs in that
@@ -545,7 +590,8 @@ public:
         std::mutex& m = nsLock();
         qore_decl_ns_clear_lock(m, name.c_str());
         std::lock_guard<std::mutex> al(m, std::adopt_lock);
-        if (ns.load(std::memory_order_relaxed) == n) {
+        if (n && ns.load(std::memory_order_relaxed) == n) {
+            updateNamespaceVisibilityOnDeleteIntern(n);
             ns.store(nullptr, std::memory_order_release);
         }
     }
@@ -596,6 +642,12 @@ protected:
     //! of the Program calls before its namespace tree is destroyed, and dereferenced in other threads only through
     //! withNamespaceLocked() and enterNamespace() (qore#8591)
     std::atomic<qore_ns_private*> ns{nullptr};
+    //! stored namespace path (without leading "::") kept after ns is cleared; guarded by nsLock() (qore#8784)
+    std::string decl_ns_path;
+    //! true once decl_ns_path and decl_ns_visible have been recorded from a namespace; guarded by nsLock() (qore#8784)
+    bool has_decl_ns_info = false;
+    //! true if the declaring namespace and all its ancestors are exported; guarded by nsLock() (qore#8784)
+    bool decl_ns_visible = true;
 
     //! the lock of the namespace (ns): the data lock stripe of the enum (qore_class_data_lock())
     DLLLOCAL std::mutex& nsLock() const;
