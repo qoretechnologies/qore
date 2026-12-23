@@ -158,6 +158,12 @@
     transaction that is still open is rolled back, also after a locked database. A second commit() raises an exception,
     as the work is lost: repeat the whole transaction (<a href="https://github.com/qoretechnologies/qore/issues/9799">issue 9799</a>).
 
+    @par Committing a Failed PostgreSQL Transaction Raises an Error
+    From pgsql 3.9, @ref Qore::SQL::Datasource::commit() "Datasource::commit()" raises \c DBI:PGSQL:COMMIT-ERROR, not
+    success, when PostgreSQL rolls back a transaction in which a statement failed. To keep earlier work, create a
+    savepoint before a statement that can fail and roll back to it on failure
+    (<a href="https://github.com/qoretechnologies/qore/issues/9797">issue 9797</a>).
+
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
