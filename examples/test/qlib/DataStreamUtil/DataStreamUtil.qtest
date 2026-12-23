@@ -53,6 +53,7 @@ class DataStreamUtilTest inherits QUnit::Test {
         addTestCase("connect non-Connect HTTP error", \testConnectNonConnectHttpError());
         addTestCase("connect boundary max_message_size", \testConnectBoundaryMaxMessageSize());
         addTestCase("connect serialization error", \testConnectSerializationError());
+        addTestCase("the end of a Connect stream is reported once", \testConnectEndOnce());
         addTestCase("ds v1 send recv roundtrip", \testDSv1SendRecvRoundtrip());
         addTestCase("ds v1 multiplexed partial YAML", \testDSv1MultiplexedPartialYaml());
         addTestCase("ds v1 send error trailer", \testDSv1SendErrorTrailer());
@@ -1281,6 +1282,52 @@ class DataStreamUtilTest inherits QUnit::Test {
         # Third call: should return NOTHING (stream is done)
         result = send_cb();
         assertEq(NOTHING, result, "ser error: after error returns NOTHING");
+    }
+
+    #! what follows the last record is no other end of the stream (qore#9738)
+    testConnectEndOnce() {
+        const string Record = '{"error": {"code": "internal", "message": "SOURCE-ERROR: failed"}}';
+        foreach hash<auto> last in (({"hdr": NOTHING}, {"hdr": {"x-trailer": "1"}}, {"data": binary()})) {
+            foreach string json in ((Record, "{}")) {
+                list<*string> ends = ();
+                code callback = connect_get_recv(sub (auto data) {}, sub (*string err) { push ends, err; });
+                callback({"hdr": {"content-type": ConnectStreamMimeTypeYaml}, "obj": new MockSocket()});
+                callback({"data": connect_frame_message(binary("a: 1"))});
+                assertEq(0, ends.size());
+                callback({"data": connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM)});
+                callback(last);
+                callback({"hdr": NOTHING});
+                assertEq((json == Record ? "internal: SOURCE-ERROR: failed" : NOTHING,), ends,
+                    sprintf("%s, %y", json, last));
+            }
+        }
+
+        # without a last record, the end of the body is the end
+        {
+            int ends = 0;
+            code callback = connect_get_recv(sub (auto data) {}, sub (*string err) { ++ends; });
+            callback({"hdr": {"content-type": ConnectStreamMimeTypeYaml}, "obj": new MockSocket()});
+            callback({"data": connect_frame_message(binary("a: 1"))});
+            callback({"hdr": NOTHING});
+            callback({"hdr": NOTHING});
+            assertEq(1, ends);
+        }
+
+        # a callback that raises an exception for the last record is called again at the end of the body
+        {
+            int ends = 0;
+            code callback = connect_get_recv(sub (auto data) {}, sub (*string err) {
+                if (!ends++) {
+                    throw "COMMIT-ERROR", "failed";
+                }
+            });
+            callback({"hdr": {"content-type": ConnectStreamMimeTypeYaml}, "obj": new MockSocket()});
+            assertThrows("COMMIT-ERROR", sub () {
+                callback({"data": connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM)});
+            });
+            callback({"hdr": NOTHING});
+            assertEq(2, ends);
+        }
     }
 
     testDSv1SendRecvRoundtrip() {

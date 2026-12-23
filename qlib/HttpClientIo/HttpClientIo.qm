@@ -321,6 +321,12 @@ if (state == HttpClientConnectionState::Draining) {
     - @ref HttpClientIo::HttpClientConnectionManager::setFirstConnectionCallback() "setFirstConnectionCallback()" raises
       \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the manager, also if the sandbox
       allows uncontrolled APIs (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - @ref HttpClientIo::HttpClientStreamHandle::cancel() "HttpClientStreamHandle::cancel()" resets the stream also when
+      the calling thread has been cancelled; before, the peer could wait for the rest of the request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
+    - added @ref HttpClientIo::HttpClientStreamHandle::isStreamEndError() "HttpClientStreamHandle::isStreamEndError()",
+      which tells if a send failed as the stream has ended
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
 
     @subsection httpclientio_v1_9 Version 1.9
     - refused TCP connects (\c ECONNREFUSED) are no longer retried immediately, identical consecutive attempt errors

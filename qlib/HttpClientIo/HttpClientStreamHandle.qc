@@ -190,6 +190,16 @@ public class HttpClientStreamHandle {
     }
 
     private:internal {
+        #! The errors of a send on a stream or connection that has ended; see @ref isStreamEndError()
+        const StreamEndErrors = {
+            "HTTPCLIENT-STREAM-CLOSED": True,
+            "HTTPCLIENT-STATE-ERROR": True,
+            "HTTP1-STATE-ERROR": True,
+            "HTTP2-STREAM-RESET": True,
+            "HTTP2-STREAM-REFUSED": True,
+            "QUIC-STREAM-RESET": True,
+        };
+
         #! The test hook that a read of a streamed response calls before it takes the next item from its channel (see
         #! dbgSetReadWaitHook(); qore#8145): not readable by subclasses
         static *code<nothing()> dbg_read_wait_hook;
@@ -2047,8 +2057,18 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
     /** @note Safe to call from any thread, including a poll operation's \c continuePoll()
         running on an async I/O controller worker.  The protocol-level reset is only queued
         off the I/O thread; the controller's next cycle writes it to the wire.
+
+        A cancellation of the calling thread does not stop this method: it is often called when an exception, such as
+        \c THREAD-CANCELLED, ends the use of the stream, and the peer must get the reset then as well (qore#9738)
     */
     cancel() {
+        defer_thread_cancel(sub () {
+            cancelStreamIntern();
+        });
+    }
+
+    #! Cancels the request; see @ref cancel()
+    private:internal cancelStreamIntern() {
         *int sid;
         bool left_to_submitter;
         bool release;
@@ -2546,6 +2566,21 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
     */
     int waitSendFlushed(timeout timeout_ms) {
         return 0;
+    }
+
+    #! Returns @ref True if the error of a send means that the stream or its connection has ended
+    /** The server's answer, or the error that ended the stream, then tells why the data was not sent.  After any other
+        error of @ref sendData() the stream is still open and the request is not complete: @ref cancel() aborts it,
+        while @ref writesDone() would make the server take the data sent until then for the whole request.
+
+        @param err the error code of the exception
+
+        @return @ref True if the stream or its connection has ended
+
+        @since HttpClientIo 1.10
+    */
+    static bool isStreamEndError(string err) {
+        return StreamEndErrors{err} ?? False;
     }
 
     #! Closes the write side of a streaming connection

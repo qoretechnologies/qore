@@ -435,7 +435,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
                 # State transitions (monotonically forward)
                 {
                     AutoLock al(lock);
-                    if (rv.headers && state == HttpClientStreamState::Open) {
+                    # a response can have a status without any header field (qore#9738)
+                    if ((rv.status_code || rv.headers) && state == HttpClientStreamState::Open) {
                         state = HttpClientStreamState::HeadersReceived;
                         response = rv;
                     }
