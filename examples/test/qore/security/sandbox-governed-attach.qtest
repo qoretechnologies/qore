@@ -280,7 +280,8 @@ string sub share_global(string how, bool readonly) {
     });
 }
 # stores with the reflection module, called through the Program
-# \a direct: the tenant's code calls the method itself, not through the Program
+# direct: the tenant's code calls the method itself, not through the Program
+Program sub make_program() { return new Program(PO_NEW_STYLE); }
 string sub reflect(string target, string kind, bool direct = False) {
     return run(sub () {
         Program p = host_program();
@@ -393,13 +394,6 @@ string sub store_own_program() {
         return 'done';
     });
 }
-# sets a local variable of the function of the Program that calls the tenant's callback
-string sub store_local(string func) {
-    return run(sub () {
-        host_program().callFunction(func, sub () { set_local_var_value(1, 'loc', value('closure')); });
-        return 'done';
-    });
-}
 # the handle's code or a host callback calls the tenant's function in the middle of another call
 string sub call_back(string how) {
     return run(sub () { return host_program().callFunction('own_call_back', sub () { call_through(how,
@@ -454,6 +448,13 @@ string sub call_own_stores() { return run(sub () { return host_program().callFun
 
         #! stores through the debugging API, which needs PO_ALLOW_DEBUGGER
         const DebuggerTenantSource = "
+# sets a local variable of the function of the Program that calls the tenant's callback
+string sub store_local(string func) {
+    return run(sub () {
+        host_program().callFunction(func, sub () { set_local_var_value(1, 'loc', value('closure')); });
+        return 'done';
+    });
+}
 string sub store_registered_object() {
     return run(sub () { host_program().setGlobalVarValue('g', (host_registered_mutex(),)); return 'done'; });
 }
@@ -1560,6 +1561,13 @@ set_thread_init(sub () {});
             register("handle-reflect-direct-plain", hp);
             assertEq("\"done\"", t.callFunction("reflect", target, "plain", True), target + ": plain data");
         }
+
+        # a Program that the tenant created, which it can write in too, is never a handle
+        Program hp = t.callFunction("make_program");
+        hp.parse("our auto g;", "created-program");
+        *hash<ExceptionInfo> ex = registerEx("handle-created", hp);
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, "a Program created by the tenant");
+        assertRegex("created by sandboxed code", ex.desc ?? "", "a Program created by the tenant");
     }
 
     #! text that a tenant adds to a Program would be the Program's own code: it cannot be added to a handle
