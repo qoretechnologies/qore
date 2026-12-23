@@ -58,7 +58,7 @@ class JsonFileDataProviderTest inherits QUnit::Test {
         addTestCase("write compact", \testWriteCompact());
         addTestCase("write to stream", \testWriteToStream());
         addTestCase("write getData()", \testWriteGetData());
-        addTestCase("write commit on destroy", \testWriteCommitOnDestroy());
+        addTestCase("no write on destroy", \testNoWriteOnDestroy());
         addTestCase("read factory", \testReadFactory());
         addTestCase("write factory", \testWriteFactory());
         addTestCase("actions registered", \testActionsRegistered());
@@ -340,24 +340,18 @@ class JsonFileDataProviderTest inherits QUnit::Test {
         assertEq(2, parsed[1].b);
     }
 
-    testWriteCommitOnDestroy() {
+    testNoWriteOnDestroy() {
         string tmp_path = tmp_location() + "/json_test_destroy_" + get_random_string(8) + ".json";
 
-        on_exit {
-            unlink(tmp_path);
-        }
+        on_exit if (is_file(tmp_path)) unlink(tmp_path);
 
-        # Write without explicit commit - destructor should commit
-        {
+        # without commit(), the destructor raises an exception and writes nothing (qore#9761); see also
+        # JsonFileFailedWrite.qtest
+        assertThrows("JSON-FILE-WRITE-ERROR", "^1 record created", sub () {
             JsonFileDataProvider::JsonFileWriteDataProvider writer({"path": tmp_path});
             writer.createRecord({"id": 1});
-        }
-
-        # Read back
-        string content = File::readTextFile(tmp_path);
-        auto parsed = parse_json(content);
-        assertEq(1, parsed.size());
-        assertEq(1, parsed[0].id);
+        });
+        assertFalse(is_file(tmp_path));
     }
 
     testReadFactory() {

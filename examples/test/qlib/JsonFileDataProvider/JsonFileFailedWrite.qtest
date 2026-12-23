@@ -1,0 +1,1208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The JSON file writer does not complete a failed transfer, raises every error, and never writes in its destructor
+    (qore#9761)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires FileLocationHandler
+%requires JsonFileDataProvider
+%requires json
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+
+%exec-class JsonFileFailedWriteTest
+
+#! What a location or a stream has got, and how a write to it fails
+class Store {
+    public {
+        #! the data and the end of each stream
+        static list<string> ends = ();
+        #! the number of streams opened
+        static int opened = 0;
+        #! what fails: "write", "close", "transfer" (already known in close()), "late" (only known in waitForIo())
+        static *string fail;
+        #! code to run once when a stream is opened
+        static *code on_open;
+    }
+}
+
+class StoreStream inherits Qore::OutputStream {
+    public {
+        binary data = binary();
+        bool closed = False;
+    }
+
+    write(binary data) {
+        if (closed) {
+            throw "STORE-CLOSED-ERROR", "the stream is closed";
+        }
+        if (Store::fail == "write") {
+            throw "STORE-WRITE-ERROR", "cannot write";
+        }
+        self.data += data;
+    }
+
+    close() {
+        if (closed) {
+            throw "STORE-CLOSED-ERROR", "the stream is closed";
+        }
+        if (Store::fail == "close") {
+            throw "STORE-CLOSE-ERROR", "cannot close";
+        }
+        closed = True;
+        Store::ends += "completed: " + data.toString();
+    }
+}
+
+#! A stream whose first call of the given method fails; a failed write() has written half of its data
+class FailingStream inherits Qore::OutputStream {
+    public {
+        binary data = binary();
+        int writes = 0;
+        int closes = 0;
+    }
+
+    private {
+        *string fail;
+    }
+
+    constructor(*string fail) {
+        self.fail = fail;
+    }
+
+    write(binary data) {
+        ++writes;
+        if (fail == "write" && writes == 1) {
+            self.data += data.substr(0, data.size() / 2);
+            throw "FAILING-WRITE-ERROR", sprintf("write %d", writes);
+        }
+        self.data += data;
+    }
+
+    close() {
+        ++closes;
+        if (fail == "close" && closes == 1) {
+            throw "FAILING-CLOSE-ERROR", sprintf("close %d", closes);
+        }
+    }
+}
+
+#! A stream whose first write() runs the given code before it takes the data
+class CallbackStream inherits Qore::OutputStream {
+    public {
+        binary data = binary();
+        *code callback;
+    }
+
+    constructor(code callback) {
+        self.callback = callback;
+    }
+
+    write(binary data) {
+        if (*code c = remove callback) {
+            c();
+        }
+        self.data += data;
+    }
+
+    close() {
+    }
+}
+
+class StoreStreamWrapper inherits OutputStreamWrapper {
+    constructor() : OutputStreamWrapper(new StoreStream(), new WaitGroup()) {
+        ++Store::opened;
+        if (*code c = remove Store::on_open) {
+            c();
+        }
+        if (Store::fail == "transfer") {
+            fail();
+        }
+    }
+
+    private fail() {
+        try {
+            throw "STORE-TRANSFER-ERROR", "the server refuses the data";
+        } catch (hash<ExceptionInfo> ex) {
+            setIoError(ex);
+        }
+    }
+
+    waitForIo() {
+        if (Store::fail == "late") {
+            fail();
+        }
+        OutputStreamWrapper::waitForIo();
+    }
+
+    private cancelImpl(hash<ExceptionInfo> ex) {
+        Store::ends += "cancelled: " + ex.err;
+    }
+}
+
+class StoreHandler inherits AbstractFileLocationHandler {
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
+            *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "UNIMPLEMENTED";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        return new StoreStreamWrapper();
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}
+
+#! Answers with the given status code and keeps the bodies
+class AnswerHandler inherits AbstractHttpRequestHandler {
+    public {
+        int code = 200;
+        Queue bodies();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        bodies.push((body ?? "").toString());
+        return <HttpResponseInfo>{"code": code, "body": "answer"};
+    }
+}
+
+#! A class that changes what it inherits
+class DerivedWriter inherits JsonFileWriteDataProvider {
+    private {
+        string trailer = "";
+    }
+
+    constructor(hash<auto> opts) : JsonFileWriteDataProvider(opts) {
+    }
+
+    change(string how) {
+        switch (how) {
+            case "changed": records[0].id = 7; break;
+            case "replaced": records = ({"id": 8}, {"id": 9}); break;
+            case "cleared": records = (); break;
+            case "own output": trailer = "#"; break;
+            case "inherited output": trailer = ""; break;
+        }
+    }
+
+    bool isCommitted() {
+        return committed;
+    }
+
+    private binary getJsonData() {
+        return JsonFileWriteDataProvider::getJsonData() + binary(trailer);
+    }
+}
+
+#! Classes that write the records themselves; the base class cannot know it
+class OwnCommit inherits JsonFileWriteDataProvider {
+    constructor(hash<auto> opts) : JsonFileWriteDataProvider(opts) {
+    }
+
+    commit() {
+        write();
+    }
+
+    #! writes the array to the inherited output
+    write() {
+        binary data = binary(make_json(records));
+        Qore::OutputStream stream = output_stream ?? FileLocationHandler::getOutputStreamForLocation(path);
+        stream.write(data);
+        stream.close();
+    }
+}
+
+class OwnFinish inherits OwnCommit {
+    constructor(hash<auto> opts) : OwnCommit(opts) {
+    }
+
+    commit() {
+        throw "TEST-ERROR", "not called";
+    }
+
+    private *hash<GeneratedDataInfo> finishCreateImpl() {
+        write();
+    }
+}
+
+class OwnCreate inherits OwnCommit {
+    constructor(hash<auto> opts) : OwnCommit(opts) {
+    }
+
+    #! writes all records with the second one
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        records += rec;
+        if (records.size() == 2) {
+            write();
+        }
+        return rec;
+    }
+}
+
+class OwnDestructor inherits OwnCommit {
+    constructor(hash<auto> opts) : OwnCommit(opts) {
+    }
+
+    destructor() {
+        write();
+    }
+}
+
+class OwnMethod inherits OwnCommit {
+    constructor(hash<auto> opts) : OwnCommit(opts) {
+    }
+}
+
+#! Classes without a method that write their records: this cannot be seen from outside
+class WritingConstructor inherits JsonFileWriteDataProvider {
+    constructor(hash<auto> opts, list<auto> recs) : JsonFileWriteDataProvider(opts) {
+        map createRecord($1), recs;
+        Store::ends += "own: " + make_json(records);
+    }
+}
+
+class WritingClosure inherits JsonFileWriteDataProvider {
+    public {
+        code write = sub () {
+            Store::ends += "own: " + make_json(records);
+        };
+    }
+
+    constructor(hash<auto> opts) : JsonFileWriteDataProvider(opts) {
+    }
+}
+
+#! Writes a block with each commit() and removes its records then
+class BlockWriter inherits JsonFileWriteDataProvider {
+    constructor(hash<auto> opts) : JsonFileWriteDataProvider(opts) {
+    }
+
+    commit() {
+        JsonFileWriteDataProvider::commit();
+        records = ();
+    }
+}
+
+public class JsonFileFailedWriteTest inherits QUnit::Test {
+    private {
+        const Location = "teststore://x";
+
+        #! the output of no records, of the records 1 and 2, and of the records 1 to 3
+        const Empty = "[]";
+        const Two = '[{"id":1},{"id":2}]';
+        const Three = '[{"id":1},{"id":2},{"id":3}]';
+
+        #! the calls that write the output
+        const Calls = ("commit", "finishCreate");
+
+        #! how a write fails: the error, and what the target gets
+        const Failures = {
+            "write": {"err": "STORE-WRITE-ERROR", "end": "cancelled: STORE-WRITE-ERROR"},
+            "close": {"err": "STORE-CLOSE-ERROR", "end": "cancelled: STORE-CLOSE-ERROR"},
+            # the error of a transfer is reported after the end of the data
+            "transfer": {"err": "STORE-TRANSFER-ERROR", "end": "completed: " + Two},
+            "late": {"err": "STORE-TRANSFER-ERROR", "end": "completed: " + Two},
+        };
+
+        const LostErr = "JSON-FILE-WRITE-ERROR";
+    }
+
+    constructor() : Test("JsonFileFailedWriteTest", "1.0", \ARGV) {
+        addTestCase("path: each failure is raised, and the call can be repeated", \pathFailureTest());
+        addTestCase("path: a directory that does not exist", \directoryTest());
+        addTestCase("path: the answer of an HTTP server", \httpTest());
+        addTestCase("path: repeated calls and new records", \pathRepeatTest());
+        addTestCase("stream: repeated calls and new records", \streamRepeatTest());
+        addTestCase("derived classes that change the records", \derivedTest());
+        addTestCase("derived classes that write the records", \derivedWriterTest());
+        addTestCase("stream: a call after a failed write, close or serialization", \streamFailureTest());
+        addTestCase("stream: a file location stream is cancelled", \wrapperFailureTest());
+        addTestCase("a record created while the output is written", \createdWhileWritingTest());
+        addTestCase("a record created by another thread while the output is written", \createdInThreadTest());
+        addTestCase("no records", \noRecordsTest());
+        addTestCase("rollback()", \rollbackTest());
+        addTestCase("records that cannot be serialized", \serializationTest());
+        addTestCase("no output: the data are returned", \noOutputTest());
+        addTestCase("destructor: no exception is active", \destructorLostTest());
+        addTestCase("destructor: a local file is not created or changed", \destructorFileTest());
+        addTestCase("destructor: an exception raised after the construction", \destructorActiveTest());
+        addTestCase("destructor: an older exception is active", \destructorOlderTest());
+        addTestCase("destructor: the error was handled before", \destructorHandledTest());
+        addTestCase("destructor: an older exception was handled before a new one", \destructorOlderHandledTest());
+        addTestCase("a copy", \copyTest());
+        addTestCase("destructor: the provider was created in another thread", \destructorThreadTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        FileLocationHandler::registerHandler("teststore", new StoreHandler());
+    }
+
+    setUp() {
+        Store::ends = ();
+        Store::opened = 0;
+        remove Store::fail;
+        remove Store::on_open;
+    }
+
+    #! Returns a writer with the records 1 to the given number
+    private static JsonFileWriteDataProvider getWriter(*hash<auto> opts, int count = 2) {
+        JsonFileWriteDataProvider rv({"pretty_print": False} + opts);
+        JsonFileFailedWriteTest::create(rv, 1, count);
+        return rv;
+    }
+
+    private static create(JsonFileWriteDataProvider prov, int first, int last) {
+        for (int i = first; i <= last; ++i) {
+            prov.createRecord({"id": i});
+        }
+    }
+
+    #! Checks that the destructor raises the number of lost records
+    private checkLost(int count, code drop, *string label) {
+        *hash<ExceptionInfo> ex = JsonFileFailedWriteTest::getError(drop);
+        assertEq(LostErr, ex.err, label);
+        assertRegex(sprintf("^%d record%s created", count, count == 1 ? "" : "s"), ex.desc ?? "", label);
+        assertNothing(ex.next, label);
+    }
+
+    private static *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    pathFailureTest() {
+        foreach string how in (Calls) {
+            foreach hash<auto> i in (Failures.pairIterator()) {
+                string label = how + " " + i.key;
+                setUp();
+                JsonFileWriteDataProvider prov = getWriter({"path": Location});
+                Store::fail = i.key;
+                assertThrows(i.value.err, \call_object_method(), (prov, how), label);
+                assertEq((i.value.end,), Store::ends, label);
+                # it fails again
+                assertThrows(i.value.err, \call_object_method(), (prov, how), label);
+                assertEq((i.value.end, i.value.end), Store::ends, label);
+                # a repeated call writes all records, also those created after the error
+                setUp();
+                prov.createRecord({"id": 3});
+                assertNothing(call_object_method(prov, how), label);
+                assertEq(("completed: " + Three,), Store::ends, label);
+                # each call writes them
+                prov.commit();
+                remove prov;
+                assertEq(("completed: " + Three, "completed: " + Three), Store::ends, label);
+
+                # the records are not written after a failed call, and are not reported again
+                setUp();
+                prov = getWriter({"path": Location});
+                Store::fail = i.key;
+                assertThrows(i.value.err, \call_object_method(), (prov, how), label);
+                setUp();
+                assertNothing(getError(sub () { remove prov; }), label);
+                assertEq((), Store::ends, label);
+                # but a record that is created after it is
+                prov = getWriter({"path": Location});
+                Store::fail = i.key;
+                assertThrows(i.value.err, \call_object_method(), (prov, how), label);
+                setUp();
+                prov.createRecord({"id": 3});
+                checkLost(1, sub () { remove prov; }, label);
+                assertEq((), Store::ends, label);
+
+                # only the error of the call reaches the caller if it ends the scope of the provider
+                Store::fail = i.key;
+                *hash<ExceptionInfo> ex = getError(sub () {
+                    JsonFileWriteDataProvider p = getWriter({"path": Location});
+                    call_object_method(p, how);
+                });
+                assertEq(i.value.err, ex.err, label);
+                assertNothing(ex.next, label);
+                assertEq((i.value.end,), Store::ends, label);
+            }
+        }
+    }
+
+    directoryTest() {
+        string cwd = getcwd();
+        TmpDir tmp("json-failed-write-");
+        on_exit chdir(cwd);
+        foreach string how in (Calls) {
+            string dir = tmp.path + "/" + how;
+            string path = dir + "/out.json";
+            JsonFileWriteDataProvider prov = getWriter({"path": path});
+            assertThrows("FILE-OPEN2-ERROR", \call_object_method(), (prov, how), how);
+            mkdir(dir);
+            call_object_method(prov, how);
+            assertEq(Two, ReadOnlyFile::readTextFile(path), how);
+            # each call writes the file
+            unlink(path);
+            call_object_method(prov, how);
+            assertEq(Two, ReadOnlyFile::readTextFile(path), how);
+            prov.createRecord({"id": 3});
+            call_object_method(prov, how);
+            assertEq(Three, ReadOnlyFile::readTextFile(path), how);
+        }
+    }
+
+    httpTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_exit delete server;
+        AnswerHandler handler();
+        server.setDefaultHandler("answer", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string url = sprintf("http://127.0.0.1:%d/x", port);
+        foreach string how in (Calls) {
+            handler.code = 500;
+            JsonFileWriteDataProvider prov = getWriter({"path": url});
+            *hash<ExceptionInfo> ex = getError(sub () { call_object_method(prov, how); });
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, how);
+            assertRegex("500", ex.desc ?? "", how);
+            assertEq(1, handler.bodies.size(), how);
+            assertEq(Two, handler.bodies.get(), how);
+            handler.code = 200;
+            call_object_method(prov, how);
+            assertEq(1, handler.bodies.size(), how);
+            assertEq(Two, handler.bodies.get(), how);
+            remove prov;
+            assertEq(0, handler.bodies.size(), how);
+        }
+        # nothing is sent by the destructor
+        checkLost(2, sub () { JsonFileWriteDataProvider prov = getWriter({"path": url}); });
+        assertEq(0, handler.bodies.size());
+    }
+
+    pathRepeatTest() {
+        foreach string how in (Calls) {
+            foreach string again in (Calls) {
+                string label = how + " " + again;
+                setUp();
+                JsonFileWriteDataProvider prov = getWriter({"path": Location});
+                assertNothing(call_object_method(prov, how), label);
+                # each call writes the whole array
+                assertNothing(call_object_method(prov, again), label);
+                prov.createRecord({"id": 3});
+                assertNothing(call_object_method(prov, again), label);
+                assertEq(("completed: " + Two, "completed: " + Two, "completed: " + Three), Store::ends, label);
+                # only new records are lost
+                JsonFileFailedWriteTest::create(prov, 4, 4);
+                checkLost(1, sub () { remove prov; }, label);
+                assertEq(3, Store::opened, label);
+            }
+        }
+    }
+
+    streamRepeatTest() {
+        foreach string how in (Calls) {
+            foreach OutputStream stream in ((new StoreStream(), new StoreStreamWrapper())) {
+                string label = how + " " + stream.className();
+                setUp();
+                JsonFileWriteDataProvider prov = getWriter({"stream": stream});
+                assertNothing(call_object_method(prov, how), label);
+                # the stream is closed, and says so
+                map assertThrows("STORE-CLOSED-ERROR", \call_object_method(), (prov, $1), label), Calls;
+                prov.createRecord({"id": 3});
+                map assertThrows("STORE-CLOSED-ERROR", \call_object_method(), (prov, $1), label), Calls;
+                assertNothing(getError(sub () { remove prov; }), label);
+                assertEq(("completed: " + Two,), Store::ends, label);
+            }
+        }
+        # a stream that can be used again after it was closed gets each array
+        FailingStream stream();
+        JsonFileWriteDataProvider prov = getWriter({"stream": stream});
+        prov.commit();
+        prov.finishCreate();
+        prov.createRecord({"id": 3});
+        prov.commit();
+        assertEq(Two + Two + Three, stream.data.toString());
+        assertEq((3, 3), (stream.writes, stream.closes));
+    }
+
+    #! what is written follows from the inherited members and methods at that moment
+    derivedTest() {
+        foreach hash<auto> i in ({
+            "changed": '[{"id":7},{"id":2}]',
+            "replaced": '[{"id":8},{"id":9}]',
+            "own output": Two + "#",
+        }.pairIterator()) {
+            foreach bool stream_output in (False, True) {
+                string label = sprintf("%s, stream: %y", i.key, stream_output);
+                setUp();
+                FailingStream stream();
+                DerivedWriter prov({"pretty_print": False} + (stream_output ? {"stream": stream} : {"path": Location}));
+                JsonFileFailedWriteTest::create(prov, 1, 2);
+                prov.commit();
+                prov.change(i.key);
+                prov.commit();
+                assertEq(stream_output ? Two + i.value : "completed: " + i.value,
+                    stream_output ? stream.data.toString() : Store::ends[1], label);
+            }
+        }
+        # a block with the same records as the one before it is written like any other
+        foreach bool stream_output in (False, True) {
+            setUp();
+            FailingStream stream();
+            BlockWriter prov({"pretty_print": False} + (stream_output ? {"stream": stream} : {"path": Location}));
+            for (int i = 0; i < 2; ++i) {
+                JsonFileFailedWriteTest::create(prov, 1, 2);
+                prov.commit();
+            }
+            string label = "stream: " + stream_output;
+            assertEq(stream_output ? Two + Two : "completed: " + Two + " completed: " + Two,
+                stream_output ? stream.data.toString() : Store::ends.join(" "), label);
+            # a class can have written the records that are left: nothing is raised
+            JsonFileFailedWriteTest::create(prov, 1, 1);
+            assertNothing(getError(sub () { remove prov; }), label);
+        }
+        # the inherited member tells whether all records were written
+        DerivedWriter prov({"path": Location});
+        assertFalse(prov.isCommitted());
+        JsonFileFailedWriteTest::create(prov, 1, 2);
+        prov.commit();
+        assertTrue(prov.isCommitted());
+    }
+
+    #! the destructor never reports records that a class has written itself
+    derivedWriterTest() {
+        foreach hash<auto> i in ({
+            "commit()": {"cls": "OwnCommit", "call": "commit"},
+            "finishCreateImpl()": {"cls": "OwnFinish", "call": "finishCreate"},
+            "createRecordImpl()": {"cls": "OwnCreate"},
+            "the destructor": {"cls": "OwnDestructor"},
+            "a method of its own": {"cls": "OwnMethod", "call": "write"},
+        }.pairIterator()) {
+            foreach string type in ("path", "stream") {
+                string label = i.key + ", " + type;
+                setUp();
+                JsonFileWriteDataProvider prov = create_object(i.value.cls,
+                    type == "path" ? {"path": Location} : {"stream": new StoreStream()});
+                JsonFileFailedWriteTest::create(prov, 1, 2);
+                if (i.value.call) {
+                    call_object_method(prov, i.value.call);
+                }
+                assertNothing(getError(sub () { remove prov; }), label);
+                assertEq(("completed: " + Two,), Store::ends, label);
+            }
+        }
+        # a class without a method
+        foreach string how in ("constructor", "closure") {
+            setUp();
+            JsonFileWriteDataProvider prov;
+            if (how == "constructor") {
+                prov = new WritingConstructor({"path": Location}, ({"id": 1}, {"id": 2}));
+            } else {
+                WritingClosure w({"path": Location});
+                JsonFileFailedWriteTest::create(w, 1, 2);
+                w.write();
+                # it refers to the object
+                remove w.write;
+                prov = w;
+            }
+            assertNothing(getError(sub () { delete prov; }), how);
+            assertEq(("own: " + Two,), Store::ends, how);
+        }
+    }
+
+    streamFailureTest() {
+        foreach string how in (Calls) {
+            # the call raises the error, and the destructor neither writes nor raises anything
+            foreach string fail in ("write", "close") {
+                string label = how + " " + fail;
+                FailingStream stream(fail);
+                JsonFileWriteDataProvider prov = getWriter({"stream": stream});
+                string err = "FAILING-" + fail.upr() + "-ERROR";
+                assertThrows(err, \call_object_method(), (prov, how), label);
+                string written = fail == "write" ? Two.substr(0, Two.size() / 2) : Two;
+                assertEq(written, stream.data.toString(), label);
+                assertNothing(getError(sub () { remove prov; }), label);
+                assertEq((written, 1, fail == "write" ? 0 : 1), (stream.data.toString(), stream.writes, stream.closes),
+                    label);
+
+                # the caller decides what the error of its stream means: another call writes the array again
+                stream = new FailingStream(fail);
+                prov = getWriter({"stream": stream});
+                assertThrows(err, \call_object_method(), (prov, how), label);
+                stream.data = binary();
+                call_object_method(prov, how);
+                assertEq(Two, stream.data.toString(), label);
+                # a record created after it is reported
+                prov.createRecord({"id": 3});
+                checkLost(1, sub () { remove prov; }, label);
+            }
+        }
+    }
+
+    #! such a stream cannot be started again: a repeated call must neither look successful nor complete two arrays
+    wrapperFailureTest() {
+        foreach string how in (Calls) {
+            foreach hash<auto> i in (Failures.pairIterator()) {
+                string label = how + " " + i.key;
+                setUp();
+                Store::fail = i.key;
+                OutputStreamWrapper stream = new StoreStreamWrapper();
+                JsonFileWriteDataProvider prov = getWriter({"stream": stream});
+                assertThrows(i.value.err, \call_object_method(), (prov, how), label);
+                # the caller owns the stream: after a failed write, closing it cancels it
+                assertEq(i.key == "write" ? () : (i.value.end,), Store::ends, label);
+                remove Store::fail;
+                string err = i.key == "transfer" || i.key == "late" ? "STORE-CLOSED-ERROR" : i.value.err;
+                assertThrows(err, \call_object_method(), (prov, how), label);
+                assertNothing(getError(sub () { remove prov; }), label);
+                if (i.key == "write") {
+                    assertThrows(i.value.err, \stream.close(), (), label);
+                }
+                assertEq((i.value.end,), Store::ends, label);
+            }
+        }
+        # a stream that refuses another thread has got nothing: the call can be made in the right one
+        TmpDir tmp("json-failed-write-");
+        string path = tmp.path + "/out.json";
+        JsonFileWriteDataProvider prov = getWriter({"stream": FileLocationHandler::getOutputStreamForLocation(path)});
+        Queue errors();
+        background sub () { errors.push(getError(\prov.commit()).err); }();
+        assertEq("STREAM-THREAD-ERROR", errors.get(30s));
+        prov.commit();
+        assertEq(Two, ReadOnlyFile::readTextFile(path));
+    }
+
+    #! such a record is not in the output, so it must not count as written
+    createdWhileWritingTest() {
+        foreach string how in (Calls) {
+            # path: another call writes it
+            setUp();
+            JsonFileWriteDataProvider prov = getWriter({"path": Location});
+            Store::on_open = sub () { prov.createRecord({"id": 3}); };
+            call_object_method(prov, how);
+            assertEq(("completed: " + Two,), Store::ends, how);
+            call_object_method(prov, how);
+            assertEq(("completed: " + Two, "completed: " + Three), Store::ends, how);
+            remove prov;
+
+            # it is lost without another call, unless rollback() gives it up
+            foreach bool rollback in (False, True) {
+                setUp();
+                prov = getWriter({"path": Location});
+                Store::on_open = sub () { prov.createRecord({"id": 3}); };
+                call_object_method(prov, how);
+                if (rollback) {
+                    prov.rollback();
+                    assertNothing(getError(sub () { remove prov; }), how);
+                } else {
+                    checkLost(1, sub () { remove prov; }, how);
+                }
+                assertEq(("completed: " + Two,), Store::ends, how);
+            }
+
+            CallbackStream stream(sub () { prov.createRecord({"id": 3}); });
+            prov = getWriter({"stream": stream});
+            call_object_method(prov, how);
+            checkLost(1, sub () { remove prov; }, how);
+            assertEq(Two, stream.data.toString(), how);
+        }
+    }
+
+    createdInThreadTest() {
+        foreach string how in (Calls) {
+            JsonFileWriteDataProvider prov;
+            Counter writing(1);
+            Counter created(1);
+            # the thread creates its record while write() waits for it
+            CallbackStream stream(sub () {
+                writing.dec();
+                created.waitForZero();
+            });
+            prov = getWriter({"stream": stream});
+            Counter ended(1);
+            # given in a queue, so that the thread has no reference to the provider when it ends
+            Queue providers();
+            providers.push(prov);
+            background createWhileWriting(providers, writing, created, ended);
+            {
+                on_exit ended.waitForZero();
+                # the thread ends, also if nothing was written
+                on_exit if (stream.callback) writing.dec();
+                call_object_method(prov, how);
+            }
+            assertEq(Two, stream.data.toString(), how);
+            checkLost(1, sub () { remove prov; }, how);
+        }
+    }
+
+    private static createWhileWriting(Queue providers, Counter writing, Counter created, Counter ended) {
+        on_exit ended.dec();
+        writing.waitForZero();
+        on_exit created.dec();
+        JsonFileFailedWriteTest::createThird(providers);
+    }
+
+    private static createThird(Queue providers) {
+        JsonFileWriteDataProvider prov = providers.get(1ms);
+        prov.createRecord({"id": 3});
+    }
+
+    noRecordsTest() {
+        foreach string how in (Calls) {
+            foreach string type in ("path", "stream") {
+                string label = how + " " + type;
+                setUp();
+                hash<auto> opts = type == "path" ? {"path": Location} : {"stream": new StoreStream()};
+                JsonFileWriteDataProvider prov = getWriter(opts, 0);
+                call_object_method(prov, how);
+                remove prov;
+                assertEq(("completed: " + Empty,), Store::ends, label);
+            }
+        }
+        # nothing is written, and nothing is lost, without a call
+        setUp();
+        JsonFileWriteDataProvider prov = getWriter({"path": Location}, 0);
+        prov.rollback();
+        remove prov;
+        prov = getWriter({"path": Location}, 0);
+        remove prov;
+        assertEq(0, Store::opened);
+    }
+
+    #! rollback() only tells the destructor that the records are given up; a later call still writes them
+    rollbackTest() {
+        foreach string how in (Calls) {
+            setUp();
+            JsonFileWriteDataProvider prov = getWriter({"path": Location});
+            prov.rollback();
+            assertEq(Two, prov.getData().toString(), how);
+            assertNothing(getError(sub () { remove prov; }), how);
+            assertEq(0, Store::opened, how);
+
+            prov = getWriter({"path": Location});
+            prov.rollback();
+            call_object_method(prov, how);
+            assertEq(("completed: " + Two,), Store::ends, how);
+            prov.createRecord({"id": 3});
+            prov.rollback();
+            assertNothing(getError(sub () { remove prov; }), how);
+            assertEq(1, Store::opened, how);
+
+            # a record that is created after it is reported
+            prov = getWriter({"path": Location});
+            prov.rollback();
+            prov.createRecord({"id": 3});
+            checkLost(1, sub () { remove prov; }, how);
+        }
+    }
+
+    #! the location is not opened, and the stream is not touched, for records that cannot be serialized
+    serializationTest() {
+        foreach string how in (Calls) {
+            foreach hash<auto> opts in ({"path": Location}, {"stream": new StoreStreamWrapper()}, {}) {
+                if (!opts && how == "commit") {
+                    # nothing is serialized
+                    continue;
+                }
+                string label = how + " " + (opts.firstKey() ?? "none");
+                setUp();
+                JsonFileWriteDataProvider prov = getWriter(opts);
+                prov.createRecord({"id": new Mutex()});
+                assertThrows("JSON-SERIALIZATION-ERROR", \call_object_method(), (prov, how), label);
+                assertEq(0, Store::opened, label);
+                assertEq((), Store::ends, label);
+                # the call has reported it
+                assertNothing(getError(sub () { remove prov; }), label);
+            }
+        }
+    }
+
+    noOutputTest() {
+        JsonFileWriteDataProvider prov = getWriter();
+        # the data are returned with every call
+        foreach string label in (("first", "second")) {
+            hash<GeneratedDataInfo> info = prov.finishCreate();
+            assertEq(Two, info."data".toString(), label);
+            assertEq(2, info.record_count, label);
+        }
+        prov.createRecord({"id": 3});
+        hash<GeneratedDataInfo> info = prov.finishCreate();
+        assertEq(Three, info."data".toString());
+        assertEq(3, info.record_count);
+        remove prov;
+
+        # commit() writes nothing, and the data can still be returned
+        prov = getWriter();
+        prov.commit();
+        assertEq(Two, prov.getData().toString());
+        remove prov;
+        # there is no output that the records are missing in
+        assertNothing(getError(sub () { getWriter(); }));
+    }
+
+    destructorLostTest() {
+        # at the end of the scope, with "remove" and with "delete"
+        checkLost(2, sub () { JsonFileWriteDataProvider prov = getWriter({"path": Location}); });
+        checkLost(1, sub () { JsonFileWriteDataProvider prov = getWriter({"path": Location}, 1); });
+        JsonFileWriteDataProvider prov = getWriter({"path": Location});
+        checkLost(2, sub () { remove prov; });
+        prov = getWriter({"path": Location});
+        checkLost(2, sub () { delete prov; });
+        # the caller can do with the data what it likes: these records are not lost
+        prov = getWriter({"path": Location});
+        prov.getData();
+        prov.createRecord({"id": 3});
+        checkLost(1, sub () { remove prov; });
+        prov = getWriter({"path": Location});
+        prov.getData();
+        assertNothing(getError(sub () { remove prov; }));
+        StoreStream stream();
+        checkLost(2, sub () { JsonFileWriteDataProvider p = getWriter({"stream": stream}); });
+        assertEq(0, stream.data.size());
+        assertFalse(stream.closed);
+        assertEq(0, Store::opened);
+        assertEq((), Store::ends);
+
+        # the location is given without its password
+        string secret = "pw" + get_random_string(12);
+        *hash<ExceptionInfo> ex = getError(sub () {
+            JsonFileWriteDataProvider p = getWriter({"path": "ftp://user:" + secret + "@127.0.0.1/x.json"});
+        });
+        assertEq(LostErr, ex.err);
+        assertRegex("127.0.0.1/x.json", ex.desc);
+        assertEq(-1, ex.desc.find(secret));
+    }
+
+    destructorFileTest() {
+        string cwd = getcwd();
+        TmpDir tmp("json-failed-write-");
+        on_exit chdir(cwd);
+        string path = tmp.path + "/out.json";
+        checkLost(2, sub () { JsonFileWriteDataProvider prov = getWriter({"path": path}); });
+        assertFalse(is_file(path));
+        # after an error of the source
+        assertEq("SOURCE-ERROR", getError(sub () {
+            JsonFileWriteDataProvider prov = getWriter({"path": path});
+            throw "SOURCE-ERROR", "no more data";
+        }).err);
+        assertFalse(is_file(path));
+        # an existing file keeps its contents
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY);
+        f.write("old");
+        f.close();
+        checkLost(2, sub () { JsonFileWriteDataProvider prov = getWriter({"path": path}); });
+        assertEq("old", ReadOnlyFile::readTextFile(path));
+    }
+
+    #! the exception that ends the scope of the provider reaches the caller alone
+    destructorActiveTest() {
+        *hash<ExceptionInfo> ex = getError(sub () {
+            JsonFileWriteDataProvider prov = getWriter({"path": Location});
+            throw "SOURCE-ERROR", "no more data";
+        });
+        assertEq("SOURCE-ERROR", ex.err);
+        assertNothing(ex.next);
+
+        # also if it is raised while an older one is active
+        ex = getError(sub () {
+            on_error {
+                JsonFileWriteDataProvider prov = getWriter({"path": Location});
+                throw "SECOND-ERROR", "no more data";
+            }
+            throw "FIRST-ERROR", "first";
+        });
+        assertEq(("FIRST-ERROR", "SECOND-ERROR"), (ex.err, ex.next.err));
+        assertNothing(ex.next.next);
+
+        # and if an exception was already handled in the scope
+        ex = getError(sub () {
+            JsonFileWriteDataProvider prov = getWriter({"path": Location});
+            assertThrows("FIRST-ERROR", sub () { throw "FIRST-ERROR"; });
+            throw "SOURCE-ERROR", "no more data";
+        });
+        assertEq("SOURCE-ERROR", ex.err);
+        assertNothing(ex.next);
+        assertEq(0, Store::opened);
+    }
+
+    #! an exception that was active before the provider was created does not hide the loss of its records
+    destructorOlderTest() {
+        *hash<ExceptionInfo> ex = getError(sub () {
+            on_error {
+                JsonFileWriteDataProvider prov = getWriter({"path": Location});
+            }
+            throw "FIRST-ERROR", "first";
+        });
+        assertEq(("FIRST-ERROR", LostErr), (ex.err, ex.next.err), "on_error");
+        assertRegex("^2 records", ex.next.desc ?? "", "on_error");
+
+        ex = getError(sub () {
+            on_exit {
+                JsonFileWriteDataProvider prov = getWriter({"path": Location});
+            }
+            throw "FIRST-ERROR", "first";
+        });
+        assertEq(("FIRST-ERROR", LostErr), (ex.err, ex.next.err), "on_exit");
+
+        checkLost(2, sub () {
+            try {
+                throw "FIRST-ERROR", "first";
+            } catch (hash<ExceptionInfo> ex0) {
+                JsonFileWriteDataProvider prov = getWriter({"path": Location});
+            }
+        }, "catch");
+
+        # the records are written there as elsewhere, or discarded
+        ex = getError(sub () {
+            on_error {
+                JsonFileWriteDataProvider prov = getWriter({"path": Location});
+                prov.commit();
+                prov = getWriter({"path": Location});
+                prov.rollback();
+            }
+            throw "FIRST-ERROR", "first";
+        });
+        assertEq("FIRST-ERROR", ex.err);
+        assertNothing(ex.next);
+        assertEq(("completed: " + Two,), Store::ends);
+    }
+
+    #! an error of the source was caught, and the provider is destroyed later
+    destructorHandledTest() {
+        foreach bool rollback in (False, True) {
+            code run = sub () {
+                JsonFileWriteDataProvider prov = getWriter({"path": Location});
+                try {
+                    throw "SOURCE-ERROR", "no more data";
+                } catch (hash<ExceptionInfo> ex) {
+                    if (rollback) {
+                        prov.rollback();
+                    }
+                }
+            };
+            if (rollback) {
+                assertNothing(getError(run));
+            } else {
+                checkLost(2, run);
+            }
+        }
+        assertEq(0, Store::opened);
+    }
+
+    #! an exception that was active at the construction and was handled does not count for a new one
+    destructorOlderHandledTest() {
+        foreach string how in ("createRecord", "commit", "finishCreate", "rollback") {
+            foreach bool fail in (True, False) {
+                string label = sprintf("%s, new exception: %y", how, fail);
+                JsonFileWriteDataProvider holder;
+                getError(sub () {
+                    on_error {
+                        holder = getWriter({"path": Location}, 0);
+                    }
+                    throw "FIRST-ERROR", "first";
+                });
+                code drop = sub () {
+                    JsonFileWriteDataProvider prov = remove holder;
+                    # the provider is used after the exception was handled
+                    switch (how) {
+                        case "createRecord": break;
+                        case "commit": prov.commit(); break;
+                        case "finishCreate": prov.finishCreate(); break;
+                        case "rollback": prov.rollback(); break;
+                    }
+                    prov.createRecord({"id": 1});
+                    if (fail) {
+                        throw "SECOND-ERROR", "second";
+                    }
+                };
+                if (fail) {
+                    *hash<ExceptionInfo> ex = getError(drop);
+                    assertEq("SECOND-ERROR", ex.err, label);
+                    assertNothing(ex.next, label);
+                } else {
+                    checkLost(1, drop, label);
+                }
+            }
+        }
+
+        # records created while the exception was active, and a call that fails after it was handled
+        foreach string how in ("finishCreate", "commit") {
+            JsonFileWriteDataProvider holder;
+            getError(sub () {
+                on_error {
+                    holder = getWriter({"path": Location}, 0);
+                    holder.createRecord({"id": new Mutex()});
+                }
+                throw "FIRST-ERROR", "first";
+            });
+            *hash<ExceptionInfo> ex = getError(sub () {
+                JsonFileWriteDataProvider prov = remove holder;
+                call_object_method(prov, how);
+            });
+            assertEq("JSON-SERIALIZATION-ERROR", ex.err, how);
+            assertNothing(ex.next, how);
+        }
+        foreach string how in ("commit", "finishCreate") {
+            JsonFileWriteDataProvider holder;
+            getError(sub () {
+                on_error {
+                    holder = getWriter({"path": Location});
+                }
+                throw "FIRST-ERROR", "first";
+            });
+            Store::fail = "write";
+            *hash<ExceptionInfo> ex = getError(sub () {
+                JsonFileWriteDataProvider prov = remove holder;
+                call_object_method(prov, how);
+            });
+            remove Store::fail;
+            assertEq("STORE-WRITE-ERROR", ex.err, how);
+            assertNothing(ex.next, how);
+        }
+    }
+
+    #! each record is reported by the provider that it was created with
+    copyTest() {
+        JsonFileWriteDataProvider prov = getWriter({"path": Location});
+        JsonFileWriteDataProvider other = prov.copy();
+        assertNothing(getError(sub () { remove other; }));
+        assertEq(0, Store::opened);
+
+        # the copy has the records and writes them
+        other = prov.copy();
+        other.createRecord({"id": 3});
+        other.commit();
+        assertEq(("completed: " + Three,), Store::ends);
+        remove other;
+        assertEq(Two, prov.copy().getData().toString());
+
+        # records of its own are reported
+        other = prov.copy();
+        other.createRecord({"id": 3});
+        checkLost(1, sub () { remove other; });
+        checkLost(2, sub () { remove prov; });
+
+        # each writes its array to the stream that they share
+        FailingStream stream();
+        prov = getWriter({"stream": stream});
+        other = prov.copy();
+        prov.commit();
+        other.commit();
+        assertEq(Two + Two, stream.data.toString());
+
+        # the same for an object that was made from the serialized data of another
+        prov = getWriter({"path": Location});
+        other = Serializable::deserialize(Serializable::serialize(prov));
+        assertNothing(getError(sub () { remove other; }));
+        other = Serializable::deserialize(Serializable::serialize(prov));
+        other.createRecord({"id": 3});
+        assertEq(Three, other.getData().toString());
+        other.createRecord({"id": 4});
+        checkLost(1, sub () { remove other; });
+        other = Serializable::deserialize(Serializable::serialize(prov));
+        other.createRecord({"id": 3});
+        checkLost(1, sub () { remove other; });
+        prov.rollback();
+
+        # the copy has the exceptions and the thread of the code that makes it
+        prov = getWriter({"path": Location});
+        *hash<ExceptionInfo> ex = getError(sub () {
+            on_error {
+                JsonFileWriteDataProvider p = prov.copy();
+                p.createRecord({"id": 3});
+            }
+            throw "FIRST-ERROR", "first";
+        });
+        assertEq(("FIRST-ERROR", LostErr), (ex.err, ex.next.err));
+        prov.rollback();
+    }
+
+    #! exceptions are counted for each thread: those of the thread that created the provider mean nothing in another one
+    destructorThreadTest() {
+        foreach bool in_handler in (True, False) {
+            foreach bool fail in (True, False) {
+                string label = sprintf("created while an exception was active: %y, dropped by an exception: %y",
+                    in_handler, fail);
+                Queue providers();
+                Counter created(1);
+                Counter dropped(1);
+                Counter ended(1);
+                background createInThread(in_handler, providers, created, dropped, ended);
+                # the creating thread ends after the provider was destroyed, so that its ID is not used again before
+                on_exit {
+                    dropped.dec();
+                    ended.waitForZero();
+                }
+                # the creating thread has no reference to the provider any more
+                created.waitForZero();
+                code drop = sub () {
+                    # an exception, if the creating thread has failed
+                    JsonFileWriteDataProvider prov = providers.get(1ms);
+                    if (fail) {
+                        throw "SOURCE-ERROR", "no more data";
+                    }
+                };
+                if (fail) {
+                    *hash<ExceptionInfo> ex = getError(drop);
+                    assertEq("SOURCE-ERROR", ex.err, label);
+                    assertNothing(ex.next, label);
+                } else {
+                    checkLost(2, drop, label);
+                }
+            }
+        }
+        assertEq(0, Store::opened);
+    }
+
+    private static createInThread(bool in_handler, Queue providers, Counter created, Counter dropped,
+            Counter ended) {
+        on_exit ended.dec();
+        {
+            on_exit created.dec();
+            JsonFileFailedWriteTest::pushWriter(in_handler, providers);
+        }
+        dropped.waitForZero();
+    }
+
+    private static pushWriter(bool in_handler, Queue providers) {
+        if (in_handler) {
+            getError(sub () {
+                on_error providers.push(getWriter({"path": Location}));
+                throw "FIRST-ERROR", "first";
+            });
+        } else {
+            providers.push(getWriter({"path": Location}));
+        }
+    }
+}

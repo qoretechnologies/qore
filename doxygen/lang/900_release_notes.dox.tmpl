@@ -4963,7 +4963,9 @@
     - @ref jinarestclientintro "JinaRestClient": REST client for Jina AI
     - @ref jotformdataproviderintro "JotformDataProvider": data provider for JotForm forms and submissions
     - @ref jotformrestclientintro "JotformRestClient": REST client for the JotForm API
-    - @ref jsonfiledataproviderintro "JsonFileDataProvider": JSON file data provider
+    - @ref jsonfiledataproviderintro "JsonFileDataProvider": JSON file data provider; its writer writes the output
+      only with \c commit() or \c finishCreate(), and its destructor raises an exception for records that were neither
+      written nor given up with \c rollback(), except in a derived class (see @ref jsonfiledataproviderwriteexample)
     - @ref jsonldintro "JsonLd": JSON-LD 1.1 processing
     - @ref jsonpatchintro "JsonPatch": RFC 6902 JSON Patch and RFC 6901 JSON Pointer operations
     - @ref jsonrpcclientiointro "JsonRpcClientIo": JSON-RPC client with asynchronous I/O

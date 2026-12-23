@@ -129,6 +129,20 @@ class FloorPathJsonWriter inherits JsonFileWriteDataProvider {
     }
 }
 
+#! A JSON write provider whose derived class writes the records in its destructor; the provider itself does not
+class FloorDroppedJsonWriter inherits JsonFileWriteDataProvider {
+    constructor(string location) : JsonFileWriteDataProvider({"path": location}) {
+    }
+
+    destructor() {
+        try {
+            commit();
+        } catch (hash<ExceptionInfo> ex) {
+            # a destructor cannot do more
+        }
+    }
+}
+
 #! A YAML write provider whose derived class changes the path that the provider prepared
 class FloorPathYamlWriter inherits YamlDocumentWriteDataProvider {
     constructor(string prepared, string location) : YamlDocumentWriteDataProvider({"path": prepared}) {
@@ -165,7 +179,7 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
 
         addTestCase("a Strict creator and a Compat writer", \strictCreatorTest());
         addTestCase("a Compat creator and a Strict writer", \strictWriterTest());
-        addTestCase("the destructor of a JSON writer", \destructorTest());
+        addTestCase("a destructor that writes", \destructorTest());
         addTestCase("a conn:// location", \connTest());
         addTestCase("the JSON and CSV read providers", \readProviderTest());
         addTestCase("a REST location of a bound client, written in the background", \restBackgroundTest());
@@ -258,7 +272,7 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
         assertEq("PARSE-URL-ERROR", errCode(sub () {
             call_with_url_parse_mode_floor(UrlParseMode::Strict, \json.commit());
         }), "JSON");
-        # the destructor writes the records again, here in Strict
+        # the destructor neither writes the records nor raises an exception, as commit() has raised one
         call_with_url_parse_mode_floor(UrlParseMode::Strict, sub () { delete json; });
         CsvWriteDataProvider csv = new CsvWriteDataProvider({"path": compat_base + "/c.csv", "headers": ("a",)});
         assertEq("PARSE-URL-ERROR", errCode(sub () {
@@ -268,10 +282,10 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
     }
 
     destructorTest() {
-        # a provider dropped by Compat code with records that were not written: its destructor writes them, and reads
-        # the location in the creator's Strict
+        # a provider dropped by Compat code with records that were not written: the destructor of the derived class writes
+        # them, and reads the location in the creator's Strict
         JsonFileWriteDataProvider json = make(UrlParseMode::Strict, auto sub () {
-            return new JsonFileWriteDataProvider({"path": compat_base + "/c.json"});
+            return new FloorDroppedJsonWriter(compat_base + "/c.json");
         });
         json.createRecord({"a": 1});
         assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the code that drops the provider reads in Compat");
@@ -281,11 +295,17 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
 
         # control: a Compat creator
         json = make(UrlParseMode::Compat, auto sub () {
-            return new JsonFileWriteDataProvider({"path": compat_base + "/c.json"});
+            return new FloorDroppedJsonWriter(compat_base + "/c.json");
         });
         json.createRecord({"a": 1});
         delete json;
         assertEq(("POST /c.json",), rec.take(), "the destructor of a provider of a Compat creator");
+
+        # the provider itself writes nothing in its destructor, but says that the records are lost (qore#9761)
+        json = new JsonFileWriteDataProvider({"path": compat_base + "/c.json"});
+        json.createRecord({"a": 1});
+        assertEq("JSON-FILE-WRITE-ERROR", errCode(sub () { delete json; }));
+        assertEq((), rec.take(), "no request");
     }
 
     connTest() {
