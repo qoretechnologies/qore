@@ -2372,7 +2372,8 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         } catch (hash<ExceptionInfo> ex) {
             throw "HTTPCLIENT-OPTION-ERROR", "proxy URL from environment cannot be parsed";
         }
-        if (!pinfo.host.val() || !trim(pinfo.host).val()) {
+        # a host that starts with a '#' or a '?' is no host, as for HTTPClient (ex: "http://#x"; qore#9707)
+        if (!pinfo.host.val() || !trim(pinfo.host).val() || pinfo.host =~ /^[#?]/) {
             throw "HTTPCLIENT-OPTION-ERROR", "proxy URL from environment has no host";
         }
         # the proxy's credentials only for a caller that may receive the host's secrets (qore#6844)

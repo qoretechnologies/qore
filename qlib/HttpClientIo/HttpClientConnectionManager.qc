@@ -1447,7 +1447,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 # the URL is not given in the error, since it can contain the password for the proxy
                 throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed";
             }
-            if (!purl.host || !trim(purl.host).val()) {
+            # a host that starts with a '#' or a '?' is the fragment or the query that the compatibility reading takes
+            # for the host after an empty authority (ex: "http://#x"): it is no host, as for HTTPClient (qore#9707)
+            if (!purl.host || !trim(purl.host).val() || purl.host =~ /^[#?]/) {
                 # the URL is not given in the error, since a malformed or undecrypted value can contain secrets
                 # (qore#9707)
                 throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
