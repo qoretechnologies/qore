@@ -694,6 +694,35 @@ struct qore_list_private {
         return pushHeld(holder, nullptr);
     }
 
+    //! Stores \a val at \a index and gives the value that the caller must release: the value replaced, or \a val
+    /** The list is complete when this returns: the new value is in place and counted.  No value whose release can run a
+        destructor is released here, so that this can be called with a lock held: the caller releases \a old last, when
+        it does not use the list any more and holds no lock, as the release can run a destructor that changes the list
+        through a weak reference to it.  Only the original of a value that the list takes as a copy of its own (one that
+        a weak reference designates, qore_store_needs_scan()) is released here, also when the copy cannot be made.  That
+        releases what the original holds if \a val is the last strong reference to it: a caller that holds a lock keeps
+        a reference of its own, as the compiled stores do.
+
+        @param val the value to store; the function takes its reference, except as described for std::bad_alloc
+        @param old an empty value, set to the value replaced, or to \a val if it was not stored, with its reference; it
+        stays empty if that copy of \a val could not be made, as \a val is released then
+
+        @return 0 if the value was stored, -1 if not (an exception was raised if \a xsink is not null)
+
+        @throw std::bad_alloc \a xsink is null, and the list could not grow (the caller still owns \a val) or that copy
+        could not be made (\a val is released); \a old is empty and the entries of the list are not changed
+    */
+    DLLLOCAL int setEntryTakeOld(size_t index, QoreValue val, QoreValue& old, ExceptionSink* xsink);
+    //! setEntryTakeOld(), inlined explicitly into the stores of QoreListNode.cpp
+    DLLLOCAL int setEntryTakeOldImpl(size_t index, QoreValue val, QoreValue& old, ExceptionSink* xsink);
+
+    //! QoreListNode::setEntry() that also gives a reference to the value stored, taken before the old one is released
+    /** @param res set to a reference to the value stored, if it was stored, also if the release of the value replaced
+        raises an exception
+    */
+    DLLLOCAL static int setEntry(QoreListNode& list, size_t index, QoreValue val, ExceptionSink* xsink,
+            QoreValue& res);
+
     //! pushes a value as push() above, raising MEMORY-ALLOCATION-ERROR in \a xsink if the list cannot grow, which
     //! leaves it unchanged and releases the value (qore#7466); for the runtime helpers of native code and the IR
     //! interpreter, whose callers check the sink: the other callers of push() keep its code

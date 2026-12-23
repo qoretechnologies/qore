@@ -55949,7 +55949,7 @@ static void dbg_arm_closure_var_hold(ClosureVarDerefHold& h, std::atomic<H>& hoo
 
     @param name the name of the variable
     @param held decremented once the dereferencing thread is held
-    @param release the dereferencing thread continues when this Counter reaches zero
+    @param release the dereferencing thread continues when this Counter reaches zero, or after 120 seconds
 
     @throw DBG-ARGUMENT-ERROR a hold is already armed
 */
@@ -55965,7 +55965,7 @@ static QoreValue f_dbg_hold_closure_var_deref(const QoreListNode* params, Runtim
 
     @param name the name of the variable
     @param held decremented once the thread is held
-    @param release the thread continues when this Counter reaches zero
+    @param release the thread continues when this Counter reaches zero, or after 120 seconds
 
     @throw DBG-ARGUMENT-ERROR a hold is already armed
 */

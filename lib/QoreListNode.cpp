@@ -738,15 +738,18 @@ int QoreListNode::merge(const QoreListNode* list, ExceptionSink* xsink) {
     return priv->mergeNative(list, xsink);
 }
 
-int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
-    assert(reference_count() == 1 || priv->weakChangeAllowed());
+// no value whose release can run a destructor is released here (the declaration names the exception): the caller
+// releases the value replaced or refused, if it owns a reference (QoreValue::needsRef(), a test of the tags: a store
+// over a scalar makes no call for the old value)
+QORE_INTERN_ALWAYS_INLINE int qore_list_private::setEntryTakeOldImpl(size_t index, QoreValue val, QoreValue& old,
+        ExceptionSink* xsink) {
     // a negative index cast to size_t arrives here as SIZE_MAX; "index + 1" would then wrap to 0, resize(0) would
     // be a no-op, and "priv->entry[index]" would address memory before the start of the entry array.  Callers must
     // resolve negative indices themselves (see PO_NEGATIVE_OFFSETS handling in the lvalue, JIT, AOT, and IR paths),
     // so reaching this with SIZE_MAX is a caller bug, but never corrupt the heap because of one
     assert(index != std::numeric_limits<size_t>::max());
     if (index == std::numeric_limits<size_t>::max()) {
-        val.discard(xsink);
+        old = val;
         if (xsink) {
             xsink->raiseException("LIST-INDEX-ERROR", "cannot set a list entry at an index equal to the maximum "
                 "value of the index type; the list cannot be resized to hold it");
@@ -755,25 +758,25 @@ int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
     }
     // a list whose last reference was released can still be reached through a weak reference, but not changed: the
     // AST checks this when it takes the lvalue (qore_list_private::getLValue()), and the compiled stores come here
-    if (priv->checkValid(xsink)) {
-        val.discard(xsink);
+    if (checkValid(xsink)) {
+        old = val;
         return -1;
     }
-    if (index >= priv->length) {
+    if (index >= length) {
         // an assignment past the end of a list whose element type does not take NOTHING would leave a gap: the
         // compiled stores reach it here (qore#6435)
-        if (priv->checkAssignmentGap(index, xsink)) {
-            val.discard(xsink);
+        if (checkAssignmentGap(index, xsink)) {
+            old = val;
             return -1;
         }
-        if (priv->reserve(index + 1, xsink)) {
-            val.discard(xsink);
+        if (reserve(index + 1, xsink)) {
+            old = val;
             return -1;
         }
     }
     // a list whose element type does not take NOTHING holds no NOTHING element (qore#6435): the callers check the
     // value
-    assert(val || !priv->elementTypeRejectsNothing());
+    assert(val || !elementTypeRejectsNothing());
     // a weakly shared container is stored as a copy of its own (qore#7342); perform the copy BEFORE resizing or
     // discarding the existing slot so an allocation failure leaves the list completely unchanged (qore#9538)
     bool scan;
@@ -784,21 +787,51 @@ int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
             throw;
         }
         qore_raise_allocation_failure(xsink, "the growth of a list");
+        // the value was released with its copy that could not be made (qore_weak_share_copy()): none is given back
         return -1;
     }
-    if (index >= priv->length) {
-        priv->resize(index + 1);
+    if (index >= length) {
+        resize(index + 1);
     }
-    if (needs_scan(priv->entry[index])) {
-        priv->incScanCount(-1);
+    old = entry[index];
+    entry[index] = val;
+    if (old.needsRef() && needs_scan(old)) {
+        incScanCount(-1);
     }
-    priv->entry[index].discard(xsink);
-    priv->entry[index] = val;
-
     if (scan) {
-        priv->incScanCount(1);
+        incScanCount(1);
     }
-    return xsink && *xsink ? -1 : 0;
+    return 0;
+}
+
+int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
+    assert(reference_count() == 1 || priv->weakChangeAllowed());
+    QoreValue old;
+    int rc = priv->setEntryTakeOldImpl(index, val, old, xsink);
+    // last, also a value that was not stored: a destructor that this runs can change the list
+    if (old.needsRef()) {
+        old.discard(xsink);
+    }
+    return rc || (xsink && *xsink) ? -1 : 0;
+}
+
+int qore_list_private::setEntry(QoreListNode& list, size_t index, QoreValue val, ExceptionSink* xsink,
+        QoreValue& res) {
+    assert(list.reference_count() == 1 || list.priv->weakChangeAllowed());
+    QoreValue old;
+    int rc = list.priv->setEntryTakeOldImpl(index, val, old, xsink);
+    if (!rc) {
+        res = list.priv->entry[index].refSelf();
+    }
+    // last, as in QoreListNode::setEntry()
+    if (old.needsRef()) {
+        old.discard(xsink);
+    }
+    return rc || (xsink && *xsink) ? -1 : 0;
+}
+
+int qore_list_private::setEntryTakeOld(size_t index, QoreValue val, QoreValue& old, ExceptionSink* xsink) {
+    return setEntryTakeOldImpl(index, val, old, xsink);
 }
 
 int QoreListNode::push(QoreValue val, ExceptionSink* xsink) {

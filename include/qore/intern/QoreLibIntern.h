@@ -3762,6 +3762,21 @@ public:
     DLLLOCAL int assignNative(QoreValue v, ExceptionSink* xsink);
     template <bool Native>
     DLLLOCAL int assignNativeImpl(QoreValue v, ExceptionSink* xsink);
+    //! assign() that gives the value to release to the caller: the value replaced, or the value that was not assigned
+    /** The caller releases it when it does not use the hash any more and holds no lock: the release can run a
+        destructor that removes the key, and with it the member that this object refers to.  Values are released here
+        only by the conversion of the new value to the type of the hash's values (the one that was converted), and when
+        the hash takes a copy of its own of a value that a weak reference designates (the original, also when the copy
+        cannot be made: a caller that holds a lock keeps a reference of its own to it)
+
+        @param old an empty value, set to the value replaced, or to the value that the hash refused, with its reference
+
+        @throw std::bad_alloc a copy of the value could not be made; the value is released, \a old is empty and the
+        value of the key is not changed (a key created for the assignment stays without a value)
+    */
+    DLLLOCAL int assignTakeOld(QoreValue v, QoreValue& old, ExceptionSink* xsink);
+    template <bool Native>
+    DLLLOCAL int assignTakeOldImpl(QoreValue v, QoreValue& old, ExceptionSink* xsink);
 
     //! assigns the value to the key; returns 0 for OK, -1 if THIS assignment failed (see the overload above)
     DLLLOCAL int assign(QoreValue v, SafeDerefHelper& sdh, ExceptionSink* xsink);
