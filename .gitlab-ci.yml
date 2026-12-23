@@ -453,7 +453,8 @@ check-third-party-sources:
 early-checks:
   extends: .not-nightly
   stage: early-checks
-  timeout: 20 minutes
+  # the checks need 16 minutes on a fast runner and more than 20 on a loaded one
+  timeout: 35 minutes
   needs: [resolve-qore-test-base-images, build-perf, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
