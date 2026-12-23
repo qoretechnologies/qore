@@ -3630,12 +3630,14 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         which the logger receives, name the index directory, the files in it and the IDs of the process (see
         @ref providerindexutil_external_info)
 
-        @note the logger and its reachable parent loggers, appenders, layouts, filters, queues and thread pools are
-        shared (@ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()") so that restricted callers
+        @note the logger and its reachable parent loggers, appenders, layouts, filters, queues and thread pools (also
+        behind one or more @ref Logger::LoggerWrapper "LoggerWrapper" instances) are shared via
+        @ref Logger::LoggerWrapper::shareLoggerGraph() "LoggerWrapper::shareLoggerGraph()" so that restricted callers
         (including sandboxes with an isolation domain) can write log lines through it while remaining unable to change
         levels, appenders, layouts, filters, queues, thread pools or files.  An appender attached after
         setGlobalLogger() is not shared automatically; share it with @ref Qore::SandboxManager::shareObject()
-        "SandboxManager::shareObject()" or call setGlobalLogger() again.
+        "SandboxManager::shareObject()" or call setGlobalLogger() again.  An error raised by an appender itself (such
+        as a write or disk-full error) propagates to the caller rather than being silently dropped.
     */
     static setGlobalLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
         # the logger is process-wide and receives the messages of every caller (qore#6747, qore#6948)
@@ -3656,50 +3658,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                     "index with a logger that records the provenance of a sandbox, runs the code of a sandboxed Program, "
                     "or cannot be checked";
             }
-            hash<string, bool> visited = {};
-            ProviderIndexUtil::shareLoggerGraph(logger, \visited);
+            LoggerWrapper::shareLoggerGraph(logger);
         }
         ProviderIndexUtil::logger = logger;
-    }
-
-    #! Shares a logger and its reachable parent loggers, appenders, layouts, filters, queues and thread pools
-    /** Runs after markProcessWideRegistrationOf() has already validated and registered the object graph; uses
-        blocking getters and atomic shareObject() marks so concurrent threads logging through the logger never fail
-        with SANDBOX-REGISTRATION-BUSY.
-    */
-    static private:internal shareLoggerGraph(object root, reference<hash<string, bool>> visited) {
-        string key = root.uniqueHash();
-        if (visited{key}) {
-            return;
-        }
-        visited{key} = True;
-        if (root instanceof Logger) {
-            SandboxManager::shareObject(root, False);
-            Logger l = cast<Logger>(root);
-            foreach LoggerAppender app in (l.getAppenders()) {
-                SandboxManager::shareObject(app, False);
-                if (app instanceof LoggerAppenderWithLayout) {
-                    *LoggerLayout lay = cast<LoggerAppenderWithLayout>(app).getLayout();
-                    if (lay) {
-                        SandboxManager::shareObject(lay, False);
-                    }
-                }
-                *LoggerAppenderQueue q = app.getQueue();
-                if (q) {
-                    SandboxManager::shareObject(q, False);
-                    if (q instanceof LoggerAppenderQueueThreadPool) {
-                        SandboxManager::shareObject(cast<LoggerAppenderQueueThreadPool>(q).getThreadPool(), False);
-                    }
-                }
-                foreach LoggerFilter f in (app.getFilters()) {
-                    SandboxManager::shareObject(f, False);
-                }
-            }
-            *Logger parent = l.getParent();
-            if (parent) {
-                ProviderIndexUtil::shareLoggerGraph(parent, \visited);
-            }
-        }
     }
 
     # process-wide registry getter (qore#8245)

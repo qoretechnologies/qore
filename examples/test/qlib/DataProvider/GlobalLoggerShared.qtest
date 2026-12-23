@@ -22,6 +22,8 @@ class GlobalLoggerSharedTest inherits QUnit::Test {
             \providerIndexUtilGlobalLoggerSharedTest());
         addTestCase("both modules share logger, parent, appender, layout, filter, queue and thread pool",
             \sharedComponentsAndImmutabilityTest());
+        addTestCase("logger behind one or two LoggerWrapper instances is shared in both modules",
+            \wrappedLoggerSharedTest());
         addTestCase("appender added after setGlobalLogger raises error until shared or re-set",
             \appenderAddedAfterSetGlobalLoggerTest());
         addTestCase("setGlobalLogger succeeds under concurrent logging load",
@@ -316,5 +318,74 @@ Logger sub makeLogger() {
         assertThrows("PROVIDER-INDEX-REGISTRATION-DENIED", sub () {
             ProviderIndexUtil::setGlobalLogger(sbx_logger);
         });
+    }
+
+    wrappedLoggerSharedTest() {
+        foreach string which in (("DataProvider", "ProviderIndexUtil")) {
+            foreach string wrap_kind in (("single", "double", "masking")) {
+                string label = which + "/" + wrap_kind;
+                TmpDir td("wrap-" + which + "-" + wrap_kind + "-");
+                string log_path = td.path + "/wrap.log";
+
+                Logger inner("inner-" + label, LoggerLevel::getLevelDebug());
+                LoggerAppenderFile app("app-" + label, new LoggerLayoutPattern("%m%n"), log_path);
+                app.open();
+                on_exit app.close();
+                inner.addAppender(app);
+
+                LoggerWrapper outer;
+                *LoggerWrapper mid;
+                if (wrap_kind == "single") {
+                    outer = new LoggerWrapper(inner);
+                } else if (wrap_kind == "double") {
+                    mid = new LoggerWrapper(inner);
+                    outer = new LoggerWrapper(mid);
+                } else {
+                    outer = new MaskingLoggerWrapper(inner);
+                }
+
+                if (which == "DataProvider") {
+                    *LoggerInterface prev = DataProvider::getGlobalLogger();
+                    on_exit DataProvider::setGlobalLogger(prev);
+                    DataProvider::setGlobalLogger(outer);
+
+                    Program p = makeTenantProgram("tenant-wrap-dp-" + wrap_kind);
+                    p.parse("
+%modern
+auto sub runGood() {
+    QoreProcessorsDataProvider dp();
+    return dp.tryGetActionOptionsFromRequestTypeWithData(1);
+}
+", "tenant-wrap-dp-" + wrap_kind);
+                    assertNothing(p.callFunction("runGood"), label + ": isolated tenant call succeeds");
+                } else {
+                    code restore = ProviderIndexTestHelper::use_provider_index_dir("");
+                    on_exit restore();
+                    *LoggerInterface prev = ProviderIndexUtil::getGlobalLogger();
+                    on_exit ProviderIndexUtil::setGlobalLogger(prev);
+                    ProviderIndexUtil::setGlobalLogger(outer);
+
+                    Program p = makeTenantProgram("tenant-wrap-piu-" + wrap_kind, PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+                    p.parse("
+%modern
+*string sub runDiag() {
+    return ProviderIndexUtil::tryGetIndexDir();
+}
+", "tenant-wrap-piu-" + wrap_kind);
+                    assertNothing(p.callFunction("runDiag"), label + ": isolated tenant call succeeds");
+                }
+
+                assertTrue(SandboxManager::isSharedObject(inner), label + ": inner logger shared");
+                assertTrue(SandboxManager::isSharedObject(app), label + ": inner appender shared");
+                assertFalse(SandboxManager::isSharedObject(outer), label + ": outer wrapper not shared");
+                if (mid) {
+                    assertFalse(SandboxManager::isSharedObject(mid), label + ": middle wrapper not shared");
+                }
+
+                app.close();
+                string content = ReadOnlyFile::readTextFile(log_path);
+                assertTrue(content.size() > 0, label + ": log line written through wrapped logger");
+            }
+        }
     }
 }

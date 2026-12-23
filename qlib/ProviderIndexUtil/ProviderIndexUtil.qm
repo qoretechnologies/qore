@@ -36,7 +36,7 @@
 %define NoMsgPack
 %endtry
 
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.8
 %requires Util
 %requires reflection
 

@@ -37,7 +37,7 @@
 %requires(reexport) Util >= 3.9
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
-%requires(reexport) Logger >= 1.7
+%requires(reexport) Logger >= 1.8
 %requires(reexport) ProviderIndexUtil
 %requires i18n
 

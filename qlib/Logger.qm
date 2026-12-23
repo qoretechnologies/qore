@@ -349,6 +349,9 @@ if (laq.isFull()) {
       code that masks an exception or a value that it handles fails closed when the masking fails, and the constant
       @ref Logger::MaskFailedDesc "MaskFailedDesc"
       (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - added @ref Logger::LoggerWrapper::shareLoggerGraph() "LoggerWrapper::shareLoggerGraph()" to share a logger and
+      its reachable parent loggers, appenders, layouts, filters, queues and thread pools (also behind one or more
+      @ref Logger::LoggerWrapper "LoggerWrapper" instances) when published as a process-wide logger
 
     @section logger_v1_7 v1.7
     - trusted code that acts for sandboxed code can give an object that it created for that code the host's logger with
@@ -5120,6 +5123,70 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
     */
     private *LoggerInterface getInternalLogger() {
         return getLogger();
+    }
+
+    #! Shares a logger and its reachable parent loggers, appenders, layouts, filters, queues and thread pools
+    /** Walks a @ref Qore::Logger::Logger "Logger" or a @ref LoggerWrapper (at any nesting depth, via its internal
+        logger) and marks every reachable @ref Qore::Logger::Logger "Logger", @ref Qore::Logger::LoggerAppender
+        "LoggerAppender", @ref Qore::Logger::LoggerLayout "LoggerLayout", @ref Qore::Logger::LoggerFilter
+        "LoggerFilter", @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue" and
+        @ref Qore::Thread::ThreadPool "ThreadPool" (of @ref LoggerAppenderQueueThreadPool) as shared with
+        @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()".  A @ref LoggerWrapper itself is not
+        marked shared so subclasses that keep their own state continue to work as before.
+
+        Intended to run after @ref Qore::SandboxManager::markProcessWideRegistrationOf()
+        "SandboxManager::markProcessWideRegistrationOf()" has validated and registered the object graph; uses blocking
+        getters and atomic share marks so concurrent threads logging through the logger never fail with
+        \c SANDBOX-REGISTRATION-BUSY.
+
+        @param root the logger or wrapper to share
+
+        @since Logger 1.8
+    */
+    static shareLoggerGraph(LoggerInterface root) {
+        hash<string, bool> visited = {};
+        LoggerWrapper::shareLoggerGraphIntern(root, \visited);
+    }
+
+    #! Recursive helper for shareLoggerGraph()
+    private:internal static shareLoggerGraphIntern(LoggerInterface root, reference<hash<string, bool>> visited) {
+        string key = root.uniqueHash();
+        if (visited{key}) {
+            return;
+        }
+        visited{key} = True;
+        if (root instanceof Logger) {
+            SandboxManager::shareObject(root);
+            Logger l = cast<Logger>(root);
+            foreach LoggerAppender app in (l.getAppenders()) {
+                SandboxManager::shareObject(app);
+                if (app instanceof LoggerAppenderWithLayout) {
+                    *LoggerLayout lay = cast<LoggerAppenderWithLayout>(app).getLayout();
+                    if (lay) {
+                        SandboxManager::shareObject(lay);
+                    }
+                }
+                *LoggerAppenderQueue q = app.getQueue();
+                if (q) {
+                    SandboxManager::shareObject(q);
+                    if (q instanceof LoggerAppenderQueueThreadPool) {
+                        SandboxManager::shareObject(cast<LoggerAppenderQueueThreadPool>(q).getThreadPool());
+                    }
+                }
+                foreach LoggerFilter f in (app.getFilters()) {
+                    SandboxManager::shareObject(f);
+                }
+            }
+            *Logger parent = l.getParent();
+            if (parent) {
+                LoggerWrapper::shareLoggerGraphIntern(parent, \visited);
+            }
+        } else if (root instanceof LoggerWrapper) {
+            *LoggerInterface inner = cast<LoggerWrapper>(root).getInternalLogger();
+            if (inner) {
+                LoggerWrapper::shareLoggerGraphIntern(inner, \visited);
+            }
+        }
     }
 }
 
