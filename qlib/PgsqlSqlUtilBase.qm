@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.25";
+    version = "1.26";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -313,6 +313,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_26 PgsqlSqlUtilBase v1.26
+    - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
+      as in a single-row operation (<a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
 
     @section pgsqlsqlutilbasev1_25 PgsqlSqlUtilBase v1.25
     - a schema alignment reads the catalog for all the objects of the schema description at once on PostgreSQL 9.6 and
@@ -4613,6 +4617,9 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
         #! PostgreSQL's SQL type name for an array bind, including numeric or temporal precision
         *string array_bind_type;
 
+        #! Input type for an array of domains or a domain over an array
+        *string domain_array_input;
+
         #! A number constant read from the server: its value without the quotes of a negative number, and its type
         const NumberConstantRegex = "^'?([^':]*)'?::(smallint|integer|bigint|numeric|real|double precision)$";
 
@@ -8119,6 +8126,43 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return ds.getDriverName() == "pgsql" && hasArrayBind();
     }
 
+    #! Returns a placeholder that checks domain modifiers even when a value is used as a key
+    private:internal static string getArrayPlaceholder(PgsqlColumn col) {
+        # An explicit array-to-array cast applies an explicit cast to every element, which can truncate
+        # a domain's value. PostgreSQL's array input function checks each domain on the original text
+        # and produces the exact array type required by the equality operator.
+        # For a domain over an array, cast to the underlying array. The assignment to the domain
+        # must apply the element length, otherwise even a text-to-domain cast can truncate.
+        return col.domain_array_input ? "%v::pg_catalog.text::" + getBindCastType(col.domain_array_input)
+            : "%v::" + getBindCastType(col.array_bind_type);
+    }
+
+    #! Casts of UNNEST elements and array values must leave length and precision checks to assignment
+    private static string getBindCastType(string ntype) {
+        # An explicit cast to varchar(n), char(n) or bit(n) silently truncates. Bare char and bit
+        # default to length one, even for arrays. The catalog spellings have no default length and
+        # keep the column's comparison operator and index (including bpchar's trailing blank rules).
+        if (ntype.endsWith("[]")) {
+            # Keep numeric and temporal precision for select-first upsert comparisons.
+            switch (ntype) {
+                case "character[]": return "pg_catalog.bpchar[]";
+                case "bit[]": return "pg_catalog.bit[]";
+            }
+            return ntype;
+        }
+        if (ntype =~ /^(?:char|character|bpchar)(?:\s*\(\s*\d+\s*\))?$/i) {
+            return "pg_catalog.bpchar";
+        }
+        if (ntype =~ /^bit(?:\s*\(\s*\d+\s*\))?$/i) {
+            return "pg_catalog.bit";
+        }
+        # Preserve time zone qualifiers, domain names and extension types with their own modifiers.
+        if (ntype =~ /^(?:varchar|(?:char|character|bit) varying|varbit|numeric|decimal|timestamp|timestamptz|time|timetz|interval)\s*\(/i) {
+            ntype =~ s/\s*\(\s*\d+(?:\s*,\s*-?\d+)?\s*\)//;
+        }
+        return ntype;
+    }
+
     #! transforms bind arguments for bulk DML operations with UNNEST
     /** Separates scalar and array bind values to match the UNNEST SQL parameter ordering,
         and creates typed array bind hashes using the column's native PostgreSQL type so
@@ -8345,7 +8389,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 *AbstractColumn col = columns{i.key};
                 string ntype = col ? col.getNativeTypeString() : "text";
                 # cast individual elements to the target type in SELECT
-                select_exprs += sprintf("u.c%d::%s", unnest_col_idx, ntype);
+                select_exprs += sprintf("u.c%d::%s", unnest_col_idx, getBindCastType(ntype));
                 # use plain %v; the bind hash carries the explicit array type via ^pgtype^
                 unnest_args += "%v";
                 # create typed array bind hash so driver knows the exact PostgreSQL array type
@@ -8383,7 +8427,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private string getColumnValuePlaceholder(string column) {
         *PgsqlColumn c = columns{column};
         if (c && c.array_bind_type && ds.getDriverName() == "pgsql") {
-            return "%v::" + c.array_bind_type;
+            return getArrayPlaceholder(c);
         }
         if (c && JsonTypes{c.native_type}) {
             return "%v::" + c.native_type;
@@ -8513,7 +8557,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             # cast individual elements to the target type in SELECT
             string alias = sprintf("c%d", unnest_idx);
             unnest_aliases += alias;
-            select_exprs += sprintf("u.%s::%s", alias, ntype);
+            select_exprs += sprintf("u.%s::%s", alias, getBindCastType(ntype));
             # use plain %v; the bind hash carries the explicit array type via ^pgtype^
             unnest_placeholders += "%v";
             ++unnest_idx;
@@ -8605,7 +8649,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! Returns a closure for performing bulk update operations using UNNEST
     /** Generates an efficient UPDATE ... FROM (SELECT unnest(...)) WHERE ... statement that processes
-        all rows in a single SQL execution.
+        all rows in a single SQL execution. Rows with PostgreSQL array columns are updated individually
+        so that the elements of each array stay together.
 
         @param example_set an example single-row hash of SET column values
         @param example_cond an example single-row hash of WHERE condition values
@@ -8625,6 +8670,33 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             on_exit l.unlock();
 
             getColumnsUnlocked();
+        }
+
+        # As for inserts and upserts, UNNEST would flatten each array column into individual
+        # elements. Bind each row through update() so even the second row keeps its array wrappers.
+        if (hasArrayColumnValue(example_set) || hasArrayColumnValue(example_cond)) {
+            list<string> array_set_keys = keys example_set;
+            list<string> array_cond_keys = keys example_cond;
+            return int sub (hash<auto> set_data, hash<auto> cond_data) {
+                checkBulkUpdateKeys("set", set_data, array_set_keys);
+                checkBulkUpdateKeys("condition", cond_data, array_cond_keys);
+                if (!isBulkInsertRow(set_data) && !isBulkInsertRow(cond_data)) {
+                    return self.update(set_data, cond_data);
+                }
+                int size = set_data.firstValue().size();
+                foreach auto vals in (set_data.values() + cond_data.values()) {
+                    if (vals.typeCode() != NT_LIST || vals.size() != size) {
+                        throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
+                    }
+                }
+                int count;
+                for (int idx = 0; idx < size; ++idx) {
+                    hash<auto> row = map {$1.key: $1.value[idx]}, set_data.pairIterator();
+                    hash<auto> cond = map {$1.key: $1.value[idx]}, cond_data.pairIterator();
+                    count += self.update(row, cond);
+                }
+                return count;
+            };
         }
 
         # build the UNNEST-based UPDATE SQL:
@@ -8649,7 +8721,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             string alias = sprintf("s%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias, col.getNativeTypeString());
+            set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias,
+                getBindCastType(col.getNativeTypeString()));
             ++idx;
         }
 
@@ -8665,7 +8738,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             string alias = sprintf("c%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            where_clauses += sprintf("t.%s = dq.%s::%s", getColumnSqlName(k), alias, col.getNativeTypeString());
+            where_clauses += sprintf("t.%s = dq.%s::%s", getColumnSqlName(k), alias,
+                getBindCastType(col.getNativeTypeString()));
             ++idx;
         }
 
@@ -8867,7 +8941,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             *PgsqlColumn col = getWhereColumnIntern(info, column_name, cprefix);
             if (col && col.array_bind_type) {
                 push info.args, bindArrayValue(arg);
-                return cn + " = %v::" + col.array_bind_type;
+                return cn + " = " + getArrayPlaceholder(col);
             }
         }
     }
@@ -9001,6 +9075,46 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         }
 
         throw "UPSERT-ERROR", sprintf("%s: invalid upsert code: %d", getDesc(), upsert_strategy);
+    }
+
+    #! Upsert and delete_others lookups must not shorten a key made of domain values
+    private string getKeyCastExpr(string expr, string type) {
+        if (ds.getDriverName() == "pgsql") {
+            foreach PgsqlColumn col in (columns.iterator()) {
+                if (col.domain_array_input && col.array_bind_type == type) {
+                    return expr + "::pg_catalog.text::" + getBindCastType(col.domain_array_input);
+                }
+            }
+        }
+        return AbstractTable::getKeyCastExpr(expr, type);
+    }
+
+    #! Select-first cannot return the OID of an array of domains to the pgsql driver
+    private string getUpsertSelectSql(hash<auto> row, Columns cols, reference<list<string>> updc,
+            *hash<auto> opt, *hash<string, string> compare_sql) {
+        string sql = AbstractTable::getUpsertSelectSql(row, cols, \updc, opt, compare_sql);
+        if (ds.getDriverName() != "pgsql") {
+            return sql;
+        }
+        foreach string key in (updc ? updc : cols.keys()) {
+            *PgsqlColumn col = columns{key};
+            if (col && col.domain_array_input) {
+                if (!updc) {
+                    return "select 1 from (" + sql + ") as existing_row";
+                }
+                # Compare the canonical output of the stored and converted arrays. Keep the aliases
+                # and the types of other columns used by AbstractTable::getUpsertSelectFirst().
+                list<string> projections = map domainProjection($1, "stored" + string($#)), updc;
+                projections += map domainProjection($1, "input" + string($#)), compare_sql.keys();
+                return "select " + projections.join(", ") + " from (" + sql + ") as existing_row";
+            }
+        }
+        return sql;
+    }
+
+    private:internal string domainProjection(string key, string name) {
+        *PgsqlColumn col = columns{key};
+        return col && col.domain_array_input ? name + "::pg_catalog.text as " + name : name;
     }
 
     #! Returns True if the server supports atomic upsert/merge operations
@@ -9254,6 +9368,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "coalesce(bt.typname, t.typname) as udt_name, pg_catalog.format_type(a.atttypid, "
             "case when t.typname in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
             "then a.atttypmod end) as bind_type, "
+            "case when t.typtype = 'd' then pg_catalog.format_type(t.typbasetype, null) "
+            "when exists (select 1 from pg_catalog.pg_type e where e.oid = t.typelem and e.typtype = 'd') "
+            "then pg_catalog.format_type(t.oid, null) end as domain_array_input, "
             "information_schema._pg_char_max_length(information_schema._pg_truetypid(a.*, t.*), "
             "information_schema._pg_truetypmod(a.*, t.*)) as character_maximum_length, "
             "information_schema._pg_char_octet_length(information_schema._pg_truetypid(a.*, t.*), "
@@ -9333,6 +9450,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "pa.atttypmod, case when c.data_type = 'ARRAY' then pg_catalog.format_type(pa.atttypid, "
             "case when c.udt_name in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
             "then pa.atttypmod end) end as bind_type, is_nullable, "
+            "case when c.data_type = 'ARRAY' then (select pg_catalog.format_type("
+            "case when a.typtype = 'd' then a.typbasetype else a.oid end, null) from pg_catalog.pg_type a "
+            "left join pg_catalog.pg_type e on e.oid = a.typelem where a.oid = pa.atttypid "
+            "and (a.typtype = 'd' or e.typtype = 'd')) "
+            "end as domain_array_input, "
             "column_default, description, " + pgsql_base_type_sql_expr("pt") + " as base_type_def "
             "from information_schema.columns c "
             "join (select rc.oid as relid, rn.nspname as schemaname, rc.relname as relname "
@@ -9413,6 +9535,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             }
             if (row.data_type == "ARRAY") {
                 c.array_bind_type = row.bind_type;
+                c.domain_array_input = row.domain_array_input;
             }
             if (row.identity_generation.val() || row.serial_sequence.val()) {
                 if (!pg10) {
