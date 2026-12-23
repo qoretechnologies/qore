@@ -22951,16 +22951,17 @@ load_local_done:
                 }
                 // Execute handlers registered since matching ScopeEnter (only if not inline-lowered)
                 if (!scope_stack.empty()) {
+                    // What is known before the handlers run: 1: a debugger is attached; 2: it is, and there is an
+                    // exception; 4: an exception or a thread_exit is pending.  It is one variable, as each variable
+                    // that is kept while the handlers run enlarges the frame of every level of a recursion
+                    unsigned char before = 0;
                     // a scope closed on the path of an exception: the exception events of the statements in it come
                     // before its handlers run, as the AST interpreter makes them as the exception leaves each statement
                     // of a block before the block's handlers run (#5816)
-                    bool dbg_exception_before = false;
-                    // the number of scopes with the closed one: the statements that it has started with it
-                    size_t dbg_scope_size = 0;
                     if (debug_active) [[unlikely]] {
-                        dbg_scope_size = scope_stack.size();
-                        dbg_exception_before = xsink && xsink->isException();
-                        if (dbg_exception_before) {
+                        before = 1;
+                        if (xsink && xsink->isException()) {
+                            before = 3;
                             dbgReportException();
                             dbgReportEnclosing();
                             if (dbg_state.exit_dismissed) {
@@ -22979,7 +22980,9 @@ load_local_done:
                     const QoreIRScopeEnterInstruction* closed_enter = scope_stack.back().enter;
                     // an exception that is pending already is on its way (a landing pad): the code after this
                     // instruction takes it on; one that the handlers raise leaves the block
-                    const bool exception_before = !scope_inst->inline_lowered && xsink && *xsink;
+                    if (xsink && *xsink) {
+                        before |= 4;
+                    }
                     scope_stack.pop_back();
                     // Skip handler execution if inline_lowered=true; just flush the vector
                     if (!scope_inst->inline_lowered) {
@@ -23086,8 +23089,9 @@ load_local_done:
                         // the block are released, as the AST interpreter releases them before the event of the
                         // statement that contains the block
                         if (debug_active) [[unlikely]] {
-                            if (!dbg_exception_before && xsink && xsink->isException()) {
-                                qore_ir_dbg_start_chain_innermost(dbg_state, dbg_scope_size);
+                            if (!(before & 2) && xsink && xsink->isException()) {
+                                // the number of scopes with the closed one: the statements that it has started with it
+                                qore_ir_dbg_start_chain_innermost(dbg_state, before & 1 ? scope_stack.size() + 1 : 0);
                             }
                         }
                         // If handler execution raised an exception, route to the
@@ -23100,7 +23104,7 @@ load_local_done:
                             // On the path of the normal exit, the handlers of the blocks around this one are lowered
                             // inline and dropped by their own ScopeExit, so that they did not run, and the handlers of
                             // code that was never reached were registered and ran (qore#9860)
-                            if (!exception_before) {
+                            if (!(before & 4)) {
                                 // the locals of the block are released before the handlers of the blocks around it
                                 if (closed_enter && !closed_enter->locals.empty()) {
                                     qore_ir_release_block_locals(closed_enter->locals, closed_enter->local_slots,
