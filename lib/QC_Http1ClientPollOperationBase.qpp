@@ -789,12 +789,37 @@ void Http1ClientPollOperationPriv::startReady(bool protocol_switched, ExceptionS
         // the waiter woken below takes the socket over; an operation closed before does not hand it over
         if (setStateUnlessClosed(H1State::PROTOCOL_SWITCHED, "ready-switched")) {
             switched_protocol.store(true, std::memory_order_release);
+            // Complete the poll op (goalReached()=true, needsCloseOnComplete()=false) and defer
+            // fireReadyCallback() until handleCompletion() so the AsyncIoController removes this op and its
+            // socket key before the caller adopts the socket into Http2ClientConnection (qore#9617, qore#9703).
+            this->protocol_switched = true;
+            alpn_handoff_pending = true;
+            return;
         }
     } else {
         req_state = ReqState::IDLE;
         setStateUnlessClosed(H1State::READING, "ready");
     }
     fireReadyCallback(xsink);
+}
+
+bool Http1ClientPollOperationPriv::handleCompletion(bool canceled, const QoreHashNode* ex_hash,
+        ExceptionSink* xsink) {
+    if (alpn_handoff_pending) {
+        alpn_handoff_pending = false;
+        if (!canceled && !ex_hash && switched_protocol.load(std::memory_order_acquire)) {
+            alpn_handoff_complete.store(true, std::memory_order_release);
+            fireReadyCallback(xsink);
+        } else {
+            // Canceled or failed before completion: wake any waiter as closed so nothing hangs
+            AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr;
+            if (conn) {
+                conn->setClosed();
+                conn->deref(xsink);
+            }
+        }
+    }
+    return false;
 }
 
 // --- Main reading/processing state handler ---

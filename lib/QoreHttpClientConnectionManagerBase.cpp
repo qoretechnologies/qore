@@ -435,6 +435,11 @@ HttpClientConnectionBase* qore_http_manager_ops::findReusableLockedImpl(HttpClie
         if (conn->isClosed() || conn->isDraining() || too_old(conn)) {
             continue;
         }
+        if (conn->getProtocol() == HttpClientProtocol::NEGOTIATE) {
+            // An asynchronously-acquired proxy H2 tunnel whose ALPN is still in flight or not yet finalized
+            // by finalizeAsyncConnection() cannot carry a request yet (qore#9703).
+            continue;
+        }
         if (!scan.allows(conn)) {
             continue;
         }
@@ -1300,6 +1305,16 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     }
                     return nullptr;
                 }
+                h1->setProxyAlpnDeadline(connect_timeout_us, connect_deadline_us);
+
+                // Asynchronous acquisition: hand the CONNECT+TLS+ALPN tunnel straight back in CONNECTING state
+                // (with getProtocol() == NEGOTIATE).  The caller waits via registerReadyNotifier() and calls
+                // finalizeAsyncConnection() once ready, keeping startPollSendRecv()/startPollSendAndStream()/
+                // startPollConnect() non-blocking even behind a silent proxy (qore#9703).
+                if (!wait_for_ready) {
+                    conn = h1.release();
+                    break;
+                }
 
                 // the connection enforces connect_timeout itself and reports its own error, so this wait is only a
                 // backstop
@@ -1329,7 +1344,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     QoreObject* adopted_obj = nullptr;
                     QoreSocketObject* adopted_priv = nullptr;
                     h1->setManager(nullptr);
-                    if (h1->takeSocket(adopted_obj, adopted_priv, xsink)) {
+                    if (h1->takeSocketForAlpnEscalation(adopted_obj, adopted_priv, xsink)) {
                         return nullptr;
                     }
                     conn = new Http2ClientConnection(adopted_obj,
@@ -1342,7 +1357,8 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     // the post-switch error block, and the holder will
                     // deref `conn` safely on early return.
                 } else {
-                    // H1 (or no ALPN) — keep the H1 connection.
+                    // H1 (or no ALPN) — keep the H1 connection and report HttpClientProtocol::H1 before returning.
+                    h1->clearAlpnPending();
                     conn = h1.release();
                 }
                 break;
@@ -1498,8 +1514,54 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::finalizeAsyncConnecti
     // can treat the result uniformly.
     NegotiatingHttpClientConnection* neg = dynamic_cast<NegotiatingHttpClientConnection*>(conn);
     if (!neg) {
-        conn->ref();
-        return conn;
+        Http1ClientConnection* h1 = dynamic_cast<Http1ClientConnection*>(conn);
+        if (!h1 || !h1->isAlpnPending()) {
+            conn->ref();
+            return conn;
+        }
+
+        // Async proxy-tunnel ALPN finalization (qore#9703): either keep the H1 connection (clearing alpn_pending
+        // so getProtocol() reports H1) or escalate its socket into Http2ClientConnection and swap it in the pool.
+        std::string alpn_id = h1->getNegotiatedProtocol();
+        if (alpn_id == "h2") {
+            QoreObject* adopted_obj = nullptr;
+            QoreSocketObject* adopted_priv = nullptr;
+            if (h1->takeSocketForAlpnEscalation(adopted_obj, adopted_priv, xsink)) {
+                closeAndEvict(h1, xsink);
+                return nullptr;
+            }
+            ReferenceHolder<HttpClientConnectionBase> concrete(
+                new Http2ClientConnection(adopted_obj, adopted_priv,
+                    h1->getTargetHost(), h1->getTargetPort(),
+                    opts_.max_streams_per_connection, xsink, this,
+                    h1->getProxyAlpnTimeoutUs(), h1->getProxyAlpnDeadlineUs()),
+                xsink);
+            if (*xsink || !concrete) {
+                if (!*xsink) {
+                    xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
+                        "ALPN negotiation through proxy to %s:%d could not be handed over to HTTP/2",
+                        h1->getTargetHost(), h1->getTargetPort());
+                }
+                if (concrete) {
+                    concrete->setManager(nullptr);
+                }
+                closeAndEvict(h1, xsink);
+                return nullptr;
+            }
+            qore_http_client_connection_base_ops(*concrete).inheritOpener(*h1);
+            qore_http_manager_ops(this).applyConnectionOptions(*concrete);
+            return qore_http_manager_ops(this).swapNegotiatedConnection(h1, concrete.release(),
+                reserve_stream, xsink);
+        }
+
+        if (h1->finalizeAlpnAsH1(xsink)) {
+            closeAndEvict(h1, xsink);
+            return nullptr;
+        }
+        observed_protocols_.fetch_or(1u << static_cast<unsigned>(HttpClientProtocol::H1),
+            std::memory_order_release);
+        h1->ref();
+        return h1;
     }
 
     // takeOver() requires ALPN to have been decided; the caller establishes this
