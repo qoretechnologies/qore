@@ -41,6 +41,7 @@
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.12
 %requires HttpClientIo >= 1.6
+%requires reflection
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
@@ -13298,13 +13299,30 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
     }
 
+    #! Returns @ref True if the connection makes a new client for each call and so never returns one again (qore#9741)
+    /** This is known only of an object of the class @ref RestConnection itself: a derived class can return the same
+        client again. The classes are compared and not their names, as a derived class can have the same name, and no
+        method that a derived class can override is asked. A client that such an object made and that code gives to
+        another connection has no record of its settings before that.
+    */
+    private:internal bool makesNewClients() {
+        # the name is compared first, as this is fast
+        return get_class_name(self) == "RestConnection"
+            && Class::getClass(self).getType().isEqual(RestConnectionType);
+    }
+
+    private:internal {
+        #! the type of the class @ref RestConnection
+        static Type RestConnectionType = (new Class("RestClient::RestConnection")).getType();
+    }
+
     #! Gives a client that getImpl() or getAsyncImpl() returned the alt token signer (qore#9686)
     /** A connection class that sandboxed code declares can return any client, also one that it was lent, so its clients
         get the signer only with the caller check of their \c setAltTokenSigner() method, unless they have it already
         (see signCreatedClient()); every other connection class returns a client that it created
     */
     private:internal signReturnedClient(object client, *hash<auto> rtopts) {
-        if (client instanceof AbstractRestClient) {
+        if (client instanceof AbstractRestClient && (alt_token_signer || !makesNewClients())) {
             # the signer is for the settings that the client had when it was first returned (qore#9741)
             RestClientSignerAccess::noteTransport(cast<AbstractRestClient>(client));
         }
