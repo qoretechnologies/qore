@@ -1,0 +1,372 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 WebSocket upgrade refusal body reading over loopback TCP
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class HttpClientWebSocketUpgradeRefusalTest
+
+const HangGuard = 30s;
+
+#! Raw TCP server that sends a scripted HTTP/1.1 response to an Upgrade: websocket request
+class RawUpgradeServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter running();
+        Mutex m();
+        bool stopping = False;
+        code<nothing(Socket)> responder;
+    }
+
+    constructor(code<nothing(Socket)> responder) {
+        self.responder = responder;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+        }
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 5s);
+            s.close();
+        } catch () {
+        }
+        running.waitForZero(HangGuard);
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            Socket conn;
+            try {
+                conn = listener.accept(HangGuard);
+            } catch () {
+                return;
+            }
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    conn.close();
+                    return;
+                }
+            }
+            running.inc();
+            background serve(conn);
+        }
+    }
+
+    private serve(Socket conn) {
+        on_exit {
+            conn.close();
+            running.dec();
+        }
+        try {
+            # Read request headers until \r\n\r\n
+            string req = "";
+            while (req.find("\r\n\r\n") < 0) {
+                string chunk = conn.recv(0, HangGuard);
+                if (!chunk.val()) {
+                    return;
+                }
+                req += chunk;
+            }
+            responder(conn);
+        } catch () {
+        }
+    }
+}
+
+class HttpClientWebSocketUpgradeRefusalTest inherits QUnit::Test {
+    private {
+        const UpgradeHeaders = {
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "Sec-WebSocket-Version": "13",
+        };
+    }
+
+    constructor() : QUnit::Test("HttpClientWebSocketUpgradeRefusal", "1.0", \ARGV) {
+        addTestCase("Content-Length refusal with and without error_passthru", \contentLengthRefusalTest());
+        addTestCase("Chunked refusal with and without error_passthru", \chunkedRefusalTest());
+        addTestCase("Refusal with recv_callback (Content-Length and chunked)", \recvCallbackRefusalTest());
+        addTestCase("Refusal body size limit enforced", \bodySizeLimitRefusalTest());
+        addTestCase("Refusal whose body never ends hits timeout", \unterminatedBodyTimeoutTest());
+        addTestCase("101 Switching Protocols upgrade unchanged", \status101UnchangedTest());
+        set_return_value(main());
+    }
+
+    contentLengthRefusalTest() {
+        RawUpgradeServer srv(sub (Socket conn) {
+            conn.send("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n"
+                "Connection: close\r\n\r\nno");
+        });
+        on_exit srv.stop();
+
+        # 1. With error_passthru: True
+        {
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", srv.port),
+                "error_passthru": True,
+                "timeout": HangGuard,
+            });
+            hash<auto> info;
+            hash<auto> resp = hc.send(NOTHING, "GET", "/ws", UpgradeHeaders, False, \info);
+            assertEq(401, resp.status_code, "error_passthru: status 401");
+            assertEq("no", resp.body, "error_passthru: body returned");
+            assertEq("no", info."response-body", "error_passthru: info.response-body populated");
+        }
+
+        # 2. Without error_passthru (default): raises HTTP-CLIENT-RECEIVE-ERROR with body in arg and info
+        {
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", srv.port),
+                "timeout": HangGuard,
+            });
+            hash<auto> info;
+            string err = "NONE";
+            auto arg;
+            try {
+                hc.send(NOTHING, "GET", "/ws", UpgradeHeaders, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                arg = ex.arg;
+            }
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", err, "no error_passthru: raises HTTP-CLIENT-RECEIVE-ERROR");
+            assertEq(401, arg.status_code, "no error_passthru: arg.status_code == 401");
+            assertEq("no", arg.body, "no error_passthru: arg.body == 'no'");
+            assertEq("no", info."response-body", "no error_passthru: info.response-body == 'no'");
+        }
+    }
+
+    chunkedRefusalTest() {
+        RawUpgradeServer srv(sub (Socket conn) {
+            conn.send("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n"
+                "Connection: close\r\n\r\n9\r\nforbidden\r\n7\r\n reason\r\n0\r\n\r\n");
+        });
+        on_exit srv.stop();
+
+        # 1. With error_passthru: True
+        {
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", srv.port),
+                "error_passthru": True,
+                "timeout": HangGuard,
+            });
+            hash<auto> info;
+            hash<auto> resp = hc.send(NOTHING, "GET", "/ws", UpgradeHeaders, False, \info);
+            assertEq(403, resp.status_code, "chunked error_passthru: status 403");
+            assertEq("forbidden reason", resp.body, "chunked error_passthru: body returned");
+            assertEq("forbidden reason", info."response-body", "chunked error_passthru: info.response-body populated");
+        }
+
+        # 2. Without error_passthru
+        {
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", srv.port),
+                "timeout": HangGuard,
+            });
+            hash<auto> info;
+            string err = "NONE";
+            auto arg;
+            try {
+                hc.send(NOTHING, "GET", "/ws", UpgradeHeaders, False, \info);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                arg = ex.arg;
+            }
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", err, "chunked no error_passthru: raises HTTP-CLIENT-RECEIVE-ERROR");
+            assertEq("forbidden reason", arg.body, "chunked no error_passthru: arg.body matches");
+            assertEq("forbidden reason", info."response-body", "chunked no error_passthru: info.response-body matches");
+        }
+    }
+
+    recvCallbackRefusalTest() {
+        # 1. Content-Length refusal with recv_callback
+        {
+            RawUpgradeServer srv(sub (Socket conn) {
+                conn.send("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\nContent-Length: 11\r\n"
+                    "Connection: close\r\n\r\nbad-ws-auth");
+            });
+            on_exit srv.stop();
+
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", srv.port),
+                "timeout": HangGuard,
+            });
+            list<hash<auto>> events = ();
+            hash<auto> info;
+            hc.sendWithRecvCallback(sub (hash<auto> h) {
+                events += h;
+            }, NOTHING, "GET", "/ws", UpgradeHeaders, HangGuard, False, \info);
+
+            assertGe(3, events.size(), "CL recv_callback: received header, body, and EOD");
+            assertEq(401, events[0].hdr.status_code, "CL recv_callback: header delivered first");
+            string body_seen = "";
+            foreach hash<auto> ev in (events) {
+                if (exists ev.data) {
+                    body_seen += ev.data.typeCode() == NT_BINARY ? ev.data.toString("UTF-8") : string(ev.data);
+                }
+            }
+            assertEq("bad-ws-auth", body_seen, "CL recv_callback: body delivered");
+            assertTrue(events.last().hasKey("hdr") && !exists events.last().hdr,
+                "CL recv_callback: terminal EOD callback delivered with hdr=NOTHING");
+        }
+
+        # 2. Chunked refusal with recv_callback
+        {
+            RawUpgradeServer srv(sub (Socket conn) {
+                conn.send("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n"
+                    "Connection: close\r\n\r\n5\r\nchunk\r\n4\r\n-end\r\n0\r\n\r\n");
+            });
+            on_exit srv.stop();
+
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", srv.port),
+                "timeout": HangGuard,
+            });
+            list<hash<auto>> events = ();
+            hash<auto> info;
+            hc.sendWithRecvCallback(sub (hash<auto> h) {
+                events += h;
+            }, NOTHING, "GET", "/ws", UpgradeHeaders, HangGuard, False, \info);
+
+            assertGe(3, events.size(), "chunked recv_callback: received header, chunks, and EOD");
+            assertEq(403, events[0].hdr.status_code, "chunked recv_callback: header delivered first");
+            string body_seen = "";
+            foreach hash<auto> ev in (events) {
+                if (exists ev.data) {
+                    body_seen += ev.data.typeCode() == NT_BINARY ? ev.data.toString("UTF-8") : string(ev.data);
+                }
+            }
+            assertEq("chunk-end", body_seen, "chunked recv_callback: all chunks delivered");
+            assertTrue(events.last().hasKey("hdr") && !exists events.last().hdr,
+                "chunked recv_callback: terminal EOD callback delivered with hdr=NOTHING");
+        }
+
+        # 3. Gzip-compressed chunked refusal with recv_callback (exercises decoded_sink without leaking BinaryNode)
+        {
+            string plain = "compressed-chunked-refusal-body-payload-0123456789";
+            binary gz = gzip(plain);
+            int mid = gz.size() / 2;
+            binary part1 = gz.substr(0, mid);
+            binary part2 = gz.substr(mid);
+            RawUpgradeServer srv(sub (Socket conn) {
+                conn.send(sprintf("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n"
+                    "Content-Encoding: gzip\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                    "%x\r\n", part1.size()));
+                conn.send(part1);
+                conn.send(sprintf("\r\n%x\r\n", part2.size()));
+                conn.send(part2);
+                conn.send("\r\n0\r\n\r\n");
+            });
+            on_exit srv.stop();
+
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", srv.port),
+                "timeout": HangGuard,
+            });
+            list<hash<auto>> events = ();
+            hash<auto> info;
+            hc.sendWithRecvCallback(sub (hash<auto> h) {
+                events += h;
+            }, NOTHING, "GET", "/ws", UpgradeHeaders, HangGuard, False, \info);
+
+            assertGe(3, events.size(), "gzip chunked recv_callback: received header, chunks, and EOD");
+            assertEq(403, events[0].hdr.status_code, "gzip chunked recv_callback: header delivered first");
+            string body_seen = "";
+            foreach hash<auto> ev in (events) {
+                if (exists ev.data) {
+                    body_seen += ev.data.typeCode() == NT_BINARY ? ev.data.toString("UTF-8") : string(ev.data);
+                }
+            }
+            assertEq(plain, body_seen, "gzip chunked recv_callback: decoded body delivered completely");
+            assertTrue(events.last().hasKey("hdr") && !exists events.last().hdr,
+                "gzip chunked recv_callback: terminal EOD callback delivered with hdr=NOTHING");
+        }
+    }
+
+    bodySizeLimitRefusalTest() {
+        RawUpgradeServer srv(sub (Socket conn) {
+            string big = strmul("X", 256);
+            conn.send(sprintf("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n"
+                "Connection: close\r\n\r\n%s", big.size(), big));
+        });
+        on_exit srv.stop();
+
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", srv.port),
+            "error_passthru": True,
+            "max_response_body_size": 64,
+            "timeout": HangGuard,
+        });
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sub () {
+            hc.send(NOTHING, "GET", "/ws", UpgradeHeaders);
+        }, NOTHING, "refusal body exceeding max_response_body_size is rejected");
+    }
+
+    unterminatedBodyTimeoutTest() {
+        Queue release_server();
+        RawUpgradeServer srv(sub (Socket conn) {
+            conn.send("HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\nContent-Length: 100\r\n\r\npart");
+            # Hold the connection open until the test releases it
+            try {
+                release_server.get(HangGuard);
+            } catch () {
+            }
+        });
+        on_exit {
+            release_server.push(True);
+            srv.stop();
+        }
+
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", srv.port),
+            "error_passthru": True,
+            "timeout": 400ms,
+        });
+        assertThrows("HTTP-CLIENT-TIMEOUT", sub () {
+            hc.send(NOTHING, "GET", "/ws", UpgradeHeaders);
+        }, NOTHING, "refusal whose body never ends times out");
+    }
+
+    status101UnchangedTest() {
+        RawUpgradeServer srv(sub (Socket conn) {
+            conn.send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n");
+            # Echo raw bytes after 101 to verify socket was adopted cleanly
+            binary ping = conn.recvBinary(4, HangGuard);
+            conn.send(ping);
+        });
+        on_exit srv.stop();
+
+        HTTPClient hc({
+            "url": sprintf("http://127.0.0.1:%d", srv.port),
+            "timeout": HangGuard,
+        });
+        hash<auto> info;
+        hash<auto> resp = hc.send(NOTHING, "GET", "/ws", UpgradeHeaders, False, \info);
+        assertEq(101, resp.status_code, "101 upgrade status unchanged");
+        assertNothing(resp.body, "101 upgrade has no HTTP body");
+        hc.send(binary("PING"));
+        binary echoed = hc.recvBinary(4, HangGuard);
+        assertEq(binary("PING"), echoed, "101 upgraded socket stays open and exchanges raw bytes");
+    }
+}
