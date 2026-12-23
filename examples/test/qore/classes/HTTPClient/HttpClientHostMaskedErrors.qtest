@@ -1363,6 +1363,18 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         hc = new HTTPClient({"url": u});
         hc.clearUserPassword();
         assertEq(get_masked_url(u), hc.getSafeURL(), "after clearUserPassword()");
+        # a login that was set and is cleared again: the connection is that of the URL again
+        hc.setUserPassword("other", Secret + "C");
+        assertEq("<masked>", hc.getSafeURL(), "after setUserPassword() again");
+        hc.clearUserPassword();
+        assertEq(get_masked_url(u), hc.getSafeURL(), "after setUserPassword() and clearUserPassword()");
+        # a URL with user information to clear and an '@' in its path
+        string cu = "http://user:8o80/x:" + SecretA + "@h/" + SecretB + "@host";
+        hc = new HTTPClient({"url": cu});
+        assertEq("<masked>", hc.getSafeURL(), "user information before clearUserPassword()");
+        hc.clearUserPassword();
+        assertEq("http://h/" + SecretB + "@host", hc.getURL(), "the user information is cleared");
+        assertEq("<masked>", hc.getSafeURL(), "user information after clearUserPassword()");
         hc = new HTTPClient({"url": u});
         hc.setSecure();
         assertEq("<masked>", hc.getSafeURL(), "after setSecure()");

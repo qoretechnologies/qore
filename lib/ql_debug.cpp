@@ -32294,8 +32294,10 @@ static void ut_manager_proxy_url_parse_compat(UnitTestCounters& c) {
             QoreStringDataHelper origin_str(origin);
             UT_ASSERT(c, err_str && !strcmp(err_str.c_str(), "URL-STRICT-REFUSED"),
                 "Warn: the proxy URL warning is URL-STRICT-REFUSED");
-            UT_ASSERT(c, origin_str && !strcmp(origin_str.c_str(), "http://proxy.example.com:3128"),
-                "Warn: the proxy URL warning gives the origin of the proxy");
+            // the port is masked: the masking of the URL hides all from the first ':' to the last '@' ("3128/x:y"),
+            // as the port can be the start of a password that release 2.2.1 read
+            UT_ASSERT(c, origin_str && !strcmp(origin_str.c_str(), "http://proxy.example.com:<masked>"),
+                "Warn: the proxy URL warning gives the origin of the proxy with the port masked");
             // the description is a fixed text, given whole, also when it is longer than the cap of the origin
             QoreStringDataHelper desc_str(wh ? wh->getKeyValue("desc") : QoreValue());
             std::string expected_desc = std::string("the proxy URL ") + q_url_ambiguous_authority_text;

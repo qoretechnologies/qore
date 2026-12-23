@@ -1291,8 +1291,18 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
         hash<string, string> own_syntax = {
             "confluence": "the URL is made from the site that the host of the given URL names",
         };
+        # only the connection types of the modules of this repository are checked, not those of modules installed
+        # from elsewhere, which the scheme cache also finds: a module is of the repository if its source is in the
+        # repository's qlib
+        string qlib = normalize_dir(get_script_dir() + "../../../../qlib");
+        code in_repo = bool sub (*string mod) {
+            return exists mod && (is_file(qlib + "/" + mod + ".qm") || is_file(qlib + "/" + mod + "/" + mod + ".qm"));
+        };
+        # the schemes of the repository's own map whose module is of the repository: each must be checked
+        hash<string, string> repo_schemes = map {$1.key: $1.value}, ConnectionSchemeCache::SchemeMap.pairIterator(),
+            in_repo($1.value);
+        hash<string, bool> checked = {};
         int created;
-        int schemes;
         foreach string scheme in (ConnectionSchemeCache::listAllSchemeNames()) {
             *hash<ConnectionSchemeInfo> si;
             try {
@@ -1300,10 +1310,18 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 continue;
             }
-            if (!si || own_syntax{scheme}) {
+            if (!si) {
                 continue;
             }
-            ++schemes;
+            # a class without a module is one of this test's
+            *string mod = si.cls.getModuleName();
+            if (exists mod && !in_repo(mod)) {
+                continue;
+            }
+            checked{scheme} = True;
+            if (own_syntax{scheme}) {
+                continue;
+            }
             foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
                     "Strict": UrlParseMode::Strict}.pairIterator()) {
                 set_global_url_parse_mode(mi.value);
@@ -1336,7 +1354,22 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             }
         }
         assertEq((), failed, "URLs that show text that get_masked_url() hides");
-        assertGt(0, schemes);
+        # a scheme of the repository that is not checked is an error, unless its module cannot be loaded here (it
+        # needs a binary module that is not built)
+        list<string> missing = ();
+        foreach hash<auto> i in (repo_schemes.pairIterator()) {
+            if (checked{i.key}) {
+                continue;
+            }
+            try {
+                load_module(i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                continue;
+            }
+            missing += sprintf("%s (%s)", i.key, i.value);
+        }
+        assertEq((), missing, "schemes of the modules of the repository that are not checked");
+        assertGt(0, (map 1, keys checked, repo_schemes{$1}).size(), "schemes of the repository are checked");
         assertGt(0, created);
     }
 
