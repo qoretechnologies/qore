@@ -239,6 +239,7 @@ build-ubuntu-amd64:
     - amd64
   # the runner's defaults are 4 cores and 16Gi; it allows a job up to 8 cores and 24Gi (*_overwrite_max_allowed)
   variables:
+    KUBERNETES_CPU_REQUEST: "8"
     KUBERNETES_CPU_LIMIT: "8"
     KUBERNETES_MEMORY_REQUEST: "12Gi"
     KUBERNETES_MEMORY_LIMIT: "24Gi"
@@ -307,6 +308,7 @@ build-alpine-amd64:
     - amd64
   # the runner's defaults are 4 cores and 16Gi; it allows a job up to 8 cores and 24Gi (*_overwrite_max_allowed)
   variables:
+    KUBERNETES_CPU_REQUEST: "8"
     KUBERNETES_CPU_LIMIT: "8"
     KUBERNETES_MEMORY_REQUEST: "12Gi"
     KUBERNETES_MEMORY_LIMIT: "24Gi"
@@ -375,6 +377,7 @@ build-perf:
     - amd64
   # the runner's defaults are 4 cores and 16Gi; it allows a job up to 8 cores and 24Gi (*_overwrite_max_allowed)
   variables:
+    KUBERNETES_CPU_REQUEST: "8"
     KUBERNETES_CPU_LIMIT: "8"
     KUBERNETES_MEMORY_REQUEST: "12Gi"
     KUBERNETES_MEMORY_LIMIT: "24Gi"
