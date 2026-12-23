@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) PerplexityRestClient
 
 %requires json
@@ -81,7 +81,8 @@ module PerplexityDataProvider {
         # register all supported actions
 
         # multi-chat action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": PerplexityDataProvider::AppName,
             "path": "/multi-chat",
             "action": "multi-chat",
@@ -105,10 +106,10 @@ module PerplexityDataProvider {
                     - ("model", "messages", "search_mode", "search_recency_filter")
             ),
             "output_type": PerplexityChatCompletionDataProvider::ResponseType,
-        });
+        };
 
         # simple-chat action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": PerplexityDataProvider::AppName,
             "path": "/simple-chat",
             "action": "simple-chat",
@@ -132,10 +133,10 @@ module PerplexityDataProvider {
                     - ("model", "role", "content", "search_mode", "search_recency_filter")
             ),
             "output_type": PerplexitySimpleChatCompletionDataProvider::ResponseType,
-        });
+        };
 
         # stream-chat action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": PerplexityDataProvider::AppName,
             "path": "/stream-chat",
             "action": "stream-chat",
@@ -159,10 +160,10 @@ module PerplexityDataProvider {
                     - ("model", "messages", "stream", "search_mode", "search_recency_filter")
             ),
             "output_type": PerplexityChatStreamEventDataType,
-        });
+        };
 
         # search action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": PerplexityDataProvider::AppName,
             "path": "/search",
             "action": "search",
@@ -186,7 +187,8 @@ module PerplexityDataProvider {
                 PerplexitySearchRequestType.getFields() - ("query", "max_results")
             ),
             "output_type": PerplexitySearchDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

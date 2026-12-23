@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) TableauRestClient
 %requires json
 %requires Logger >= 1.5
@@ -67,7 +67,8 @@ module TableauDataProvider {
         # ========== DATASOURCE ACTIONS ==========
 
         # Search Datasources
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/datasources",
             "action": "search-datasources",
@@ -98,10 +99,10 @@ module TableauDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Datasource
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/datasources",
             "action": "get-datasource",
@@ -119,10 +120,10 @@ module TableauDataProvider {
                     "ref_data": "datasources",
                 },
             },
-        });
+        };
 
         # Update a Datasource
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/datasources/update",
             "action": "update-datasource",
@@ -134,10 +135,10 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauUpdateDatasourceRequestDataType::Fields),
             "output_type": TableauUpdateDatasourceDataProvider::ResponseType,
-        });
+        };
 
         # Delete a Datasource
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/datasources/delete",
             "action": "delete-datasource",
@@ -149,10 +150,10 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauDeleteDatasourceRequestDataType::Fields),
             "output_type": TableauDeleteDatasourceDataProvider::ResponseType,
-        });
+        };
 
         # Download a Datasource
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/datasources/download",
             "action": "download-datasource",
@@ -165,10 +166,10 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauDownloadDatasourceRequestDataType::Fields),
             "output_type": TableauDownloadDatasourceDataProvider::ResponseType,
-        });
+        };
 
         # Add Tag to Datasource
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/datasources/add-tag",
             "action": "add-tag-to-datasource",
@@ -180,10 +181,10 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauAddTagToDatasourceRequestDataType::Fields),
             "output_type": TableauAddTagToDatasourceDataProvider::ResponseType,
-        });
+        };
 
         # Delete Tag from Datasource
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/datasources/delete-tag",
             "action": "delete-tag-from-datasource",
@@ -195,12 +196,12 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauDeleteTagFromDatasourceRequestDataType::Fields),
             "output_type": TableauDeleteTagFromDatasourceDataProvider::ResponseType,
-        });
+        };
 
         # ========== PROJECT ACTIONS ==========
 
         # Search Projects
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/projects",
             "action": "search-projects",
@@ -231,10 +232,10 @@ module TableauDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Project
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/projects",
             "action": "get-project",
@@ -252,10 +253,10 @@ module TableauDataProvider {
                     "ref_data": "projects",
                 },
             },
-        });
+        };
 
         # Create a Project
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/projects/create",
             "action": "create-project",
@@ -267,10 +268,10 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauCreateProjectRequestDataType::Fields),
             "output_type": TableauCreateProjectDataProvider::ResponseType,
-        });
+        };
 
         # Update a Project
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/projects/update",
             "action": "update-project",
@@ -282,10 +283,10 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauUpdateProjectRequestDataType::Fields),
             "output_type": TableauUpdateProjectDataProvider::ResponseType,
-        });
+        };
 
         # Delete a Project
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/projects/delete",
             "action": "delete-project",
@@ -297,12 +298,12 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauDeleteProjectRequestDataType::Fields),
             "output_type": TableauDeleteProjectDataProvider::ResponseType,
-        });
+        };
 
         # ========== USER ACTIONS ==========
 
         # Search Users
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/users",
             "action": "search-users",
@@ -348,10 +349,10 @@ module TableauDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/users",
             "action": "get-user",
@@ -369,10 +370,10 @@ module TableauDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # Create a User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/users/create",
             "action": "create-user",
@@ -384,10 +385,10 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauCreateUserRequestDataType::Fields),
             "output_type": TableauCreateUserDataProvider::ResponseType,
-        });
+        };
 
         # Update a User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/users/update",
             "action": "update-user",
@@ -399,10 +400,10 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauUpdateUserRequestDataType::Fields),
             "output_type": TableauUpdateUserDataProvider::ResponseType,
-        });
+        };
 
         # Delete a User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/users/delete",
             "action": "delete-user",
@@ -414,12 +415,12 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauDeleteUserRequestDataType::Fields),
             "output_type": TableauDeleteUserDataProvider::ResponseType,
-        });
+        };
 
         # ========== EXTRACT REFRESH TASK ACTIONS ==========
 
         # List Extract Refresh Tasks
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/extract-refresh-tasks",
             "action": "list-extract-refresh-tasks",
@@ -443,10 +444,10 @@ module TableauDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get an Extract Refresh Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/extract-refresh-tasks",
             "action": "get-extract-refresh-task",
@@ -463,10 +464,10 @@ module TableauDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # Delete an Extract Refresh Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/extract-refresh-tasks/delete",
             "action": "delete-extract-refresh-task",
@@ -478,12 +479,12 @@ module TableauDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 TableauDeleteExtractRefreshTaskRequestDataType::Fields),
             "output_type": TableauDeleteExtractRefreshTaskDataProvider::ResponseType,
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
         # Datasource Created (webhook)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/events/" + EVENT_DATASOURCE_CREATED,
             "action": EVENT_DATASOURCE_CREATED,
@@ -503,10 +504,10 @@ module TableauDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Datasource Deleted (webhook)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/events/" + EVENT_DATASOURCE_DELETED,
             "action": EVENT_DATASOURCE_DELETED,
@@ -526,10 +527,10 @@ module TableauDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Datasource Updated (webhook)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/events/" + EVENT_DATASOURCE_UPDATED,
             "action": EVENT_DATASOURCE_UPDATED,
@@ -549,10 +550,10 @@ module TableauDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Datasource Refresh Started (webhook)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/events/" + EVENT_DATASOURCE_REFRESH_STARTED,
             "action": EVENT_DATASOURCE_REFRESH_STARTED,
@@ -572,10 +573,10 @@ module TableauDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Datasource Refresh Succeeded (webhook)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/events/" + EVENT_DATASOURCE_REFRESH_SUCCEEDED,
             "action": EVENT_DATASOURCE_REFRESH_SUCCEEDED,
@@ -595,10 +596,10 @@ module TableauDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Datasource Refresh Failed (webhook)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/events/" + EVENT_DATASOURCE_REFRESH_FAILED,
             "action": EVENT_DATASOURCE_REFRESH_FAILED,
@@ -618,10 +619,10 @@ module TableauDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch Datasources (polling)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/events/" + EVENT_WATCH_DATASOURCES,
             "action": EVENT_WATCH_DATASOURCES,
@@ -641,10 +642,10 @@ module TableauDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch Projects (polling)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TableauDataProvider::AppName,
             "path": "/events/" + EVENT_WATCH_PROJECTS,
             "action": EVENT_WATCH_PROJECTS,
@@ -664,7 +665,8 @@ module TableauDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) ServiceNowRestClient
 
@@ -71,7 +71,8 @@ module ServiceNowRestDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/incident",
             "action": "create-incident",
@@ -82,9 +83,9 @@ module ServiceNowRestDataProvider {
             "action_code": DPAT_CREATE,
             "data_dependent_options": True,
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/incident",
             "action": "find-single-incident",
@@ -94,9 +95,9 @@ module ServiceNowRestDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "data_dependent_options": True,
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/incident",
             "action": "find-incidents",
@@ -106,9 +107,9 @@ module ServiceNowRestDataProvider {
             "action_code": DPAT_FIND,
             "data_dependent_options": True,
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/incident",
             "action": "update-incidents",
@@ -118,9 +119,9 @@ module ServiceNowRestDataProvider {
             "action_code": DPAT_UPDATE,
             "data_dependent_options": True,
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/incident",
             "action": "delete-incidents",
@@ -130,9 +131,9 @@ module ServiceNowRestDataProvider {
             "action_code": DPAT_DELETE,
             "data_dependent_options": True,
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "create-record",
@@ -150,9 +151,9 @@ module ServiceNowRestDataProvider {
                 },
             },
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "find-single-record",
@@ -170,9 +171,9 @@ module ServiceNowRestDataProvider {
                 },
             },
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "find-records",
@@ -190,9 +191,9 @@ module ServiceNowRestDataProvider {
                 },
             },
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "update-records",
@@ -210,9 +211,9 @@ module ServiceNowRestDataProvider {
                 },
             },
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ServiceNowRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "delete-records",
@@ -230,7 +231,8 @@ module ServiceNowRestDataProvider {
                 },
             },
             "data_provider_info": ServiceNowTableDataProvider::ProviderInfo,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

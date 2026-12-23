@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ApolloRestClient
 %requires Logger >= 1.5
 %try-module uuid
@@ -80,7 +80,8 @@ module ApolloDataProvider {
         # ========== CONTACT ACTIONS ==========
 
         # Create a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/contacts/create",
             "action": "create-contact",
@@ -143,10 +144,10 @@ module ApolloDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # Update a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/contacts/update",
             "action": "update-contact",
@@ -209,10 +210,10 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/contacts",
             "action": "search-contacts",
@@ -251,10 +252,10 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -273,12 +274,12 @@ module ApolloDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # ========== ACCOUNT ACTIONS ==========
 
         # Create an Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/accounts/create",
             "action": "create-account",
@@ -321,10 +322,10 @@ module ApolloDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # Update an Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/accounts/update",
             "action": "update-account",
@@ -371,10 +372,10 @@ module ApolloDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # Search Accounts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/accounts",
             "action": "search-accounts",
@@ -407,10 +408,10 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get an Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/accounts",
             "action": "get-account",
@@ -429,12 +430,12 @@ module ApolloDataProvider {
                     "ref_data": "accounts",
                 },
             },
-        });
+        };
 
         # ========== DEAL ACTIONS ==========
 
         # Create a Deal
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/deals/create",
             "action": "create-deal",
@@ -495,10 +496,10 @@ module ApolloDataProvider {
                     "ref_data": "accounts",
                 },
             },
-        });
+        };
 
         # Update a Deal
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/deals/update",
             "action": "update-deal",
@@ -555,10 +556,10 @@ module ApolloDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # List Deals
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/deals",
             "action": "list-deals",
@@ -581,10 +582,10 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Deal
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/deals",
             "action": "get-deal",
@@ -603,12 +604,12 @@ module ApolloDataProvider {
                     "ref_data": "deals",
                 },
             },
-        });
+        };
 
         # ========== ENRICHMENT ACTIONS ==========
 
         # Enrich Person
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/enrichment/person",
             "action": "enrich-person",
@@ -654,10 +655,10 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Bulk Enrich People
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/enrichment/bulk-people",
             "action": "bulk-enrich-people",
@@ -678,10 +679,10 @@ module ApolloDataProvider {
                         "`email`, `first_name`, `last_name`, `organization_name`, `domain`",
                 },
             },
-        });
+        };
 
         # Enrich Organization
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/enrichment/organization",
             "action": "enrich-organization",
@@ -703,10 +704,10 @@ module ApolloDataProvider {
                     "example_value": "apollo.io",
                 },
             },
-        });
+        };
 
         # Bulk Enrich Organizations
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/enrichment/bulk-organizations",
             "action": "bulk-enrich-organizations",
@@ -726,12 +727,12 @@ module ApolloDataProvider {
                     "desc": "List of organization domains to enrich",
                 },
             },
-        });
+        };
 
         # ========== SEARCH ACTIONS ==========
 
         # Search People
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/search/people",
             "action": "search-people",
@@ -785,10 +786,10 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Search Organizations
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/search/organizations",
             "action": "search-organizations",
@@ -833,12 +834,12 @@ module ApolloDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== EVENT ACTIONS ==========
 
         # Contact Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/events/contact-created",
             "action": "contact-created",
@@ -848,10 +849,10 @@ module ApolloDataProvider {
             "desc": "Triggers when a new contact is created in Apollo",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CONTACT_CREATED,
-        });
+        };
 
         # Contact Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/events/contact-updated",
             "action": "contact-updated",
@@ -861,10 +862,10 @@ module ApolloDataProvider {
             "desc": "Triggers when a contact is updated in Apollo",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CONTACT_UPDATED,
-        });
+        };
 
         # Account Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/events/account-created",
             "action": "account-created",
@@ -874,10 +875,10 @@ module ApolloDataProvider {
             "desc": "Triggers when a new account is created in Apollo",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ACCOUNT_CREATED,
-        });
+        };
 
         # Deal Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ApolloDataProvider::AppName,
             "path": "/events/deal-created",
             "action": "deal-created",
@@ -887,7 +888,8 @@ module ApolloDataProvider {
             "desc": "Triggers when a new deal is created in Apollo",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DEAL_CREATED,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

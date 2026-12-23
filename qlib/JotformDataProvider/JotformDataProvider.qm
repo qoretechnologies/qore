@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
@@ -79,7 +79,8 @@ module JotformDataProvider {
         # ========== SUBMISSION ACTIONS ==========
 
         # Create Submission
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/create-submission",
             "action": "create-submission",
@@ -105,10 +106,10 @@ module JotformDataProvider {
                 },
             },
             "output_type": new JotformSubmissionDataType(),
-        });
+        };
 
         # Get Submission
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/submissions",
             "action": "get-submission",
@@ -129,10 +130,10 @@ module JotformDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Form Submissions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/submissions",
             "action": "get-form-submissions",
@@ -177,10 +178,10 @@ module JotformDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Update Submission
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/update-submission",
             "action": "update-submission",
@@ -214,10 +215,10 @@ module JotformDataProvider {
                 },
             },
             "output_type": new JotformSubmissionDataType(),
-        });
+        };
 
         # Delete Submission
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/delete-submission",
             "action": "delete-submission",
@@ -238,12 +239,12 @@ module JotformDataProvider {
                 },
             },
             "output_type": new JotformDeleteSubmissionResponseDataType(),
-        });
+        };
 
         # ========== FORM ACTIONS ==========
 
         # Get Form
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/forms",
             "action": "get-form",
@@ -265,10 +266,10 @@ module JotformDataProvider {
                     "ref_data": "forms",
                 },
             },
-        });
+        };
 
         # Get Forms List
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/forms",
             "action": "get-forms",
@@ -304,10 +305,10 @@ module JotformDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Form Reports
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/reports",
             "action": "get-form-reports",
@@ -331,12 +332,12 @@ module JotformDataProvider {
                     "ref_data": "forms",
                 },
             },
-        });
+        };
 
         # ========== TRIGGER ACTIONS (EVENTS) ==========
 
         # New Submission Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/events/new-submission",
             "action": EVENT_NEW_SUBMISSION,
@@ -361,10 +362,10 @@ module JotformDataProvider {
                     "ref_data": "forms",
                 },
             },
-        });
+        };
 
         # New Payment Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": JotformDataProvider::AppName,
             "path": "/events/new-payment",
             "action": EVENT_NEW_PAYMENT,
@@ -388,7 +389,8 @@ module JotformDataProvider {
                     "ref_data": "forms",
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ZohoInvoiceRestClient
 %requires json
 %requires Logger >= 1.5
@@ -76,7 +76,8 @@ module ZohoInvoiceDataProvider {
         # ========== INVOICE ACTIONS ==========
 
         # Create Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-invoice",
             "action": "create-invoice",
@@ -170,10 +171,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "ID of the PDF template to use for this invoice",
                 },
             },
-        });
+        };
 
         # Update Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-invoice",
             "action": "update-invoice",
@@ -267,10 +268,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "ID of the PDF template to use for this invoice",
                 },
             },
-        });
+        };
 
         # Delete Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/delete-invoice",
             "action": "delete-invoice",
@@ -300,10 +301,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "invoices",
                 },
             },
-        });
+        };
 
         # Get Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/invoices",
             "action": "get-invoice",
@@ -330,10 +331,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "invoices",
                 },
             },
-        });
+        };
 
         # List Invoices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/invoices",
             "action": "list-invoices",
@@ -390,10 +391,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Search invoices by invoice number",
                 },
             },
-        });
+        };
 
         # Email Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/email-invoice",
             "action": "email-invoice",
@@ -439,10 +440,10 @@ module ZohoInvoiceDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Mark Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/mark-invoice",
             "action": "mark-invoice",
@@ -484,12 +485,12 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== RECURRING INVOICE ACTIONS ==========
 
         # Create Recurring Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-recurring-invoice",
             "action": "create-recurring-invoice",
@@ -559,10 +560,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "ID of the PDF template to use for generated invoices",
                 },
             },
-        });
+        };
 
         # Update Recurring Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-recurring-invoice",
             "action": "update-recurring-invoice",
@@ -631,10 +632,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "ID of the PDF template to use for generated invoices",
                 },
             },
-        });
+        };
 
         # Get Recurring Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/recurring-invoices",
             "action": "get-recurring-invoice",
@@ -660,10 +661,10 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Recurring Invoices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/recurring-invoices",
             "action": "list-recurring-invoices",
@@ -688,10 +689,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "customers",
                 },
             },
-        });
+        };
 
         # Mark Recurring Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/mark-recurring-invoice",
             "action": "mark-recurring-invoice",
@@ -731,12 +732,12 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== CONTACT ACTIONS ==========
 
         # Create Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-contact",
             "action": "create-contact",
@@ -838,10 +839,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Internal notes about this contact (not visible to customer)",
                 },
             },
-        });
+        };
 
         # Update Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-contact",
             "action": "update-contact",
@@ -944,10 +945,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Internal notes about this contact (not visible to customer)",
                 },
             },
-        });
+        };
 
         # Delete Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/delete-contact",
             "action": "delete-contact",
@@ -977,10 +978,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # Get Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -1007,10 +1008,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -1056,10 +1057,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Search contacts by email address",
                 },
             },
-        });
+        };
 
         # Mark Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/mark-contact",
             "action": "mark-contact",
@@ -1100,12 +1101,12 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== EXPENSE ACTIONS ==========
 
         # Create Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-expense",
             "action": "create-expense",
@@ -1194,10 +1195,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Receipt number or other reference",
                 },
             },
-        });
+        };
 
         # Update Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-expense",
             "action": "update-expense",
@@ -1280,10 +1281,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Receipt number or other reference",
                 },
             },
-        });
+        };
 
         # Delete Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/delete-expense",
             "action": "delete-expense",
@@ -1313,10 +1314,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "expenses",
                 },
             },
-        });
+        };
 
         # Get Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/expenses",
             "action": "get-expense",
@@ -1343,10 +1344,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "expenses",
                 },
             },
-        });
+        };
 
         # List Expenses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/expenses",
             "action": "list-expenses",
@@ -1396,12 +1397,12 @@ module ZohoInvoiceDataProvider {
                     "desc": "Filter expenses on or before this date (`YYYY-MM-DD`)",
                 },
             },
-        });
+        };
 
         # ========== RECURRING EXPENSE ACTIONS ==========
 
         # Create Recurring Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-recurring-expense",
             "action": "create-recurring-expense",
@@ -1477,10 +1478,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Whether this expense should be billed to a customer",
                 },
             },
-        });
+        };
 
         # Update Recurring Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-recurring-expense",
             "action": "update-recurring-expense",
@@ -1549,10 +1550,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Whether this expense should be billed to a customer",
                 },
             },
-        });
+        };
 
         # Delete Recurring Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/delete-recurring-expense",
             "action": "delete-recurring-expense",
@@ -1581,10 +1582,10 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Recurring Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/recurring-expenses",
             "action": "get-recurring-expense",
@@ -1610,10 +1611,10 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Recurring Expenses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/recurring-expenses",
             "action": "list-recurring-expenses",
@@ -1632,12 +1633,12 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # ========== PAYMENT ACTIONS ==========
 
         # Create Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-payment",
             "action": "create-payment",
@@ -1720,10 +1721,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Exchange rate if payment is in different currency",
                 },
             },
-        });
+        };
 
         # Update Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-payment",
             "action": "update-payment",
@@ -1799,10 +1800,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Exchange rate if payment is in different currency",
                 },
             },
-        });
+        };
 
         # Delete Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/delete-payment",
             "action": "delete-payment",
@@ -1832,10 +1833,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "payments",
                 },
             },
-        });
+        };
 
         # Get Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/payments",
             "action": "get-payment",
@@ -1862,10 +1863,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "payments",
                 },
             },
-        });
+        };
 
         # List Payments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/payments",
             "action": "list-payments",
@@ -1921,10 +1922,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Search payments by check number, transaction ID, or other reference",
                 },
             },
-        });
+        };
 
         # Refund Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/refund-payment",
             "action": "refund-payment",
@@ -1961,12 +1962,12 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== ESTIMATE ACTIONS ==========
 
         # Create Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-estimate",
             "action": "create-estimate",
@@ -2061,10 +2062,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "ID of the PDF template to use for this estimate",
                 },
             },
-        });
+        };
 
         # Update Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-estimate",
             "action": "update-estimate",
@@ -2159,10 +2160,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "ID of the PDF template to use for this estimate",
                 },
             },
-        });
+        };
 
         # Delete Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/delete-estimate",
             "action": "delete-estimate",
@@ -2192,10 +2193,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "estimates",
                 },
             },
-        });
+        };
 
         # Get Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/estimates",
             "action": "get-estimate",
@@ -2222,10 +2223,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "estimates",
                 },
             },
-        });
+        };
 
         # List Estimates
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/estimates",
             "action": "list-estimates",
@@ -2262,10 +2263,10 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "customers",
                 },
             },
-        });
+        };
 
         # Mark Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/mark-estimate",
             "action": "mark-estimate",
@@ -2307,12 +2308,12 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== PROJECT ACTIONS ==========
 
         # Create Project
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-project",
             "action": "create-project",
@@ -2392,10 +2393,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Budget value (amount or hours depending on budget type)",
                 },
             },
-        });
+        };
 
         # Update Project
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-project",
             "action": "update-project",
@@ -2467,10 +2468,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Budget value (amount or hours depending on budget type)",
                 },
             },
-        });
+        };
 
         # Get Project
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/projects",
             "action": "get-project",
@@ -2496,10 +2497,10 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Projects
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/projects",
             "action": "list-projects",
@@ -2539,10 +2540,10 @@ module ZohoInvoiceDataProvider {
                     "desc": "Search projects by name (partial match)",
                 },
             },
-        });
+        };
 
         # Mark Project
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/mark-project",
             "action": "mark-project",
@@ -2582,12 +2583,12 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== ITEM ACTIONS ==========
 
         # Create Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/create-item",
             "action": "create-item",
@@ -2659,10 +2660,10 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Update Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/update-item",
             "action": "update-item",
@@ -2727,10 +2728,10 @@ module ZohoInvoiceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Delete Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/delete-item",
             "action": "delete-item",
@@ -2759,10 +2760,10 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/items",
             "action": "get-item",
@@ -2788,10 +2789,10 @@ module ZohoInvoiceDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Items
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/items",
             "action": "list-items",
@@ -2810,12 +2811,12 @@ module ZohoInvoiceDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # ========== TRIGGER ACTIONS (POLLING) ==========
 
         # New Invoice Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/events/new-invoice",
             "action": EVENT_NEW_INVOICE,
@@ -2841,10 +2842,10 @@ module ZohoInvoiceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Contact Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/events/new-contact",
             "action": EVENT_NEW_CONTACT,
@@ -2870,10 +2871,10 @@ module ZohoInvoiceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Estimate Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/events/new-estimate",
             "action": EVENT_NEW_ESTIMATE,
@@ -2899,10 +2900,10 @@ module ZohoInvoiceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Expense Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/events/new-expense",
             "action": EVENT_NEW_EXPENSE,
@@ -2928,10 +2929,10 @@ module ZohoInvoiceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Item Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/events/new-item",
             "action": EVENT_NEW_ITEM,
@@ -2957,10 +2958,10 @@ module ZohoInvoiceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Project Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInvoiceDataProvider::AppName,
             "path": "/events/new-project",
             "action": EVENT_NEW_PROJECT,
@@ -2986,7 +2987,8 @@ module ZohoInvoiceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

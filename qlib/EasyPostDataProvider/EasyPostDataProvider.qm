@@ -36,7 +36,7 @@
 # do not require child data providers to be present
 %no-child-restrictions
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo
 %requires EasyPostRestClient
@@ -96,7 +96,8 @@ module EasyPostDataProvider {
         DataProviderActionCatalog::registerLazyAppActions(EasyPostDataProvider::AppName, sub () {
             # ========== ADDRESS ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            list<hash<DataProviderActionInfo>> actions = ();
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/addresses",
                 "action": "list-addresses",
@@ -109,9 +110,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostAddressList", new EasyPostAddressType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-address",
                 "action": "create-address",
@@ -123,9 +124,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateAddressDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateAddressDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateAddressRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-address",
                 "action": "get-address",
@@ -139,9 +140,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetAddressDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetAddressDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetAddressRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/verify-address",
                 "action": "verify-address",
@@ -153,9 +154,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostVerifyAddressDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostVerifyAddressDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostVerifyAddressRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-and-verify-address",
                 "action": "create-and-verify-address",
@@ -167,11 +168,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateAndVerifyAddressDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateAndVerifyAddressDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateAddressRequestDataType::Fields),
-            });
+            };
 
             # ========== PARCEL ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-parcel",
                 "action": "get-parcel",
@@ -185,9 +186,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetParcelDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetParcelDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetParcelRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-parcel",
                 "action": "create-parcel",
@@ -199,11 +200,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateParcelDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateParcelDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateParcelRequestDataType::Fields),
-            });
+            };
 
             # ========== SHIPMENT ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/shipments",
                 "action": "list-shipments",
@@ -216,9 +217,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostShipmentList", new EasyPostShipmentType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-shipment",
                 "action": "create-shipment",
@@ -231,9 +232,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateShipmentDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateShipmentDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateShipmentRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-shipment",
                 "action": "get-shipment",
@@ -247,9 +248,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetShipmentDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetShipmentDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetShipmentRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/buy-shipment",
                 "action": "buy-shipment",
@@ -261,9 +262,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostBuyShipmentDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostBuyShipmentDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostBuyShipmentRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/refund-shipment",
                 "action": "refund-shipment",
@@ -275,9 +276,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostRefundShipmentDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostRefundShipmentDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostRefundShipmentRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-shipment-label",
                 "action": "get-shipment-label",
@@ -290,9 +291,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetShipmentLabelDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetShipmentLabelDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetShipmentLabelRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-shipment-smartrates",
                 "action": "get-shipment-smartrates",
@@ -310,9 +311,9 @@ module EasyPostDataProvider {
                 },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(
                     EasyPostGetShipmentSmartratesRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/rerate-shipment",
                 "action": "rerate-shipment",
@@ -324,9 +325,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostRerateShipmentDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostRerateShipmentDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostRerateShipmentRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/insure-shipment",
                 "action": "insure-shipment",
@@ -338,11 +339,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostInsureShipmentDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostInsureShipmentDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostInsureShipmentRequestDataType::Fields),
-            });
+            };
 
             # ========== TRACKER ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/trackers",
                 "action": "list-trackers",
@@ -355,9 +356,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostTrackerList", new EasyPostTrackerType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-tracker",
                 "action": "create-tracker",
@@ -369,9 +370,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateTrackerDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateTrackerDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateTrackerRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-tracker",
                 "action": "get-tracker",
@@ -385,9 +386,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetTrackerDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetTrackerDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetTrackerRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/delete-tracker",
                 "action": "delete-tracker",
@@ -399,9 +400,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostDeleteTrackerDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostDeleteTrackerDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostDeleteTrackerRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/bulk-create-trackers",
                 "action": "bulk-create-trackers",
@@ -415,11 +416,11 @@ module EasyPostDataProvider {
                     return AbstractDataProviderType::get(AutoHashOrNothingType);
                 },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostBulkCreateTrackersRequestDataType::Fields),
-            });
+            };
 
             # ========== INSURANCE ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/insurances",
                 "action": "list-insurances",
@@ -432,9 +433,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostInsuranceList", new EasyPostInsuranceType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-insurance",
                 "action": "create-insurance",
@@ -446,9 +447,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateInsuranceDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateInsuranceDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateInsuranceRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-insurance",
                 "action": "get-insurance",
@@ -461,9 +462,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetInsuranceDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetInsuranceDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetInsuranceRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/refund-insurance",
                 "action": "refund-insurance",
@@ -475,11 +476,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostRefundInsuranceDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostRefundInsuranceDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostRefundInsuranceRequestDataType::Fields),
-            });
+            };
 
             # ========== PICKUP ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/pickups",
                 "action": "list-pickups",
@@ -492,9 +493,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostPickupList", new EasyPostPickupType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-pickup",
                 "action": "create-pickup",
@@ -506,9 +507,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreatePickupDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreatePickupDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreatePickupRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-pickup",
                 "action": "get-pickup",
@@ -521,7 +522,7 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetPickupDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetPickupDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetPickupRequestDataType::Fields),
-            });
+            };
 
             # pickup_id drives carrier dropdown via pickup_rates; has_dependents/on_change are not
             # propagated by getActionOptionFromFields() — augment manually.
@@ -530,7 +531,7 @@ module EasyPostDataProvider {
                     DataProviderActionCatalog::getActionOptionFromFields(
                         EasyPostBuyPickupRequestDataType::Fields);
                 opts.pickup_id += {"has_dependents": True, "on_change": ("refetch",)};
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push actions, <DataProviderActionInfo>{
                     "app": EasyPostDataProvider::AppName,
                     "path": "/buy-pickup",
                     "action": "buy-pickup",
@@ -542,10 +543,10 @@ module EasyPostDataProvider {
                     "data_provider_info": EasyPostBuyPickupDataProvider::ProviderInfo,
                     "get_output_type": AbstractDataProviderType sub () { return EasyPostBuyPickupDataProvider::ResponseType; },
                     "options": opts,
-                });
+                };
             }
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/cancel-pickup",
                 "action": "cancel-pickup",
@@ -557,11 +558,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCancelPickupDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCancelPickupDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCancelPickupRequestDataType::Fields),
-            });
+            };
 
             # ========== ORDER ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-order",
                 "action": "get-order",
@@ -574,9 +575,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetOrderDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetOrderDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetOrderRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-order",
                 "action": "create-order",
@@ -588,7 +589,7 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateOrderDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateOrderDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateOrderRequestDataType::Fields),
-            });
+            };
 
             # order_id drives carrier dropdown via order rates; has_dependents/on_change are not
             # propagated by getActionOptionFromFields() — augment manually.
@@ -597,7 +598,7 @@ module EasyPostDataProvider {
                     DataProviderActionCatalog::getActionOptionFromFields(
                         EasyPostBuyOrderRequestDataType::Fields);
                 opts.order_id += {"has_dependents": True, "on_change": ("refetch",)};
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push actions, <DataProviderActionInfo>{
                     "app": EasyPostDataProvider::AppName,
                     "path": "/buy-order",
                     "action": "buy-order",
@@ -609,12 +610,12 @@ module EasyPostDataProvider {
                     "data_provider_info": EasyPostBuyOrderDataProvider::ProviderInfo,
                     "get_output_type": AbstractDataProviderType sub () { return EasyPostBuyOrderDataProvider::ResponseType; },
                     "options": opts,
-                });
+                };
             }
 
             # ========== CUSTOMS INFO / CUSTOMS ITEM ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-customs-info",
                 "action": "get-customs-info",
@@ -627,9 +628,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetCustomsInfoDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetCustomsInfoDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetCustomsInfoRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-customs-info",
                 "action": "create-customs-info",
@@ -641,9 +642,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateCustomsInfoDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateCustomsInfoDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateCustomsInfoRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-customs-item",
                 "action": "get-customs-item",
@@ -656,9 +657,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetCustomsItemDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetCustomsItemDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetCustomsItemRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-customs-item",
                 "action": "create-customs-item",
@@ -670,11 +671,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateCustomsItemDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateCustomsItemDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateCustomsItemRequestDataType::Fields),
-            });
+            };
 
             # ========== REFUND ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/refunds",
                 "action": "list-refunds",
@@ -687,9 +688,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostRefundList", new EasyPostRefundType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-refund",
                 "action": "create-refund",
@@ -703,9 +704,9 @@ module EasyPostDataProvider {
                     return new ListDataType("EasyPostCreateRefundResultList", new EasyPostRefundType(), True);
                 },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateRefundRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-refund",
                 "action": "get-refund",
@@ -718,11 +719,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetRefundDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetRefundDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetRefundRequestDataType::Fields),
-            });
+            };
 
             # ========== BATCH ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/batches",
                 "action": "list-batches",
@@ -735,9 +736,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostBatchList", new EasyPostBatchType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-batch",
                 "action": "create-batch",
@@ -749,9 +750,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateBatchDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateBatchDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateBatchRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-batch",
                 "action": "get-batch",
@@ -764,9 +765,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetBatchDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetBatchDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetBatchRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/batch-add-shipments",
                 "action": "batch-add-shipments",
@@ -778,9 +779,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostBatchAddShipmentsDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostBatchAddShipmentsDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostBatchAddShipmentsRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/batch-remove-shipments",
                 "action": "batch-remove-shipments",
@@ -792,9 +793,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostBatchRemoveShipmentsDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostBatchRemoveShipmentsDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostBatchRemoveShipmentsRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/batch-buy",
                 "action": "batch-buy",
@@ -806,9 +807,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostBatchBuyDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostBatchBuyDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostBatchBuyRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/batch-label",
                 "action": "batch-label",
@@ -820,9 +821,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostBatchLabelDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostBatchLabelDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostBatchLabelRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/batch-scan-form",
                 "action": "batch-scan-form",
@@ -834,11 +835,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostBatchScanFormDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostBatchScanFormDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostBatchScanFormRequestDataType::Fields),
-            });
+            };
 
             # ========== WEBHOOK ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/webhooks",
                 "action": "list-webhooks",
@@ -851,9 +852,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostWebhookList", new EasyPostWebhookType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-webhook",
                 "action": "get-webhook",
@@ -866,9 +867,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetWebhookDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetWebhookDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetWebhookRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-webhook",
                 "action": "create-webhook",
@@ -880,9 +881,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostCreateWebhookDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateWebhookDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostCreateWebhookRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/update-webhook",
                 "action": "update-webhook",
@@ -894,9 +895,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostUpdateWebhookDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostUpdateWebhookDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostUpdateWebhookRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/delete-webhook",
                 "action": "delete-webhook",
@@ -908,11 +909,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostDeleteWebhookDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostDeleteWebhookDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostDeleteWebhookRequestDataType::Fields),
-            });
+            };
 
             # ========== EVENT ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events-list",
                 "action": "list-events",
@@ -926,9 +927,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostEventList", new EasyPostEventType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-event",
                 "action": "get-event",
@@ -941,9 +942,9 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetEventDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetEventRequestDataType::Fields),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/list-event-payloads",
                 "action": "list-event-payloads",
@@ -956,7 +957,7 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetEventPayloadsDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetEventPayloadsDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetEventPayloadsRequestDataType::Fields),
-            });
+            };
 
             # event_id drives payload_id dropdown; has_dependents/on_change are not
             # propagated by getActionOptionFromFields() — augment manually.
@@ -965,7 +966,7 @@ module EasyPostDataProvider {
                     DataProviderActionCatalog::getActionOptionFromFields(
                         EasyPostGetEventPayloadRequestDataType::Fields);
                 opts.event_id += {"has_dependents": True, "on_change": ("refetch",)};
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push actions, <DataProviderActionInfo>{
                     "app": EasyPostDataProvider::AppName,
                     "path": "/get-event-payload",
                     "action": "get-event-payload",
@@ -978,12 +979,12 @@ module EasyPostDataProvider {
                     "data_provider_info": EasyPostGetEventPayloadDataProvider::ProviderInfo,
                     "get_output_type": AbstractDataProviderType sub () { return EasyPostGetEventPayloadDataProvider::ResponseType; },
                     "options": opts,
-                });
+                };
             }
 
             # ========== CARRIER ACCOUNT ACTIONS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/carrier-accounts",
                 "action": "list-carrier-accounts",
@@ -996,9 +997,9 @@ module EasyPostDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new ListDataType("EasyPostCarrierAccountList", new EasyPostCarrierAccountType(), True);
                 },
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/get-carrier-account",
                 "action": "get-carrier-account",
@@ -1011,7 +1012,7 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostGetCarrierAccountDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostGetCarrierAccountDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostGetCarrierAccountRequestDataType::Fields),
-            });
+            };
 
             # `type` controls the shape of `credentials`/`test_credentials`; mark it as
             # structural_determinate + on_change refetch so the UI re-fetches the request type
@@ -1023,7 +1024,7 @@ module EasyPostDataProvider {
                 "structural_determinate": True,
                 "on_change": ("refetch",),
             };
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/create-carrier-account",
                 "action": "create-carrier-account",
@@ -1037,7 +1038,7 @@ module EasyPostDataProvider {
                 "data_dependent_options": True,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostCreateCarrierAccountDataProvider::ResponseType; },
                 "options": create_carrier_account_opts,
-            });
+            };
 
             # Selecting a carrier_account_id triggers a refetch so the credentials fields can be typed
             # for the chosen account's carrier.
@@ -1048,7 +1049,7 @@ module EasyPostDataProvider {
                 "structural_determinate": True,
                 "on_change": ("refetch",),
             };
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/update-carrier-account",
                 "action": "update-carrier-account",
@@ -1062,9 +1063,9 @@ module EasyPostDataProvider {
                 "data_dependent_options": True,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostUpdateCarrierAccountDataProvider::ResponseType; },
                 "options": update_carrier_account_opts,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/delete-carrier-account",
                 "action": "delete-carrier-account",
@@ -1076,11 +1077,11 @@ module EasyPostDataProvider {
                 "data_provider_info": EasyPostDeleteCarrierAccountDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return EasyPostDeleteCarrierAccountDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(EasyPostDeleteCarrierAccountRequestDataType::Fields),
-            });
+            };
 
             # ========== EVENT (TRIGGER) PROVIDERS ==========
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-tracker-created",
                 "action": "watch-tracker-created",
@@ -1091,9 +1092,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchTrackerCreatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventTrackerCreated,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-tracker-updated",
                 "action": "watch-tracker-updated",
@@ -1104,9 +1105,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchTrackerUpdatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventTrackerUpdated,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-batch-created",
                 "action": "watch-batch-created",
@@ -1117,9 +1118,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchBatchCreatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventBatchCreated,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-batch-updated",
                 "action": "watch-batch-updated",
@@ -1130,9 +1131,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchBatchUpdatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventBatchUpdated,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-insurance-purchased",
                 "action": "watch-insurance-purchased",
@@ -1143,9 +1144,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchInsurancePurchasedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventInsurancePurchased,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-refund-successful",
                 "action": "watch-refund-successful",
@@ -1156,9 +1157,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchRefundSuccessfulEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventRefundSuccessful,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-shipment-invoice-created",
                 "action": "watch-shipment-invoice-created",
@@ -1169,9 +1170,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchShipmentInvoiceCreatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventShipmentInvoiceCreated,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-payment-completed",
                 "action": "watch-payment-completed",
@@ -1182,9 +1183,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchPaymentCompletedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventPaymentCompleted,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-payment-failed",
                 "action": "watch-payment-failed",
@@ -1195,9 +1196,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchPaymentFailedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventPaymentFailed,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-payment-created",
                 "action": "watch-payment-created",
@@ -1209,9 +1210,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchPaymentCreatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventPaymentCreated,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-insurance-cancelled",
                 "action": "watch-insurance-cancelled",
@@ -1223,9 +1224,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchInsuranceCancelledEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventInsuranceCancelled,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-shipment-invoice-updated",
                 "action": "watch-shipment-invoice-updated",
@@ -1237,9 +1238,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchShipmentInvoiceUpdatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventShipmentInvoiceUpdated,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-scan-form-created",
                 "action": "watch-scan-form-created",
@@ -1251,9 +1252,9 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchScanFormCreatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventScanFormCreated,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": EasyPostDataProvider::AppName,
                 "path": "/events/watch-scan-form-updated",
                 "action": "watch-scan-form-updated",
@@ -1265,7 +1266,8 @@ module EasyPostDataProvider {
                 "action_code": DPAT_EVENT,
                 "data_provider_info": EasyPostWatchScanFormUpdatedEventDataProvider::ProviderInfo,
                 "action_val": EasyPostDataProvider::EventScanFormUpdated,
-            });
+            };
+            DataProviderActionCatalog::registerActions(actions);
         });
     };
 }

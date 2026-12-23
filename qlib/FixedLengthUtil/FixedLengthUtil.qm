@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 
 %requires Util
-%requires(reexport) DataProvider >= 3.14
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FileLocationHandler
 
 %modern
@@ -58,7 +58,8 @@ module FixedLengthUtil {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": FixedLengthUtil::AppName,
             "path": "/",
             "action": "read",
@@ -79,8 +80,8 @@ module FixedLengthUtil {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": FixedLengthUtil::AppName,
             "path": "/",
             "action": "write",
@@ -101,7 +102,8 @@ module FixedLengthUtil {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

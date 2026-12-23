@@ -93,7 +93,8 @@ module DataProvider {
         });
 
         # register filter-records action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "filter-records",
@@ -138,10 +139,10 @@ module DataProvider {
                     "default_view": UiOptionView::Expression,
                 }
             ),
-        });
+        };
 
         # register select-fields action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "select-fields",
@@ -162,10 +163,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register set-fields action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "set-fields",
@@ -185,10 +186,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register remove-fields action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "remove-fields",
@@ -208,10 +209,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register search-replace action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "search-replace",
@@ -235,10 +236,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register record-limit action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "record-limit",
@@ -258,10 +259,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register running-stats action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "running-stats",
@@ -285,10 +286,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register moving-average action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "moving-average",
@@ -312,10 +313,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register trend-analysis action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "trend-analysis",
@@ -341,10 +342,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register anomaly-detection action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "anomaly-detection",
@@ -368,10 +369,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register percentile action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "percentile",
@@ -399,10 +400,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register correlation action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "correlation",
@@ -425,10 +426,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register cross-correlation action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "cross-correlation",
@@ -455,10 +456,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register histogram action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "histogram",
@@ -484,10 +485,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register rate-of-change action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "rate-of-change",
@@ -513,10 +514,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register ewma-control-chart action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "ewma-control-chart",
@@ -545,10 +546,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register seasonality-detection action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "seasonality-detection",
@@ -577,10 +578,10 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register group-by action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": QoreApp::AppName,
             "path": "/",
             "action": "group-by",
@@ -607,7 +608,8 @@ module DataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

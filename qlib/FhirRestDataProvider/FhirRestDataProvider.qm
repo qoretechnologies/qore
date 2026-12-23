@@ -421,9 +421,9 @@ namespace Priv {
         throw "FHIR-DATA-PROVIDER-ERROR", sprintf("unsupported generated resource operation: %y", operation);
     }
 
-    # the generated actions are registered in one list, so that the types that they share are published together, in
-    # one walk (qore#6947)
-    sub registerGeneratedResourceActions() {
+    # returns the generated actions so priv_init() can register them together with the hand-written actions in one
+    # batch (qore#6947, qore#8974)
+    list<hash<DataProviderActionInfo>> sub getGeneratedResourceActions() {
         list<hash<DataProviderActionInfo>> batch = ();
         foreach string resource_type in (FhirRestDataProvider::FhirR4GeneratedResourceTypeList) {
             string path_name = resource_type.lwr();
@@ -444,7 +444,7 @@ namespace Priv {
                 };
             }
         }
-        DataProviderActionCatalog::registerActions(batch);
+        return batch;
     }
 
     sub priv_init() {
@@ -479,7 +479,8 @@ namespace Priv {
             "logo_mime_type": MimeTypeSvg,
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/metadata/capability-statement",
             "action": "get-capability-statement",
@@ -490,9 +491,9 @@ namespace Priv {
             "mutates_state": False,
             "options": {},
             "output_type": FhirRestDataProvider::FhirCapabilityStatementDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/metadata/smart-configuration",
             "action": "get-smart-configuration",
@@ -504,9 +505,9 @@ namespace Priv {
             "mutates_state": False,
             "options": {},
             "output_type": FhirRestDataProvider::FhirSmartConfigurationDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/read",
             "action": "read-resource",
@@ -522,9 +523,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirResourceDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/search",
             "action": "search-resources",
@@ -545,9 +546,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirBundleDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/search-all",
             "action": "search-all-resources",
@@ -568,9 +569,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirBundleDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/create",
             "action": "create-resource",
@@ -590,9 +591,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirRestResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/submit-bundle",
             "action": "submit-bundle",
@@ -609,9 +610,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirRestResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/update",
             "action": "update-resource",
@@ -631,9 +632,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirRestResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/conditional-update",
             "action": "conditional-update-resource",
@@ -648,9 +649,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirRestResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/patch",
             "action": "patch-resource",
@@ -670,9 +671,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirRestResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/delete",
             "action": "delete-resource",
@@ -692,9 +693,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirRestResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/resources/validate",
             "action": "validate-resource",
@@ -716,9 +717,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirOperationOutcomeDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/terminology/validate-code",
             "action": "validate-code",
@@ -735,9 +736,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirParametersDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/terminology/lookup-code",
             "action": "lookup-code",
@@ -755,9 +756,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirParametersDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/terminology/translate-code",
             "action": "translate-code",
@@ -774,9 +775,9 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirParametersDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FhirRestDataProvider::AppName,
             "path": "/terminology/expand-value-set",
             "action": "expand-value-set",
@@ -797,8 +798,8 @@ namespace Priv {
                 },
             ),
             "output_type": FhirRestDataProvider::FhirResourceDataType,
-        });
-
-        registerGeneratedResourceActions();
+        };
+        actions += getGeneratedResourceActions();
+        DataProviderActionCatalog::registerActions(actions);
     }
 }

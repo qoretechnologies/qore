@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
 %requires RestClientIo
@@ -79,7 +79,8 @@ module SalesforceRestDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "create",
@@ -97,9 +98,9 @@ module SalesforceRestDataProvider {
             "action_code": DPAT_CREATE,
             "data_dependent_options": True,
             "data_provider_info": SalesforceRestObjectDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "find_single",
@@ -117,9 +118,9 @@ module SalesforceRestDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "data_dependent_options": True,
             "data_provider_info": SalesforceRestObjectDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "find",
@@ -137,9 +138,9 @@ module SalesforceRestDataProvider {
             "action_code": DPAT_FIND,
             "data_dependent_options": True,
             "data_provider_info": SalesforceRestObjectDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "update",
@@ -157,9 +158,9 @@ module SalesforceRestDataProvider {
             "action_code": DPAT_UPDATE,
             "data_dependent_options": True,
             "data_provider_info": SalesforceRestObjectDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "upsert",
@@ -177,9 +178,9 @@ module SalesforceRestDataProvider {
             "action_code": DPAT_UPSERT,
             "data_dependent_options": True,
             "data_provider_info": SalesforceRestObjectDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SalesforceRestDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "delete",
@@ -197,7 +198,8 @@ module SalesforceRestDataProvider {
             "action_code": DPAT_DELETE,
             "data_dependent_options": True,
             "data_provider_info": SalesforceRestObjectDataProvider::ProviderInfo,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

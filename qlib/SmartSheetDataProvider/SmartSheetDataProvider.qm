@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) SmartSheetRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -76,7 +76,8 @@ module SmartSheetDataProvider {
         # ========== SHEET ACTIONS ==========
 
         # Create Sheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/sheets/create",
             "action": "create-sheet",
@@ -91,10 +92,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetCreateSheetRequestDataType::Fields),
-        });
+        };
 
         # Update Sheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/sheets/update",
             "action": "update-sheet",
@@ -109,10 +110,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetUpdateSheetRequestDataType::Fields),
-        });
+        };
 
         # Delete Sheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/sheets/delete",
             "action": "delete-sheet",
@@ -125,10 +126,10 @@ module SmartSheetDataProvider {
             "output_type": AbstractDataProviderType::get(AutoHashType),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetDeleteSheetRequestDataType::Fields),
-        });
+        };
 
         # List Sheets
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/sheets",
             "action": "list-sheets",
@@ -146,12 +147,12 @@ module SmartSheetDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== WORKSPACE ACTIONS ==========
 
         # Create Workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/workspaces/create",
             "action": "create-workspace",
@@ -166,10 +167,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetCreateWorkspaceRequestDataType::Fields),
-        });
+        };
 
         # Update Workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/workspaces/update",
             "action": "update-workspace",
@@ -184,10 +185,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetUpdateWorkspaceRequestDataType::Fields),
-        });
+        };
 
         # Delete Workspace
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/workspaces/delete",
             "action": "delete-workspace",
@@ -200,10 +201,10 @@ module SmartSheetDataProvider {
             "output_type": AbstractDataProviderType::get(AutoHashType),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetDeleteWorkspaceRequestDataType::Fields),
-        });
+        };
 
         # List Workspaces
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/workspaces",
             "action": "list-workspaces",
@@ -221,12 +222,12 @@ module SmartSheetDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== FOLDER ACTIONS ==========
 
         # Create Folder
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/folders/create",
             "action": "create-folder",
@@ -241,10 +242,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetCreateFolderRequestDataType::Fields),
-        });
+        };
 
         # Update Folder
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/folders/update",
             "action": "update-folder",
@@ -259,10 +260,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetUpdateFolderRequestDataType::Fields),
-        });
+        };
 
         # Delete Folder
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/folders/delete",
             "action": "delete-folder",
@@ -275,10 +276,10 @@ module SmartSheetDataProvider {
             "output_type": AbstractDataProviderType::get(AutoHashType),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetDeleteFolderRequestDataType::Fields),
-        });
+        };
 
         # List Folders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/folders",
             "action": "list-folders",
@@ -296,12 +297,12 @@ module SmartSheetDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== REPORT ACTIONS ==========
 
         # List Reports
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/reports",
             "action": "list-reports",
@@ -319,12 +320,12 @@ module SmartSheetDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== USER ACTIONS ==========
 
         # Create User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/users/create",
             "action": "create-user",
@@ -339,10 +340,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetCreateUserRequestDataType::Fields),
-        });
+        };
 
         # Update User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/users/update",
             "action": "update-user",
@@ -357,10 +358,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetUpdateUserRequestDataType::Fields),
-        });
+        };
 
         # Delete User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/users/delete",
             "action": "delete-user",
@@ -373,10 +374,10 @@ module SmartSheetDataProvider {
             "output_type": AbstractDataProviderType::get(AutoHashType),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetDeleteUserRequestDataType::Fields),
-        });
+        };
 
         # List Users
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/users",
             "action": "list-users",
@@ -400,12 +401,12 @@ module SmartSheetDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== GROUP ACTIONS ==========
 
         # Create Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/groups/create",
             "action": "create-group",
@@ -420,10 +421,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetCreateGroupRequestDataType::Fields),
-        });
+        };
 
         # Update Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/groups/update",
             "action": "update-group",
@@ -438,10 +439,10 @@ module SmartSheetDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetUpdateGroupRequestDataType::Fields),
-        });
+        };
 
         # Delete Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/groups/delete",
             "action": "delete-group",
@@ -454,10 +455,10 @@ module SmartSheetDataProvider {
             "output_type": AbstractDataProviderType::get(AutoHashType),
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SmartSheetDeleteGroupRequestDataType::Fields),
-        });
+        };
 
         # List Groups
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/groups",
             "action": "list-groups",
@@ -475,12 +476,12 @@ module SmartSheetDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== ROW ACTIONS ==========
 
         # Create Row
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/sheets/{sheet}",
             "action": "create-row",
@@ -501,10 +502,10 @@ module SmartSheetDataProvider {
                 },
             },
             "data_provider_info": SmartSheetSheetDataProvider::ProviderInfo,
-        });
+        };
 
         # Find Rows
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/sheets/{sheet}",
             "action": "find-rows",
@@ -525,10 +526,10 @@ module SmartSheetDataProvider {
                 },
             },
             "data_provider_info": SmartSheetSheetDataProvider::ProviderInfo,
-        });
+        };
 
         # Update Rows
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/sheets/{sheet}",
             "action": "update-rows",
@@ -549,10 +550,10 @@ module SmartSheetDataProvider {
                 },
             },
             "data_provider_info": SmartSheetSheetDataProvider::ProviderInfo,
-        });
+        };
 
         # Delete Rows
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/sheets/{sheet}",
             "action": "delete-rows",
@@ -571,12 +572,12 @@ module SmartSheetDataProvider {
                 },
             },
             "data_provider_info": SmartSheetSheetDataProvider::ProviderInfo,
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
         # Sheet Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/events/" + EVENT_SHEET_UPDATED,
             "action": EVENT_SHEET_UPDATED,
@@ -586,10 +587,10 @@ module SmartSheetDataProvider {
             "desc": "Fires when a sheet is updated in the Smartsheet account",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SHEET_UPDATED,
-        });
+        };
 
         # Row Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/events/" + EVENT_ROW_CREATED,
             "action": EVENT_ROW_CREATED,
@@ -599,10 +600,10 @@ module SmartSheetDataProvider {
             "desc": "Fires when a new row is created in a Smartsheet sheet",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ROW_CREATED,
-        });
+        };
 
         # Row Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/events/" + EVENT_ROW_UPDATED,
             "action": EVENT_ROW_UPDATED,
@@ -612,10 +613,10 @@ module SmartSheetDataProvider {
             "desc": "Fires when a row is updated in a Smartsheet sheet",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ROW_UPDATED,
-        });
+        };
 
         # Row Deleted
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SmartSheetDataProvider::AppName,
             "path": "/events/" + EVENT_ROW_DELETED,
             "action": EVENT_ROW_DELETED,
@@ -625,7 +626,8 @@ module SmartSheetDataProvider {
             "desc": "Fires when a row is deleted from a Smartsheet sheet",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ROW_DELETED,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

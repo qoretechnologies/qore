@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) WooCommerceRestClient
 %requires json
 %requires Logger >= 1.5
@@ -81,7 +81,8 @@ module WooCommerceDataProvider {
             # ==========================================
 
             # 1. list-orders (DPAT_FIND)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            list<hash<DataProviderActionInfo>> actions = ();
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/orders",
                 "action": "list-orders",
@@ -217,10 +218,10 @@ module WooCommerceDataProvider {
                         "ref_data": "orders",
                     },
                 },
-            });
+            };
 
             # 2. get-order (DPAT_FIND_SINGLE)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/orders",
                 "action": "get-order",
@@ -241,10 +242,10 @@ module WooCommerceDataProvider {
                         "ref_data": "orders",
                     },
                 },
-            });
+            };
 
             # 3. create-order (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-order",
                 "action": "create-order",
@@ -256,10 +257,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateOrderDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateOrderDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateOrderRequestDataType::Fields),
-            });
+            };
 
             # 4. update-order (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-order",
                 "action": "update-order",
@@ -271,10 +272,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateOrderDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateOrderDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateOrderRequestDataType::Fields),
-            });
+            };
 
             # 5. delete-order (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-order",
                 "action": "delete-order",
@@ -287,10 +288,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteOrderDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteOrderDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteOrderRequestDataType::Fields),
-            });
+            };
 
             # 6. update-order-status (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-order-status",
                 "action": "update-order-status",
@@ -311,10 +312,10 @@ module WooCommerceDataProvider {
                         "allowed_values": OrderStatusAllowedValues,
                     },
                 },
-            });
+            };
 
             # 7. create-order-note (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-order-note",
                 "action": "create-order-note",
@@ -326,10 +327,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateOrderNoteDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateOrderNoteDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateOrderNoteRequestDataType::Fields),
-            });
+            };
 
             # 8. list-order-notes (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/list-order-notes",
                 "action": "list-order-notes",
@@ -342,10 +343,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceListOrderNotesDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceListOrderNotesDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceListOrderNotesRequestDataType::Fields),
-            });
+            };
 
             # 9. delete-order-note (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-order-note",
                 "action": "delete-order-note",
@@ -357,10 +358,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteOrderNoteDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteOrderNoteDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteOrderNoteRequestDataType::Fields),
-            });
+            };
 
             # 10. create-refund (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-refund",
                 "action": "create-refund",
@@ -372,10 +373,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateRefundDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateRefundDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateRefundRequestDataType::Fields),
-            });
+            };
 
             # 11. list-refunds (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/list-refunds",
                 "action": "list-refunds",
@@ -388,14 +389,14 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceListRefundsDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceListRefundsDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceListRefundsRequestDataType::Fields),
-            });
+            };
 
             # ==========================================
             # PRODUCT ACTIONS (14)
             # ==========================================
 
             # 12. list-products (DPAT_FIND)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/products",
                 "action": "list-products",
@@ -586,10 +587,10 @@ module WooCommerceDataProvider {
                         "ref_data": "products",
                     },
                 },
-            });
+            };
 
             # 13. get-product (DPAT_FIND_SINGLE)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/products",
                 "action": "get-product",
@@ -610,10 +611,10 @@ module WooCommerceDataProvider {
                         "ref_data": "products",
                     },
                 },
-            });
+            };
 
             # 14. create-product (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-product",
                 "action": "create-product",
@@ -652,10 +653,10 @@ module WooCommerceDataProvider {
                         "on_change": ("refetch",),
                     },
                 },
-            });
+            };
 
             # 15. update-product (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-product",
                 "action": "update-product",
@@ -693,10 +694,10 @@ module WooCommerceDataProvider {
                         "on_change": ("refetch",),
                     },
                 },
-            });
+            };
 
             # 16. delete-product (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-product",
                 "action": "delete-product",
@@ -709,10 +710,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteProductDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteProductDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteProductRequestDataType::Fields),
-            });
+            };
 
             # 17. update-stock-quantity (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-stock-quantity",
                 "action": "update-stock-quantity",
@@ -724,10 +725,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateStockQuantityDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateStockQuantityDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateStockQuantityRequestDataType::Fields),
-            });
+            };
 
             # 18. create-variation (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-variation",
                 "action": "create-variation",
@@ -748,10 +749,10 @@ module WooCommerceDataProvider {
                         "ref_data": "products",
                     },
                 },
-            });
+            };
 
             # 19. update-variation (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-variation",
                 "action": "update-variation",
@@ -772,10 +773,10 @@ module WooCommerceDataProvider {
                         "ref_data": "products",
                     },
                 },
-            });
+            };
 
             # 20. list-variations (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/list-variations",
                 "action": "list-variations",
@@ -797,10 +798,10 @@ module WooCommerceDataProvider {
                         "ref_data": "products",
                     },
                 },
-            });
+            };
 
             # 21. create-category (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-category",
                 "action": "create-category",
@@ -812,10 +813,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateCategoryDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateCategoryDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateCategoryRequestDataType::Fields),
-            });
+            };
 
             # 22. update-category (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-category",
                 "action": "update-category",
@@ -827,10 +828,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateCategoryDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateCategoryDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateCategoryRequestDataType::Fields),
-            });
+            };
 
             # delete-category (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-category",
                 "action": "delete-category",
@@ -843,10 +844,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteCategoryDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteCategoryDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteCategoryRequestDataType::Fields),
-            });
+            };
 
             # delete-variation (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-variation",
                 "action": "delete-variation",
@@ -859,10 +860,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteVariationDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteVariationDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteVariationRequestDataType::Fields),
-            });
+            };
 
             # get-variation (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-variation",
                 "action": "get-variation",
@@ -875,10 +876,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceGetVariationDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceGetVariationDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceGetVariationRequestDataType::Fields),
-            });
+            };
 
             # 23. list-categories (DPAT_FIND)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/categories",
                 "action": "list-categories",
@@ -950,10 +951,10 @@ module WooCommerceDataProvider {
                         ),
                     },
                 },
-            });
+            };
 
             # 24. create-tag (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-tag",
                 "action": "create-tag",
@@ -965,10 +966,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateTagDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateTagDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateTagRequestDataType::Fields),
-            });
+            };
 
             # update-tag (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-tag",
                 "action": "update-tag",
@@ -980,10 +981,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateTagDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateTagDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateTagRequestDataType::Fields),
-            });
+            };
 
             # delete-tag (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-tag",
                 "action": "delete-tag",
@@ -996,10 +997,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteTagDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteTagDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteTagRequestDataType::Fields),
-            });
+            };
 
             # 25. list-tags (DPAT_FIND)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/tags",
                 "action": "list-tags",
@@ -1064,14 +1065,14 @@ module WooCommerceDataProvider {
                         ),
                     },
                 },
-            });
+            };
 
             # ==========================================
             # CUSTOMER ACTIONS (5)
             # ==========================================
 
             # 26. list-customers (DPAT_FIND)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/customers",
                 "action": "list-customers",
@@ -1141,10 +1142,10 @@ module WooCommerceDataProvider {
                         ),
                     },
                 },
-            });
+            };
 
             # 27. get-customer (DPAT_FIND_SINGLE)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/customers",
                 "action": "get-customer",
@@ -1165,10 +1166,10 @@ module WooCommerceDataProvider {
                         "ref_data": "customers",
                     },
                 },
-            });
+            };
 
             # 28. create-customer (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-customer",
                 "action": "create-customer",
@@ -1180,10 +1181,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateCustomerDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateCustomerDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateCustomerRequestDataType::Fields),
-            });
+            };
 
             # 29. update-customer (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-customer",
                 "action": "update-customer",
@@ -1195,10 +1196,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateCustomerDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateCustomerDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateCustomerRequestDataType::Fields),
-            });
+            };
 
             # 30. delete-customer (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-customer",
                 "action": "delete-customer",
@@ -1211,14 +1212,14 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteCustomerDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteCustomerDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteCustomerRequestDataType::Fields),
-            });
+            };
 
             # ==========================================
             # COUPON ACTIONS (5)
             # ==========================================
 
             # 31. list-coupons (DPAT_FIND)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/coupons",
                 "action": "list-coupons",
@@ -1293,10 +1294,10 @@ module WooCommerceDataProvider {
                         ),
                     },
                 },
-            });
+            };
 
             # 32. get-coupon (DPAT_FIND_SINGLE)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/coupons",
                 "action": "get-coupon",
@@ -1317,10 +1318,10 @@ module WooCommerceDataProvider {
                         "ref_data": "coupons",
                     },
                 },
-            });
+            };
 
             # 33. create-coupon (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-coupon",
                 "action": "create-coupon",
@@ -1332,10 +1333,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateCouponDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateCouponDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateCouponRequestDataType::Fields),
-            });
+            };
 
             # 34. update-coupon (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-coupon",
                 "action": "update-coupon",
@@ -1347,10 +1348,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateCouponDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateCouponDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateCouponRequestDataType::Fields),
-            });
+            };
 
             # 35. delete-coupon (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-coupon",
                 "action": "delete-coupon",
@@ -1363,14 +1364,14 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteCouponDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteCouponDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteCouponRequestDataType::Fields),
-            });
+            };
 
             # ==========================================
             # WEBHOOK ACTIONS (4)
             # ==========================================
 
             # 36. list-webhooks (DPAT_FIND)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/webhooks",
                 "action": "list-webhooks",
@@ -1458,10 +1459,10 @@ module WooCommerceDataProvider {
                         ),
                     },
                 },
-            });
+            };
 
             # 37. create-webhook (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-webhook",
                 "action": "create-webhook",
@@ -1473,10 +1474,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateWebhookDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateWebhookDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateWebhookRequestDataType::Fields),
-            });
+            };
 
             # 38. update-webhook (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-webhook",
                 "action": "update-webhook",
@@ -1488,10 +1489,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateWebhookDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateWebhookDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateWebhookRequestDataType::Fields),
-            });
+            };
 
             # 39. delete-webhook (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-webhook",
                 "action": "delete-webhook",
@@ -1503,14 +1504,14 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteWebhookDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteWebhookDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteWebhookRequestDataType::Fields),
-            });
+            };
 
             # ==========================================
             # REPORT ACTIONS (5)
             # ==========================================
 
             # 40. sales-report (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-sales-report",
                 "action": "get-sales-report",
@@ -1523,10 +1524,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceSalesReportDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceSalesReportDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceSalesReportRequestDataType::Fields),
-            });
+            };
 
             # 41. top-sellers-report (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-top-sellers-report",
                 "action": "get-top-sellers-report",
@@ -1539,10 +1540,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceTopSellersReportDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceTopSellersReportDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceTopSellersReportRequestDataType::Fields),
-            });
+            };
 
             # 42. orders-totals (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-orders-totals",
                 "action": "get-orders-totals",
@@ -1554,10 +1555,10 @@ module WooCommerceDataProvider {
                 "mutates_state": False,
                 "data_provider_info": WooCommerceOrdersTotalsDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceOrdersTotalsDataProvider::ResponseType; },
-            });
+            };
 
             # 43. products-totals (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-products-totals",
                 "action": "get-products-totals",
@@ -1569,10 +1570,10 @@ module WooCommerceDataProvider {
                 "mutates_state": False,
                 "data_provider_info": WooCommerceProductsTotalsDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceProductsTotalsDataProvider::ResponseType; },
-            });
+            };
 
             # 44. customers-totals (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-customers-totals",
                 "action": "get-customers-totals",
@@ -1584,14 +1585,14 @@ module WooCommerceDataProvider {
                 "mutates_state": False,
                 "data_provider_info": WooCommerceCustomersTotalsDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCustomersTotalsDataProvider::ResponseType; },
-            });
+            };
 
             # ==========================================
             # SHIPPING/TAX/SETTINGS/SYSTEM ACTIONS (7)
             # ==========================================
 
             # 45. list-shipping-zones (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/list-shipping-zones",
                 "action": "list-shipping-zones",
@@ -1603,10 +1604,10 @@ module WooCommerceDataProvider {
                 "mutates_state": False,
                 "data_provider_info": WooCommerceListShippingZonesDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceListShippingZonesDataProvider::ResponseType; },
-            });
+            };
 
             # 46. list-shipping-methods (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/list-shipping-methods",
                 "action": "list-shipping-methods",
@@ -1619,10 +1620,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceListShippingMethodsDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceListShippingMethodsDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceListShippingMethodsRequestDataType::Fields),
-            });
+            };
 
             # 47. create-tax-rate (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/create-tax-rate",
                 "action": "create-tax-rate",
@@ -1634,10 +1635,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceCreateTaxRateDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceCreateTaxRateDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceCreateTaxRateRequestDataType::Fields),
-            });
+            };
 
             # get-tax-rate (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-tax-rate",
                 "action": "get-tax-rate",
@@ -1650,10 +1651,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceGetTaxRateDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceGetTaxRateDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceGetTaxRateRequestDataType::Fields),
-            });
+            };
 
             # update-tax-rate (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-tax-rate",
                 "action": "update-tax-rate",
@@ -1665,10 +1666,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateTaxRateDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateTaxRateDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateTaxRateRequestDataType::Fields),
-            });
+            };
 
             # delete-tax-rate (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/delete-tax-rate",
                 "action": "delete-tax-rate",
@@ -1681,10 +1682,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceDeleteTaxRateDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceDeleteTaxRateDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceDeleteTaxRateRequestDataType::Fields),
-            });
+            };
 
             # 48. list-tax-rates (DPAT_FIND)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/tax-rates",
                 "action": "list-tax-rates",
@@ -1738,10 +1739,10 @@ module WooCommerceDataProvider {
                         ),
                     },
                 },
-            });
+            };
 
             # 49. get-setting (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-setting",
                 "action": "get-setting",
@@ -1754,10 +1755,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceGetSettingDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceGetSettingDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceGetSettingRequestDataType::Fields),
-            });
+            };
 
             # 50. update-setting (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/update-setting",
                 "action": "update-setting",
@@ -1769,10 +1770,10 @@ module WooCommerceDataProvider {
                 "data_provider_info": WooCommerceUpdateSettingDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceUpdateSettingDataProvider::ResponseType; },
                 "options": DataProviderActionCatalog::getActionOptionFromFields(WooCommerceUpdateSettingRequestDataType::Fields),
-            });
+            };
 
             # 51. system-status (DPAT_API)
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/get-system-status",
                 "action": "get-system-status",
@@ -1785,7 +1786,7 @@ module WooCommerceDataProvider {
                 "mutates_state": False,
                 "data_provider_info": WooCommerceSystemStatusDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return WooCommerceSystemStatusDataProvider::ResponseType; },
-            });
+            };
 
             # ==========================================
             # TRIGGER REGISTRATIONS (26 - all DPAT_EVENT)
@@ -1794,7 +1795,7 @@ module WooCommerceDataProvider {
             # ---- Built-in Webhook Triggers (15) ----
 
             # order-created
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-created",
                 "action": EVENT_ORDER_CREATED,
@@ -1807,10 +1808,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_CREATED,
                 "data_provider_info": WooCommerceOrderCreatedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-updated
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-updated",
                 "action": EVENT_ORDER_UPDATED,
@@ -1823,10 +1824,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_UPDATED,
                 "data_provider_info": WooCommerceOrderUpdatedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-deleted
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-deleted",
                 "action": EVENT_ORDER_DELETED,
@@ -1839,10 +1840,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_DELETED,
                 "data_provider_info": WooCommerceOrderDeletedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-restored
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-restored",
                 "action": EVENT_ORDER_RESTORED,
@@ -1854,10 +1855,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_RESTORED,
                 "data_provider_info": WooCommerceOrderRestoredEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # product-created
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/product-created",
                 "action": EVENT_PRODUCT_CREATED,
@@ -1869,10 +1870,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_PRODUCT_CREATED,
                 "data_provider_info": WooCommerceProductCreatedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceProductEventDataType(); },
-            });
+            };
 
             # product-updated
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/product-updated",
                 "action": EVENT_PRODUCT_UPDATED,
@@ -1884,10 +1885,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_PRODUCT_UPDATED,
                 "data_provider_info": WooCommerceProductUpdatedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceProductEventDataType(); },
-            });
+            };
 
             # product-deleted
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/product-deleted",
                 "action": EVENT_PRODUCT_DELETED,
@@ -1899,10 +1900,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_PRODUCT_DELETED,
                 "data_provider_info": WooCommerceProductDeletedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceProductEventDataType(); },
-            });
+            };
 
             # product-restored
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/product-restored",
                 "action": EVENT_PRODUCT_RESTORED,
@@ -1914,10 +1915,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_PRODUCT_RESTORED,
                 "data_provider_info": WooCommerceProductRestoredEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceProductEventDataType(); },
-            });
+            };
 
             # customer-created
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/customer-created",
                 "action": EVENT_CUSTOMER_CREATED,
@@ -1929,10 +1930,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_CUSTOMER_CREATED,
                 "data_provider_info": WooCommerceCustomerCreatedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceCustomerEventDataType(); },
-            });
+            };
 
             # customer-updated
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/customer-updated",
                 "action": EVENT_CUSTOMER_UPDATED,
@@ -1944,10 +1945,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_CUSTOMER_UPDATED,
                 "data_provider_info": WooCommerceCustomerUpdatedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceCustomerEventDataType(); },
-            });
+            };
 
             # customer-deleted
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/customer-deleted",
                 "action": EVENT_CUSTOMER_DELETED,
@@ -1959,10 +1960,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_CUSTOMER_DELETED,
                 "data_provider_info": WooCommerceCustomerDeletedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceCustomerEventDataType(); },
-            });
+            };
 
             # coupon-created
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/coupon-created",
                 "action": EVENT_COUPON_CREATED,
@@ -1974,10 +1975,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_COUPON_CREATED,
                 "data_provider_info": WooCommerceCouponCreatedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceCouponEventDataType(); },
-            });
+            };
 
             # coupon-updated
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/coupon-updated",
                 "action": EVENT_COUPON_UPDATED,
@@ -1989,10 +1990,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_COUPON_UPDATED,
                 "data_provider_info": WooCommerceCouponUpdatedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceCouponEventDataType(); },
-            });
+            };
 
             # coupon-deleted
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/coupon-deleted",
                 "action": EVENT_COUPON_DELETED,
@@ -2004,10 +2005,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_COUPON_DELETED,
                 "data_provider_info": WooCommerceCouponDeletedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceCouponEventDataType(); },
-            });
+            };
 
             # coupon-restored
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/coupon-restored",
                 "action": EVENT_COUPON_RESTORED,
@@ -2019,12 +2020,12 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_COUPON_RESTORED,
                 "data_provider_info": WooCommerceCouponRestoredEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceCouponEventDataType(); },
-            });
+            };
 
             # ---- Custom Action Triggers (11) ----
 
             # payment-complete
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/payment-complete",
                 "action": EVENT_PAYMENT_COMPLETE,
@@ -2037,10 +2038,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_PAYMENT_COMPLETE,
                 "data_provider_info": WooCommercePaymentCompleteEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-status-pending
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-status-pending",
                 "action": EVENT_ORDER_STATUS_PENDING,
@@ -2052,10 +2053,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_STATUS_PENDING,
                 "data_provider_info": WooCommerceOrderStatusPendingEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-status-processing
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-status-processing",
                 "action": EVENT_ORDER_STATUS_PROCESSING,
@@ -2067,10 +2068,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_STATUS_PROCESSING,
                 "data_provider_info": WooCommerceOrderStatusProcessingEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-status-completed
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-status-completed",
                 "action": EVENT_ORDER_STATUS_COMPLETED,
@@ -2082,10 +2083,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_STATUS_COMPLETED,
                 "data_provider_info": WooCommerceOrderStatusCompletedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-status-on-hold
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-status-on-hold",
                 "action": EVENT_ORDER_STATUS_ON_HOLD,
@@ -2097,10 +2098,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_STATUS_ON_HOLD,
                 "data_provider_info": WooCommerceOrderStatusOnHoldEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-status-refunded
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-status-refunded",
                 "action": EVENT_ORDER_STATUS_REFUNDED,
@@ -2112,10 +2113,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_STATUS_REFUNDED,
                 "data_provider_info": WooCommerceOrderStatusRefundedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-status-failed
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-status-failed",
                 "action": EVENT_ORDER_STATUS_FAILED,
@@ -2127,10 +2128,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_STATUS_FAILED,
                 "data_provider_info": WooCommerceOrderStatusFailedEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # order-status-cancelled
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/order-status-cancelled",
                 "action": EVENT_ORDER_STATUS_CANCELLED,
@@ -2142,10 +2143,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ORDER_STATUS_CANCELLED,
                 "data_provider_info": WooCommerceOrderStatusCancelledEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceOrderEventDataType(); },
-            });
+            };
 
             # add-to-cart
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/add-to-cart",
                 "action": EVENT_ADD_TO_CART,
@@ -2158,10 +2159,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_ADD_TO_CART,
                 "data_provider_info": WooCommerceAddToCartEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceAddToCartEventDataType(); },
-            });
+            };
 
             # low-stock
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/low-stock",
                 "action": EVENT_LOW_STOCK,
@@ -2174,10 +2175,10 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_LOW_STOCK,
                 "data_provider_info": WooCommerceLowStockEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceProductEventDataType(); },
-            });
+            };
 
             # no-stock
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": WooCommerceDataProvider::AppName,
                 "path": "/events/no-stock",
                 "action": EVENT_NO_STOCK,
@@ -2189,7 +2190,8 @@ module WooCommerceDataProvider {
                 "action_val": EVENT_NO_STOCK,
                 "data_provider_info": WooCommerceNoStockEventDataProvider::ProviderInfo,
                 "get_output_type": AbstractDataProviderType sub () { return new WooCommerceProductEventDataType(); },
-            });
+            };
+            DataProviderActionCatalog::registerActions(actions);
         });
     };
 }

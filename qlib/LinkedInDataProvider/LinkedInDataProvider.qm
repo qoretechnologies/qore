@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires LinkedInRestClient
 %requires RestClientIo
 
@@ -98,7 +98,8 @@ module LinkedInDataProvider {
         # --- Identity Actions ---
 
         # get-current-user
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/get-current-user",
             "action": "get-current-user",
@@ -112,12 +113,12 @@ module LinkedInDataProvider {
             "mutates_state": False,
             "groups": ("Identity",),
             "output_type": LinkedInGetCurrentUserDataProvider::ResponseType,
-        });
+        };
 
         # --- Publishing Actions ---
 
         # create-text-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/create-text-post",
             "action": "create-text-post",
@@ -141,10 +142,10 @@ module LinkedInDataProvider {
                     "disable_resharing"}
             ),
             "output_type": LinkedInCreateTextPostDataProvider::ResponseType,
-        });
+        };
 
         # create-article-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/create-article-post",
             "action": "create-article-post",
@@ -172,10 +173,10 @@ module LinkedInDataProvider {
                     "feed_distribution", "disable_resharing"}
             ),
             "output_type": LinkedInCreateArticlePostDataProvider::ResponseType,
-        });
+        };
 
         # create-image-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/create-image-post",
             "action": "create-image-post",
@@ -201,10 +202,10 @@ module LinkedInDataProvider {
                     "disable_resharing"}
             ),
             "output_type": LinkedInCreateImagePostDataProvider::ResponseType,
-        });
+        };
 
         # create-video-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/create-video-post",
             "action": "create-video-post",
@@ -232,10 +233,10 @@ module LinkedInDataProvider {
                     "disable_resharing"}
             ),
             "output_type": LinkedInCreateVideoPostDataProvider::ResponseType,
-        });
+        };
 
         # create-multi-image-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/create-multi-image-post",
             "action": "create-multi-image-post",
@@ -262,10 +263,10 @@ module LinkedInDataProvider {
                     "disable_resharing"}
             ),
             "output_type": LinkedInCreateMultiImagePostDataProvider::ResponseType,
-        });
+        };
 
         # reshare-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/reshare-post",
             "action": "reshare-post",
@@ -289,12 +290,12 @@ module LinkedInDataProvider {
                 LinkedInResharePostRequestDataType::Fields{"feed_distribution", "disable_resharing"}
             ),
             "output_type": LinkedInResharePostDataProvider::ResponseType,
-        });
+        };
 
         # --- Content Management Actions ---
 
         # update-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/update-post",
             "action": "update-post",
@@ -312,10 +313,10 @@ module LinkedInDataProvider {
                 }
             ),
             "output_type": LinkedInUpdatePostDataProvider::ResponseType,
-        });
+        };
 
         # delete-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/delete-post",
             "action": "delete-post",
@@ -333,10 +334,10 @@ module LinkedInDataProvider {
                 }
             ),
             "output_type": LinkedInDeletePostDataProvider::ResponseType,
-        });
+        };
 
         # get-post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/get-post",
             "action": "get-post",
@@ -361,12 +362,12 @@ module LinkedInDataProvider {
                 LinkedInGetPostRequestDataType::Fields{"view_context",}
             ),
             "output_type": LinkedInGetPostDataProvider::ResponseType,
-        });
+        };
 
         # --- Media Actions ---
 
         # upload-image
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/upload-image",
             "action": "upload-image",
@@ -387,10 +388,10 @@ module LinkedInDataProvider {
                 LinkedInUploadImageRequestDataType::Fields{"owner",}
             ),
             "output_type": LinkedInUploadImageDataProvider::ResponseType,
-        });
+        };
 
         # upload-video
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInDataProvider::AppName,
             "path": "/upload-video",
             "action": "upload-video",
@@ -411,7 +412,8 @@ module LinkedInDataProvider {
                 LinkedInUploadVideoRequestDataType::Fields{"owner",}
             ),
             "output_type": LinkedInUploadVideoDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

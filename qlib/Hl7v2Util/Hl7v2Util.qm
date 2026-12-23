@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 
 %requires Util
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FileLocationHandler
 
 %try-module xml >= 1.3
@@ -69,7 +69,8 @@ module Hl7v2Util {
             "groups": (DataProvider::AppGroup::DataTransformation,),
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": Hl7v2Util::AppName,
             "path": "/",
             "action": "read",
@@ -91,8 +92,8 @@ module Hl7v2Util {
                 }
             ),
             "output_type": Hl7v2ReadDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": Hl7v2Util::AppName,
             "path": "/",
             "action": "read-data",
@@ -110,8 +111,8 @@ module Hl7v2Util {
                 }
             ),
             "output_type": Hl7v2ReadDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": Hl7v2Util::AppName,
             "path": "/",
             "action": "write",
@@ -130,8 +131,8 @@ module Hl7v2Util {
                 }
             ),
             "output_type": Hl7v2WriteDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": Hl7v2Util::AppName,
             "path": "/",
             "action": "schema",
@@ -153,8 +154,8 @@ module Hl7v2Util {
                 }
             ),
             "output_type": Hl7v2SchemaDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": Hl7v2Util::AppName,
             "path": "/",
             "action": "schema-summary",
@@ -175,7 +176,8 @@ module Hl7v2Util {
                 }
             ),
             "output_type": Hl7v2SchemaDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) GoogleDataProvider
 %requires(reexport) GoogleRestClient
 
@@ -69,7 +69,8 @@ module GoogleCalendarDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleCalendarDataProvider::CalendarAppName,
             "path": "/calendars/{calendar}/events/quickAdd",
             "path_vars": {
@@ -129,9 +130,9 @@ module GoogleCalendarDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryCalendarApiName,
                     "events/quickAdd");
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleCalendarDataProvider::CalendarAppName,
             "path": "/calendars/{calendar}/events/insert",
             "path_vars": {
@@ -151,9 +152,9 @@ module GoogleCalendarDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryCalendarApiName,
                     "events/insert");
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleCalendarDataProvider::CalendarAppName,
             "path": "/calendars/{calendar}/events/update",
             "path_vars": {
@@ -173,9 +174,9 @@ module GoogleCalendarDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryCalendarApiName,
                     "events/update");
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleCalendarDataProvider::CalendarAppName,
             "path": "/calendars/{calendar}/events/delete",
             "path_vars": {
@@ -195,9 +196,9 @@ module GoogleCalendarDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryCalendarApiName,
                     "events/delete");
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleCalendarDataProvider::CalendarAppName,
             "path": "/calendars/{calendar}/events/list",
             "path_vars": {
@@ -307,9 +308,9 @@ module GoogleCalendarDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryCalendarApiName,
                     "events/list");
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleCalendarDataProvider::CalendarAppName,
             "path": "/calendars/{calendar}/events/get",
             "path_vars": {
@@ -341,9 +342,9 @@ module GoogleCalendarDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryCalendarApiName,
                     "events/get");
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleCalendarDataProvider::CalendarAppName,
             "path": "/calendarList/list",
             "action": "list-calendars",
@@ -384,7 +385,8 @@ module GoogleCalendarDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryCalendarApiName,
                     "calendarList/list");
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

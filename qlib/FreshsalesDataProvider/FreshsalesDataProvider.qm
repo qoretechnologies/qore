@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FreshsalesRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -73,7 +73,8 @@ module FreshsalesDataProvider {
         # ========== CONTACT ACTIONS ==========
 
         # Create Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/contacts/create",
             "action": "create-contact",
@@ -88,10 +89,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesCreateContactRequestDataType::Fields),
-        });
+        };
 
         # Update Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/contacts/update",
             "action": "update-contact",
@@ -106,10 +107,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesUpdateContactRequestDataType::Fields),
-        });
+        };
 
         # Delete Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/contacts/delete",
             "action": "delete-contact",
@@ -121,10 +122,10 @@ module FreshsalesDataProvider {
             "data_provider_info": FreshsalesDeleteContactDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesDeleteContactRequestDataType::Fields),
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -158,10 +159,10 @@ module FreshsalesDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -178,12 +179,12 @@ module FreshsalesDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== ACCOUNT ACTIONS ==========
 
         # Create Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/accounts/create",
             "action": "create-account",
@@ -198,10 +199,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesCreateAccountRequestDataType::Fields),
-        });
+        };
 
         # Update Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/accounts/update",
             "action": "update-account",
@@ -216,10 +217,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesUpdateAccountRequestDataType::Fields),
-        });
+        };
 
         # Delete Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/accounts/delete",
             "action": "delete-account",
@@ -231,10 +232,10 @@ module FreshsalesDataProvider {
             "data_provider_info": FreshsalesDeleteAccountDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesDeleteAccountRequestDataType::Fields),
-        });
+        };
 
         # List Accounts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/accounts",
             "action": "list-accounts",
@@ -262,10 +263,10 @@ module FreshsalesDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Account
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/accounts",
             "action": "get-account",
@@ -282,12 +283,12 @@ module FreshsalesDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== DEAL ACTIONS ==========
 
         # Create Deal
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/deals/create",
             "action": "create-deal",
@@ -302,10 +303,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesCreateDealRequestDataType::Fields),
-        });
+        };
 
         # Update Deal
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/deals/update",
             "action": "update-deal",
@@ -320,10 +321,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesUpdateDealRequestDataType::Fields),
-        });
+        };
 
         # Delete Deal
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/deals/delete",
             "action": "delete-deal",
@@ -335,10 +336,10 @@ module FreshsalesDataProvider {
             "data_provider_info": FreshsalesDeleteDealDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesDeleteDealRequestDataType::Fields),
-        });
+        };
 
         # List Deals
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/deals",
             "action": "list-deals",
@@ -366,10 +367,10 @@ module FreshsalesDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Deal
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/deals",
             "action": "get-deal",
@@ -386,12 +387,12 @@ module FreshsalesDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== TASK ACTIONS ==========
 
         # Create Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/tasks/create",
             "action": "create-task",
@@ -406,10 +407,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesCreateTaskRequestDataType::Fields),
-        });
+        };
 
         # Update Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/tasks/update",
             "action": "update-task",
@@ -424,10 +425,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesUpdateTaskRequestDataType::Fields),
-        });
+        };
 
         # Delete Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/tasks/delete",
             "action": "delete-task",
@@ -439,10 +440,10 @@ module FreshsalesDataProvider {
             "data_provider_info": FreshsalesDeleteTaskDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesDeleteTaskRequestDataType::Fields),
-        });
+        };
 
         # List Tasks
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/tasks",
             "action": "list-tasks",
@@ -478,10 +479,10 @@ module FreshsalesDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/tasks",
             "action": "get-task",
@@ -498,12 +499,12 @@ module FreshsalesDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== APPOINTMENT ACTIONS ==========
 
         # Create Appointment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/appointments/create",
             "action": "create-appointment",
@@ -518,10 +519,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesCreateAppointmentRequestDataType::Fields),
-        });
+        };
 
         # Update Appointment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/appointments/update",
             "action": "update-appointment",
@@ -536,10 +537,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesUpdateAppointmentRequestDataType::Fields),
-        });
+        };
 
         # Delete Appointment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/appointments/delete",
             "action": "delete-appointment",
@@ -551,10 +552,10 @@ module FreshsalesDataProvider {
             "data_provider_info": FreshsalesDeleteAppointmentDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesDeleteAppointmentRequestDataType::Fields),
-        });
+        };
 
         # List Appointments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/appointments",
             "action": "list-appointments",
@@ -586,10 +587,10 @@ module FreshsalesDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Appointment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/appointments",
             "action": "get-appointment",
@@ -606,12 +607,12 @@ module FreshsalesDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== NOTE ACTIONS ==========
 
         # Create Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/notes/create",
             "action": "create-note",
@@ -626,10 +627,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesCreateNoteRequestDataType::Fields),
-        });
+        };
 
         # Update Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/notes/update",
             "action": "update-note",
@@ -644,10 +645,10 @@ module FreshsalesDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesUpdateNoteRequestDataType::Fields),
-        });
+        };
 
         # Delete Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/notes/delete",
             "action": "delete-note",
@@ -659,12 +660,12 @@ module FreshsalesDataProvider {
             "data_provider_info": FreshsalesDeleteNoteDataProvider::ProviderInfo,
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 FreshsalesDeleteNoteRequestDataType::Fields),
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
         # New Contact Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_CONTACT,
             "action": EVENT_NEW_CONTACT,
@@ -674,10 +675,10 @@ module FreshsalesDataProvider {
             "desc": "Poll for new contacts created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
-        });
+        };
 
         # New Deal Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_DEAL,
             "action": EVENT_NEW_DEAL,
@@ -687,10 +688,10 @@ module FreshsalesDataProvider {
             "desc": "Poll for new deals created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_DEAL,
-        });
+        };
 
         # New Account Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_ACCOUNT,
             "action": EVENT_NEW_ACCOUNT,
@@ -700,10 +701,10 @@ module FreshsalesDataProvider {
             "desc": "Poll for new accounts created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_ACCOUNT,
-        });
+        };
 
         # New Task Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_TASK,
             "action": EVENT_NEW_TASK,
@@ -713,10 +714,10 @@ module FreshsalesDataProvider {
             "desc": "Poll for new tasks created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_TASK,
-        });
+        };
 
         # New Appointment Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshsalesDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_APPOINTMENT,
             "action": EVENT_NEW_APPOINTMENT,
@@ -726,7 +727,8 @@ module FreshsalesDataProvider {
             "desc": "Poll for new appointments created in Freshsales",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_APPOINTMENT,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) VoyageRestClient
 %requires RestClientIo
 %requires QoreRagTypes
@@ -76,7 +76,8 @@ module VoyageDataProvider {
         });
 
         # register create-embeddings action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": VoyageDataProvider::AppName,
             "path": "/create-embeddings",
             "action": "create-embeddings",
@@ -110,10 +111,10 @@ module VoyageDataProvider {
                 )
             ),
             "output_type": VoyageEmbeddingsDataProvider::ResponseType,
-        });
+        };
 
         # register rerank action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": VoyageDataProvider::AppName,
             "path": "/rerank",
             "action": "rerank",
@@ -148,7 +149,8 @@ module VoyageDataProvider {
                 )
             ),
             "output_type": VoyageRerankDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

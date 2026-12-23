@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) MailgunRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -83,7 +83,8 @@ module MailgunDataProvider {
         # ========== EMAIL ACTIONS ==========
 
         # Send Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/send-email",
             "action": "send-email",
@@ -109,10 +110,10 @@ module MailgunDataProvider {
                 MailgunSendEmailRequestDataType::Fields{"cc", "bcc", "o:tag", "o:tracking",
                     "o:tracking-clicks", "o:tracking-opens", "h:Reply-To"}
             ),
-        });
+        };
 
         # Validate Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/validate-email",
             "action": "validate-email",
@@ -133,12 +134,12 @@ module MailgunDataProvider {
                     "required": True,
                 }
             ),
-        });
+        };
 
         # ========== MAILING LIST ACTIONS ==========
 
         # Add Mailing List Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/add-mailing-list-member",
             "action": "add-mailing-list-member",
@@ -167,10 +168,10 @@ module MailgunDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 MailgunAddMailingListMemberRequestDataType::Fields{"name", "vars", "subscribed", "upsert"}
             ),
-        });
+        };
 
         # Get Mailing List Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/get-mailing-list-member",
             "action": "get-mailing-list-member",
@@ -198,10 +199,10 @@ module MailgunDataProvider {
                     "required": True,
                 }
             ),
-        });
+        };
 
         # Delete Mailing List Member
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/delete-mailing-list-member",
             "action": "delete-mailing-list-member",
@@ -228,10 +229,10 @@ module MailgunDataProvider {
                     "required": True,
                 }
             ),
-        });
+        };
 
         # List Mailing List Members
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/list-mailing-list-members",
             "action": "list-mailing-list-members",
@@ -269,12 +270,12 @@ module MailgunDataProvider {
                     "example_value": 100,
                 },
             },
-        });
+        };
 
         # ========== ROUTE ACTIONS ==========
 
         # Create Route
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/create-route",
             "action": "create-route",
@@ -294,10 +295,10 @@ module MailgunDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 MailgunCreateRouteRequestDataType::Fields{"priority", "description"}
             ),
-        });
+        };
 
         # List Routes
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/routes",
             "action": "list-routes",
@@ -320,12 +321,12 @@ module MailgunDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== MAILING LIST COLLECTION ACTIONS ==========
 
         # List Mailing Lists
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/mailing-lists",
             "action": "list-mailing-lists",
@@ -348,12 +349,12 @@ module MailgunDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== DOMAIN ACTIONS ==========
 
         # List Domains
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/domains",
             "action": "list-domains",
@@ -397,12 +398,12 @@ module MailgunDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== TRIGGER ACTIONS (EVENTS) ==========
 
         # Clicked Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/events/clicked",
             "action": EVENT_CLICKED,
@@ -426,10 +427,10 @@ module MailgunDataProvider {
                     "ref_data": "domains",
                 },
             },
-        });
+        };
 
         # Delivered Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/events/delivered",
             "action": EVENT_DELIVERED,
@@ -452,10 +453,10 @@ module MailgunDataProvider {
                     "ref_data": "domains",
                 },
             },
-        });
+        };
 
         # Opened Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/events/opened",
             "action": EVENT_OPENED,
@@ -479,10 +480,10 @@ module MailgunDataProvider {
                     "ref_data": "domains",
                 },
             },
-        });
+        };
 
         # Permanent Failure Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/events/permanent-fail",
             "action": EVENT_PERMANENT_FAIL,
@@ -506,10 +507,10 @@ module MailgunDataProvider {
                     "ref_data": "domains",
                 },
             },
-        });
+        };
 
         # Temporary Failure Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/events/temporary-fail",
             "action": EVENT_TEMPORARY_FAIL,
@@ -533,10 +534,10 @@ module MailgunDataProvider {
                     "ref_data": "domains",
                 },
             },
-        });
+        };
 
         # Complained Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/events/complained",
             "action": EVENT_COMPLAINED,
@@ -560,10 +561,10 @@ module MailgunDataProvider {
                     "ref_data": "domains",
                 },
             },
-        });
+        };
 
         # Unsubscribed Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MailgunDataProvider::AppName,
             "path": "/events/unsubscribed",
             "action": EVENT_UNSUBSCRIBED,
@@ -587,7 +588,8 @@ module MailgunDataProvider {
                     "ref_data": "domains",
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

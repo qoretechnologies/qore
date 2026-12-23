@@ -71,7 +71,8 @@ module CdsRestDataProvider {
             "groups": (DataProvider::AppGroup::CrmSales,),
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> dynamics_actions = ();
+        push dynamics_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::DynamicsAppName,
             "path": "/tables/{table}",
             "action": "create-record",
@@ -89,9 +90,9 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::CdsProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push dynamics_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::DynamicsAppName,
             "path": "/tables/{table}",
             "action": "find-single-record",
@@ -109,9 +110,9 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::CdsProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push dynamics_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::DynamicsAppName,
             "path": "/tables/{table}",
             "action": "find-records",
@@ -129,9 +130,9 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::CdsProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push dynamics_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::DynamicsAppName,
             "path": "/tables/{table}",
             "action": "update-records",
@@ -149,9 +150,9 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::CdsProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push dynamics_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::DynamicsAppName,
             "path": "/tables/{table}",
             "action": "delete-records",
@@ -169,10 +170,10 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::CdsProviderInfo,
-        });
+        };
 
-        # register the polling event actions in one list, so that they are published together, in one walk
-        # (qore#6947); the IDs come from the same map the child providers are built from, so an event cannot be
+        # collect the polling event actions to register together with the Dynamics actions in one list (qore#6947,
+        # qore#8974); the IDs come from the same map the child providers are built from, so an event cannot be
         # registered without being reachable
         list<hash<DataProviderActionInfo>> events = ();
         foreach hash<auto> i in (CdsEntityEvents.pairIterator()) {
@@ -200,7 +201,8 @@ module CdsRestDataProvider {
             "action_val": CdsCustomEntityWatchDataProvider::EventName,
             "groups": ("Events",),
         };
-        DataProviderActionCatalog::registerActions(events);
+        dynamics_actions += events;
+        DataProviderActionCatalog::registerActions(dynamics_actions);
 
         # Register Business Central app and actions
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
@@ -227,7 +229,8 @@ module CdsRestDataProvider {
             "groups": (DataProvider::AppGroup::AccountingErp,),
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> bc_actions = ();
+        push bc_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::BusinessCentralAppName,
             "path": "/companies/{company}/tables/{table}",
             "action": "create-record",
@@ -251,9 +254,9 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::BcProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push bc_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::BusinessCentralAppName,
             "path": "/companies/{company}/tables/{table}",
             "action": "find-single-record",
@@ -277,9 +280,9 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::BcProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push bc_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::BusinessCentralAppName,
             "path": "/companies/{company}/tables/{table}",
             "action": "find-records",
@@ -303,9 +306,9 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::BcProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push bc_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::BusinessCentralAppName,
             "path": "/companies/{company}/tables/{table}",
             "action": "update-records",
@@ -329,9 +332,9 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::BcProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push bc_actions, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::BusinessCentralAppName,
             "path": "/companies/{company}/tables/{table}",
             "action": "delete-records",
@@ -355,7 +358,8 @@ module CdsRestDataProvider {
                 },
             },
             "data_provider_info": ODataEntityDataProvider::BcProviderInfo,
-        });
+        };
+        DataProviderActionCatalog::registerActions(bc_actions);
     };
 }
 

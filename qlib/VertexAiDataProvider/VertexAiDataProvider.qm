@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) VertexAiRestClient >= 1.1
 %requires(reexport) GcpAuth
 %requires(reexport) GeminiBodyShape
@@ -87,7 +87,8 @@ module VertexAiDataProvider {
             "groups": (DataProvider::AppGroup::AiLlm,),
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": VertexAiDataProvider::AppName,
             "path": "/generate-content",
             "action": "generate-content",
@@ -113,9 +114,9 @@ module VertexAiDataProvider {
                 VertexAiGenerateContentRequestDataType::Fields - ("model", "contents")
             ),
             "output_type": VertexAiGenerateContentDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": VertexAiDataProvider::AppName,
             "path": "/embed",
             "action": "embed",
@@ -138,7 +139,8 @@ module VertexAiDataProvider {
                 VertexAiEmbedRequestDataType::Fields - ("model", "instances")
             ),
             "output_type": VertexAiEmbedDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

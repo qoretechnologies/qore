@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ElevenLabsRestClient
 %requires RestClientIo
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
@@ -81,7 +81,8 @@ module ElevenLabsDataProvider {
         # === Core AI Actions ===
 
         # text-to-speech
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/text-to-speech",
             "action": "text-to-speech",
@@ -104,10 +105,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsTextToSpeechRequestType::Fields - ("voice_id", "text", "model_id")
             ),
             "output_type": AudioResponseType,
-        });
+        };
 
         # speech-to-speech
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/speech-to-speech",
             "action": "speech-to-speech",
@@ -129,10 +130,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsSpeechToSpeechRequestType::Fields - ("voice_id", "audio", "model_id")
             ),
             "output_type": AudioResponseType,
-        });
+        };
 
         # text-to-sound-effects
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/text-to-sound-effects",
             "action": "text-to-sound-effects",
@@ -154,10 +155,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsTextToSoundEffectsRequestType::Fields - ("text", "duration_seconds")
             ),
             "output_type": AudioResponseType,
-        });
+        };
 
         # audio-isolation
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/audio-isolation",
             "action": "audio-isolation",
@@ -173,10 +174,10 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": AudioResponseType,
-        });
+        };
 
         # speech-to-text
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/speech-to-text",
             "action": "speech-to-text",
@@ -198,10 +199,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsSpeechToTextRequestType::Fields - ("audio", "language_code", "diarize")
             ),
             "output_type": ElevenLabsSpeechToTextDataProvider::ResponseType,
-        });
+        };
 
         # voice-design
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/voice-design",
             "action": "voice-design",
@@ -216,12 +217,12 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsVoiceDesignDataProvider::ResponseType,
-        });
+        };
 
         # === Voice CRUD Actions ===
 
         # list-voices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/voices",
             "action": "list-voices",
@@ -240,10 +241,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsVoicesRequestType::Fields - ("search", "voice_type")
             ),
             "output_type": ElevenLabsVoicesDataProvider::ResponseType,
-        });
+        };
 
         # get-voice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/get-voice",
             "action": "get-voice",
@@ -260,10 +261,10 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsGetVoiceDataProvider::ResponseType,
-        });
+        };
 
         # create-voice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/create-voice",
             "action": "create-voice",
@@ -284,10 +285,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsCreateVoiceRequestType::Fields - ("name", "description")
             ),
             "output_type": ElevenLabsCreateVoiceDataProvider::ResponseType,
-        });
+        };
 
         # edit-voice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/edit-voice",
             "action": "edit-voice",
@@ -308,10 +309,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsEditVoiceRequestType::Fields - ("voice_id", "name")
             ),
             "output_type": ElevenLabsEditVoiceDataProvider::ResponseType,
-        });
+        };
 
         # delete-voice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/delete-voice",
             "action": "delete-voice",
@@ -326,12 +327,12 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsDeleteVoiceDataProvider::ResponseType,
-        });
+        };
 
         # === Models ===
 
         # list-models
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/models",
             "action": "list-models",
@@ -344,12 +345,12 @@ module ElevenLabsDataProvider {
             "mutates_state": False,
             "options": {},
             "output_type": ElevenLabsModelsDataProvider::ResponseType,
-        });
+        };
 
         # === History Actions ===
 
         # list-history
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/history",
             "action": "list-history",
@@ -368,10 +369,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsHistoryRequestType::Fields - ("page_size",)
             ),
             "output_type": ElevenLabsHistoryDataProvider::ResponseType,
-        });
+        };
 
         # get-history-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/get-history-item",
             "action": "get-history-item",
@@ -388,10 +389,10 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsGetHistoryItemDataProvider::ResponseType,
-        });
+        };
 
         # delete-history-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/delete-history-item",
             "action": "delete-history-item",
@@ -406,10 +407,10 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsDeleteHistoryItemDataProvider::ResponseType,
-        });
+        };
 
         # get-history-audio
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/get-history-audio",
             "action": "get-history-audio",
@@ -426,12 +427,12 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": AudioResponseType,
-        });
+        };
 
         # === Dubbing Actions ===
 
         # create-dubbing
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/create-dubbing",
             "action": "create-dubbing",
@@ -449,10 +450,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsCreateDubbingRequestType::Fields - ("name", "source_lang", "target_lang")
             ),
             "output_type": ElevenLabsCreateDubbingDataProvider::ResponseType,
-        });
+        };
 
         # get-dubbing
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/get-dubbing",
             "action": "get-dubbing",
@@ -469,10 +470,10 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsGetDubbingDataProvider::ResponseType,
-        });
+        };
 
         # get-dubbing-audio
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/get-dubbing-audio",
             "action": "get-dubbing-audio",
@@ -489,10 +490,10 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": AudioResponseType,
-        });
+        };
 
         # delete-dubbing
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/delete-dubbing",
             "action": "delete-dubbing",
@@ -507,10 +508,10 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsDeleteDubbingDataProvider::ResponseType,
-        });
+        };
 
         # list-dubbing
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/list-dubbing",
             "action": "list-dubbing",
@@ -529,12 +530,12 @@ module ElevenLabsDataProvider {
                 ElevenLabsListDubbingRequestType::Fields - ("dubbing_status", "page_size")
             ),
             "output_type": ElevenLabsListDubbingDataProvider::ResponseType,
-        });
+        };
 
         # === Pronunciation Dictionary ===
 
         # create-pronunciation-dictionary
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/create-pronunciation-dictionary",
             "action": "create-pronunciation-dictionary",
@@ -555,10 +556,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsCreatePronunciationDictionaryRequestType::Fields - ("name", "description")
             ),
             "output_type": ElevenLabsCreatePronunciationDictionaryDataProvider::ResponseType,
-        });
+        };
 
         # list-pronunciation-dictionaries
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/list-pronunciation-dictionaries",
             "action": "list-pronunciation-dictionaries",
@@ -577,10 +578,10 @@ module ElevenLabsDataProvider {
                 ElevenLabsListPronunciationDictionariesRequestType::Fields - ("page_size",)
             ),
             "output_type": ElevenLabsListPronunciationDictionariesDataProvider::ResponseType,
-        });
+        };
 
         # get-pronunciation-dictionary
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/get-pronunciation-dictionary",
             "action": "get-pronunciation-dictionary",
@@ -597,10 +598,10 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsGetPronunciationDictionaryDataProvider::ResponseType,
-        });
+        };
 
         # add-pronunciation-rules
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElevenLabsDataProvider::AppName,
             "path": "/add-pronunciation-rules",
             "action": "add-pronunciation-rules",
@@ -616,7 +617,8 @@ module ElevenLabsDataProvider {
                 }
             ),
             "output_type": ElevenLabsAddPronunciationRulesDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -20,7 +20,7 @@
 
 %requires qore >= 2.3
 
-%requires(reexport) DataProvider >= 3.9
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FileLocationHandler
 %requires yaml
 
@@ -78,7 +78,8 @@ module YamlDocumentDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": YamlDocumentDataProvider::AppName,
             "path": "/",
             "action": "read",
@@ -107,8 +108,8 @@ module YamlDocumentDataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": YamlDocumentDataProvider::AppName,
             "path": "/",
             "action": "read-data",
@@ -137,8 +138,8 @@ module YamlDocumentDataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": YamlDocumentDataProvider::AppName,
             "path": "/",
             "action": "write",
@@ -166,8 +167,8 @@ module YamlDocumentDataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": YamlDocumentDataProvider::AppName,
             "path": "/",
             "action": "write-data",
@@ -192,7 +193,8 @@ module YamlDocumentDataProvider {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

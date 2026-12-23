@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) ConnectionProvider >= 2.2
-%requires(reexport) DataProvider >= 3.0
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) RestClientIo
 
@@ -73,7 +73,8 @@ module ElasticSearchDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ElasticSearchDataProvider::AppName,
             "path": "/index/search",
             "action": "search-index",
@@ -84,9 +85,9 @@ module ElasticSearchDataProvider {
             "mutates_state": False,
             "data_dependent_options": True,
             "output_type": ElasticSearchAcknowledgedDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElasticSearchDataProvider::AppName,
             "path": "/document/create",
             "action": "create-document",
@@ -96,9 +97,9 @@ module ElasticSearchDataProvider {
             "action_code": DPAT_API,
             "data_dependent_options": True,
             "output_type": ElasticSearchDocumentCreateResponseDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElasticSearchDataProvider::AppName,
             "path": "/document/bulk",
             "action": "bulk-operations",
@@ -108,9 +109,9 @@ module ElasticSearchDataProvider {
             "action_code": DPAT_API,
             "data_dependent_options": True,
             "output_type": ElasticSearchBulkResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElasticSearchDataProvider::AppName,
             "path": "/index/scroll-search",
             "action": "scroll-search",
@@ -121,9 +122,9 @@ module ElasticSearchDataProvider {
             # the scroll context that the search opens is ephemeral: it expires after the scroll timeout (qore#7454)
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ElasticSearchDataProvider::AppName,
             "path": "/index/aggregate",
             "action": "aggregate",
@@ -133,7 +134,8 @@ module ElasticSearchDataProvider {
             "action_code": DPAT_API,
             "mutates_state": False,
             "data_dependent_options": True,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires OneDriveRestClient
 %requires RestClientIo
 
@@ -97,7 +97,8 @@ module OneDriveDataProvider {
         # --- Drive Actions ---
 
         # get-drive-info
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/get-drive-info",
             "action": "get-drive-info",
@@ -110,12 +111,12 @@ module OneDriveDataProvider {
             "mutates_state": False,
             "groups": ("Drive",),
             "output_type": OneDriveGetDriveInfoDataProvider::ResponseType,
-        });
+        };
 
         # --- File/Folder Actions ---
 
         # search-items
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/items",
             "action": "search-items",
@@ -157,10 +158,10 @@ module OneDriveDataProvider {
                 },
             },
             "output_type": OneDriveDriveItemDataType,
-        });
+        };
 
         # get-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/get-item",
             "action": "get-item",
@@ -181,10 +182,10 @@ module OneDriveDataProvider {
                 }
             ),
             "output_type": OneDriveGetItemDataProvider::ResponseType,
-        });
+        };
 
         # create-folder
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/create-folder",
             "action": "create-folder",
@@ -204,10 +205,10 @@ module OneDriveDataProvider {
                 }
             ),
             "output_type": OneDriveCreateFolderDataProvider::ResponseType,
-        });
+        };
 
         # upload-file
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/upload-file",
             "action": "upload-file",
@@ -228,10 +229,10 @@ module OneDriveDataProvider {
                 }
             ),
             "output_type": OneDriveUploadFileDataProvider::ResponseType,
-        });
+        };
 
         # create-upload-session
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/create-upload-session",
             "action": "create-upload-session",
@@ -252,10 +253,10 @@ module OneDriveDataProvider {
                 }
             ),
             "output_type": OneDriveCreateUploadSessionDataProvider::ResponseType,
-        });
+        };
 
         # download-file
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/download-file",
             "action": "download-file",
@@ -273,10 +274,10 @@ module OneDriveDataProvider {
                 }
             ),
             "output_type": OneDriveDownloadFileDataProvider::ResponseType,
-        });
+        };
 
         # delete-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/delete-item",
             "action": "delete-item",
@@ -292,10 +293,10 @@ module OneDriveDataProvider {
                 }
             ),
             "output_type": OneDriveDeleteItemDataProvider::ResponseType,
-        });
+        };
 
         # update-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/update-item",
             "action": "update-item",
@@ -316,10 +317,10 @@ module OneDriveDataProvider {
                 }
             ),
             "output_type": OneDriveUpdateItemDataProvider::ResponseType,
-        });
+        };
 
         # copy-item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/copy-item",
             "action": "copy-item",
@@ -341,12 +342,12 @@ module OneDriveDataProvider {
                 }
             ),
             "output_type": OneDriveCopyItemDataProvider::ResponseType,
-        });
+        };
 
         # --- Sharing Actions ---
 
         # create-sharing-link
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/create-sharing-link",
             "action": "create-sharing-link",
@@ -368,12 +369,12 @@ module OneDriveDataProvider {
                 OneDriveCreateSharingLinkRequestDataType::Fields - ("id", "type", "scope")
             ),
             "output_type": OneDriveCreateSharingLinkDataProvider::ResponseType,
-        });
+        };
 
         # --- Event Actions ---
 
         # file-change event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": OneDriveDataProvider::AppName,
             "path": "/events/" + EVENT_FILE_CHANGE,
             "action": EVENT_FILE_CHANGE,
@@ -383,7 +384,8 @@ module OneDriveDataProvider {
                 "delta queries to track changes efficiently",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_FILE_CHANGE,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

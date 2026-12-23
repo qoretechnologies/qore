@@ -809,6 +809,7 @@ entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc Re
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodec
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodecEx
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodec
+entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodecs
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseType rest-schema-types
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseValues rest-schema-types
 entry frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishResponseValues rest-schema-types

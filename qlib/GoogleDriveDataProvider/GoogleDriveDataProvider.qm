@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires GoogleRestClient
 %requires FileLocationHandler
 %requires RestClientIo
@@ -103,7 +103,8 @@ module GoogleDriveDataProvider {
 
         # --- File actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/list-files",
             "action": "list-files",
@@ -121,9 +122,9 @@ module GoogleDriveDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveListFilesRequestDataType::Fields
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/get-file",
             "action": "get-file",
@@ -141,9 +142,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/download-file",
             "action": "download-file",
@@ -162,9 +163,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/export-file",
             "action": "export-file",
@@ -184,9 +185,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/upload-file",
             "action": "upload-file",
@@ -206,9 +207,9 @@ module GoogleDriveDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveUploadFileRequestDataType::Fields - "file"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/create-text-file",
             "action": "create-text-file",
@@ -227,9 +228,9 @@ module GoogleDriveDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveCreateTextFileRequestDataType::Fields - ("name", "content")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/replace-file",
             "action": "replace-file",
@@ -247,11 +248,11 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
         # --- Organization actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/create-folder",
             "action": "create-folder",
@@ -269,9 +270,9 @@ module GoogleDriveDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveCreateFolderRequestDataType::Fields - "name"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/copy-file",
             "action": "copy-file",
@@ -289,9 +290,9 @@ module GoogleDriveDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveCopyFileRequestDataType::Fields - "file_id"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/move-file",
             "action": "move-file",
@@ -307,9 +308,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/rename-file",
             "action": "rename-file",
@@ -330,9 +331,9 @@ module GoogleDriveDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveRenameFileRequestDataType::Fields - ("file_id", "name")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/delete-file",
             "action": "delete-file",
@@ -351,9 +352,9 @@ module GoogleDriveDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveDeleteFileRequestDataType::Fields - "file_id"
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/share-file",
             "action": "share-file",
@@ -374,9 +375,9 @@ module GoogleDriveDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveShareFileRequestDataType::Fields - ("file_id", "role", "type")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/untrash",
             "action": "untrash",
@@ -394,9 +395,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/create-shortcut",
             "action": "create-shortcut",
@@ -417,9 +418,9 @@ module GoogleDriveDataProvider {
             ) + DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveCreateShortcutRequestDataType::Fields - ("name", "target_id")
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/list-shared-drives",
             "action": "list-shared-drives",
@@ -436,9 +437,9 @@ module GoogleDriveDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveListSharedDrivesRequestDataType::Fields
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/get-storage-quota",
             "action": "get-storage-quota",
@@ -452,9 +453,9 @@ module GoogleDriveDataProvider {
             "mutates_state": False,
             "groups": ("Organization",),
             "output_type": GoogleDriveStorageQuotaDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/list-permissions",
             "action": "list-permissions",
@@ -472,9 +473,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/remove-permission",
             "action": "remove-permission",
@@ -492,9 +493,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/list-revisions",
             "action": "list-revisions",
@@ -514,9 +515,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/get-revision",
             "action": "get-revision",
@@ -534,9 +535,9 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/delete-revision",
             "action": "delete-revision",
@@ -554,13 +555,13 @@ module GoogleDriveDataProvider {
                     "required": True,
                 },
             ),
-        });
+        };
 
         # NOTE: the same provider serves both this and the "list-files" API action.  The API action answers
         # one page and hands back a page token, which is what a single call wants; this reads Drive as a record
         # source and walks the whole result itself, which is what a pipeline wants.  Every option here exists
         # in the provider's SearchOptions, which is what DPAT_FIND requires
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/list-files",
             "action": "find-files",
@@ -579,14 +580,14 @@ module GoogleDriveDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 GoogleDriveListFilesDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # --- Event actions ---
 
         # NOTE: both watches read Drive's own change feed rather than polling a listing, so the cost does not
         # grow with the size of the drive, and a change to a file in a folder the watch was never told about
         # is still seen
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_FILE,
             "action": EVENT_NEW_FILE,
@@ -607,9 +608,9 @@ module GoogleDriveDataProvider {
                     - (keys GoogleDriveDataProviderBase::ConstructorOptions),
                 {"loc": "constructor"},
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": GoogleDriveDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_FOLDER,
             "action": EVENT_NEW_FOLDER,
@@ -630,7 +631,8 @@ module GoogleDriveDataProvider {
                     - (keys GoogleDriveDataProviderBase::ConstructorOptions),
                 {"loc": "constructor"},
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

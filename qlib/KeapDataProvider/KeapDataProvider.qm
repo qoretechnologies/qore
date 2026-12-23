@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) KeapRestClient
 %requires Logger >= 1.5
 %try-module uuid
@@ -79,7 +79,8 @@ module KeapDataProvider {
         # ========== CONTACT ACTIONS ==========
 
         # Create a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/contacts/create",
             "action": "create-contact",
@@ -198,10 +199,10 @@ module KeapDataProvider {
                     "example_value": "US/Eastern",
                 },
             },
-        });
+        };
 
         # Update a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/contacts/update",
             "action": "update-contact",
@@ -297,10 +298,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Delete a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/contacts/delete",
             "action": "delete-contact",
@@ -320,10 +321,10 @@ module KeapDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # Merge Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/contacts/merge",
             "action": "merge-contacts",
@@ -351,10 +352,10 @@ module KeapDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -405,10 +406,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -427,12 +428,12 @@ module KeapDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # ========== COMPANY ACTIONS ==========
 
         # Create a Company
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/companies/create",
             "action": "create-company",
@@ -470,10 +471,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Update a Company
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/companies/update",
             "action": "update-company",
@@ -514,10 +515,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Delete a Company
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/companies/delete",
             "action": "delete-company",
@@ -537,10 +538,10 @@ module KeapDataProvider {
                     "ref_data": "companies",
                 },
             },
-        });
+        };
 
         # List Companies
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/companies",
             "action": "list-companies",
@@ -580,10 +581,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Company
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/companies",
             "action": "get-company",
@@ -602,12 +603,12 @@ module KeapDataProvider {
                     "ref_data": "companies",
                 },
             },
-        });
+        };
 
         # ========== OPPORTUNITY ACTIONS ==========
 
         # Create an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/opportunities/create",
             "action": "create-opportunity",
@@ -662,10 +663,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Update an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/opportunities/update",
             "action": "update-opportunity",
@@ -717,10 +718,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Delete an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/opportunities/delete",
             "action": "delete-opportunity",
@@ -740,10 +741,10 @@ module KeapDataProvider {
                     "ref_data": "opportunities",
                 },
             },
-        });
+        };
 
         # List Opportunities
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/opportunities",
             "action": "list-opportunities",
@@ -791,10 +792,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/opportunities",
             "action": "get-opportunity",
@@ -813,12 +814,12 @@ module KeapDataProvider {
                     "ref_data": "opportunities",
                 },
             },
-        });
+        };
 
         # ========== ORDER ACTIONS ==========
 
         # Create an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/orders/create",
             "action": "create-order",
@@ -864,10 +865,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*list",
                 },
             },
-        });
+        };
 
         # List Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/orders",
             "action": "list-orders",
@@ -913,10 +914,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/orders",
             "action": "get-order",
@@ -934,12 +935,12 @@ module KeapDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== TAG ACTIONS ==========
 
         # Create a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tags/create",
             "action": "create-tag",
@@ -970,10 +971,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Delete a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tags/delete",
             "action": "delete-tag",
@@ -993,10 +994,10 @@ module KeapDataProvider {
                     "ref_data": "tags",
                 },
             },
-        });
+        };
 
         # Apply Tag to Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tags/apply",
             "action": "apply-tag",
@@ -1024,10 +1025,10 @@ module KeapDataProvider {
                     "desc": "List of integer tag IDs",
                 },
             },
-        });
+        };
 
         # Remove Tag from Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tags/remove",
             "action": "remove-tag",
@@ -1055,10 +1056,10 @@ module KeapDataProvider {
                     "ref_data": "tags",
                 },
             },
-        });
+        };
 
         # List Tags
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tags",
             "action": "list-tags",
@@ -1091,10 +1092,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tags",
             "action": "get-tag",
@@ -1113,12 +1114,12 @@ module KeapDataProvider {
                     "ref_data": "tags",
                 },
             },
-        });
+        };
 
         # ========== NOTE ACTIONS ==========
 
         # Create a Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/notes/create",
             "action": "create-note",
@@ -1165,10 +1166,10 @@ module KeapDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Update a Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/notes/update",
             "action": "update-note",
@@ -1205,10 +1206,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Delete a Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/notes/delete",
             "action": "delete-note",
@@ -1235,10 +1236,10 @@ module KeapDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Notes
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/notes",
             "action": "list-notes",
@@ -1267,12 +1268,12 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== TASK ACTIONS ==========
 
         # Create a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tasks/create",
             "action": "create-task",
@@ -1338,10 +1339,10 @@ module KeapDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # Update a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tasks/update",
             "action": "update-task",
@@ -1392,10 +1393,10 @@ module KeapDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Delete a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tasks/delete",
             "action": "delete-task",
@@ -1414,10 +1415,10 @@ module KeapDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Tasks
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tasks",
             "action": "list-tasks",
@@ -1462,10 +1463,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/tasks",
             "action": "get-task",
@@ -1483,12 +1484,12 @@ module KeapDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== EMAIL ACTIONS ==========
 
         # List Emails
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/emails",
             "action": "list-emails",
@@ -1516,12 +1517,12 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== FILE ACTIONS ==========
 
         # Upload a File
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/files/upload",
             "action": "upload-file",
@@ -1560,10 +1561,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
             },
-        });
+        };
 
         # Get a File
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/files/get",
             "action": "get-file",
@@ -1583,10 +1584,10 @@ module KeapDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Delete a File
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/files/delete",
             "action": "delete-file",
@@ -1605,10 +1606,10 @@ module KeapDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Files
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/files",
             "action": "list-files",
@@ -1646,12 +1647,12 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== PRODUCT ACTIONS ==========
 
         # List Products
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/products",
             "action": "list-products",
@@ -1673,10 +1674,10 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/products",
             "action": "get-product",
@@ -1694,12 +1695,12 @@ module KeapDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== CAMPAIGN ACTIONS ==========
 
         # List Campaigns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/campaigns",
             "action": "list-campaigns",
@@ -1729,12 +1730,12 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== AFFILIATE ACTIONS ==========
 
         # List Affiliates
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/affiliates",
             "action": "list-affiliates",
@@ -1756,12 +1757,12 @@ module KeapDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== EVENT ACTIONS ==========
 
         # Contact Added
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/events/contact-added",
             "action": "contact-added",
@@ -1771,10 +1772,10 @@ module KeapDataProvider {
             "desc": "Triggers when a new contact is created in Keap",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CONTACT_ADDED,
-        });
+        };
 
         # Contact Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/events/contact-updated",
             "action": "contact-updated",
@@ -1784,10 +1785,10 @@ module KeapDataProvider {
             "desc": "Triggers when a contact is updated in Keap",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_CONTACT_UPDATED,
-        });
+        };
 
         # Tag Applied
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/events/tag-applied",
             "action": "tag-applied",
@@ -1797,10 +1798,10 @@ module KeapDataProvider {
             "desc": "Triggers when a tag is applied to a contact in Keap",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_TAG_APPLIED,
-        });
+        };
 
         # Opportunity Added
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/events/opportunity-added",
             "action": "opportunity-added",
@@ -1810,10 +1811,10 @@ module KeapDataProvider {
             "desc": "Triggers when a new opportunity is created in Keap",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_OPPORTUNITY_ADDED,
-        });
+        };
 
         # Order Added
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/events/order-added",
             "action": "order-added",
@@ -1823,10 +1824,10 @@ module KeapDataProvider {
             "desc": "Triggers when a new order is created in Keap",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_ADDED,
-        });
+        };
 
         # Task Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/events/task-created",
             "action": "task-created",
@@ -1836,10 +1837,10 @@ module KeapDataProvider {
             "desc": "Triggers when a new task is created in Keap",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_TASK_CREATED,
-        });
+        };
 
         # Note Added
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KeapDataProvider::AppName,
             "path": "/events/note-added",
             "action": "note-added",
@@ -1849,7 +1850,8 @@ module KeapDataProvider {
             "desc": "Triggers when a new note is added in Keap",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NOTE_ADDED,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

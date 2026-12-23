@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) SquareRestClient
 %requires Logger >= 1.5
 %try-module uuid
@@ -79,7 +79,8 @@ module SquareDataProvider {
         # ========== CUSTOMER ACTIONS ==========
 
         # Create a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/customers/create",
             "action": "create-customer",
@@ -139,10 +140,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareCustomerDataType(); },
-        });
+        };
 
         # Update a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/customers/update",
             "action": "update-customer",
@@ -191,10 +192,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareCustomerDataType(); },
-        });
+        };
 
         # Add Customer to Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/customers/add-to-group",
             "action": "add-customer-to-group",
@@ -221,10 +222,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # Remove Customer From Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/customers/remove-from-group",
             "action": "remove-customer-from-group",
@@ -251,10 +252,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # List Customers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/customers",
             "action": "list-customers",
@@ -309,10 +310,10 @@ module SquareDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/customers",
             "action": "get-customer",
@@ -330,10 +331,10 @@ module SquareDataProvider {
                                         "ref_data": "customers",
                 },
             },
-        });
+        };
 
         # Delete a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/customers/delete",
             "action": "delete-customer",
@@ -358,12 +359,12 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderType::get(AutoHashType); },
-        });
+        };
 
         # ========== ORDER ACTIONS ==========
 
         # Create an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/orders/create",
             "action": "create-order",
@@ -400,10 +401,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareOrderDataType(); },
-        });
+        };
 
         # Create Paid Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/orders/create-paid",
             "action": "create-paid-order",
@@ -441,10 +442,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareOrderDataType(); },
-        });
+        };
 
         # Get Orders (Batch)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/orders/batch-get",
             "action": "get-orders",
@@ -471,10 +472,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareGetOrdersResponseDataType(); },
-        });
+        };
 
         # Search Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/orders",
             "action": "search-orders",
@@ -547,10 +548,10 @@ module SquareDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/orders",
             "action": "get-order",
@@ -568,10 +569,10 @@ module SquareDataProvider {
                                         "ref_data": "orders",
                 },
             },
-        });
+        };
 
         # Cancel an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/orders/cancel",
             "action": "cancel-order",
@@ -596,12 +597,12 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareOrderDataType(); },
-        });
+        };
 
         # ========== PAYMENT ACTIONS ==========
 
         # Create a Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/payments/create",
             "action": "create-payment",
@@ -672,10 +673,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquarePaymentDataType(); },
-        });
+        };
 
         # Complete Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/payments/complete",
             "action": "complete-payment",
@@ -700,10 +701,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquarePaymentDataType(); },
-        });
+        };
 
         # Refund Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/payments/refund",
             "action": "refund-payment",
@@ -742,10 +743,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareRefundDataType(); },
-        });
+        };
 
         # List Payments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/payments",
             "action": "list-payments",
@@ -800,10 +801,10 @@ module SquareDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/payments",
             "action": "get-payment",
@@ -821,12 +822,12 @@ module SquareDataProvider {
                                         "ref_data": "payments",
                 },
             },
-        });
+        };
 
         # ========== INVOICE ACTIONS ==========
 
         # Create Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/invoices/create",
             "action": "create-invoice",
@@ -916,10 +917,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareInvoiceDataType(); },
-        });
+        };
 
         # List Invoices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/invoices",
             "action": "list-invoices",
@@ -944,10 +945,10 @@ module SquareDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get an Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/invoices",
             "action": "get-invoice",
@@ -965,10 +966,10 @@ module SquareDataProvider {
                                         "ref_data": "invoices",
                 },
             },
-        });
+        };
 
         # Send Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/invoices/send",
             "action": "send-invoice",
@@ -994,10 +995,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareInvoiceDataType(); },
-        });
+        };
 
         # Cancel Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/invoices/cancel",
             "action": "cancel-invoice",
@@ -1023,12 +1024,12 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareInvoiceDataType(); },
-        });
+        };
 
         # ========== BOOKING ACTIONS ==========
 
         # Create Appointment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/bookings/create",
             "action": "create-booking",
@@ -1084,10 +1085,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareBookingDataType(); },
-        });
+        };
 
         # List Bookings
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/bookings",
             "action": "list-bookings",
@@ -1134,10 +1135,10 @@ module SquareDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Booking
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/bookings",
             "action": "get-booking",
@@ -1155,10 +1156,10 @@ module SquareDataProvider {
                                         "ref_data": "bookings",
                 },
             },
-        });
+        };
 
         # Cancel Booking
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/bookings/cancel",
             "action": "cancel-booking",
@@ -1183,12 +1184,12 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareBookingDataType(); },
-        });
+        };
 
         # ========== INVENTORY ACTIONS ==========
 
         # Change Inventory
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/inventory/change",
             "action": "change-inventory",
@@ -1288,10 +1289,10 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareInventoryCountDataType(); },
-        });
+        };
 
         # Get Inventory Count
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/inventory/get-counts",
             "action": "get-inventory-count",
@@ -1318,12 +1319,12 @@ module SquareDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new SquareGetInventoryCountResponseDataType(); },
-        });
+        };
 
         # ========== CATALOG / SERVICE ACTIONS ==========
 
         # Search Catalog
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/catalog",
             "action": "search-catalog",
@@ -1353,10 +1354,10 @@ module SquareDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Find Service
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/services",
             "action": "find-service",
@@ -1379,12 +1380,12 @@ module SquareDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== REFUND ACTIONS ==========
 
         # List Refunds
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/refunds",
             "action": "list-refunds",
@@ -1486,10 +1487,10 @@ module SquareDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get a Refund
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/refunds",
             "action": "get-refund",
@@ -1507,12 +1508,12 @@ module SquareDataProvider {
                                         "ref_data": "refunds",
                 },
             },
-        });
+        };
 
         # ========== TRIGGERS ==========
 
         # New Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/events/" + EVENT_CUSTOMER_CREATED,
             "action": EVENT_CUSTOMER_CREATED,
@@ -1532,10 +1533,10 @@ module SquareDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Order Created/Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_CREATED_OR_UPDATED,
             "action": EVENT_ORDER_CREATED_OR_UPDATED,
@@ -1555,10 +1556,10 @@ module SquareDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Payment Created/Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/events/" + EVENT_PAYMENT_CREATED_OR_UPDATED,
             "action": EVENT_PAYMENT_CREATED_OR_UPDATED,
@@ -1578,10 +1579,10 @@ module SquareDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Appointment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_APPOINTMENT,
             "action": EVENT_NEW_APPOINTMENT,
@@ -1601,10 +1602,10 @@ module SquareDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Catalog Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_CATALOG_ITEM,
             "action": EVENT_NEW_CATALOG_ITEM,
@@ -1624,10 +1625,10 @@ module SquareDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_INVOICE,
             "action": EVENT_NEW_INVOICE,
@@ -1647,10 +1648,10 @@ module SquareDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Events
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SquareDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_EVENTS,
             "action": EVENT_NEW_EVENTS,
@@ -1677,7 +1678,8 @@ module SquareDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.22
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) GoogleDataProvider
 %requires(reexport) GoogleRestClient
 %requires MailMessage >= 1.5.1
@@ -70,7 +70,8 @@ module GmailDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/messages/list",
             "action": "list",
@@ -124,8 +125,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     "users/messages/list");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/messages/get",
             "action": "get",
@@ -149,8 +150,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     "users/messages/get");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/messages/attachments/get",
             "action": "get-attachment",
@@ -187,8 +188,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     "users/messages/attachments/get");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/watch",
             "action": "watch",
@@ -251,8 +252,8 @@ module GmailDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return create_object("GmailMessageEventDataType");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/watch-attachment",
             "action": "watch-attachment",
@@ -325,8 +326,8 @@ module GmailDataProvider {
                 },
             } + WatchBacklogOptions,
             "output_type": GmailAttachmentEventDataType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/messages/trash",
             "action": "trash-message",
@@ -357,8 +358,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     "users/messages/trash");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/messages/delete",
             "action": "delete-message",
@@ -385,8 +386,8 @@ module GmailDataProvider {
                     "preselected": True,
                 },
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/send-message",
             "action": "send-message",
@@ -407,8 +408,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     GmailMessageSendDataProvider::ResourceAction);
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/list-with-metadata",
             "action": "list-with-metadata",
@@ -425,8 +426,8 @@ module GmailDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return GmailListWithMetadataDataProvider::getResponseType();
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/messages/untrash",
             "action": "untrash-message",
@@ -452,8 +453,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     "users/messages/untrash");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/modify-message-labels",
             "action": "modify-message-labels",
@@ -470,8 +471,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     GmailModifyMessageLabelsDataProvider::ResourceAction);
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/labels/list",
             "action": "list-labels",
@@ -487,8 +488,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     "users/labels/list");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/labels/create",
             "action": "create-label",
@@ -555,8 +556,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     "users/labels/create");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/create-draft",
             "action": "create-draft",
@@ -572,8 +573,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     GmailCreateDraftDataProvider::ResourceAction);
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/drafts/list",
             "action": "list-drafts",
@@ -619,8 +620,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     "users/drafts/list");
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/get-draft",
             "action": "get-draft",
@@ -655,8 +656,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     GmailGetDraftDataProvider::ResourceAction);
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/send-draft",
             "action": "send-draft",
@@ -682,8 +683,8 @@ module GmailDataProvider {
                 return GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
                     GmailSendDraftDataProvider::ResourceAction);
             },
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GmailDataProvider::AppName,
             "path": "/delete-draft",
             "action": "delete-draft",
@@ -706,7 +707,8 @@ module GmailDataProvider {
                     "ref_data": GmailApiDataProviderBase::ReferenceDataDrafts,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

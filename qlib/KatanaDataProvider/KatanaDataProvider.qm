@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) KatanaRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -74,7 +74,8 @@ module KatanaDataProvider {
 
         # ========== PRODUCT ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/products",
             "action": "list-products",
@@ -148,9 +149,9 @@ module KatanaDataProvider {
                     "desc": "If `True`, includes archived products in the response",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/products",
             "action": "get-product",
@@ -168,9 +169,9 @@ module KatanaDataProvider {
                     "ref_data": "products",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/products/create",
             "action": "create-product",
@@ -184,9 +185,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateProductRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/products/update",
             "action": "update-product",
@@ -200,9 +201,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateProductRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/products/delete",
             "action": "delete-product",
@@ -216,11 +217,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteProductRequestDataType::Fields),
-        });
+        };
 
         # ========== MATERIAL ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/materials",
             "action": "list-materials",
@@ -259,9 +260,9 @@ module KatanaDataProvider {
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/materials",
             "action": "get-material",
@@ -279,9 +280,9 @@ module KatanaDataProvider {
                     "ref_data": "materials",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/materials/create",
             "action": "create-material",
@@ -295,9 +296,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateMaterialRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/materials/update",
             "action": "update-material",
@@ -311,9 +312,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateMaterialRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/materials/delete",
             "action": "delete-material",
@@ -327,11 +328,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteMaterialRequestDataType::Fields),
-        });
+        };
 
         # ========== VARIANT ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/variants",
             "action": "list-variants",
@@ -365,9 +366,9 @@ module KatanaDataProvider {
                     "ref_data": "materials",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/variants",
             "action": "get-variant",
@@ -385,9 +386,9 @@ module KatanaDataProvider {
                     "ref_data": "variants",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/variants/create",
             "action": "create-variant",
@@ -401,9 +402,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateVariantRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/variants/update",
             "action": "update-variant",
@@ -417,9 +418,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateVariantRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/variants/delete",
             "action": "delete-variant",
@@ -433,11 +434,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteVariantRequestDataType::Fields),
-        });
+        };
 
         # ========== MANUFACTURING ORDER ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/manufacturing-orders",
             "action": "list-manufacturing-orders",
@@ -479,9 +480,9 @@ module KatanaDataProvider {
                         "if `False`, only standalone MOs",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/manufacturing-orders",
             "action": "get-manufacturing-order",
@@ -499,9 +500,9 @@ module KatanaDataProvider {
                     "ref_data": "manufacturing_orders",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/manufacturing-orders/create",
             "action": "create-manufacturing-order",
@@ -515,9 +516,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateManufacturingOrderRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/manufacturing-orders/update",
             "action": "update-manufacturing-order",
@@ -531,9 +532,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateManufacturingOrderRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/manufacturing-orders/delete",
             "action": "delete-manufacturing-order",
@@ -547,11 +548,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteManufacturingOrderRequestDataType::Fields),
-        });
+        };
 
         # ========== SALES ORDER ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-orders",
             "action": "list-sales-orders",
@@ -641,9 +642,9 @@ module KatanaDataProvider {
                     "desc": "ISO 4217 currency code (e.g. `USD`, `EUR`)",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-orders",
             "action": "get-sales-order",
@@ -661,9 +662,9 @@ module KatanaDataProvider {
                     "ref_data": "sales_orders",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-orders/create",
             "action": "create-sales-order",
@@ -677,9 +678,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateSalesOrderRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-orders/update",
             "action": "update-sales-order",
@@ -693,9 +694,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateSalesOrderRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-orders/delete",
             "action": "delete-sales-order",
@@ -709,11 +710,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteSalesOrderRequestDataType::Fields),
-        });
+        };
 
         # ========== SALES ORDER ROW ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-rows",
             "action": "list-sales-order-rows",
@@ -743,9 +744,9 @@ module KatanaDataProvider {
                     "ref_data": "variants",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-rows",
             "action": "get-sales-order-row",
@@ -763,9 +764,9 @@ module KatanaDataProvider {
                     "ref_data": "sales_order_rows",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-rows/create",
             "action": "create-sales-order-row",
@@ -779,9 +780,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateSalesOrderRowRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-rows/update",
             "action": "update-sales-order-row",
@@ -795,9 +796,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateSalesOrderRowRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-rows/delete",
             "action": "delete-sales-order-row",
@@ -811,11 +812,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteSalesOrderRowRequestDataType::Fields),
-        });
+        };
 
         # ========== SALES ORDER ADDRESS ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-addresses",
             "action": "list-sales-order-addresses",
@@ -845,9 +846,9 @@ module KatanaDataProvider {
                     "allowed_values": AddressEntityTypeAllowed,
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-addresses",
             "action": "get-sales-order-address",
@@ -865,9 +866,9 @@ module KatanaDataProvider {
                     "ref_data": "sales_order_addresses",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-addresses/create",
             "action": "create-sales-order-address",
@@ -881,9 +882,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateSalesOrderAddressRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-addresses/update",
             "action": "update-sales-order-address",
@@ -897,9 +898,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateSalesOrderAddressRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/sales-order-addresses/delete",
             "action": "delete-sales-order-address",
@@ -913,11 +914,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteSalesOrderAddressRequestDataType::Fields),
-        });
+        };
 
         # ========== PURCHASE ORDER ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-orders",
             "action": "list-purchase-orders",
@@ -964,9 +965,9 @@ module KatanaDataProvider {
                     "allowed_values": PoEntityTypeAllowed,
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-orders",
             "action": "get-purchase-order",
@@ -984,9 +985,9 @@ module KatanaDataProvider {
                     "ref_data": "purchase_orders",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-orders/create",
             "action": "create-purchase-order",
@@ -1014,9 +1015,9 @@ module KatanaDataProvider {
                     "on_change": ("refetch",),
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-orders/update",
             "action": "update-purchase-order",
@@ -1044,9 +1045,9 @@ module KatanaDataProvider {
                     "on_change": ("refetch",),
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-orders/delete",
             "action": "delete-purchase-order",
@@ -1060,11 +1061,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeletePurchaseOrderRequestDataType::Fields),
-        });
+        };
 
         # ========== PURCHASE ORDER ROW ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-order-rows",
             "action": "list-purchase-order-rows",
@@ -1094,9 +1095,9 @@ module KatanaDataProvider {
                     "ref_data": "variants",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-order-rows",
             "action": "get-purchase-order-row",
@@ -1114,9 +1115,9 @@ module KatanaDataProvider {
                     "ref_data": "purchase_order_rows",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-order-rows/create",
             "action": "create-purchase-order-row",
@@ -1130,9 +1131,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreatePurchaseOrderRowRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-order-rows/update",
             "action": "update-purchase-order-row",
@@ -1146,9 +1147,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdatePurchaseOrderRowRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/purchase-order-rows/delete",
             "action": "delete-purchase-order-row",
@@ -1162,11 +1163,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeletePurchaseOrderRowRequestDataType::Fields),
-        });
+        };
 
         # ========== CUSTOMER ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customers",
             "action": "list-customers",
@@ -1230,9 +1231,9 @@ module KatanaDataProvider {
                     "desc": "ISO 4217 currency code (e.g. `USD`, `EUR`)",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customers",
             "action": "get-customer",
@@ -1250,9 +1251,9 @@ module KatanaDataProvider {
                     "ref_data": "customers",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customers/create",
             "action": "create-customer",
@@ -1266,9 +1267,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateCustomerRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customers/update",
             "action": "update-customer",
@@ -1282,9 +1283,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateCustomerRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customers/delete",
             "action": "delete-customer",
@@ -1298,11 +1299,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteCustomerRequestDataType::Fields),
-        });
+        };
 
         # ========== CUSTOMER ADDRESS ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customer-addresses",
             "action": "list-customer-addresses",
@@ -1332,9 +1333,9 @@ module KatanaDataProvider {
                     "allowed_values": AddressEntityTypeAllowed,
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customer-addresses",
             "action": "get-customer-address",
@@ -1352,9 +1353,9 @@ module KatanaDataProvider {
                     "ref_data": "customer_addresses",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customer-addresses/create",
             "action": "create-customer-address",
@@ -1368,9 +1369,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateCustomerAddressRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customer-addresses/update",
             "action": "update-customer-address",
@@ -1384,9 +1385,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateCustomerAddressRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/customer-addresses/delete",
             "action": "delete-customer-address",
@@ -1400,11 +1401,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteCustomerAddressRequestDataType::Fields),
-        });
+        };
 
         # ========== SUPPLIER ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/suppliers",
             "action": "list-suppliers",
@@ -1432,9 +1433,9 @@ module KatanaDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/suppliers",
             "action": "get-supplier",
@@ -1452,9 +1453,9 @@ module KatanaDataProvider {
                     "ref_data": "suppliers",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/suppliers/create",
             "action": "create-supplier",
@@ -1468,9 +1469,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateSupplierRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/suppliers/update",
             "action": "update-supplier",
@@ -1484,9 +1485,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateSupplierRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/suppliers/delete",
             "action": "delete-supplier",
@@ -1500,11 +1501,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteSupplierRequestDataType::Fields),
-        });
+        };
 
         # ========== LOCATION ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/locations",
             "action": "list-locations",
@@ -1527,9 +1528,9 @@ module KatanaDataProvider {
                     "preselected": True,
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/locations",
             "action": "get-location",
@@ -1547,11 +1548,11 @@ module KatanaDataProvider {
                     "ref_data": "locations",
                 },
             },
-        });
+        };
 
         # ========== INVENTORY ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/inventory",
             "action": "list-inventory",
@@ -1581,9 +1582,9 @@ module KatanaDataProvider {
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/inventory/set-safety-stock-level",
             "action": "set-inventory-safety-stock-level",
@@ -1598,9 +1599,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaInventoryThresholdRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/inventory/set-reorder-point",
             "action": "set-inventory-reorder-point",
@@ -1615,11 +1616,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaInventoryThresholdRequestDataType::Fields),
-        });
+        };
 
         # ========== STOCK ADJUSTMENT ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/stock-adjustments",
             "action": "list-stock-adjustments",
@@ -1647,9 +1648,9 @@ module KatanaDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/stock-adjustments",
             "action": "get-stock-adjustment",
@@ -1667,9 +1668,9 @@ module KatanaDataProvider {
                     "ref_data": "stock_adjustments",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/stock-adjustments/create",
             "action": "create-stock-adjustment",
@@ -1683,9 +1684,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateStockAdjustmentRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/stock-adjustments/update",
             "action": "update-stock-adjustment",
@@ -1699,9 +1700,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateStockAdjustmentRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/stock-adjustments/delete",
             "action": "delete-stock-adjustment",
@@ -1715,11 +1716,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteStockAdjustmentRequestDataType::Fields),
-        });
+        };
 
         # ========== BATCH STOCK ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/batch-stocks",
             "action": "list-batch-stocks",
@@ -1754,11 +1755,11 @@ module KatanaDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             } + CommonListActionOptions,
-        });
+        };
 
         # ========== TAX RATE ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/tax-rates",
             "action": "list-tax-rates",
@@ -1781,9 +1782,9 @@ module KatanaDataProvider {
                     "preselected": True,
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/tax-rates/create",
             "action": "create-tax-rate",
@@ -1797,11 +1798,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateTaxRateRequestDataType::Fields),
-        });
+        };
 
         # ========== WEBHOOK ACTIONS ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/webhooks",
             "action": "list-webhooks",
@@ -1824,9 +1825,9 @@ module KatanaDataProvider {
                     "preselected": True,
                 },
             } + CommonListActionOptions,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/webhooks",
             "action": "get-webhook",
@@ -1844,9 +1845,9 @@ module KatanaDataProvider {
                     "ref_data": "webhooks",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/webhooks/create",
             "action": "create-webhook",
@@ -1860,9 +1861,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaCreateWebhookRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/webhooks/update",
             "action": "update-webhook",
@@ -1876,9 +1877,9 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaUpdateWebhookRequestDataType::Fields),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/webhooks/delete",
             "action": "delete-webhook",
@@ -1892,11 +1893,11 @@ module KatanaDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KatanaDeleteWebhookRequestDataType::Fields),
-        });
+        };
 
         # ========== EVENT TRIGGERS (NATIVE WEBHOOKS) ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_SO_CREATED,
             "action": EVENT_SO_CREATED,
@@ -1906,9 +1907,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new sales order is created in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_CREATED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_SO_UPDATED,
             "action": EVENT_SO_UPDATED,
@@ -1918,9 +1919,9 @@ module KatanaDataProvider {
             "desc": "Fires when a sales order is updated in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_UPDATED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_SO_DELETED,
             "action": EVENT_SO_DELETED,
@@ -1930,9 +1931,9 @@ module KatanaDataProvider {
             "desc": "Fires when a sales order is deleted in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_DELETED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_SO_PACKED,
             "action": EVENT_SO_PACKED,
@@ -1942,9 +1943,9 @@ module KatanaDataProvider {
             "desc": "Fires when a sales order is packed in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_PACKED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_SO_DELIVERED,
             "action": EVENT_SO_DELIVERED,
@@ -1954,9 +1955,9 @@ module KatanaDataProvider {
             "desc": "Fires when a sales order is delivered in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SO_DELIVERED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_PO_CREATED,
             "action": EVENT_PO_CREATED,
@@ -1966,9 +1967,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new purchase order is created in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_CREATED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_PO_UPDATED,
             "action": EVENT_PO_UPDATED,
@@ -1978,9 +1979,9 @@ module KatanaDataProvider {
             "desc": "Fires when a purchase order is updated in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_UPDATED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_PO_DELETED,
             "action": EVENT_PO_DELETED,
@@ -1990,9 +1991,9 @@ module KatanaDataProvider {
             "desc": "Fires when a purchase order is deleted in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_DELETED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_PO_PARTIAL,
             "action": EVENT_PO_PARTIAL,
@@ -2002,9 +2003,9 @@ module KatanaDataProvider {
             "desc": "Fires when a purchase order is partially received in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_PARTIAL,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_PO_RECEIVED,
             "action": EVENT_PO_RECEIVED,
@@ -2014,9 +2015,9 @@ module KatanaDataProvider {
             "desc": "Fires when a purchase order is fully received in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PO_RECEIVED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_POR_CREATED,
             "action": EVENT_POR_CREATED,
@@ -2026,9 +2027,9 @@ module KatanaDataProvider {
             "desc": "Fires when a purchase order row is created in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_POR_CREATED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_POR_UPDATED,
             "action": EVENT_POR_UPDATED,
@@ -2038,9 +2039,9 @@ module KatanaDataProvider {
             "desc": "Fires when a purchase order row is updated in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_POR_UPDATED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_POR_DELETED,
             "action": EVENT_POR_DELETED,
@@ -2050,9 +2051,9 @@ module KatanaDataProvider {
             "desc": "Fires when a purchase order row is deleted in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_POR_DELETED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_POR_RECEIVED,
             "action": EVENT_POR_RECEIVED,
@@ -2062,11 +2063,11 @@ module KatanaDataProvider {
             "desc": "Fires when a purchase order row is received in Katana (native webhook)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_POR_RECEIVED,
-        });
+        };
 
         # ========== EVENT TRIGGERS (POLLING) ==========
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_PRODUCTS,
             "action": EVENT_NEW_PRODUCTS,
@@ -2076,9 +2077,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new product is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_PRODUCTS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_UPD_PRODUCTS,
             "action": EVENT_UPD_PRODUCTS,
@@ -2088,9 +2089,9 @@ module KatanaDataProvider {
             "desc": "Fires when a product is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_PRODUCTS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_MATERIALS,
             "action": EVENT_NEW_MATERIALS,
@@ -2100,9 +2101,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new material is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_MATERIALS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_UPD_MATERIALS,
             "action": EVENT_UPD_MATERIALS,
@@ -2112,9 +2113,9 @@ module KatanaDataProvider {
             "desc": "Fires when a material is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_MATERIALS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_MOS,
             "action": EVENT_NEW_MOS,
@@ -2124,9 +2125,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new manufacturing order is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_MOS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_UPD_MOS,
             "action": EVENT_UPD_MOS,
@@ -2136,9 +2137,9 @@ module KatanaDataProvider {
             "desc": "Fires when a manufacturing order is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_MOS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_SOS,
             "action": EVENT_NEW_SOS,
@@ -2149,9 +2150,9 @@ module KatanaDataProvider {
                 "complements the `sales-order-created` webhook event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SOS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_UPD_SOS,
             "action": EVENT_UPD_SOS,
@@ -2162,9 +2163,9 @@ module KatanaDataProvider {
                 "complements the `sales-order-updated` webhook event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_SOS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_POS,
             "action": EVENT_NEW_POS,
@@ -2175,9 +2176,9 @@ module KatanaDataProvider {
                 "complements the `purchase-order-created` webhook event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_POS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_UPD_POS,
             "action": EVENT_UPD_POS,
@@ -2188,9 +2189,9 @@ module KatanaDataProvider {
                 "complements the `purchase-order-updated` webhook event",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_POS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_CUSTOMERS,
             "action": EVENT_NEW_CUSTOMERS,
@@ -2200,9 +2201,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new customer is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CUSTOMERS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_UPD_CUSTOMERS,
             "action": EVENT_UPD_CUSTOMERS,
@@ -2212,9 +2213,9 @@ module KatanaDataProvider {
             "desc": "Fires when a customer is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_CUSTOMERS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_SUPPLIERS,
             "action": EVENT_NEW_SUPPLIERS,
@@ -2224,9 +2225,9 @@ module KatanaDataProvider {
             "desc": "Fires when a new supplier is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_SUPPLIERS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_UPD_SUPPLIERS,
             "action": EVENT_UPD_SUPPLIERS,
@@ -2236,9 +2237,9 @@ module KatanaDataProvider {
             "desc": "Fires when a supplier is updated in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_UPD_SUPPLIERS,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_INV_UPDATED,
             "action": EVENT_INV_UPDATED,
@@ -2248,9 +2249,9 @@ module KatanaDataProvider {
             "desc": "Fires when an inventory entry's stock level changes in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INV_UPDATED,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KatanaDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_STOCK_ADJ,
             "action": EVENT_NEW_STOCK_ADJ,
@@ -2260,7 +2261,8 @@ module KatanaDataProvider {
             "desc": "Fires when a new stock adjustment is detected in Katana (via polling)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_STOCK_ADJ,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 
