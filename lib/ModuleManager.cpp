@@ -559,9 +559,11 @@ static bool qore_binary_load_error_can_fallback_to_source(ExceptionSink& xsink) 
     }
 
     // Do not fall back to loading the source module when user code already ran and failed (e.g. a dependency's
-    // constant/var initializer threw, was interrupted/cancelled, or hit a limit), or when module init failed or
-    // sandbox policy refused the load: falling back would swallow the real error and re-run user code (qore#9747).
-    if (module_load_user_code_ran || module_load_last_init_failed || module_load_last_policy_refused) {
+    // constant/var initializer threw, was interrupted/cancelled, or hit a limit), or when module init failed: falling
+    // back would swallow the real error and re-run user code (qore#9747).  A refusal of the load itself is no reason:
+    // no user code ran, code that may not load native code gets the source of the module instead (qore#6776; see
+    // loadBinaryModuleFromPathIntern()), and the load of the source makes the policy checks again.
+    if (module_load_user_code_ran || module_load_last_init_failed) {
         return false;
     }
 
