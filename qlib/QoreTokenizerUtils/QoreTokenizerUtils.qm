@@ -36,7 +36,7 @@
 %requires ml
 
 module QoreTokenizerUtils {
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing document chunking, token counting, embeddings, and "
         "re-ranking for RAG pipelines";
     author = "Qore Technologies, s.r.o.";
@@ -103,6 +103,11 @@ foreach hash<auto> chunk in (chunks) {
     @endcode
 
     @section qoretokenizerutilsrelnotes QoreTokenizerUtils Module Release Notes
+
+    @subsection qoretokenizerutils_1_1 QoreTokenizerUtils Module Version 1.1
+    - the URL of the service of an @ref QoreTokenizerUtils::EmbeddingModel "EmbeddingModel" and of a
+      @ref QoreTokenizerUtils::CrossEncoderReranker "CrossEncoderReranker" is read with the
+      @ref url_parse_modes "URL parse mode" of the code that created the object as a floor
 
     @subsection qoretokenizerutils_1_0 QoreTokenizerUtils Module Version 1.0
     - initial release

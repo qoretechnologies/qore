@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The service URL of an EmbeddingModel, a CrossEncoderReranker, an HttpGatewayReranker and an SGLangReranker,
+    read when the first request is sent, is read in the stricter of the URL parse mode of the code that created the
+    object and the mode of the code that sends the request
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires QoreRagUtils
+
+%exec-class LocationUrlModeFloorServicesTest
+
+#! Records the requests and answers each with an empty JSON object
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<string> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            m.lock();
+            on_exit m.unlock();
+            push requests, hdr.method + " " + cx.raw_path;
+        }
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+
+    list<string> take() {
+        m.lock();
+        on_exit m.unlock();
+        list<string> rv = requests;
+        requests = ();
+        return rv;
+    }
+}
+
+public class LocationUrlModeFloorServicesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler handler();
+        # a URL that only UrlParseMode::Compat reads (a password with a '/'), on the test's server
+        string compat_url;
+    }
+
+    constructor() : QUnit::Test("LocationUrlModeFloorServices", "1.0") {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("rec", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        compat_url = sprintf("http://u:pa/FAKEPW9640@127.0.0.1:%d/svc", port);
+        addTestCase("the URL of an EmbeddingModel", \embeddingTest());
+        addTestCase("the URL of a CrossEncoderReranker", \crossEncoderTest());
+        addTestCase("the URL of an HttpGatewayReranker", \gatewayTest());
+        addTestCase("the URL of an SGLangReranker", \sglangTest());
+        on_exit server.stop();
+        set_return_value(main());
+    }
+
+    #! Returns the error code of the call, or "ok"
+    private static string errCode(code c) {
+        try {
+            c();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Checks a Strict creator and a Compat control; the request is always sent in Compat
+    private check(string what, code create, code<nothing(auto)> use) {
+        auto obj = call_with_url_parse_mode_floor(UrlParseMode::Strict, create);
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the request is sent in Compat");
+        assertEq("PARSE-URL-ERROR", errCode(sub () { use(obj); }), what + ": a Strict creator");
+        assertEq((), handler.take(), what + ": no request");
+        # control: a Compat creator; the answer need not be one that the object accepts
+        obj = create();
+        assertNeq("PARSE-URL-ERROR", errCode(sub () { use(obj); }), what + ": a Compat creator");
+        assertEq(1, handler.take().size(), what + ": the request is sent");
+    }
+
+    embeddingTest() {
+        check("EmbeddingModel", auto sub () {
+            return new QoreTokenizerUtils::EmbeddingModel(<QoreTokenizerUtils::EmbeddingConfig>{
+                "mode": "http",
+                "url": compat_url,
+                "endpoint_format": "openai",
+                "model": "m",
+            });
+        }, sub (auto m) { m.embed("hello"); });
+    }
+
+    crossEncoderTest() {
+        check("CrossEncoderReranker", auto sub () {
+            return new QoreTokenizerUtils::CrossEncoderReranker(<QoreTokenizerUtils::RerankerConfig>{
+                "mode": "http",
+                "url": compat_url,
+            });
+        }, sub (auto r) { r.score("q", ("a",)); });
+    }
+
+    gatewayTest() {
+        check("HttpGatewayReranker", auto sub () {
+            return new QoreRagUtils::HttpGatewayReranker(<QoreRagUtils::RerankerConfig>{
+                "url": compat_url,
+            });
+        }, sub (auto r) { r.rerank("q", ("a",), 1); });
+    }
+
+    sglangTest() {
+        check("SGLangReranker", auto sub () {
+            return new QoreRagUtils::SGLangReranker(<QoreRagUtils::RerankerConfig>{
+                "url": compat_url,
+            });
+        }, sub (auto r) { r.rerank("q", ("a",), 1); });
+    }
+}

@@ -307,6 +307,14 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
         bool configured = False;
     }
 
+    private:internal {
+        #! The URL parse mode of the code that created or deserialized the processor
+        /** The locations of the options, read when the first record is processed, are read in at least this
+            mode; it is not serialized, and a derived class cannot set it
+        */
+        transient UrlParseMode creator_url_mode = get_url_parse_mode();
+    }
+
     #! Creates the object with no options (for data provider navigation)
     constructor() {
     }
@@ -721,8 +729,15 @@ public class QoreEmbedTextProcessor inherits AbstractDataProviderMLProcessor {
         return records;
     }
 
-    #! Ensures the EmbeddingModel is initialized (lazy creation to avoid connecting in constructor)
+    #! Ensures that the object is initialized, reading its locations in at least the URL parse mode of its creator
     private ensureEmbeddingModel() {
+        if (!emb_model) {
+            call_with_url_parse_mode_floor(creator_url_mode, \ensureEmbeddingModelIntern());
+        }
+    }
+
+    #! Ensures the EmbeddingModel is initialized (lazy creation to avoid connecting in constructor)
+    private:internal ensureEmbeddingModelIntern() {
         if (!emb_model) {
             hash<QoreTokenizerUtils::EmbeddingConfig> config(<QoreTokenizerUtils::EmbeddingConfig>{
                 "mode": embedding_mode,

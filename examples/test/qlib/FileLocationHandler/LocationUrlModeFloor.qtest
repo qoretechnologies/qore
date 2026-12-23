@@ -171,6 +171,9 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
         addTestCase("a REST location of a bound client, written in the background", \restBackgroundTest());
         addTestCase("a location of an application's file API, written in the background", \appBackgroundTest());
         addTestCase("a location handler of the host", \hostHandlerTest());
+        addTestCase("a creator in Warn", \warnCreatorTest());
+        addTestCase("the stricter mode of the code that searches", \searcherModeTest());
+        addTestCase("a mode set on the creator's Program, with a background write", \programModeTest());
         addTestCase("a deserialized provider", \deserializedTest());
         addTestCase("a derived class that sets the path", \derivedClassTest());
         on_exit {
@@ -428,6 +431,16 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
                 "    }\n"
                 "}\n", "derived");
         }), "the recorded mode of a derived class");
+        # control: a derived class can set the path
+        Program pc(PO_NEW_STYLE);
+        assertEq("ok", errCode(sub () {
+            pc.parse("%requires JsonFileDataProvider\n"
+                "class X inherits JsonFileReadDataProvider {\n"
+                "    constructor() : JsonFileReadDataProvider({\"data\": \"[]\"}) {\n"
+                "        path = \"x.json\";\n"
+                "    }\n"
+                "}\n", "derived");
+        }), "a derived class that sets the path");
     }
 
     restBackgroundTest() {
@@ -453,9 +466,8 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
         assertEq(("POST /r.json",), rec.take(), "the request is made");
     }
 
-    appBackgroundTest() {
-        # an application's file API is written in a background thread; its write action, the code of a module, reads a
-        # URL that only Compat reads
+    #! registers the file API of the test application, whose write action reads the given URL
+    private static registerApp(string probe_url) {
         DataProviderActionCatalog::deregisterAppFileApi(TestAppName);
         DataProviderActionCatalog::registerAppFileApi(TestAppName, cast<hash<DataProviderFileApiInfo>>(
             <DataProviderFileApiInfo>{
@@ -468,8 +480,14 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
                 "write_data_format": DPFW_RAW,
             }));
         FileLocationTestDataProvider::TestStore::reset();
-        FileLocationTestDataProvider::TestStore::write_probe_url = compat_base + "/probe";
+        FileLocationTestDataProvider::TestStore::write_probe_url = probe_url;
         FileLocationTestDataProvider::TestStore::write_probe_result.clear();
+    }
+
+    appBackgroundTest() {
+        # an application's file API is written in a background thread; its write action, the code of a module, reads a
+        # URL that only Compat reads
+        registerApp(compat_base + "/probe");
         JsonFileWriteDataProvider json = make(UrlParseMode::Strict, sub () {
             return new JsonFileWriteDataProvider({"path": "conn://testapp/a.json"});
         });
@@ -500,5 +518,76 @@ public class LocationUrlModeFloorTest inherits QUnit::Test {
         });
         jsonWrite(json);
         assertEq("127.0.0.1", FloorHostHandler::seen.get(), "a Compat creator");
+    }
+
+    warnCreatorTest() {
+        # a creator in Warn: the location that only Compat reads is read, and reported, when a Compat writer opens it
+        Queue warnings();
+        set_url_parse_warning_queue(warnings);
+        on_exit set_url_parse_warning_queue();
+        JsonFileWriteDataProvider json = make(UrlParseMode::Warn, sub () {
+            return new JsonFileWriteDataProvider({"path": compat_base + "/warn1.json"});
+        });
+        jsonWrite(json);
+        assertEq(("POST /warn1.json",), rec.take(), "the location is written");
+        assertGt(0, warnings.size(), "the reading is reported");
+        # control: a Compat creator: no report
+        warnings.clear();
+        json = make(UrlParseMode::Compat, sub () {
+            return new JsonFileWriteDataProvider({"path": compat_base + "/warn2.json"});
+        });
+        jsonWrite(json);
+        assertEq(("POST /warn2.json",), rec.take(), "the location is written");
+        assertEq(0, warnings.size(), "no report for a Compat creator");
+    }
+
+    searcherModeTest() {
+        # providers of a Compat creator are searched by code in Strict: the stricter mode of the searcher applies
+        FileLocationTestDataProvider::TestStore::conns."floor-raw" = new RawHttpConnection({
+            "name": "floor-raw",
+            "desc": "a connection whose redirect gives the user information of its URL",
+            "url": "http://u:p@127.0.0.1:" + port,
+        });
+        JsonFileReadDataProvider json = new JsonFileReadDataProvider({"path": "conn://floor-raw/q.json"});
+        CsvReadDataProvider csv = new CsvReadDataProvider({"path": "conn://floor-raw/q.csv", "header_names": True});
+        assertEq(("GET /q.csv",), rec.take(), "the CSV location is read when the provider is created");
+        FileLocationTestDataProvider::TestStore::conns."floor-raw" = new RawHttpConnection({
+            "name": "floor-raw",
+            "desc": "a connection whose redirect gives the user information of its URL",
+            "url": compat_base,
+        });
+        assertEq("PARSE-URL-ERROR", errCode(sub () {
+            call_with_url_parse_mode_floor(UrlParseMode::Strict, sub () { json.searchRecords(); });
+        }), "JSON, searched in Strict");
+        assertEq("PARSE-URL-ERROR", errCode(sub () {
+            call_with_url_parse_mode_floor(UrlParseMode::Strict, sub () { csv.searchRecords(); });
+        }), "CSV, searched in Strict");
+        assertEq((), rec.take(), "no request");
+        # control: searched in Compat
+        assertEq("ok", errCode(sub () { json.searchRecords(); }), "JSON, searched in Compat");
+        assertEq("ok", errCode(sub () { csv.searchRecords(); }), "CSV, searched in Compat");
+        assertEq(("GET /q.json", "GET /q.csv"), rec.take(), "searched in Compat");
+    }
+
+    programModeTest() {
+        # a Program whose mode is set to Strict creates the provider; the host writes it to an application's file API,
+        # which writes in a background thread
+        registerApp(compat_base + "/probe");
+        string src = "%requires JsonFileDataProvider\n"
+            "JsonFileWriteDataProvider sub make(string loc) { return new JsonFileWriteDataProvider({\"path\": loc}); }\n";
+        Program strict(PO_NEW_STYLE);
+        strict.setUrlParseMode(UrlParseMode::Strict);
+        strict.parse(src, "strict");
+        JsonFileWriteDataProvider json = strict.callFunction("make", "conn://testapp/m.json");
+        jsonWrite(json);
+        assertEq("PARSE-URL-ERROR", FileLocationTestDataProvider::TestStore::write_probe_result.get(),
+            "a Program in Strict");
+        # control: a Program in Compat
+        Program compat(PO_NEW_STYLE);
+        compat.setUrlParseMode(UrlParseMode::Compat);
+        compat.parse(src, "compat");
+        json = compat.callFunction("make", "conn://testapp/m.json");
+        jsonWrite(json);
+        assertEq("127.0.0.1", FileLocationTestDataProvider::TestStore::write_probe_result.get(), "a Program in Compat");
     }
 }

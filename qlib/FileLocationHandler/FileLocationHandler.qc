@@ -1928,7 +1928,11 @@ getHandlerNames
         destination (see @ref Qore::call_with_url_parse_mode_floor() "call_with_url_parse_mode_floor()"), also when it
         is opened again or by a destructor, and also where a location handler of this module reads it in a background
         thread.  The code of another %Program that the open calls, such as a location handler or a connection provider
-        that it registered, reads URLs in the mode of that %Program.
+        that it registered, reads URLs in the mode of that %Program.  A location handler of another module that writes
+        in a background thread records the mode of its caller with @ref Qore::get_url_parse_mode() "get_url_parse_mode()"
+        before it starts the thread and writes there under
+        @ref Qore::call_with_url_parse_mode_floor() "call_with_url_parse_mode_floor()" with it, as a floor does not pass
+        to a new thread.
 
         @param location the location to write
         @param local if given, it is set to whether the location is a local file; the file-system policy in force must

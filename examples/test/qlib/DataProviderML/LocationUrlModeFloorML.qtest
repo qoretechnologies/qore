@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The tokenizer configuration of a processor, read when the first record is processed, is read in the stricter of
+    the URL parse mode of the code that created the processor and the mode of the code that processes the record
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProviderML
+
+%exec-class LocationUrlModeFloorMLTest
+
+#! Serves the tokenizer configuration and records the requests
+class TokenizerServer inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<string> requests = ();
+        string config;
+    }
+
+    constructor(string config) {
+        self.config = config;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            m.lock();
+            on_exit m.unlock();
+            push requests, hdr.method + " " + cx.raw_path;
+        }
+        return makeResponse(200, config, {"Content-Type": MimeTypeJson});
+    }
+
+    list<string> take() {
+        m.lock();
+        on_exit m.unlock();
+        list<string> rv = requests;
+        requests = ();
+        return rv;
+    }
+}
+
+public class LocationUrlModeFloorMLTest inherits QUnit::Test {
+    private {
+        *HttpServer server;
+        *TokenizerServer srv;
+        # a location that only UrlParseMode::Compat reads (a password with a '/'), on the test's server
+        string compat_url;
+    }
+
+    constructor() : QUnit::Test("LocationUrlModeFloorML", "1.0") {
+        addTestCase("the tokenizer configuration of the tokenize processor", \tokenizeTest());
+        set_return_value(main());
+    }
+
+    tokenizeTest() {
+        string path = get_script_dir() + "/../../../../modules/tokenizer/test/test_data/bert-base-uncased-tokenizer.json";
+        if (!is_file(path)) {
+            testSkip("tokenizer test data not found at: " + path);
+            return;
+        }
+        srv = new TokenizerServer(ReadOnlyFile::readTextFile(path));
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("tok", srv);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        compat_url = sprintf("http://u:pa/FAKEPW9640@127.0.0.1:%d/tok.json", port);
+
+        # a Strict creator; the record is processed in Compat
+        DataProviderML::QoreTokenizeProcessor proc = call_with_url_parse_mode_floor(UrlParseMode::Strict,
+            DataProviderML::QoreTokenizeProcessor sub () {
+                return new DataProviderML::QoreTokenizeProcessor({
+                    "text_field": "body",
+                    "tokenizer_config_path": compat_url,
+                });
+            });
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the record is processed in Compat");
+        string err;
+        try {
+            proc.processRecord({"body": "hello world"});
+            err = "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("PARSE-URL-ERROR", err, "a Strict creator");
+        assertEq((), srv.take(), "no request");
+
+        # control: a Compat creator
+        proc = new DataProviderML::QoreTokenizeProcessor({
+            "text_field": "body",
+            "tokenizer_config_path": compat_url,
+        });
+        hash<auto> result = proc.processRecord({"body": "hello world"});
+        assertGt(0, result.body_token_count, "the tokens are counted");
+        assertEq(("GET /tok.json",), srv.take(), "the configuration is read");
+    }
+}

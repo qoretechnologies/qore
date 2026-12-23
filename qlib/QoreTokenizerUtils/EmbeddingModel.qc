@@ -124,6 +124,11 @@ public class EmbeddingModel {
         *list<string> output_names;
     }
 
+    private:internal {
+        #! The URL parse mode of the code that created the model: the URL is read in at least this mode
+        UrlParseMode creator_url_mode = get_url_parse_mode();
+    }
+
     #! Creates an EmbeddingModel with the given configuration
     /** @param config an @ref EmbeddingConfig hash specifying the backend and parameters
 
@@ -303,12 +308,16 @@ if (identity.complete) {
             if (!rest_client) {
                 # the TLS client options of tls_options, with the client certificate (qore#9124); the server's TLS
                 # certificate and host name are verified unless they opt out
-                rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
-                    "url": url,
-                    "connect_timeout": connect_timeout_ms,
-                    "timeout": timeout_ms,
-                    "data": "json",
-                } + HttpClientIo::http_client_tls_client_options(tls_options)));
+                # the URL is read in at least the mode of the code that created the model, also when other code
+                # embeds first
+                rest_client = call_with_url_parse_mode_floor(creator_url_mode, RestClientIo::RestClientIo sub () {
+                    return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
+                        "url": url,
+                        "connect_timeout": connect_timeout_ms,
+                        "timeout": timeout_ms,
+                        "data": "json",
+                    } + HttpClientIo::http_client_tls_client_options(tls_options)));
+                });
             }
         }
     }

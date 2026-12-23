@@ -29,7 +29,7 @@
 %requires ValueMask
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler >= 3.6
+%requires(reexport) FileLocationHandler >= 3.9
 
 %requires yaml
 

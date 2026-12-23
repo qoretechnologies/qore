@@ -40,7 +40,7 @@ module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -688,6 +688,10 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
+
+    @subsection googledrivedataprovider_v1_2 GoogleDriveDataProvider v1.2
+    - a write to an output stream of the location handler reads URLs in the background thread with the
+      @ref url_parse_modes "URL parse mode" of the code that opened the stream as a floor
 
     @subsection googledrivedataprovider_v1_1 GoogleDriveDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
