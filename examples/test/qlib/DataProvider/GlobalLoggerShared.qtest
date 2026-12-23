@@ -1,0 +1,320 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires DataProvider
+%requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
+
+%exec-class GlobalLoggerSharedTest
+
+class GlobalLoggerSharedTest inherits QUnit::Test {
+    constructor() : QUnit::Test("GlobalLoggerSharedTest", "1.0", \ARGV) {
+        addTestCase("DataProvider::setGlobalLogger shares logger/appender for restricted code",
+            \dataProviderGlobalLoggerSharedTest());
+        addTestCase("ProviderIndexUtil::setGlobalLogger shares logger/appender for restricted code",
+            \providerIndexUtilGlobalLoggerSharedTest());
+        addTestCase("both modules share logger, parent, appender, layout, filter, queue and thread pool",
+            \sharedComponentsAndImmutabilityTest());
+        addTestCase("appender added after setGlobalLogger raises error until shared or re-set",
+            \appenderAddedAfterSetGlobalLoggerTest());
+        addTestCase("setGlobalLogger succeeds under concurrent logging load",
+            \concurrentLoggingLoadTest());
+        addTestCase("sandboxed logger is still refused with expected error codes",
+            \sandboxedLoggerRefusedWithExistingErrorsTest());
+        set_return_value(main());
+    }
+
+    private Program makeTenantProgram(string domain, int po = PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK
+            | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_INFO) {
+        SandboxManager sm();
+        sm.setIsolationDomain(domain);
+        Program p(po);
+        p.setSandboxManager(sm);
+        p.loadModule("Logger");
+        p.loadModule("DataProvider");
+        p.loadModule("ProviderIndexUtil");
+        return p;
+    }
+
+    dataProviderGlobalLoggerSharedTest() {
+        TmpDir td("dp-global-logger-");
+        string log_path = td.path + "/dp.log";
+
+        Logger l("dp-test", LoggerLevel::getLevelDebug());
+        LoggerAppenderFile app("dp-file", new LoggerLayoutPattern("%d T%t [%p]: %m%n"), log_path);
+        app.open();
+        on_exit app.close();
+        l.addAppender(app);
+
+        *LoggerInterface prev = DataProvider::getGlobalLogger();
+        on_exit DataProvider::setGlobalLogger(prev);
+        DataProvider::setGlobalLogger(l);
+
+        Program p = makeTenantProgram("tenant-dp");
+        p.parse("
+%modern
+auto sub runGood() {
+    QoreProcessorsDataProvider dp();
+    return dp.tryGetActionOptionsFromRequestTypeWithData(1);
+}
+", "tenant-dp");
+
+        assertNothing(p.callFunction("runGood"), "good call succeeds while logging to global logger");
+
+        app.close();
+        string content = ReadOnlyFile::readTextFile(log_path);
+        assertRegex("failed to get the request type", content, "log line was written to global logger");
+    }
+
+    providerIndexUtilGlobalLoggerSharedTest() {
+        TmpDir td("piu-global-logger-");
+        string log_path = td.path + "/piu.log";
+
+        code restore = ProviderIndexTestHelper::use_provider_index_dir("");
+        on_exit restore();
+
+        Logger l("piu-test", LoggerLevel::getLevelDebug());
+        LoggerAppenderFile app("piu-file", new LoggerLayoutPattern("%d T%t [%p]: %m%n"), log_path);
+        app.open();
+        on_exit app.close();
+        l.addAppender(app);
+
+        *LoggerInterface prev = ProviderIndexUtil::getGlobalLogger();
+        on_exit ProviderIndexUtil::setGlobalLogger(prev);
+        ProviderIndexUtil::setGlobalLogger(l);
+
+        Program p = makeTenantProgram("tenant-piu", PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        p.parse("
+%modern
+*string sub runDiag() {
+    return ProviderIndexUtil::tryGetIndexDir();
+}
+", "tenant-piu");
+
+        assertNothing(p.callFunction("runDiag"),
+            "ProviderIndexUtil diagnostic logging succeeds without SANDBOX-REGISTRATION-ERROR");
+
+        app.close();
+        string content = ReadOnlyFile::readTextFile(log_path);
+        assertRegex(ProviderIndexUtil::ProviderIndexEnvVar, content,
+            "ProviderIndexUtil diagnostic line was deterministically written to global logger");
+    }
+
+    sharedComponentsAndImmutabilityTest() {
+        foreach string which in (("DataProvider", "ProviderIndexUtil")) {
+            TmpDir td("comp-" + which + "-");
+            string log_path = td.path + "/comp.log";
+
+            Logger parent("parent-" + which, LoggerLevel::getLevelDebug());
+            LoggerLayoutPattern layout("%m%n");
+            LoggerAppenderFile app("app-" + which, layout, log_path);
+            LoggerFilterLevel filter(LoggerLevel::getLevelDebug());
+            app.addFilter(filter);
+            ThreadPool tp(1, 0, 1);
+            on_exit tp.stopWait();
+            LoggerAppenderQueueThreadPool queue(tp);
+            app.setQueue(queue);
+            app.open();
+            on_exit app.close();
+            parent.addAppender(app);
+
+            Logger child("child-" + which, LoggerLevel::getLevelDebug());
+            child.setParent(parent);
+
+            if (which == "DataProvider") {
+                *LoggerInterface prev = DataProvider::getGlobalLogger();
+                on_exit DataProvider::setGlobalLogger(prev);
+                DataProvider::setGlobalLogger(child);
+            } else {
+                *LoggerInterface prev = ProviderIndexUtil::getGlobalLogger();
+                on_exit ProviderIndexUtil::setGlobalLogger(prev);
+                ProviderIndexUtil::setGlobalLogger(child);
+            }
+
+            assertTrue(SandboxManager::isSharedObject(child), which + ": child logger shared");
+            assertTrue(SandboxManager::isSharedObject(parent), which + ": parent logger shared");
+            assertTrue(SandboxManager::isSharedObject(app), which + ": appender shared");
+            assertTrue(SandboxManager::isSharedObject(layout), which + ": layout shared");
+            assertTrue(SandboxManager::isSharedObject(filter), which + ": filter shared");
+            assertTrue(SandboxManager::isSharedObject(queue), which + ": queue shared");
+            assertTrue(SandboxManager::isSharedObject(tp), which + ": thread pool shared");
+
+            Program p = makeTenantProgram("tenant-mut-" + which, PO_NEW_STYLE);
+            p.parse("
+%modern
+string sub tryCall(code fn) {
+    try {
+        fn();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+hash<string, string> sub probe(Logger child, Logger parent, LoggerAppenderFile app,
+        LoggerLayoutPattern layout, LoggerFilterLevel filter, LoggerAppenderQueue queue, ThreadPool tp) {
+    return {
+        'log_line': tryCall(sub () { child.debug('tenant-line-' + child.getName()); }),
+        'child_level': tryCall(sub () { child.setLevel(LoggerLevel::LevelOff); }),
+        'parent_level': tryCall(sub () { parent.setLevel(LoggerLevel::LevelOff); }),
+        'remove_app': tryCall(sub () { parent.removeAppender(app); }),
+        'app_close': tryCall(sub () { app.close(); }),
+        'app_reopen': tryCall(sub () { app.reopen(); }),
+        'app_process': tryCall(sub () { app.processEvent(LoggerAppender::EVENT_LOG, 'forged'); }),
+        'layout_set': tryCall(sub () { layout.setPattern('%p'); }),
+        'queue_proc': tryCall(sub () { queue.process(-1); }),
+        'tp_stop': tryCall(sub () { tp.stop(); }),
+    };
+}
+", "tenant-mut-" + which);
+
+            hash<string, string> res = p.callFunction("probe", child, parent, app, layout, filter, queue, tp);
+            assertEq("OK", res.log_line, which + ": restricted code can write a log line");
+            assertEq("SHARED-OBJECT-ERROR", res.child_level, which + ": cannot change child level");
+            assertEq("SHARED-OBJECT-ERROR", res.parent_level, which + ": cannot change parent level");
+            assertEq("SHARED-OBJECT-ERROR", res.remove_app, which + ": cannot remove appender");
+            assertEq("SHARED-OBJECT-ERROR", res.app_close, which + ": cannot close appender");
+            assertEq("SHARED-OBJECT-ERROR", res.app_reopen, which + ": cannot reopen appender");
+            assertEq("SHARED-OBJECT-ERROR", res.app_process, which + ": cannot call processEvent directly");
+            assertEq("SHARED-OBJECT-ERROR", res.layout_set, which + ": cannot mutate layout");
+            assertEq("SHARED-OBJECT-ERROR", res.queue_proc, which + ": cannot process queue");
+            assertEq("SHARED-OBJECT-ERROR", res.tp_stop, which + ": cannot stop thread pool");
+
+            queue.process();
+            tp.stopWait();
+            app.close();
+            string content = ReadOnlyFile::readTextFile(log_path);
+            assertRegex("tenant-line-child-" + which, content, which + ": allowed log line was written");
+            assertFalse(content =~ /forged/, which + ": direct processEvent wrote nothing");
+        }
+    }
+
+    appenderAddedAfterSetGlobalLoggerTest() {
+        TmpDir td("late-app-");
+        string log1 = td.path + "/a1.log";
+        string log2 = td.path + "/a2.log";
+
+        Logger l("late-test", LoggerLevel::getLevelDebug());
+        LoggerAppenderFile app1("a1", new LoggerLayoutPattern("%m%n"), log1);
+        LoggerAppenderFile app2("a2", new LoggerLayoutPattern("%m%n"), log2);
+        app1.open();
+        app2.open();
+        on_exit {
+            app1.close();
+            app2.close();
+        }
+        l.addAppender(app1);
+
+        *LoggerInterface prev = DataProvider::getGlobalLogger();
+        on_exit DataProvider::setGlobalLogger(prev);
+        DataProvider::setGlobalLogger(l);
+
+        # Attach a second appender AFTER setGlobalLogger() without sharing it
+        l.addAppender(app2);
+
+        Program p = makeTenantProgram("tenant-late");
+        p.parse("
+%modern
+auto sub runCall() {
+    QoreProcessorsDataProvider dp();
+    return dp.tryGetActionOptionsFromRequestTypeWithData(1);
+}
+", "tenant-late");
+
+        # Unshared appender added later must raise SANDBOX-REGISTRATION-ERROR (no silent loss of a line)
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+            p.callFunction("runCall");
+        }, NOTHING, "unshared appender added after setGlobalLogger raises error instead of silent loss");
+
+        # Calling setGlobalLogger() again shares the newly added appender
+        DataProvider::setGlobalLogger(l);
+        assertTrue(SandboxManager::isSharedObject(app2), "re-setting global logger shares newly added appender");
+        assertNothing(p.callFunction("runCall"), "call succeeds after re-setting global logger");
+
+        app1.close();
+        app2.close();
+        assertRegex("failed to get the request type", ReadOnlyFile::readTextFile(log1), "first appender got line");
+        assertRegex("failed to get the request type", ReadOnlyFile::readTextFile(log2), "second appender got line");
+    }
+
+    concurrentLoggingLoadTest() {
+        TmpDir td("load-global-logger-");
+        string log_path = td.path + "/load.log";
+
+        Logger l("load-test", LoggerLevel::getLevelDebug());
+        LoggerAppenderFile app("load-file", new LoggerLayoutPattern("%m%n"), log_path);
+        app.open();
+        on_exit app.close();
+        l.addAppender(app);
+
+        *LoggerInterface prev_dp = DataProvider::getGlobalLogger();
+        *LoggerInterface prev_piu = ProviderIndexUtil::getGlobalLogger();
+        on_exit {
+            DataProvider::setGlobalLogger(prev_dp);
+            ProviderIndexUtil::setGlobalLogger(prev_piu);
+        }
+
+        int senders = 3;
+        Counter started(senders);
+        Counter done(senders);
+        bool stop = False;
+        Queue errors();
+
+        for (int i = 0; i < senders; ++i) {
+            int id = i;
+            background sub () {
+                on_exit done.dec();
+                started.dec();
+                try {
+                    while (!stop) {
+                        l.debug("sender %d tick", id);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("sender %d: %s: %s", id, ex.err, ex.desc));
+                }
+            }();
+        }
+        on_exit {
+            stop = True;
+            done.waitForZero();
+        }
+        started.waitForZero();
+
+        int iterations = 200;
+        for (int i = 0; i < iterations; ++i) {
+            DataProvider::setGlobalLogger(l);
+            ProviderIndexUtil::setGlobalLogger(l);
+        }
+        stop = True;
+        done.waitForZero();
+        assertEq(0, errors.size(), errors.empty() ? "no sender errors" : errors.get());
+        assertTrue(SandboxManager::isSharedObject(l), "logger shared under load");
+        assertTrue(SandboxManager::isSharedObject(app), "appender shared under load");
+    }
+
+    sandboxedLoggerRefusedWithExistingErrorsTest() {
+        Program p = makeTenantProgram("tenant-sbx-logger", PO_NEW_STYLE);
+        p.parse("
+%modern
+class SbxLogger inherits Logger {
+    constructor() : Logger('sbx', LoggerLevel::getLevelDebug()) {}
+}
+Logger sub makeLogger() {
+    return new SbxLogger();
+}
+", "tenant-sbx-logger");
+        Logger sbx_logger = p.callFunction("makeLogger");
+        assertThrows("DATA-PROVIDER-CALLBACK-ERROR", sub () {
+            DataProvider::setGlobalLogger(sbx_logger);
+        });
+        assertThrows("PROVIDER-INDEX-REGISTRATION-DENIED", sub () {
+            ProviderIndexUtil::setGlobalLogger(sbx_logger);
+        });
+    }
+}

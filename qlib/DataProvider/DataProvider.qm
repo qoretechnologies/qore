@@ -2327,6 +2327,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     @section dataprovider_v3_35 DataProvider v3.35
     - fixed a deadlock when a module starts an application in one thread while another thread initializes it in the
       catalog: the registration of an action does not wait for the other thread when its application is registered
+    - @ref DataProvider::DataProvider::setGlobalLogger() "DataProvider::setGlobalLogger()" shares the logger and its
+      reachable parent loggers, appenders, layouts, filters, queues and thread pools
+      (@ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()") so that restricted callers
+      (including sandboxes with an isolation domain) can write log lines through it while remaining unable to change
+      levels, appenders, layouts, filters, queues, thread pools or files
 
     @section dataprovider_v3_34 DataProvider v3.34
     - @ref DataProvider::DpqlActionSession::setLogger() "DpqlActionSession::setLogger()" accepts the logger that trusted

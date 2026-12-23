@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -298,6 +298,13 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_9 ProviderIndexUtil v1.9
+    - @ref ProviderIndexUtil::ProviderIndexUtil::setGlobalLogger() "ProviderIndexUtil::setGlobalLogger()" shares the
+      logger and its reachable parent loggers, appenders, layouts, filters, queues and thread pools
+      (@ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()") so that restricted callers
+      (including sandboxes with an isolation domain) can write log lines through it while remaining unable to change
+      levels, appenders, layouts, filters, queues, thread pools or files
 
     @section providerindexutil_v1_8 ProviderIndexUtil v1.8
     - @ref ProviderIndexUtil::ProviderIndexUtil::setGlobalLogger() "ProviderIndexUtil::setGlobalLogger()" checks and
