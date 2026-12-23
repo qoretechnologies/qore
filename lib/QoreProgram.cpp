@@ -3908,47 +3908,54 @@ public:
             : pgm(pgm), objs(objs) {
     }
 
+    //! visits a value and the values in it, each before the values that it holds, in their order
+    /** without recursion, as the containers can be nested to any depth
+    */
     void visit(QoreValue v) {
-        // the type is the node's own, so that the node of each case is never null (see
-        // QoreConstantOnlyObjectFinder::visit())
-        AbstractQoreNode* n = v.getInternalNode();
-        if (!n) {
-            return;
-        }
-        switch (n->getType()) {
-            case NT_OBJECT: {
-                QoreObject* o = static_cast<QoreObject*>(n);
-                if (o->reference_count() > 1 && o->isValid()
-                        && qore_class_private::get(*o->getClass())->ownedByProgram(pgm)
-                        && seen.insert(o).second) {
-                    objs.push_back(o);
-                }
-                break;
-            }
-            case NT_LIST: {
-                const QoreListNode* l = static_cast<const QoreListNode*>(n);
-                if (!seen.insert(l).second) {
+        assert(todo.empty());
+        push(v);
+        while (!todo.empty()) {
+            AbstractQoreNode* n = todo.back();
+            todo.pop_back();
+            switch (n->getType()) {
+                case NT_OBJECT: {
+                    QoreObject* o = static_cast<QoreObject*>(n);
+                    if (o->reference_count() > 1 && o->isValid()
+                            && qore_class_private::get(*o->getClass())->ownedByProgram(pgm)
+                            && seen.insert(o).second) {
+                        objs.push_back(o);
+                    }
                     break;
                 }
-                ConstListIterator i(l);
-                while (i.next()) {
-                    visit(i.getValue());
-                }
-                break;
-            }
-            case NT_HASH: {
-                const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
-                if (!seen.insert(h).second) {
+                case NT_LIST: {
+                    const QoreListNode* l = static_cast<const QoreListNode*>(n);
+                    if (!seen.insert(l).second) {
+                        break;
+                    }
+                    const size_t first = todo.size();
+                    ConstListIterator i(l);
+                    while (i.next()) {
+                        push(i.getValue());
+                    }
+                    std::reverse(todo.begin() + first, todo.end());
                     break;
                 }
-                ConstHashIterator i(h);
-                while (i.next()) {
-                    visit(i.get());
+                case NT_HASH: {
+                    const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
+                    if (!seen.insert(h).second) {
+                        break;
+                    }
+                    const size_t first = todo.size();
+                    ConstHashIterator i(h);
+                    while (i.next()) {
+                        push(i.get());
+                    }
+                    std::reverse(todo.begin() + first, todo.end());
+                    break;
                 }
-                break;
+                default:
+                    break;
             }
-            default:
-                break;
         }
     }
 
@@ -3958,6 +3965,27 @@ private:
     std::vector<QoreObject*>& objs;
     //! the containers and objects visited, which constant values can share
     std::unordered_set<const void*> seen;
+    //! the nodes still to be visited, the next one last
+    std::vector<AbstractQoreNode*> todo;
+
+    //! adds a value to the nodes still to be visited; a value of another type holds nothing to visit
+    void push(QoreValue v) {
+        // the type is the node's own, so that the node of each case is never null (see
+        // QoreConstantOnlyObjectFinder::push())
+        AbstractQoreNode* n = v.getInternalNode();
+        if (!n) {
+            return;
+        }
+        switch (n->getType()) {
+            case NT_OBJECT:
+            case NT_LIST:
+            case NT_HASH:
+                todo.push_back(n);
+                break;
+            default:
+                break;
+        }
+    }
 };
 }
 
@@ -3995,8 +4023,17 @@ public:
     };
 
     //! visits the value of a constant, which holds one reference of it
+    /** The values that it holds are visited after it, in their order, without recursion, as the containers and the
+        closures can be nested to any depth
+    */
     void visitConstant(QoreValue v) {
-        visit(v, NoParent);
+        assert(todo.empty());
+        push(v, NoParent);
+        while (!todo.empty()) {
+            Todo t = todo.back();
+            todo.pop_back();
+            visit(t);
+        }
     }
 
     //! adds the objects that only the constants hold to \a objs, with their reference counts, in the order in which
@@ -4072,7 +4109,18 @@ private:
         return first;
     }
 
-    void visit(QoreValue v, size_t parent) {
+    //! a node still to be visited: a value or a captured variable, and the node that holds it
+    struct Todo {
+        AbstractQoreNode* node;
+        ClosureVarValue* cvv;
+        size_t parent;
+    };
+
+    //! the nodes still to be visited, the next one last
+    std::vector<Todo> todo;
+
+    //! adds a value to the nodes still to be visited; a value of another type holds nothing to visit
+    void push(QoreValue v, size_t parent) {
         // the type is the node's own, so that the node of each case is never null: the type of the value does not
         // show the compiler that get<T>() returns a node, as the type of an enum value is that of its base value,
         // which it does not see, and get<T>() returns nullptr for a base value that is not a node (qore#8898); an
@@ -4081,33 +4129,56 @@ private:
         if (!n) {
             return;
         }
+        switch (n->getType()) {
+            case NT_OBJECT:
+            case NT_LIST:
+            case NT_HASH:
+            case NT_FUNCREF:
+            case NT_RUNTIME_CLOSURE:
+                todo.push_back({n, nullptr, parent});
+                break;
+            default:
+                break;
+        }
+    }
+
+    void visit(const Todo& t) {
         size_t i;
+        if (t.cvv) {
+            if (addRef(t.cvv, nullptr, t.cvv->references.load(), t.parent, i)) {
+                nodes[i].changeable = true;
+                push(t.cvv->val.getValue(), i);
+            }
+            return;
+        }
+        AbstractQoreNode* n = t.node;
+        const size_t first = todo.size();
         switch (n->getType()) {
             case NT_OBJECT: {
                 QoreObject* o = static_cast<QoreObject*>(n);
                 // an object being destroyed is not deleted again: its deletion would fail and leave it as it is, and
                 // the caller would find it again forever
                 if (o->isCurrent()) {
-                    addRef(o, o, o->reference_count(), parent, i);
+                    addRef(o, o, o->reference_count(), t.parent, i);
                 }
                 break;
             }
             case NT_LIST: {
                 const QoreListNode* l = static_cast<const QoreListNode*>(n);
-                if (addRef(l, nullptr, l->reference_count(), parent, i)) {
+                if (addRef(l, nullptr, l->reference_count(), t.parent, i)) {
                     ConstListIterator li(l);
                     while (li.next()) {
-                        visit(li.getValue(), i);
+                        push(li.getValue(), i);
                     }
                 }
                 break;
             }
             case NT_HASH: {
                 const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
-                if (addRef(h, nullptr, h->reference_count(), parent, i)) {
+                if (addRef(h, nullptr, h->reference_count(), t.parent, i)) {
                     ConstHashIterator hi(h);
                     while (hi.next()) {
-                        visit(hi.get(), i);
+                        push(hi.get(), i);
                     }
                 }
                 break;
@@ -4115,24 +4186,19 @@ private:
             case NT_FUNCREF: {
                 // a call reference that holds a value: a pseudo-method call reference, or a callback bound to a
                 // sandbox (qore#8792)
-                const AbstractQoreNode* r = v.getInternalNode();
-                if (const AbstractQoreNode* held = qore_get_call_reference_scan_node(r)) {
-                    if (addRef(r, nullptr, r->reference_count(), parent, i)) {
-                        visit(const_cast<AbstractQoreNode*>(held), i);
+                if (const AbstractQoreNode* held = qore_get_call_reference_scan_node(n)) {
+                    if (addRef(n, nullptr, n->reference_count(), t.parent, i)) {
+                        push(const_cast<AbstractQoreNode*>(held), i);
                     }
                 }
                 break;
             }
             case NT_RUNTIME_CLOSURE: {
                 const QoreClosureBase* c = static_cast<const QoreClosureBase*>(n);
-                if (addRef(c, nullptr, c->reference_count(), parent, i)) {
+                if (addRef(c, nullptr, c->reference_count(), t.parent, i)) {
                     if (cvv_vec_t* cvec = c->getCvec()) {
                         for (ClosureVarValue* cvv : *cvec) {
-                            size_t ci;
-                            if (addRef(cvv, nullptr, cvv->references.load(), i, ci)) {
-                                nodes[ci].changeable = true;
-                                visit(cvv->val.getValue(), ci);
-                            }
+                            todo.push_back({nullptr, cvv, i});
                         }
                     }
                 }
@@ -4141,6 +4207,8 @@ private:
             default:
                 break;
         }
+        // the first of the nodes added is visited next
+        std::reverse(todo.begin() + first, todo.end());
     }
 };
 }

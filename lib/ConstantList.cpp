@@ -910,90 +910,211 @@ static QoreValue materializeRtConstRefValue(const QoreValue& start, ExceptionSin
     return cur;
 }
 
+namespace {
+
+//! A list or hash of a constant value whose entries resolveRtConstRefDeep() goes through
+/** Owned by RtConstContainerStack; the list or hash is not changed: entries that a reference is resolved in are
+    stored in a copy of it, which is made for the first one.
+*/
+struct RtConstContainer {
+    //! the list or hash, with a reference
+    QoreValue value;
+    //! the copy of the list or hash with the resolved entries, if any, with a reference
+    AbstractQoreNode* copy = nullptr;
+    //! the current member of a hash, and the one after it
+    const HashMember* member = nullptr;
+    const HashMember* next_member = nullptr;
+    //! the index of the entry of a list after the current one
+    size_t next_index = 0;
+    //! true if the value is not the one that is stored in the constant
+    bool changed;
+
+    RtConstContainer(QoreValue value, bool changed) : value(value), changed(changed) {
+        assert(value.getType() == NT_HASH || value.getType() == NT_LIST);
+        if (value.getType() == NT_HASH) {
+            next_member = qore_hash_private::get(*value.get<const QoreHashNode>())->member_list.front();
+        }
+    }
+
+    //! returns true if a value can be or contain a reference to a constant
+    static bool canHoldReference(const QoreValue& v) {
+        switch (v.getType()) {
+            case NT_RTCONSTREF:
+            case NT_HASH:
+            case NT_LIST:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    //! goes to the next entry that can be or contain a reference to a constant; returns false if there is none
+    bool next() {
+        if (value.getType() == NT_HASH) {
+            while (next_member) {
+                member = next_member;
+                next_member = member->next;
+                if (canHoldReference(member->val)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        const QoreListNode* l = value.get<const QoreListNode>();
+        for (size_t e = l->size(); next_index < e;) {
+            if (canHoldReference(l->retrieveEntry(next_index++))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! returns the current entry, whose reference the list or hash keeps
+    QoreValue get() const {
+        return value.getType() == NT_HASH
+            ? member->val
+            : value.get<const QoreListNode>()->retrieveEntry(next_index - 1);
+    }
+
+    //! stores the resolved value of the current entry; takes the reference of \a v
+    void set(QoreValue v, ExceptionSink* xsink) {
+        ValueHolder holder(v, xsink);
+        if (value.getType() == NT_HASH) {
+            if (!copy) {
+                copy = value.get<const QoreHashNode>()->realCopy();
+            }
+            // This is not a source-level assignment; it is materializing a serialized constant-reference graph.
+            // Preserve the resolved value exactly, including complex container metadata, instead of applying hash
+            // assignment's plain-hash type stripping.
+            qore_hash_private::get(*static_cast<QoreHashNode*>(copy))->setKeyValueIntern(member->key.c_str(),
+                holder.release());
+        } else {
+            if (!copy) {
+                copy = value.get<const QoreListNode>()->realCopy();
+            }
+            static_cast<QoreListNode*>(copy)->setEntry(next_index - 1, holder.release(), xsink);
+        }
+    }
+
+    //! returns the resolved list or hash with its reference; the object has none any more
+    QoreValue take() {
+        if (copy) {
+            value.discard(nullptr);
+            value = copy;
+            copy = nullptr;
+            changed = true;
+        }
+        QoreValue rv = value;
+        value.clear();
+        return rv;
+    }
+};
+
+//! The lists and hashes that resolveRtConstRefDeep() is in, outermost first
+class RtConstContainerStack {
+public:
+    explicit RtConstContainerStack(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    ~RtConstContainerStack() {
+        while (!containers.empty()) {
+            pop();
+        }
+    }
+
+    RtConstContainerStack(const RtConstContainerStack&) = delete;
+    RtConstContainerStack& operator=(const RtConstContainerStack&) = delete;
+
+    //! takes the reference of the list or hash in all cases
+    void push(const RtConstContainer& c) {
+        assert(!c.copy);
+        ValueHolder holder(c.value, nullptr);
+        containers.push_back(c);
+        holder.release();
+    }
+
+    //! removes the innermost list or hash and releases the references that it still has
+    void pop() {
+        RtConstContainer c = containers.back();
+        containers.pop_back();
+        if (c.copy) {
+            c.copy->deref(xsink);
+        }
+        c.value.discard(nullptr);
+    }
+
+    RtConstContainer& back() {
+        return containers.back();
+    }
+
+    bool empty() const {
+        return containers.empty();
+    }
+
+private:
+    std::vector<RtConstContainer> containers;
+    ExceptionSink* xsink;
+};
+
+}
+
+// AOT constant containers can hold nested RuntimeConstantRefNode values.  Only the containers that actually contain
+// such references are copied.  A constant value can be nested to any depth (a function can make it), so the walk does
+// not recurse into it; nothing is allocated for a value without nested lists and hashes that have entries of these
+// types.
+//
+// The walk holds a reference to each list or hash that it is in and no lock.  The value of a constant is not changed
+// in place, and the references that it holds are not the last ones, so no destructor runs for a value of a constant.
 static QoreValue resolveRtConstRefDeep(const QoreValue& start, ExceptionSink* xsink, bool& changed) {
-    QoreValue resolved = materializeRtConstRefValue(start, xsink, changed);
+    QoreValue v = materializeRtConstRefValue(start, xsink, changed);
     if (*xsink) {
         return QoreValue();
     }
-
-    // AOT constant containers can hold nested RuntimeConstantRefNode values.
-    // Materialize only the containers that actually contain such references.
-    if (resolved.getType() == NT_HASH) {
-        const QoreHashNode* h = resolved.get<const QoreHashNode>();
-        if (!h) {
-            return resolved;
-        }
-
-        ReferenceHolder<QoreHashNode> rv(xsink);
-        ConstHashIterator hi(*h);
-        while (hi.next()) {
-            bool child_changed;
-            QoreValue v = resolveRtConstRefDeep(hi.get(), xsink, child_changed);
-            if (*xsink) {
-                resolved.discard(nullptr);
-                return QoreValue();
-            }
-            if (child_changed) {
-                if (!rv) {
-                    rv = h->realCopy();
-                }
-                // This is not a source-level assignment; it is materializing a
-                // serialized constant-reference graph.  Preserve the resolved
-                // value exactly, including complex container metadata, instead
-                // of applying hash assignment's plain-hash type stripping.
-                qore_hash_private::get(**rv)->setKeyValueIntern(hi.getKey(), v);
-            } else {
-                v.discard(nullptr);
-            }
-        }
-
-        if (rv) {
-            changed = true;
-            resolved.discard(nullptr);
-            return rv.release();
-        }
-
-        return resolved;
+    if (v.getType() != NT_HASH && v.getType() != NT_LIST) {
+        return v;
     }
-
-    if (resolved.getType() == NT_LIST) {
-        const QoreListNode* l = resolved.get<const QoreListNode>();
-        if (!l) {
-            return resolved;
+    RtConstContainer c(v, changed);
+    if (!c.next()) {
+        return v;
+    }
+    RtConstContainerStack stack(xsink);
+    stack.push(c);
+    while (true) {
+        // resolve the current entry of the innermost list or hash
+        bool entry_changed;
+        v = materializeRtConstRefValue(stack.back().get(), xsink, entry_changed);
+        if (*xsink) {
+            return QoreValue();
         }
-
-        ReferenceHolder<QoreListNode> rv(xsink);
-        for (size_t i = 0, e = l->size(); i < e; ++i) {
-            bool child_changed;
-            QoreValue v = resolveRtConstRefDeep(l->retrieveEntry(i), xsink, child_changed);
-            if (*xsink) {
-                resolved.discard(nullptr);
-                return QoreValue();
+        if (v.getType() == NT_HASH || v.getType() == NT_LIST) {
+            RtConstContainer child(v, entry_changed);
+            if (child.next()) {
+                stack.push(child);
+                continue;
             }
-            if (child_changed) {
-                if (!rv) {
-                    rv = static_cast<QoreListNode*>(l->realCopy());
-                }
-                rv->setEntry(i, v, xsink);
+        }
+        // store it, and go to the next entry; a list or hash without one is itself a resolved entry
+        while (true) {
+            if (entry_changed) {
+                stack.back().set(v, xsink);
                 if (*xsink) {
-                    resolved.discard(nullptr);
                     return QoreValue();
                 }
             } else {
                 v.discard(nullptr);
             }
+            if (stack.back().next()) {
+                break;
+            }
+            v = stack.back().take();
+            entry_changed = stack.back().changed;
+            stack.pop();
+            if (stack.empty()) {
+                changed = entry_changed;
+                return v;
+            }
         }
-
-        if (rv) {
-            changed = true;
-            resolved.discard(nullptr);
-            return rv.release();
-        }
-
-        return resolved;
     }
-
-    return resolved;
 }
 
 //! Constants whose stored value this thread is currently materializing, innermost last

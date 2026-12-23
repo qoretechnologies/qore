@@ -47,11 +47,14 @@ DLLLOCAL extern constinit thread_local unsigned qore_container_free_depth;
     of the lists and hashes being freed in the thread is below QORE_CONTAINER_FREE_RECURSION_DEPTH.  A deeper
     container is freed with its nested lists and hashes by a loop, which frees the entries in the same depth-first
     order as the recursion, so that objects are destroyed in the same order.
+
+    A reference to a pseudo-method (RunTimePseudoMethodReferenceNode) holds the value of the method, which can hold
+    further such references; it is freed in the same way, as a container with one entry.
 */
 class qore_container_free_helper {
 public:
     //! Frees the entries of the container unless the caller has to free them recursively
-    /** @param container a list or hash whose reference count has reached zero
+    /** @param container a list, a hash or a reference to a pseudo-method whose reference count has reached zero
         @param xsink for exceptions raised while freeing the entries
     */
     DLLLOCAL qore_container_free_helper(AbstractQoreNode* container, ExceptionSink* xsink);
@@ -67,8 +70,8 @@ public:
     }
 
     //! Frees an entry of a list or hash that is being freed
-    /** A list or hash entry whose reference count reaches zero is freed by the loop that frees its container, if
-        any.
+    /** An entry that is a list, a hash or a reference to a pseudo-method and whose reference count reaches zero is freed
+        by the loop that frees its container, if any.
     */
     DLLLOCAL static void freeEntry(QoreValue& entry, ExceptionSink* xsink);
 
