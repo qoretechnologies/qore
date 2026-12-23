@@ -55,7 +55,7 @@
 %requires json
 
 module RestClient {
-    version = "2.18";
+    version = "2.19";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -351,6 +351,21 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_19 RestClient v2.19
+    - the constructors of a REST connection take the token signer in the \c alt_token_signer and
+      \c alt_token_signer_header attributes, so that host code that sandboxed code calls can give a connection that
+      it creates a signer without giving the connection to the sandbox; added
+      @ref RestClient::AbstractRestConnection::hasAltTokenSigner() "AbstractRestConnection::hasAltTokenSigner()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - the token signer of a client or a connection also gets the \c method and the \c url of the token request, and
+      can return no value, so that the request is sent without the header; see
+      @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - when the token endpoint refuses a signed non-blocking token request, also one of a ping, or answers it with an
+      unknown content type, the error no longer shows the signature or a secret of the request that the answer
+      returns; the error of another answer that cannot be used can still quote its body or the names of its keys
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @section restclientv2_18 RestClient v2.18
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
@@ -4744,6 +4759,66 @@ public final class SealedOAuth2PollOperation inherits Qore::AbstractPollOperatio
     }
 }
 
+#! The non-blocking I/O operation of a signed OAuth2 token request (qore#9686)
+/** Its output does not show the signature or another secret of the request, which the token endpoint can return, for
+    example in the content type or in the body of an error: the callers show them in their errors.  The body of a
+    successful response, which has the tokens, is not changed.
+
+    @since %RestClient 2.19
+*/
+public final class SignedOAuth2PollOperation inherits Qore::AbstractPollOperation<auto> {
+    private:internal {
+        AbstractPollOperation poller;
+        code<auto(auto)> redact;
+    }
+
+    #! Creates the object from a poll operation and the code that redacts the secrets of its request in a value
+    constructor(AbstractPollOperation poller, code<auto(auto)> redact) {
+        self.poller = poller;
+        self.redact = redact;
+    }
+
+    #! Returns the goal
+    string getGoal() {
+        return poller.getGoal();
+    }
+
+    #! Returns the current state
+    string getState() {
+        return poller.getState();
+    }
+
+    #! Returns @ref True when the goal has been reached
+    bool goalReached() {
+        return poller.goalReached();
+    }
+
+    #! Returns a socket poll hash if polling should continue or @ref nothing if complete
+    *hash<SocketPollInfo> continuePoll() {
+        return poller.continuePoll();
+    }
+
+    #! Aborts the operation
+    nothing abort() {
+        poller.abort();
+    }
+
+    #! Returns the output of the operation, with the secrets of the request redacted
+    auto getOutput() {
+        auto h = poller.getOutput();
+        if (h.typeCode() != NT_HASH) {
+            return h;
+        }
+        if ((h."code" / 100) != 2) {
+            return redact(h);
+        }
+        if (h.info.typeCode() == NT_HASH) {
+            h.info = redact(h.info - "response-body") + h.info{"response-body",};
+        }
+        return h;
+    }
+}
+
 #! this class provides the REST client API
 public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, ConnectionProvider::UpdateOptionsInterface,
         ConnectionProvider::OptionHelper, AbstractRestClient {
@@ -7534,6 +7609,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         - \c path: the URI path that will be used for the request
         - \c body: the serialized message body string
         - \c hdr: the headers used for the request (without the header identified by \a shdr)
+        \n
+        if it returns no value, the request is sent without the header
         @param m the HTTP method to be used; case is ignored (if not a valid method an \c HTTP-CLIENT-METHOD-ERROR
         exception is raised)
         @param path the URI path to add (will be appended to any root path given in the constructor)
@@ -7998,10 +8075,34 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** The code runs in the token requests of every user of the object, so code that is sandboxed, or that acts for
         sandboxed code, sets or clears it only on an object that its sandbox created.
 
+        @param signer the code that signs the token requests to the \c oauth2_alt_token_url; it is called for each
+        request with a hash with the following keys:
+        - \c method: the HTTP method
+        - \c url: the URL that this request is sent to (scheme, host, port if it is not the default one, path and
+          query), without a user name or a password, so that the code can sign only for the servers that it knows; the
+          path is the one configured, which can be sent with other percent-encoding
+        - \c path: the path of the request; it can be empty when the token endpoint is on another server than the
+          client's; \c url always has it
+        - \c body: the serialized message body
+        - \c hdr: the headers of the request
+        \n
+        and returns the value of the header, or no value to send the request without the header
+        @param signer_header the header for the signature
+
+        @note The code cannot see the proxy or the TLS options of the client: where another user chooses these, a check
+        of the \c url does not tell who can read the signature. Restrict these options too in this case.
+
+        @note The code itself is not given out, but any code that can use the client, also a borrower of it, can read
+        the header and the signature of its token requests, for example in the events of the client or in the request
+        that @ref RestClientIo::RestClientIo::startOAuth2PollRefreshToken() "startOAuth2PollRefreshToken()" returns,
+        and can send them to another server. A signature must therefore not be a secret that can be used again: bind it
+        to the \c url and the \c body, and let it expire after a short time.
+
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
 
         @since %RestClient 2.2
         @since %RestClient 2.18 the exception for sandboxed callers
+        @since %RestClient 2.19 the \c url key and a signer that returns no value
     */
     setAltTokenSigner(code signer, string signer_header) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
@@ -8570,6 +8671,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             "Content-Type": MimeTypeFormUrlEncoded,
         };
         *hash<auto> as;
+        *string signature;
         if (!oauth2_alt_token_url) {
             if (oauth2_token_use_basic_auth && oauth2_client_id.val() && oauth2_client_secret.val()) {
                 auth_hdr.Authorization = "Basic " + sprintf("%s:%s", oauth2_client_id, oauth2_client_secret).toBase64();
@@ -8587,6 +8689,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
         string request_body = mime_get_form_urlencoded_string(login);
         string path = oauth2_alt_token_url ?? oauth2_token_url;
+        string token_url = path;
         # a token endpoint on another origin is reached with a client of its own: the TLS settings of this client
         # that apply only to its own origin (an opt-out, a pin or a client certificate, as options or set with the
         # methods of HTTPClient) are not used for it (qore#9124)
@@ -8602,16 +8705,50 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         # include signed request header if necessary
         if (as.alt_token_signer) {
-            auth_hdr{as.alt_token_signer_header} = as.alt_token_signer({
+            signature = as.alt_token_signer({
                 "method": "POST",
+                "url": RestClient::getTokenRequestUrl(getURL(), token_url),
                 "path": path,
                 "body": request_body,
                 "hdr": auth_hdr,
             });
+            if (exists signature) {
+                auth_hdr{as.alt_token_signer_header} = signature;
+            }
         }
-        return token_client
+        AbstractPollOperation op = token_client
             ? token_client.startPollSendRecv("POST", path, request_body, auth_hdr)
             : startPollSendRecv("POST", path, request_body, auth_hdr);
+        if (!exists signature) {
+            return op;
+        }
+        # the token endpoint can return the signature or another secret of the request (qore#9686)
+        hash<string, bool> sensitive = {} + sensitive_headers + {as.alt_token_signer_header.lwr(): True};
+        *hash<string, bool> value_headers = redacted_value_headers;
+        list<auto> form_secrets = RestDiagnostics::getSecretFieldValues(login);
+        return new SignedOAuth2PollOperation(op, auto sub (auto value) {
+            return RestDiagnostics::redact(value, auth_hdr, sensitive, value_headers, form_secrets);
+        });
+    }
+
+    #! Returns the URL that a token request is sent to, without user information, for its signer
+    /** @param client_url the URL of the client that sends the request
+        @param token_url the token URL as configured: a URL, or a path on the server of the client
+
+        @return the scheme, host, port (if it is not the default one of the scheme), path and query
+
+        @throw PARSE-URL-ERROR the URL cannot be parsed
+
+        @since %RestClient 2.19
+    */
+    static string getTokenRequestUrl(string client_url, string token_url) {
+        if (token_url =~ /^https?:\/\//i) {
+            return HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(token_url))
+                + get_http_request_target(token_url);
+        }
+        # a token path is a complete target on the server, not one below the path of the client's URL
+        return HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(client_url))
+            + rest_request_path(<RestRequestTarget>{"path": token_url});
     }
 
     #! Returns a client for a token request to another origin
@@ -9549,7 +9686,18 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         *hash<auto> as;
         if (oauth2_alt_token_url) {
             as = self{"alt_token_signer", "alt_token_signer_header"};
-            if (!as.alt_token_signer) {
+            if (as.alt_token_signer) {
+                # the signer gets the method and the target of this token request too
+                code signer = as.alt_token_signer;
+                string token_url = real_url ?? url;
+                RestClient sender = token_client ?? self;
+                as.alt_token_signer = *string sub (hash<auto> req) {
+                    return signer(req + {
+                        "method": "POST",
+                        "url": RestClient::getTokenRequestUrl(sender.getURL(), token_url),
+                    });
+                };
+            } else {
                 remove as;
             }
         } else {
@@ -9865,11 +10013,17 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 if (signer && shdr.val()) {
                     # the signature authenticates the request to its origin
                     HTTPClient::addSensitiveHeaders(shdr);
-                    hdr{shdr} = signer({
+                    *string signature = signer({
                         "path": path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
                         "body": body,
                         "hdr": hdr - shdr,
                     });
+                    if (exists signature) {
+                        hdr{shdr} = signature;
+                    } else {
+                        # not signed: also no signature of a request made before in this loop
+                        remove hdr{shdr};
+                    }
                     if (isDebugEnabled()) {
                         debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path),
                             body.size(), RestDiagnostics::headers(hdr, diag));
@@ -10946,11 +11100,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         @par Additional Attributes
         - \c error a custom error string
+        - \c alt_token_signer and \c alt_token_signer_header: the token signer of the connection and its header; see
+          the other constructor
 
-        @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
             : HttpBasedConnection(name, description, url, attributes, AbstractRestConnection::processOptions(name, options)) {
+        initAltTokenSigner(attributes);
         bindConfiguredTlsFiles(options);
         setupRest();
         captureTlsEndpointOrigins();
@@ -10971,10 +11128,19 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         - locked (optional bool): is the connection locked? Default: False
         - debug_data (optional bool): debug data? Default: False
         - tags (optional hash): tags for the connection; no default value
+        - alt_token_signer (optional code): the code that signs the token requests to the \c oauth2_alt_token_url, as
+          with @ref setAltTokenSigner(); the creator of the connection gives it before any other code can use the
+          connection, so host code that sandboxed code calls can give it as well; the code cannot see the proxy or the
+          TLS options of the connection, so whoever lets another user choose these restricts them too; any code that
+          can use the connection can read the signatures, so they must be valid only for one request and a short time
+          (since %RestClient 2.19)
+        - alt_token_signer_header (string; required with \c alt_token_signer and only given with it): the header of
+          the signature (since %RestClient 2.19)
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : HttpBasedConnection(config, attr) {
+        initAltTokenSigner(attr);
         bindConfiguredTlsFiles(config.opts);
         setupRest();
         captureTlsEndpointOrigins();
@@ -11658,6 +11824,18 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the object
 
+        @note Host code that sandboxed code calls gives the signer of a connection that it creates to the constructor
+        in the \c alt_token_signer and \c alt_token_signer_header attributes
+
+        @note The code gets the arguments described in @ref RestClient::setAltTokenSigner(). The path of its \c url is
+        the one configured, which can be sent with other percent-encoding, and the code cannot see the proxy or the TLS
+        options of the connection: where another user chooses these, a check of the \c url does not tell who can read
+        the signature. Restrict these options too in this case.
+
+        @note Any code that can use the connection, also a borrower of it, can read the signatures of its token
+        requests and send them to another server, so a signature must be valid only for its \c url and \c body and for
+        a short time; see @ref RestClient::setAltTokenSigner()
+
         @since %RestClient 2.2
         @since %RestClient 2.18 the exception for sandboxed callers
     */
@@ -11665,6 +11843,35 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         SandboxManager::checkObjectOwnedByCaller(self, "change the token signer of");
         alt_token_signer = signer;
         alt_token_signer_header = signer_header;
+    }
+
+    #! Returns True if the connection has a token signer; the signer itself is not given out
+    /** @see @ref setAltTokenSigner(), also for who can read the signatures
+
+        @since %RestClient 2.19
+    */
+    bool hasAltTokenSigner() {
+        return exists alt_token_signer;
+    }
+
+    #! Sets the token signer from the attributes of the constructor, when no other code can use the connection
+    private:internal initAltTokenSigner(*hash<auto> attr) {
+        auto signer = attr.alt_token_signer;
+        auto header = attr.alt_token_signer_header;
+        if (!exists signer && !exists header) {
+            return;
+        }
+        if (!signer.callp()) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: attribute \"alt_token_signer\" has type %y; "
+                "expecting code, which must be given with \"alt_token_signer_header\"", name, signer.type());
+        }
+        if (header.typeCode() != NT_STRING || !header.val()) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: attribute \"alt_token_signer_header\" has type "
+                "%y; expecting a non-empty string, which must be given with \"alt_token_signer\"", name,
+                header.type());
+        }
+        alt_token_signer = signer;
+        alt_token_signer_header = header;
     }
 
     #! Clears alt token signer code and the header for it
@@ -12676,6 +12883,8 @@ public class RestConnection inherits AbstractRestConnection {
         - locked (optional bool): is the connection locked? Default: False
         - debug_data (optional bool): debug data? Default: False
         - tags (optional hash): tags for the connection; no default value
+        - alt_token_signer (optional code) and alt_token_signer_header (string): the token signer; see
+          @ref AbstractRestConnection::constructor() "AbstractRestConnection::constructor()"
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */

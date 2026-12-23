@@ -1,0 +1,365 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+
+%exec-class TokenSignerUrlTest
+
+#! The token signer gets the URL of the token request and can decline to sign it (qore#9686)
+
+const Header = "X-Sig";
+
+#! Answers a token request with a token and notes the request
+class TokenHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex lck();
+        list<auto> requests = ();
+        string token_path;
+        int refusals = 0;
+    }
+
+    constructor(string path) {
+        token_path = path;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        bool token = hdr.path.equalPartial(token_path);
+        bool refused = hdr.path == "refused-once" && !refusals++;
+        if (token || hdr.path == "refused-once") {
+            AutoLock al(lck);
+            push requests, {
+                "path": hdr.path,
+                "method": hdr.method,
+                "signed": hdr.hasKey("x-sig"),
+                "signature": hdr."x-sig",
+            };
+        }
+        if (hdr.path == "token/echo") {
+            return <HttpHandlerResponseInfo>{
+                "code": 400,
+                "body": sprintf('{"error":"bad","got":"%s"}', hdr."x-sig"),
+                "hdr": {"Content-Type": "application/json", "X-Echo": hdr."x-sig"},
+            };
+        }
+        # an answer that is no token response, with the signature in its content type
+        if (hdr.path == "token/type") {
+            return <HttpHandlerResponseInfo>{
+                "code": 200,
+                "body": "bad",
+                "hdr": {"Content-Type": "text/" + hdr."x-sig"},
+            };
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": refused || hdr.path == "refused" ? 401 : 200,
+            "body": token ? '{"access_token":"t1","token_type":"bearer","expires_in":3600}' : '{"a":1}',
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+
+    list<auto> take() {
+        AutoLock al(lck);
+        on_exit requests = ();
+        return requests;
+    }
+}
+
+#! The signer: notes its arguments
+class Signer {
+    public {
+        list<auto> calls = ();
+        *string signature = "sig";
+    }
+
+    *string sign(hash<auto> req) {
+        calls += req;
+        return signature;
+    }
+}
+
+#! A client whose token is old enough to be replaced after a 401 response
+class OldTokenClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    setOldToken() {
+        token_timestamp = now_us() - 1h;
+    }
+}
+
+class TokenSignerUrlTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TokenHandler handler("token");
+        int port;
+        int other_port;
+        const Creds = {
+            "oauth2_client_id": "id", "oauth2_client_secret": "secret", "oauth2_token_url": "/unused",
+        };
+    }
+
+    constructor() : QUnit::Test("TokenSignerUrlTest", "1.0", \ARGV) {
+        addTestCase("RestClient, blocking", \blockingTest(), False);
+        addTestCase("RestClient, polling", \pollingTest());
+        addTestCase("RestClientIo, blocking", \blockingTest(), True);
+        addTestCase("RestClientIo, polling", \ioPollingTest());
+        addTestCase("a changed option counts", \changedOptionTest());
+        addTestCase("doSignedRequest() without a signature", \signedRequestTest());
+        addTestCase("doSignedRequest() retried without a signature", \signedRetryTest());
+        addTestCase("RestClient, a signature that the server returns", \echoTest(), False);
+        addTestCase("RestClientIo, a signature that the server returns", \echoTest(), True);
+        addTestCase("RestClient, a signature in the content type", \echoTest(), (False, "/token/type"));
+        addTestCase("RestClientIo, a signature in the content type", \echoTest(), (True, "/token/type"));
+        foreach string alt in (("/token/type", "/token/echo")) {
+            string what = "a signature that the server returns at " + alt;
+            addTestCase("RestClient ping, " + what, \pollEchoTest(), ("ping", alt));
+            addTestCase("RestClientIo ping, " + what, \pollEchoTest(), ("ping-io", alt));
+            addTestCase("RestClient polling, " + what, \pollEchoTest(), ("request", alt));
+        }
+        addTestCase("URL of a token request", \urlTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("token", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        other_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! the alternative token URLs with the URL that the signer must get
+    private list<hash<auto>> getTargets() {
+        string own = "http://127.0.0.1:" + port;
+        string other = "http://127.0.0.1:" + other_port;
+        return (
+            {"alt": "/token", "url": own + "/token"},
+            {"alt": own + "/token/a?x=1", "url": own + "/token/a?x=1"},
+            {"alt": other + "/token/b?y=2", "url": other + "/token/b?y=2"},
+            {"alt": "http://user:pw@127.0.0.1:" + other_port + "/token", "url": other + "/token"},
+        );
+    }
+
+    private AbstractRestClient getClient(bool io, string alt) {
+        # the client's URL has a path of its own, which is not part of a token path
+        hash<auto> opts = Creds + {
+            "url": "http://127.0.0.1:" + port + "/api",
+            "oauth2_alt_token_url": alt,
+            # with a token, the client does not log in before it has the signer
+            "token": "t0",
+            "oauth2_grant_type": "client_credentials",
+        };
+        return io ? new RestClientIo(opts) : new RestClient(opts, True);
+    }
+
+    private checkCall(hash<auto> target, Signer signer, *hash<auto> sent, string label) {
+        assertEq(1, signer.calls.size(), label);
+        assertEq(target.url, signer.calls[0].url, label + ": url");
+        assertEq("POST", signer.calls[0].method, label + ": method");
+        assertEq(Type::String, signer.calls[0].body.type(), label + ": body");
+        assertEq(Type::Hash, signer.calls[0].hdr.type(), label + ": hdr");
+        if (sent) {
+            # the server got the request at the path that the signer got
+            assertEq((target.url =~ x/^http:\/\/[^\/]*\/(.*)$/)[0], sent.path, label + ": path of the request");
+            assertEq(signer.signature, sent.signature, label + ": signature");
+            assertEq(exists signer.signature, sent.signed, label + ": header");
+        }
+    }
+
+    blockingTest(bool io) {
+        foreach hash<auto> target in (getTargets()) {
+            foreach *string signature in (("sig", NOTHING)) {
+                Signer signer();
+                signer.signature = signature;
+                object client = getClient(io, target.alt);
+                client.setAltTokenSigner(\signer.sign(), Header);
+                handler.take();
+                client.getNewToken();
+                checkCall(target, signer, handler.take()[0], sprintf("%y %y", target.alt, signature));
+            }
+        }
+    }
+
+    pollingTest() {
+        foreach hash<auto> target in (getTargets()) {
+            foreach *string signature in (("sig", NOTHING)) {
+                Signer signer();
+                signer.signature = signature;
+                RestClient client = cast<RestClient>(getClient(False, target.alt));
+                client.setAltTokenSigner(\signer.sign(), Header);
+                handler.take();
+                AbstractPollOperation op = client.startOAuth2PollSendRecv();
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 10s);
+                }
+                assertTrue(op.goalReached());
+                checkCall(target, signer, handler.take()[0], sprintf("%y %y", target.alt, signature));
+            }
+        }
+    }
+
+    ioPollingTest() {
+        foreach hash<auto> target in (getTargets()) {
+            foreach *string signature in (("SIGNED-1", NOTHING)) {
+                Signer signer();
+                signer.signature = signature;
+                RestClientIo client = cast<RestClientIo>(getClient(True, target.alt));
+                client.setAltTokenSigner(\signer.sign(), Header);
+                hash<auto> req = client.startOAuth2PollRefreshToken();
+                string label = sprintf("%y %y", target.alt, signature);
+                checkCall(target, signer, NOTHING, label);
+                hash<auto> hdr = map {$1.key.lwr(): $1.value}, req.headers.pairIterator();
+                assertEq(signature, hdr."x-sig", label + ": signature");
+                assertEq(exists signature, hdr.hasKey("x-sig"), label + ": header");
+                if (signature) {
+                    # the client that makes the request does not show the signature in its errors
+                    hash<auto> error = {"desc": "got SIGNED-1", "arg": {"headers": {"x-echo": "SIGNED-1"}}};
+                    assertEq({"desc": "got <redacted>", "arg": {"headers": {"x-echo": "<redacted>"}}},
+                        req.rcio.getSafeDiagnostic(error, req.headers), label + ": diagnostics");
+                }
+                assertEq((target.url =~ x/^http:\/\/[^\/]*(\/.*)$/)[0], req.path, label + ": path of the request");
+            }
+        }
+    }
+
+    #! a signer that signs only for one server, on a connection whose option names another one
+    changedOptionTest() {
+        string own = "http://127.0.0.1:" + port;
+        code signer = *string sub (hash<auto> req) {
+            return req.url.equalPartial(own + "/") ? "sig" : NOTHING;
+        };
+        foreach bool async in ((False, True)) {
+            foreach string base in ((own, "http://127.0.0.1:" + other_port)) {
+                RestConnection conn({
+                    "name": "c", "url": own,
+                    "opts": Creds + {
+                        "oauth2_grant_type": "client_credentials", "oauth2_alt_token_url": own + "/token",
+                    },
+                }, {"alt_token_signer": signer, "alt_token_signer_header": Header});
+                conn.real_opts.oauth2_alt_token_url = base + "/token";
+                handler.take();
+                object client = async ? conn.getAsync(False) : conn.get(False);
+                client.restDoRequest("GET", "/x");
+                assertEq((base == own,), (map $1.signed, handler.take()), sprintf("%y async: %y", base, async));
+            }
+        }
+    }
+
+    signedRequestTest() {
+        RestClient client({"url": "http://127.0.0.1:" + port});
+        foreach *string signature in (("sig", NOTHING)) {
+            handler.take();
+            client.doSignedRequest(Header, *string sub (hash<auto> req) { return signature; }, "POST", "/token", {});
+            hash<auto> sent = handler.take()[0];
+            assertEq(signature, sent.signature);
+            assertEq(exists signature, sent.signed);
+        }
+    }
+
+    #! a retried request that the signer leaves unsigned does not have the signature of the first request
+    signedRetryTest() {
+        OldTokenClient client(Creds + {
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_alt_token_url": "/token",
+            "oauth2_auto_refresh": True,
+            "token": "t0",
+            "oauth2_grant_type": "client_credentials",
+        });
+        client.setOldToken();
+        handler.take();
+        int calls = 0;
+        client.doSignedRequest(Header, *string sub (hash<auto> req) { return calls++ ? NOTHING : "sig"; }, "GET",
+            "/refused-once");
+        assertEq(2, calls);
+        list<auto> sent = map $1, handler.take(), $1.path == "refused-once";
+        assertEq(("sig", NOTHING), (map $1.signature, sent));
+        assertEq((True, False), (map $1.signed, sent));
+    }
+
+    #! the error of a refused token request does not show the signature that the server returns
+    echoTest(bool io, string alt = "/token/echo") {
+        object client = getClient(io, alt);
+        # the value has no part that is redacted for another reason, such as the client secret
+        client.setAltTokenSigner(string sub (hash<auto> req) { return "SIGNED-1"; }, Header);
+        handler.take();
+        *hash<ExceptionInfo> err;
+        try {
+            client.getNewToken();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        # the server got the signature, and its answer is in the error
+        checkEcho(err, alt == "/token/echo" ? "bad" : "text/");
+    }
+
+    private checkEcho(*hash<ExceptionInfo> err, string answer) {
+        assertEq(("SIGNED-1",), (map $1.signature, handler.take()));
+        string text = sprintf("%s: %s: %y", err.err, err.desc, err);
+        assertTrue(text.find(answer) >= 0, text);
+        assertNRegex("SIGNED-1", text);
+    }
+
+    #! the same for a non-blocking token request after a refused ping or request
+    pollEchoTest(string how, string alt) {
+        code signer = string sub (hash<auto> req) { return "SIGNED-1"; };
+        hash<auto> opts = Creds + {
+            "oauth2_alt_token_url": alt,
+            "token": "t0",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_refresh_token": "r0",
+            "oauth2_auto_refresh": True,
+            "ping_method": "GET",
+            "ping_path": "/refused",
+        };
+        string url = "http://127.0.0.1:" + port;
+        RestConnection conn({"name": "signed", "url": url, "opts": opts});
+        conn.setAltTokenSigner(signer, Header);
+        handler.take();
+        *hash<ExceptionInfo> err;
+        try {
+            AbstractPollOperation op;
+            switch (how) {
+                case "ping":
+                    op = new RestPingPollOperation(conn, cast<RestClient>(conn.get(False)), opts);
+                    break;
+                case "ping-io":
+                    op = new RestClientIoPingPollOperation(conn, opts);
+                    break;
+                default:
+                    op = cast<RestClient>(conn.get(False)).startPollRequestTarget("GET",
+                        <RestRequestTarget>{"path": "/refused"});
+                    break;
+            }
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 10s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        # these errors show the content type, or else only the status of the response
+        checkEcho(err, alt == "/token/type" ? "text/" : "400");
+    }
+
+    urlTest() {
+        code get = string sub (string client_url, string token_url) {
+            return RestClient::getTokenRequestUrl(client_url, token_url);
+        };
+        assertEq("https://h/", get("http://c:1/x", "https://u:p@h"));
+        assertEq("https://h/t", get("http://c:1/x", "HTTPS://h:443/t#f"));
+        assertEq("https://h:8443/t?a=b", get("http://c:1/x", "https://h:8443/t?a=b"));
+        assertEq("http://[::1]:81/t", get("http://c:1/x", "http://[::1]:81/t"));
+        assertEq("http://c:1/t", get("http://u:p@c:1/x", "/t"));
+        assertEq("http://c/t", get("http://c", "t"));
+    }
+}
