@@ -2,7 +2,8 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 
 #! An HTTP proxy for tests: tunnels CONNECT requests and forwards plain HTTP requests
-/** Records the request line and the Proxy-Authorization header of every request it receives, and can require
+/** Records the request line and the Proxy-Authorization header of every request it receives (with the number of the
+    Proxy-Authorization fields: \c proxy_auth_count), and can require
     credentials, answering requests without them with 407.  With a certificate, it is an HTTPS proxy: clients connect
     to it with TLS.
 
@@ -133,13 +134,23 @@ class TestConnectProxy {
         }
         list<string> lines = (head =~ x/^(.*?)\r\n\r\n/s)[0].split("\r\n");
         hash<auto> hdr;
+        # the Proxy-Authorization fields, in any case
+        int proxy_auth_count = 0;
         foreach string line in (lines[1..]) {
+            if (line =~ /^proxy-authorization:/i) {
+                ++proxy_auth_count;
+            }
             (*string k, *string v) = (line =~ x/^([^:]+):\s*(.*)$/);
             if (k) {
                 hdr{k.lwr()} = v;
             }
         }
-        return {"line": lines[0], "hdr": hdr, "rest": (head =~ x/^.*?\r\n\r\n(.*)$/s)[0] ?? ""};
+        return {
+            "line": lines[0],
+            "hdr": hdr,
+            "proxy_auth_count": proxy_auth_count,
+            "rest": (head =~ x/^.*?\r\n\r\n(.*)$/s)[0] ?? "",
+        };
     }
 
     private serve(Socket s) {
@@ -175,6 +186,7 @@ class TestConnectProxy {
         hash<auto> entry = {
             "line": req.line,
             "proxy-authorization": req.hdr."proxy-authorization",
+            "proxy_auth_count": req.proxy_auth_count,
             "ssl": s.isSecure(),
         };
         if (request_client_certificate) {
@@ -220,12 +232,18 @@ class TestConnectProxy {
         }
         Socket target();
         target.connectINET(host_map{m[1]} ?? m[1], m[2].toInt(), 5s);
-        # the request is forwarded without the proxy's own header
+        # the request is forwarded without the proxy's own header; the server is told to close the connection after its
+        # answer, so that each plain request has a connection of its own and is recorded
         string fwd = sprintf("%s %s %s\r\n", m[0], m[3], m[4]);
+        bool upgrade = exists req.hdr.upgrade;
         foreach hash<auto> i in (req.hdr.pairIterator()) {
-            if (i.key != "proxy-authorization" && i.key != "proxy-connection") {
+            if (i.key != "proxy-authorization" && i.key != "proxy-connection"
+                && (upgrade || i.key != "connection")) {
                 fwd += sprintf("%s: %s\r\n", i.key, i.value);
             }
+        }
+        if (!upgrade) {
+            fwd += "connection: close\r\n";
         }
         fwd += "\r\n" + req.rest;
         target.send(fwd);

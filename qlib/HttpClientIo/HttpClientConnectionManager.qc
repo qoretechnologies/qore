@@ -4130,7 +4130,7 @@ HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/event
         if (proxy_auth) {
             hash<UrlInfo> info = parseRequestUrl(origin);
             if (info.protocol == "http" && !isUnixSocketTarget(info)
-                    && !(select keys hdr, $1 =~ /^proxy-authorization$/i)) {
+                    && !(select keys hdr, HTTPClient::isProxyAuthorizationHeader($1))) {
                 if (proxy_auth.hasDigestChallenge()) {
                     # the request target of a request through a proxy is the absolute URL
                     # (an IPv6 address literal in brackets; qore#8645)
@@ -12085,7 +12085,8 @@ printf("%d connection(s) migrated\n", migrated);
         "getSensitiveHeaders()".
 
         Names can only be added: a declaration makes the manager send less to another origin, never more, so there is
-        no caller check.  \c Proxy-Authorization is never stripped, as it is meant for the proxy.
+        no caller check.  \c Proxy-Authorization is never stripped, as it is meant for the proxy; the connection
+        sends it only to a proxy (see @ref Qore::HTTPClient "HTTPClient").
 
         @param names the header names; matched without regard to case
 

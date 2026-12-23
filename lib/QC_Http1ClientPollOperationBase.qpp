@@ -4920,7 +4920,8 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
         if (user_headers) {
             ConstHashIterator hi(user_headers);
             while (hi.next()) {
-                if (!qore_ascii_strcasecmp(hi.getKey(), "proxy-authorization")) {
+                // the name of the field as the proxy reads it, so that the proxy never gets two of them
+                if (q_http_is_proxy_authorization(hi.getKey(), strlen(hi.getKey()))) {
                     has_proxy_auth = true;
                     break;
                 }
@@ -4950,8 +4951,10 @@ int64_t Http1ClientPollOperationPriv::submitRequest(const char* method, const ch
             if (streaming_send_flag && !qore_ascii_strcasecmp(key, "transfer-encoding")) {
                 continue;
             }
-            // credentials for a proxy are never sent through a tunnel to the target server
-            if (proxy_tunnel && !qore_ascii_strcasecmp(key, "proxy-authorization")) {
+            // the caller's credentials for a proxy go only to a proxy: never to a server contacted directly, through a
+            // tunnel or after a redirect
+            if (q_http_caller_field_not_sent(key, strlen(key), is_proxy_plain ? QoreHttpHop::Proxy
+                    : QoreHttpHop::Server)) {
                 continue;
             }
             QoreValue v = hi.get();

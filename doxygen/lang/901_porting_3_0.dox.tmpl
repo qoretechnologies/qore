@@ -1155,6 +1155,11 @@
     \c HEAD, \c 1xx, \c 204, \c 304, and \c 2xx to \c CONNECT (see @ref httpclient_response_body;
     <a href="https://github.com/qoretechnologies/qore/issues/10081">issue 10081</a>).
 
+    @par Proxy Credentials of the Caller Are Sent Only to a Proxy
+    A \c Proxy-Authorization header field given by the caller of an HTTP client is now left out, without an error, of
+    every request that does not go to a proxy named with the \c proxy option, also a \c CONNECT request sent directly
+    to a proxy as the client's URL (see @ref httpclient_proxy_authorization "HTTPClient proxy credentials").
+
     @par HTTP Client Request Targets Are Always in Origin-Form
     @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
     without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
