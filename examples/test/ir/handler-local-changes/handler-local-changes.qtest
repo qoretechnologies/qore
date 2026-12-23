@@ -107,6 +107,9 @@ class HandlerLocalChangesTest inherits QUnit::Test {
             assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
             compare(ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
                 sprintf("qcc -O%d", opt));
+            # the closures run from the IR in the executable
+            compare(ExecModeHarness::run_command(sprintf("%s QORE_DISABLE_AOT_NATIVE_CLOSURES=1 %s", env, exe),
+                NOTHING, DefaultEnv).out, sprintf("qcc -O%d, closures from their IR", opt));
         }
     }
 

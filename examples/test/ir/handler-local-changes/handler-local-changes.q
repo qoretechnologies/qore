@@ -1132,7 +1132,22 @@ sub t_foreach_read_in_handler(list<auto> l) {
     }
 }
 
+# the same changes in a function without a handler
+sub t_function_changes() {
+    hash<auto> h;
+    h.x = "1";
+    printf("%y\n", h);
+    hash<auto> d;
+    string k = "k";
+    d{k} = 2;
+    printf("%y\n", d);
+    list<auto> l;
+    l[1] = 3;
+    printf("%y\n", l);
+}
+
 hash<string, code> forms = {
+    "function_changes": \t_function_changes(),
     "const_key": \t_const_key(),
     "dyn_key": \t_dyn_key(),
     "list_idx": \t_list_idx(),
