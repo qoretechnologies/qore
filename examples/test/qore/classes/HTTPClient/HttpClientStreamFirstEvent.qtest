@@ -70,7 +70,7 @@ const Trailer = <0003782d740131>;
 const BigText = get_big_text(20000);
 
 #! Events that do not fit in one datagram, also when they are compressed
-const BigEvents = map sprintf("%d %s", $1, BigText.substr($1 * 2000, 2000)), xrange(0, 9);
+const BigEvents = map sprintf("%d %s", $1, BigText.substr($1 * 2000, 2000)), xrange(10);
 
 string sub get_big_text(int size) {
     string rv;
@@ -263,6 +263,10 @@ class HttpClientStreamFirstEventTest inherits QUnit::Test {
         addTestCase("HTTP/2: the maximum response body size", \h2LimitTest());
         addTestCase("HTTP/2: a read that timed out", \h2TimeoutTest());
         addTestCase("HTTP/2: unread data is not given for another response", \h2StateTest());
+        addTestCase("HTTP/2: a read that times out after the next request", \h2OvertakenTimeoutTest());
+        addTestCase("HTTP/2: a read that is overtaken by the next request", \h2OvertakenReadTest());
+        addTestCase("HTTP/2: a response that is too large and was replaced", \h2OvertakenLimitTest());
+        addTestCase("HTTP/2: events of a response that was replaced", \h2OvertakenEventsTest());
         addTestCase("HTTP/2: a tunnel", \h2TunnelTest());
         addTestCase("HTTP/3: every read gives the whole body", \h3ReadersTest());
         addTestCase("HTTP/3: compressed bodies", \h3CompressedTest());
@@ -625,6 +629,166 @@ class HttpClientStreamFirstEventTest inherits QUnit::Test {
         assertThrows("HTTPCLIENT-COPY-ERROR", sub () { peer.client.copy(); });
         delete peer.client;
         peer.client = new HTTPClient({"url": "http://127.0.0.1:1"});
+    }
+
+    #! Runs a read in another thread, and sends the next request and gets its header while the read is held
+    /** The response of the first request has not ended when the read is made, and is given up by the next request.
+
+        @param peer the server; the first response has been started
+        @param point the hold point of the read
+        @param read the read of the first response
+        @param next gets the stream ID of the next request and returns the frames of the answer
+        @param setup called while the read is held, before the next request
+
+        @return "rv": the result of the read, or "err": the code of its exception
+    */
+    private hash<auto> overtake(H2Peer peer, string point, code read, code next, *code setup) {
+        Counter reached(1);
+        Counter release(1);
+        Queue result();
+        call_function("dbg_http_hold_at", point, reached, release);
+        {
+            on_exit {
+                release.dec();
+                call_function("dbg_http_hold_clear");
+            }
+            background sub () {
+                try {
+                    result.push({"rv": read()});
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push({"err": ex.err});
+                }
+            }();
+            assertEq(0, reached.waitForZero(Guard), "the read is held");
+            if (setup) {
+                setup();
+            }
+            peer.answer(next);
+            start(peer.client, "GET", "/2", "the next request");
+            peer.wait();
+        }
+        return result.get(Guard);
+    }
+
+    #! The frames of a response that does not end
+    private static code unfinished(string body, string type = "text/plain") {
+        return list<binary> sub (int id) {
+            return (frame(FrameHeaders, EndHeaders, id, header_block(Status200, type)),
+                frame(FrameData, 0, id, binary(body)));
+        };
+    }
+
+    private checkHolds() {
+        # the debug hooks are registered only in debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+    }
+
+    h2OvertakenTimeoutTest() {
+        checkHolds();
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        hash<string, code> readers = {
+            "readHTTPChunkedBody": auto sub () { return client.readHTTPChunkedBody(ShortRead); },
+            "readHTTPChunkedBodyBinary": auto sub () { return client.readHTTPChunkedBodyBinary(ShortRead); },
+            "recvBinary": auto sub () { return client.recvBinary(0, ShortRead); },
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            peer.answer(unfinished("old"));
+            start(client, "GET", "/1", i.key);
+            peer.wait();
+            int stream_id;
+            assertEq({"err": "SOCKET-TIMEOUT"}, overtake(peer, "stream-read-failed", i.value,
+                list<binary> sub (int id) {
+                    stream_id = id;
+                    return (frame(FrameHeaders, EndHeaders, id, header_block(Status200)),
+                        frame(FrameData, 0, id, binary("sec")));
+                }), i.key);
+            peer.send((frame(FrameData, EndStream, stream_id, binary("ond")),));
+            # neither the data of the first response nor a part of the second one only
+            assertEq({"body": "second"}, client.readHTTPChunkedBody(Guard), i.key);
+        }
+    }
+
+    h2OvertakenReadTest() {
+        checkHolds();
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        hash<string, hash<auto>> readers = {
+            "readHTTPChunkedBody": {
+                "read": auto sub () { return client.readHTTPChunkedBody(Guard); },
+                "exp": {"body": "old"},
+            },
+            "readHTTPChunkedBodyBinary": {
+                "read": auto sub () { return client.readHTTPChunkedBodyBinary(Guard); },
+                "exp": {"body": binary("old")},
+            },
+            "recvBinary": {
+                "read": auto sub () { return client.recvBinary(0, Guard); },
+                "exp": binary("old"),
+            },
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            peer.answer(unfinished("old"));
+            start(client, "GET", "/1", i.key);
+            peer.wait();
+            # the read ends as when the client is disconnected meanwhile: with the data received, and without anything
+            # of the next response
+            assertEq({"rv": i.value.exp}, overtake(peer, "stream-part-taken", i.value.read,
+                list<binary> sub (int id) {
+                    return response(id, header_block(Status200), ("sec", "ond"), True);
+                }), i.key);
+            assertEq({"body": "second", "trailers": {"x-t": "1"}}, client.readHTTPChunkedBody(Guard), i.key);
+        }
+    }
+
+    h2OvertakenLimitTest() {
+        checkHolds();
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        int max = client.getMaxResponseBodySize();
+        hash<string, code> readers = {
+            "readHTTPChunkedBody": auto sub () { return client.readHTTPChunkedBody(Guard); },
+            "readHTTPChunkedBodyBinary": auto sub () { return client.readHTTPChunkedBodyBinary(Guard); },
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            peer.answer(unfinished("too large"));
+            start(client, "GET", "/1", i.key);
+            peer.wait();
+            # the limit of the read is set after the response was received, and does not apply to the next request
+            client.setMaxResponseBodySize(5);
+            assertEq({"err": "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"}, overtake(peer, "stream-part-taken", i.value,
+                list<binary> sub (int id) {
+                    return response(id, header_block(Status200), ("second",));
+                },
+                sub () {
+                    client.setMaxResponseBodySize(max);
+                }), i.key);
+            # the error ended its own response only
+            assertEq({"body": "second"}, client.readHTTPChunkedBody(Guard), i.key);
+        }
+    }
+
+    h2OvertakenEventsTest() {
+        checkHolds();
+        H2Peer peer();
+        on_exit peer.close();
+        HTTPClient client = peer.client;
+        peer.answer(unfinished("data: old\n\ndata: unfinished", "text/event-stream"));
+        start(client, "GET", "/1", "events");
+        peer.wait();
+        # the stream has ended for the read, as when the client is disconnected meanwhile
+        assertEq({"rv": NOTHING}, overtake(peer, "stream-part-taken",
+            auto sub () { return client.readServerSentEvent(Guard); },
+            list<binary> sub (int id) {
+                return response(id, header_block(Status200, "text/event-stream"),
+                    (get_event_stream(("one", "two")),));
+            }));
+        assertEq(("one", "two"), readEvents(client));
     }
 
     h2TunnelTest() {

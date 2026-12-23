@@ -1012,6 +1012,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! the end of a streamed request body was queued for the I/O thread of an HTTP/1.1 client poll operation (the
     //! sending thread, with no lock held; qore#9729)
     Http1BodyEndQueued,
+    //! a read of the whole body of a streamed response of an HTTPClient failed, and has not decided yet whether the
+    //! data that it received is kept for the next read (the reading thread, with no lock held; qore#9718)
+    StreamReadFailed,
+    //! a read of the whole body or of the events of a streamed response of an HTTPClient took a part of the response,
+    //! and has not used it yet (the reading thread, with no lock held; qore#9718)
+    StreamPartTaken,
     //! the number of hold points
     Count,
 };
