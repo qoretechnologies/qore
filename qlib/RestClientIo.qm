@@ -252,6 +252,11 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_14 Version 1.14
+    - the code of another %Program of the same @ref Qore::SandboxManager "SandboxManager" (a sibling, a child or the
+      holder of a copy) sets the logger and the URL path mask of a client that sandboxed code created, also on the
+      connection manager that the client created for itself (see @ref RestClientIo::RestClientIo::setLogger()
+      "setLogger()" and @ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()"; requires
+      HttpClientIo 1.16; <a href="https://github.com/qoretechnologies/qore/issues/9655">issue 9655</a>)
     - an exception that the client cannot mask is raised with its error code and a fixed description,
       without its argument or chained exceptions (see
       @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()";
@@ -508,13 +513,21 @@ public namespace RestClientIo {
                 this one, but another identity, so the destructor of a copy, also of one that failed, closes nothing
             */
             *string holder_id;
+
+            #! The closure that registers a mask with the manager, taken when the owner was created (qore#9655)
+            *code<string(code<string(string)>)> mask_adder;
+
+            #! The closure that runs a logger change of the manager, taken when the owner was created (qore#9655)
+            *code<nothing(code<nothing()>)> logger_pass;
         }
 
         #! Creates the owner of a manager that the code that calls it created, with the proof that it was created with
         /** The closure that closes the manager is taken now, while the caller check of the manager is made for the
             code that created it (qore#9608): the last client of the manager can be released by the code of another
             %Program, such as the host that releases a client that a sandbox created, whose code would be refused by
-            @ref HttpClientIo::HttpClientConnectionManager::closeAll() "closeAll()"
+            @ref HttpClientIo::HttpClientConnectionManager::closeAll() "closeAll()"; so are the closures that register
+            masks with the manager and that run a change of its logger, for the code that may change such a client,
+            such as the code of another %Program of the same @ref Qore::SandboxManager "SandboxManager" (qore#9655)
 
             @param mgr the manager
             @param proof the proof that the manager was created with, if any
@@ -531,6 +544,36 @@ public namespace RestClientIo {
                     rethrow;
                 }
             }
+            # the closures that register the URL path masks of the clients of the manager and that run the changes of its
+            # logger, which only they hold, for whoever may change such a client, such as the code of another Program
+            # of the same SandboxManager (qore#9655); taken now, while the caller check of the manager is made for the
+            # code that created it
+            try {
+                mask_adder = mgr.getLogMaskAdder(proof);
+                logger_pass = mgr.getLoggerChangePass(proof);
+            } catch (hash<ExceptionInfo> ex) {
+                # code that does not own the manager that it created: its clients change the manager as before
+                if (ex.err != "PERMISSION-DENIED" && ex.err != "SANDBOX-OBJECT-ACCESS-ERROR") {
+                    rethrow;
+                }
+                remove mask_adder;
+            }
+        }
+
+        #! Returns the closure that registers a mask with the manager, if the owner holds it and owns @a m
+        /** @param m the connection manager of the client that asks: the closure is returned only for the manager that
+            this object owns
+        */
+        *code<string(code<string(string)>)> getLogMaskAdder(HttpClientIo::HttpClientConnectionManager m) {
+            return m == mgr ? mask_adder : NOTHING;
+        }
+
+        #! Returns the closure that runs a logger change of the manager, if the owner holds it and owns @a m
+        /** @param m the connection manager of the client that asks: the closure is returned only for the manager that
+            this object owns
+        */
+        *code<nothing(code<nothing()>)> getLoggerChangePass(HttpClientIo::HttpClientConnectionManager m) {
+            return m == mgr ? logger_pass : NOTHING;
         }
 
         #! Code that a sandbox restricts cannot copy an owner
@@ -2937,7 +2980,19 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         }
 
         #! Sets the logger for this client
-        /** @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
+        /** The connection manager that the client created for itself gets the logger too, whoever may change the
+            client calls it (qore#9655).  A connection manager given to the constructor gets it only if the calling
+            code may give it the logger (see @ref Logger::LoggerWrapper::mayGiveLoggerTo()
+            "LoggerWrapper::mayGiveLoggerTo()"); otherwise it keeps its logger.
+
+            The %Programs that one @ref Qore::SandboxManager "SandboxManager" governs are one owner: another %Program of
+            the same manager that holds the client (a %Program next to the one that created it, or a child %Program),
+            or a copy of it, may set its logger, also on the connection manager that the client created for itself,
+            whose own caller check goes by the ID of the %Program that created it.  The code of a %Program that another
+            @ref Qore::SandboxManager "SandboxManager" governs is refused, also if that manager has the same isolation
+            domain.
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
             logger of an object that its sandbox did not create (see
             @ref Logger::LoggerWrapper::setLogger() "LoggerWrapper::setLogger()")
             @throw PERMISSION-DENIED code that a sandbox restricts tried to change the logger of a client whose
@@ -2957,8 +3012,19 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             # (qore#9623)
             HttpClientConnectionManager m = mgr;
             if (Logger::LoggerWrapper::mayGiveLoggerTo(m, logger, self)) {
-                # the manager masks what it logs with the URL path masks of its clients (see setUrlPathMask())
-                Logger::LoggerWrapper::setLoggerOf(m, logger, self);
+                # the manager masks what it logs with the URL path masks of its clients (see setUrlPathMask()); the
+                # manager that the client created for itself gets the logger with the pass that the client took when it
+                # created it, for whoever may change the client (another Program of the same SandboxManager, for
+                # example), whose own caller check goes by the ID of the Program that created the manager: the pass
+                # skips that check only, for that manager only (qore#9655)
+                *code<nothing(code<nothing()>)> pass = mgr_owner ? mgr_owner.getLoggerChangePass(m) : NOTHING;
+                if (pass) {
+                    pass(sub () {
+                        Logger::LoggerWrapper::setLoggerOf(m, logger, self);
+                    });
+                } else {
+                    Logger::LoggerWrapper::setLoggerOf(m, logger, self);
+                }
             }
             setLoggerIntern(logger);
         }
@@ -6034,13 +6100,34 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw PERMISSION-DENIED code that a sandbox restricts tried to set the mask of a client whose connection
             manager it does not own; the mask is not changed then
 
+            @note the mask is registered with the connection manager that the client created for itself when the
+            calling code may change the client and owns the manager (qore#9655): code that got the client from
+            another owner that keeps the manager (by a transfer to its sandbox, for example) is refused with
+            \c SANDBOX-OBJECT-ACCESS-ERROR, and the client is not changed; with a connection manager given to the
+            constructor, the caller checks of the manager apply
+
+            @note the %Programs that one @ref Qore::SandboxManager "SandboxManager" governs are one owner: another
+            %Program of the same manager that holds the client (a %Program next to the one that created it, or a child
+            %Program), or a copy of it, may set its mask, also on the connection manager that the client created for
+            itself, whose own caller check goes by the ID of the %Program that created it; the code of a %Program that
+            another @ref Qore::SandboxManager "SandboxManager" governs is refused, also if that manager has the same
+            isolation domain
+
             @since RestClientIo 1.0
         */
         setUrlPathMask(*code<string(string)> mask) {
             # the callback sees every diagnostic text of the client: only the owner sets it
             SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
-            # registered first: a manager that refuses the caller leaves the client as it was
-            *string id = mask ? mgr.addLogMask(RestDiagnostics::getUrlPathTextMask(mask)) : NOTHING;
+            # registered first: a manager that refuses the caller leaves the client as it was; the manager that the
+            # client created for itself registers it for whoever may change the client, such as the code of another
+            # Program of the same SandboxManager, whose own caller check goes by the ID of the Program that created the
+            # manager, through the closure that the client took when it created the manager (qore#9655)
+            *string id;
+            if (mask) {
+                *code<string(code<string(string)>)> add_mask = mgr_owner ? mgr_owner.getLogMaskAdder(mgr) : NOTHING;
+                code<string(string)> text_mask = RestDiagnostics::getUrlPathTextMask(mask);
+                id = add_mask ? add_mask(text_mask) : mgr.addLogMask(text_mask);
+            }
             # a registration that the client does not keep is removed (setUrlPathMaskIntern() can raise at its lock,
             # a cancellation point; qore#9668)
             on_error if (id) {

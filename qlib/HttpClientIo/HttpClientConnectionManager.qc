@@ -246,6 +246,13 @@ thread_local *int http_client_manager_deferred_log_depth;
 */
 thread_local *list<hash<HttpClientDeferredLogCall>> http_client_manager_deferred_logs;
 
+#! The manager that setLogger() gives a logger on this thread without the check of its caller; module-private
+/** The unique hash of the manager, set only by the closure of HttpClientConnectionManager::getLoggerChangePass() while
+    it runs the logger change of a client that created the manager for itself, and taken by
+    HttpClientConnectionManager::setLogger() for its own call (qore#9655)
+*/
+thread_local *string http_client_manager_logger_pass;
+
 #! The reason recorded for a connection that the checkout scan of getConnection() evicts; module-private
 const CheckoutEvictionReason = "it was evicted at checkout (closed, failed, idle or too old)";
 
@@ -4425,6 +4432,90 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         checkStateCaller("close the connections of", proof);
         return sub () {
             closeAllIntern();
+        };
+    }
+
+    #! Returns a closure that runs a logger change in which setLogger() of this manager makes no check of its caller
+    /** The caller is checked when the closure is returned, as setLogger() and addLogMask() check it: a client that
+        creates the manager for itself takes the closure when it creates the manager, so that whoever may change the
+        client also gives its logger to the manager that the client alone holds (the code of another %Program of the
+        same @ref Qore::SandboxManager "SandboxManager", for example), with every other check of the logger change (see
+        @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()").  When the closure is called, the
+        calling code must own the manager (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()"), which the
+        code of every %Program of the sandbox that created it does, so that code that gets the client later (by a
+        transfer to another sandbox, for example) cannot use the pass for a manager that another owner keeps.
+
+        The closure is called with the code of the change, which it calls; while that code runs, setLogger() of this
+        manager, also when it is called for the return of the manager's logger after a failed change (see
+        @ref Logger::LoggerOwnerDelegation::setLoggerForDelegation() "LoggerOwnerDelegation::setLoggerForDelegation()"),
+        makes no check of its caller; the other checks of the change are made.  The pass is given only to this
+        manager, only on the thread that calls the closure, and only while the closure runs, also if the code raises an
+        exception or the thread is cancelled; setLogger() takes it for its own call, so that the code that the call
+        runs cannot use it.
+
+        @param proof the proof that the manager was created with, if any
+
+        @return a closure that calls the code that it is given with the pass of this manager; it raises
+        \c SANDBOX-OBJECT-ACCESS-ERROR if the code that calls it is sandboxed or acts for sandboxed code and does not
+        own the manager
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to take the closure
+        of a connection manager that its sandbox did not create
+
+        @since %HttpClientIo 1.16
+    */
+    final code<nothing(code<nothing()>)> getLoggerChangePass(*HttpClientCreatorProof proof) {
+        checkStateCaller("set the logger of", proof);
+        SandboxManager::checkObjectOwnedByCaller(self, "set the logger of");
+        string id = get_object_unique_hash(self);
+        return sub (code<nothing()> change) {
+            # the code that uses the pass must own the manager
+            SandboxManager::checkObjectOwnedByCaller(self, "set the logger of");
+            *string prev = http_client_manager_logger_pass;
+            # restored however the change ends (see HttpClientConnectionManager::setLoggerPassIntern())
+            on_exit HttpClientConnectionManager::setLoggerPassIntern(prev);
+            HttpClientConnectionManager::setLoggerPassIntern(id);
+            change();
+        };
+    }
+
+    #! Returns a closure that registers a mask as addLogMask() does, for the code that may register one now
+    /** The caller is checked when the closure is returned, as addLogMask() checks it: a client that creates the
+        manager for itself takes the closure when it creates the manager, so that whoever may change the client also
+        registers the client's mask with the manager that the client alone holds (the code of another %Program of the
+        same @ref Qore::SandboxManager "SandboxManager", for example).  When the closure is called, the calling code
+        must own the manager (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()"), which the
+        code of every %Program of the sandbox that created it does, so that code that gets the client later (by a
+        transfer to another sandbox, for example) cannot register a mask with a manager that another owner keeps and
+        that logs the requests of its copies of the client.
+
+        The closure registers masks with this manager only, and can be called any number of times; each registration
+        is removed with @ref removeLogMask().  It is given only to code that may register a mask when it asks for it,
+        so it gives that code no right that it does not have; it must not be given to other code.
+
+        @param proof the proof of the manager's owner, as for the other methods that take it; see checkStateCaller()
+
+        @return a closure that registers a mask with the manager, as addLogMask() does, without the check of the code
+        that created the manager, and returns the ID of the registration; it raises \c SANDBOX-OBJECT-ACCESS-ERROR if
+        the code that calls it is sandboxed or acts for sandboxed code and does not own the manager
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the manager, and gives no
+        proof of its owner
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code asked for the closure of a
+        connection manager that its sandbox did not create
+
+        @since %HttpClientIo 1.16
+    */
+    final code<string(code<string(string)>)> getLogMaskAdder(*HttpClientCreatorProof proof) {
+        checkStateCaller("register a log mask with", proof);
+        SandboxManager::checkObjectOwnedByCaller(self, "register a log mask with");
+        return string sub (code<string(string)> mask) {
+            # the code that registers the mask must own the manager
+            SandboxManager::checkObjectOwnedByCaller(self, "register a log mask with");
+            return addLogMaskIntern(mask);
         };
     }
 
@@ -10659,8 +10750,18 @@ printf("%d connection(s) migrated\n", migrated);
         @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
     */
     setLogger(*LoggerInterface logger) {
+        # the logger change of a client that created the manager for itself, which may change the client, passes for
+        # this manager only (see getLoggerChangePass()); the pass is taken for this call, so that no other code that
+        # this call runs can use it, and given back when it returns, for a later call of the same change (such as the
+        # return of the manager's logger after a failed change)
+        bool passed = takeLoggerPass();
+        on_exit if (passed) {
+            giveLoggerPassBack();
+        }
         # restricted code that does not own the manager cannot reconfigure it (qore#7830)
-        checkStateCaller("set the logger of");
+        if (!passed) {
+            checkStateCaller("set the logger of");
+        }
         # the manager can be shared by the clients of several owners (issue 6842); also the setLoggerOf() call of
         # trusted code that gives a manager that it created for sandboxed code the host's logger (qore#9623); the
         # change is made with no other change of the manager's logger at the same time and records the logger that the
@@ -10679,6 +10780,40 @@ printf("%d connection(s) migrated\n", migrated);
     #! Returns the logger of the manager (see Logger::LoggerOwnerDelegation::getLoggerForDelegation())
     private *LoggerInterface getLoggerForDelegation() {
         return log_masker.getLoggerIntern(log_masker_key);
+    }
+
+    #! Takes the pass of the logger change of the client that created this manager, if it is set for this manager
+    /** @return @ref True if the pass was set for this manager; it is then cleared until giveLoggerPassBack()
+    */
+    private:internal bool takeLoggerPass() {
+        if (exists http_client_manager_logger_pass
+            && http_client_manager_logger_pass == get_object_unique_hash(self)) {
+            HttpClientConnectionManager::setLoggerPassIntern();
+            return True;
+        }
+        return False;
+    }
+
+    #! Gives back the pass that takeLoggerPass() took
+    private:internal giveLoggerPassBack() {
+        HttpClientConnectionManager::setLoggerPassIntern(get_object_unique_hash(self));
+    }
+
+    #! Sets or clears the pass of the logger change of the thread (see getLoggerChangePass()); raises nothing
+    /** An assignment of a value of its type to a thread-local variable of the module raises an error only when the
+        thread has no thread-local data of the module's %Program (\c PROGRAM-THREAD-LOCAL-ERROR) or that data is
+        being released (\c DESTRUCTOR-ERROR): the variable, and the pass in it, then go with that data, and no code of
+        the thread can read it again; such an error is not raised, as this is called in \c on_exit statements.  Any
+        other error is not expected; it is raised, as the pass might then stay set
+    */
+    private:internal static setLoggerPassIntern(*string id) {
+        try {
+            http_client_manager_logger_pass = id;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PROGRAM-THREAD-LOCAL-ERROR" && ex.err != "DESTRUCTOR-ERROR") {
+                rethrow;
+            }
+        }
     }
 
     #! Gives the manager back a logger that it had, with the checks of setLogger() (see
