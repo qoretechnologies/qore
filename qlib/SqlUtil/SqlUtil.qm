@@ -773,6 +773,8 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 
 
     @section sqlutilv3_28_0 SqlUtil v3.28.0
+    - @ref SqlUtil::op_in() "op_in()" and @ref SqlUtil::op_in_select() "op_in_select()" work in the conditions of a
+      join with every driver (<a href="https://github.com/qoretechnologies/qore/issues/9763">issue 9763</a>)
     - the closure of @ref SqlUtil::AbstractTable::getBulkUpdateClosure() "AbstractTable::getBulkUpdateClosure()"
       supports rows with @ref null or an operator in different places: a row whose values need another statement than
       those of the first row, as it has a value where the first row has @ref null or an operator, or an operator where
@@ -3027,7 +3029,7 @@ ds.vexec("select * from table where id > %v and created > %v", (100, 2013-03-01)
 rows = table.selectRows({"where": {"id": op_in(ids)}});
     @endcode
 
-    In the condition of a join, give the value itself instead of a list with a single element.
+    The same applies to the conditions of a join.
 
     A list as a value to set in an update raises \c UPDATE-ERROR in the same way, and a list for one value of an
     expression in a select list or in an update raises \c EXPRESSION-ERROR.

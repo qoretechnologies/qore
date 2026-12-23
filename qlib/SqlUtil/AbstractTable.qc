@@ -8681,6 +8681,7 @@ string sql = table.getSelectSql(sh, \args);
         # process any additional join conditions
         if (jh.cond) {
             hash<QueryInfo> join_info = <QueryInfo>{
+                "table": t,
                 "pseudo_column_map": info.pseudo_column_map,
                 # include reference data
                 "expression_map": info.expression_map,
@@ -10596,7 +10597,7 @@ string sql = table.getSelectSql(sh, \args);
         if (exists ctx && !ListComparisonOps{ctx.op}) {
             return desc;
         }
-        # the query information of a join condition has no table, which op_in() needs
+        # find() and the rows of a bulk update, whose query information has no table, compare with single values
         return desc + (info.table ? "; use op_in() to compare with each value of a list" : "; give one value");
     }
 

@@ -1691,8 +1691,8 @@
     @parblock
     In @ref sqlutilintro "SqlUtil", a list as a compared value, as in <tt>{"id": ids}</tt> or <tt>op_gt(ids)</tt>,
     raises \c WHERE-ERROR, also if it has a single element or none; a list with one element was taken as its element.
-    Use <tt>{"id": op_in(ids)}</tt> in a where clause to find the rows with any value of a list, and give the element
-    itself in the condition of a join (see @ref where_clauses_lists).
+    Use <tt>{"id": op_in(ids)}</tt> in a where clause or in the condition of a join to find the rows with any value of
+    a list (see @ref where_clauses_lists).
 
     A list as a value to set raises \c UPDATE-ERROR.
 
@@ -7731,6 +7731,8 @@
       supports rows with @ref null or an operator in different places, one value for every row and, with the \c pgsql
       driver, a column that is both set and compared
       (<a href="https://github.com/qoretechnologies/qore/issues/9768">issue 9768</a>)
+    - fixed @ref SqlUtil::op_in() "op_in()" in the conditions of a join in @ref sqlutilintro "SqlUtil"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9763">issue 9763</a>)
     - fixed @ref SqlUtil::op_in() "op_in()" on SQLite with dates, which failed with a syntax error, and with numbers
       and floats, which compared otherwise than the same values bound
       (<a href="https://github.com/qoretechnologies/qore/issues/6634">issue 6634</a>); see @ref sqlite3sqlutilv12
