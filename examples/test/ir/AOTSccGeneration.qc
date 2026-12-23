@@ -943,7 +943,7 @@ class AOTSccGenerationBase inherits QUnit::Test {
         # Some supported filesystems expose only whole-second mtimes.  Cross a
         # full timestamp tick so the fixture cannot make the dependency and the
         # generated success stamp compare equal.
-        sleep(1100ms);
+        usleep(1100ms);
         foreach string name in (("provider", "consumer")) {
             writeArtifactFamily(tmp.path + "/qo/" + name + ".qo", external);
         }

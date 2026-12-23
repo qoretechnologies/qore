@@ -123,12 +123,17 @@ class StreamHandler inherits AbstractHttpRequestHandler {
 
 #! Handler that delays before responding
 class SlowHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter ready(2);
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         int delay_ms = 200;
         *list<*string> m = (hdr.path =~ x/slow\/(\d+)/);
         if (m) {
             delay_ms = int(m[0]);
         }
+        ready.dec();
         usleep(delay_ms * 1000);
         return makeResponse(200, sprintf("delayed %d ms", delay_ms), {"Content-Type": "text/plain"});
     }
@@ -449,6 +454,7 @@ class TcpAbortProxy {
 class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
     private {
         HttpServer mServer;
+        SlowHandler slow_handler();
         int mSslPort;
         string mSslUrl;
         MultiplexedWsHandler mWsHandler();
@@ -540,7 +546,7 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
         mServer.setHandler("simple", "/simple", NOTHING, new SimpleGetHandler());
         mServer.setHandler("large", "/large", NOTHING, new LargeResponseHandler());
         mServer.setHandler("stream", "/stream", NOTHING, new StreamHandler());
-        mServer.setHandler("slow", "/slow", NOTHING, new SlowHandler());
+        mServer.setHandler("slow", "/slow", NOTHING, slow_handler);
         mServer.setHandler("echo", "/echo", NOTHING, new EchoHandler());
         mServer.setHandler("error", "/error", NOTHING, new ErrorHandler());
         mServer.setHandler("ws-handler", "/ws", NOTHING, mWsHandler);
@@ -996,8 +1002,8 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
             }();
         }
 
-        # Wait a bit then start fast requests
-        sleep(50ms);
+        # Start fast requests once both slow requests have reached the server.
+        assertEq(0, slow_handler.ready.waitForZero(10s), "slow requests reached the handler");
 
         for (int i = 0; i < num_fast; i++) {
             int idx = num_slow + i;

@@ -715,9 +715,6 @@ class McpClientTest inherits QUnit::Test {
         }
 
         if (started) {
-            # Give it a moment to connect
-            sleep(100ms);
-
             # Check if running (may or may not be depending on server)
             # Either state is acceptable for this test
             client.isSseListenerRunning();
