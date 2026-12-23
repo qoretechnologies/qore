@@ -2245,6 +2245,10 @@ struct QoreIRDebugNest {
 };
 
 struct IRCallFrame {
+#ifdef DEBUG
+    //! the function that the frame runs, for qore_ir_check_on_runtime_stack()
+    const QoreIRFunction* func = nullptr;
+#endif
     const QoreIRFunction* unwinding_function = nullptr;
     const QoreProgramLocation* body_entry_loc = nullptr;
     const AbstractStatement* body_entry_stmt = nullptr;
@@ -4138,6 +4142,27 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_assign_local_bind_retr
         });
 }
 
+#ifdef DEBUG
+//! Checks that a local that an instruction assigns on the runtime stack is not one that the running frame keeps in a slot
+/** Such an assignment does not reach the slot, which the frame, and the function of a handler, read: the scan of the
+    function or of the handler missed that the instruction assigns the local there (see
+    qore_ir_visit_instruction_locals() in QoreIRVerifier.cpp, qore#9848)
+*/
+static void qore_ir_check_on_runtime_stack(const LocalVar* var) {
+    IRCallFramePool& pool = TlFramePool::get();
+    if (!pool.top) {
+        return;
+    }
+    const IRCallFrame& frame = *pool.frames[pool.top - 1];
+    if (!frame.func) {
+        return;
+    }
+    auto i = frame.func->local_var_slots.find(var);
+    assert(i == frame.func->local_var_slots.end() || i->second >= frame.locals_ir_only.size()
+        || !frame.locals_ir_only[i->second]);
+}
+#endif
+
 //! Assigns a value to a local on the runtime stack
 /** @param desc the description of the lvalue in a type error: "<lvalue>", or "<foreach lvalue assignment>" for an
     element given to the variable of a foreach loop, as the AST interpreter describes them
@@ -4147,6 +4172,9 @@ static void assignLocalVarValue(LocalVar* var, const QoreValue& value, Exception
     if (!var) {
         return;
     }
+#ifdef DEBUG
+    qore_ir_check_on_runtime_stack(var);
+#endif
     LValueHelper helper(xsink);
     if (var->getLValue(helper, false, true)) {
         return;
@@ -4177,6 +4205,9 @@ static void assignLocalVarValueTransfer(LocalVar* var, QoreValue value, Exceptio
         value.discard(xsink);
         return;
     }
+#ifdef DEBUG
+    qore_ir_check_on_runtime_stack(var);
+#endif
     LValueHelper helper(xsink);
     if (var->getLValue(helper, false, true)) {
         value.discard(xsink);
@@ -14393,6 +14424,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         ? 0 : static_cast<size_t>(func.max_local_slot_id) + 1;
     IRCallFramePool& tl_frame_pool = TlFramePool::get();
     IRCallFrame& frame = tl_frame_pool.push(reserve_size, local_slot_count);
+#ifdef DEBUG
+    frame.func = &func;
+#endif
     // the lookups of the pre-instantiated locals probe the function's table when the set is its own; the lookup
     // object is in the pooled frame, not in this function's stack frame (qore#6627)
     const IRPreInstantiated* pre_instantiated = nullptr;
@@ -20759,6 +20793,8 @@ load_local_done:
                 }
 
                 if (store_mode != AssignmentMode::Normal) {
+                    // the store is made on the runtime stack (see qore_ir_check_on_runtime_stack())
+                    assert(!is_ir_only_local);
                     if (local_inst->slot_id != UINT32_MAX
                             && local_inst->slot_id < locals_slot_cache.size()) {
                         locals_slot_cache.release(local_inst->slot_id, xsink);
