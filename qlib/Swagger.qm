@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.0
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.10
+%requires(reexport) RestSchemaValidator >= 2.11
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.31
+%requires(reexport) DataProvider >= 3.32
 
 %allow-weak-references
 
@@ -158,6 +158,9 @@ RestHandler handler(NOTHING, swagger);
       items. Clients reject an item containing its separator. Use \c multi to send one field or part per item.
       Nested arrays use the format of each level. An array of files or objects raises an error when the
       field is supplied or has a default. An optional field of this kind can be omitted if it has no default.
+    - a copy of a recursive object type that is made while the type is built has all of its fields, also the read-only
+      ones of a response
+      (<a href="https://github.com/qoretechnologies/qore/issues/9671">issue 9671</a>)
 
     @section swagger_2_13 Swagger v2.13
     - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
@@ -5049,6 +5052,19 @@ public class SwaggerHashDataType inherits HashDataType {
         # a shared type cannot be changed by sandboxed code (qore#6843)
         checkChange("fields");
         response_fields += {"field": field, "after": after};
+    }
+
+    #! Syncs read-only response_fields onto a copy derived while this type was still building (qore#9671)
+    private syncBuiltFieldsTo(HashDataType target) {
+        HashDataType::syncBuiltFieldsTo(target);
+        if (target instanceof SwaggerHashDataType) {
+            SwaggerHashDataType st = cast<SwaggerHashDataType>(target);
+            if (response_fields) {
+                list<object> held = map $1.field, response_fields;
+                st.freezeHeldList(held);
+            }
+            st.response_fields = response_fields;
+        }
     }
 
     #! Returns the type of a response value for a type that a schema built

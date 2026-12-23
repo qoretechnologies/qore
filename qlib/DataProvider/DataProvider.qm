@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.32";
+    version = "3.33";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2318,6 +2318,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_33 DataProvider v3.33
+    - a copy or variant of a @ref DataProvider::HashDataType "HashDataType" that is made while the fields of the type
+      are still being added gets the fields that are added later (see
+      @ref DataProvider::HashDataType::beginBuildingFields() "beginBuildingFields()" and
+      @ref DataProvider::HashDataType::finishBuildingFields() "finishBuildingFields()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9671">issue 9671</a>)
 
     @section dataprovider_v3_32 DataProvider v3.32
     - a reader that may not build the deferred output type of an action keeps getting the retained failure of its
