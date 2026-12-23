@@ -1023,7 +1023,7 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
     // add to thread resource list
     //printd(5, "DatasourcePool::getDSIntern() set_thread_resource(this: %p) ds: %p\n", this, ds);
 
-    set_thread_resource(this);
+    qore_set_owned_thread_resource(this);
 
     assert(ds);
     return ds;

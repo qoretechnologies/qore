@@ -146,9 +146,13 @@ are reported in `cleanup_error` and do not change the outcome.
 ### Finish
 
 `op_background_thread()` ends with: thread resource handlers (`end_thread_resources()`), exit handler
-(`entry_frame.exit()`), sandbox slot release, Program deregistration (`btp->del()`), release of the Program that
-compiled the thread's code, if it is another one (`releaseProgram()`, see below), thread-local data destruction
-(`end_thread_data()`), thread cleanup functions, and TID release (`thread_list.deleteDataRelease()`).
+(`entry_frame.exit()`), Program deregistration (`btp->del()`), release of the Program that compiled the thread's code,
+if it is another one (`releaseProgram()`, see below), thread-local data destruction (`end_thread_data()`),
+thread cleanup functions, the release of the captured values and of the sandbox (which frees the thread's slot in the
+thread limit of its sandbox), `FINISHED`, and TID release (`thread_list.deleteDataRelease()`). The thread keeps its slot
+in the thread limit of its sandbox until its data has been released, so that the destructors of its data cannot run
+outside the limit; `Program::waitForThreads()` returns when the thread has left the Program, which can be before the
+slot is free, and `FINISHED` comes after it (qore#9751).
 
 The exceptions of each step are reported (`handleExceptions()`) before the next step, not once at the end: reporting an
 exception destroys its values, whose destructors run Qore code. Such code enters its Program, and needs the thread's
@@ -157,27 +161,25 @@ thread-local data. `end_thread_data()` therefore releases the thread's data, rep
 releases the thread resources, until a round finds nothing. The thread keeps its (empty) Program data until
 `ThreadData` is deleted, the main thread until its last release (`delete_thread_local_data()`) (qore#9699).
 
-The rounds are bounded, as code can leave something new in each one, such as a thread resource handler that sets
-itself again. There is one count for all of them (`ThreadData::release_rounds`, `count_release_round()`): the rounds
-of `end_thread_data()`, each repetition of the release of the thread's data (`ThreadProgramData::del()`), and each
-purge of the thread's resources after which their cleanup has left new ones (qore#9789), also when a cleanup routine
-calls a cleanup function. After `QORE_THREAD_RELEASE_ROUNDS` rounds, `save_thread_data()` saves nothing, and the
-resources whose cleanup can run Qore code are refused with an exception before they are taken
-(`qore_check_set_thread_resource()`): in the Qore function `set_thread_resource()`, in `ConnectionPool::acquire()`
-(`resetResource()`), and where an action that uses a connection takes the transaction lock of a `Datasource` or a
-connection of a `DatasourcePool` that the thread does not hold already (the rollback runs the mutation observer); an
-action that needs none, such as the close of a statement, is not refused. The C++ function `set_thread_resource()`
-never refuses: a lock that is taken but not tracked would stay held with a pointer to the deleted `ThreadData`. A
-class of the library whose cleanup can run Qore code must therefore call the check first; the check is not exported
-to modules. The resources that the thread has at the limit are all cleaned up, after a last release of the thread's
-data, which can use a connection that the thread still holds (`end_thread_resources()` returns at the limit for
-that).
+The rounds are bounded, as code can leave something new in each one, such as a thread resource handler that sets itself
+again: each round is a pass of the bound of the end of the thread (`ThreadData::end_bound`), which all steps of the end
+share, and so are the passes of the loops that a round runs (`ThreadProgramData::del()`, `freeAllThreadData()`,
+`end_thread_resources()`, `ThreadResourceList::purge()`). What counts is thread-local data, thread resources and marks,
+and first entries into a Program: a destructor that gives a top-level local variable of its Program a new value enters
+the Program for the first time again, as the thread's data there has been released, so these values are bounded too.
+The code of a Program that stores new values in too many passes is refused its stores (see
+`design/release-loop-bounds.md`); the code of the other Programs is not. The resources whose cleanup can run Qore code
+are refused with an exception before they are taken (`qore_check_set_thread_resource()`): in the Qore functions
+`set_thread_resource()` and `mark_thread_resources()`, in `ConnectionPool::acquire()` (`resetResource()`), and where an
+action that uses a connection takes the transaction lock of a `Datasource` or a connection of a `DatasourcePool` that
+the thread does not hold already (the rollback runs the mutation observer); an action that needs none, such as the
+close of a statement, is not refused. The C++ function `set_thread_resource()` never refuses: a lock that is taken but
+not tracked would stay held with a pointer to the deleted `ThreadData`. A class of the library whose cleanup can run
+Qore code must therefore call the check first; the check is not exported to modules.
 
-The releases of resources in a thread that goes on have the same limit, and the count and the refusal are reset after
-them (`ReleaseRoundsHelper`): `release_thread_resources()` (a pool worker between two tasks, the signal thread after a
-handler, the main thread before the modules are deleted) and the deletion of a Program
-(`purge_pgm_thread_resources()`). Only a cleanup function that a program calls itself, `purge_thread_resources()`, has
-no limit.
+At the limit, the resources that are left are cleaned up by `end_thread_data()`, in a background thread after the exit
+handler and `btp->del()`: if another thread has deleted the Program meanwhile, its code cannot run, and a call reference
+that is such a resource ends with `PROGRAM-ERROR`.
 
 The data is released after `btp->del()`, so the thread does not count in its Program any more when the destructors of
 the data run. The values of the exceptions of the thread's code, its resource handlers and the exit handler are

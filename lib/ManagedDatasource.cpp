@@ -392,7 +392,7 @@ bool ManagedDatasource::endDBActionIntern(char cmd, bool new_transaction) {
         // save thread resource if we just started a transaction
         if (new_transaction) {
             //printd(5, "ManagedDatasource::endDBActionIntern() this: %p priv: %p set_thread_resource()\n", this, qore_ds_private::get(*this));
-            set_thread_resource(this);
+            qore_set_owned_thread_resource(this);
         }
     } else if (cmd) {
         assert(cmd == DAH_RELEASE);

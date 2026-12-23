@@ -1,0 +1,492 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The cases of thread-end-release-bound.qtest: each ends a thread whose code stores new values each time that the
+# thread's values are released (qore#9751).  Lines on stderr: "+pass" for each run of a destructor or handler that
+# stores a new value, "+..." for other events; the exceptions that a thread ends with are reported there as well.
+# The process ends normally, which waits for its threads: a case whose release does not end does not end either.
+
+%modern
+%enable-all-warnings
+
+#! the state of a chain of renewers, which each renewer passes on to the next one: a global variable cannot hold it,
+#! as the global variables of a Program are cleared before the thread-local data of its deletion is released
+class RenewState {
+    public {
+        #! true once a save was refused: the object that could not be saved does nothing when it is destroyed
+        bool refused = False;
+        #! the output of the destructors: a destructor that runs for the first time while the main Program is deleted
+        #! cannot look the constant up
+        File out = stderr;
+    }
+}
+
+#! saves a new object of its own class in the thread-local data when it is destroyed
+class DataRenewer {
+    private {
+        RenewState state;
+    }
+
+    constructor(RenewState state) {
+        self.state = state;
+    }
+
+    destructor() {
+        if (state.refused) {
+            return;
+        }
+        state.out.printf("+pass\n");
+        # the new object is held here until the save is known to be refused: when it is, the object does nothing when
+        # it is destroyed (a refused argument would be destroyed before the catch block runs)
+        DataRenewer next(state);
+        try {
+            save_thread_data("renewed", next);
+            # between two tasks of a pool worker, the data is dropped without an exception
+            if (get_thread_data("renewed") != next) {
+                state.refused = True;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            state.refused = True;
+            state.out.printf("+refused %s\n", ex.err);
+        }
+    }
+}
+
+#! saves a new NestedOuter in the thread-local data when it is destroyed, in the deletion of a Program
+class NestedSaver {
+    private {
+        RenewState state;
+    }
+
+    constructor(RenewState state) {
+        self.state = state;
+    }
+
+    destructor() {
+        if (state.refused) {
+            return;
+        }
+        # held until the save is known to be refused (see DataRenewer)
+        NestedOuter next(state);
+        try {
+            save_thread_data("nested", next);
+        } catch (hash<ExceptionInfo> ex) {
+            state.refused = True;
+            stderr.printf("+refused %s\n", ex.err);
+        }
+    }
+}
+
+#! deletes a Program whose global variable holds a NestedSaver when it is destroyed: each store of the release is made
+#! in a release nested in it
+class NestedOuter {
+    private {
+        RenewState state;
+    }
+
+    constructor(RenewState state) {
+        self.state = state;
+    }
+
+    destructor() {
+        if (state.refused) {
+            return;
+        }
+        stderr.printf("+pass\n");
+        Program q(PO_NEW_STYLE);
+        q.parse("our auto v;", "nested");
+        q.setGlobalVarValue("v", new NestedSaver(state));
+        delete q;
+    }
+}
+
+#! saves the next object of a chain of three when it is destroyed: each store is in a pass of its own
+class Chain {
+    private {
+        string name;
+        *string next;
+    }
+
+    constructor(string name, *string next) {
+        self.name = name;
+        self.next = next;
+    }
+
+    destructor() {
+        stderr.printf("~%s\n", name);
+        if (next) {
+            save_thread_data(next, new Chain(next, next == "B" ? "C" : NOTHING));
+        }
+    }
+}
+
+#! sets a new resource handler, which sets itself again
+sub renew_a(string name) {
+    stderr.printf("+pass\n");
+    set_thread_resource(\renew_a(), name);
+}
+
+#! the second handler of the case "two-resources"
+sub renew_b(string name) {
+    stderr.printf("+pass\n");
+    set_thread_resource(\renew_b(), name);
+}
+
+#! what the handler of the cases "locks" and "locks-function" uses
+class LockState {
+    public {
+        #! locked by each run of the handler; its cleanup releases it before the handler runs in the next pass
+        Mutex pass();
+        #! locked by the handler after it has been refused
+        Mutex last();
+        #! the runs of the handler
+        int runs = 0;
+        #! zero when the handler has been refused and has locked the last lock
+        Counter refused(1);
+        #! the exception of the refusal is left to the release that runs the handler
+        bool rethrow_refusal;
+    }
+
+    constructor(bool rethrow_refusal) {
+        self.rethrow_refusal = rethrow_refusal;
+    }
+
+    #! reports for both locks if they are free
+    check() {
+        # a lock that a thread left locked would never be free: the time only limits a failed test
+        stderr.printf("+last %s\n", last.lock(60s) ? "held" : "free");
+        last.unlock();
+        stderr.printf("+pass lock %s\n", pass.lock(60s) ? "held" : "free");
+        pass.unlock();
+    }
+}
+
+#! locks a Mutex, sets itself again, and locks another Mutex when that is refused
+sub renew_with_lock(LockState state) {
+    stderr.printf("+pass\n");
+    ++state.runs;
+    state.pass.lock();
+    try {
+        set_thread_resource(\renew_with_lock(), state);
+    } catch (hash<ExceptionInfo> ex) {
+        state.last.lock();
+        state.refused.dec();
+        if (state.rethrow_refusal) {
+            rethrow;
+        }
+        stderr.printf("+refused %s\n", ex.err);
+    }
+}
+
+#! sets a resource whose cleanup sets one more resource, below each of the given number of marks
+sub set_marks(int marks) {
+    for (int i = 0; i < marks; ++i) {
+        mark_thread_resources();
+        # a closure of its own each time
+        int n = i;
+        set_thread_resource(sub () {
+            stderr.printf("+pass\n");
+            set_thread_resource(sub () { ++n; stderr.printf("+other resource\n"); });
+        });
+    }
+}
+
+#! marks the thread resources and sets itself again
+sub mark_renew() {
+    stderr.printf("+pass\n");
+    mark_thread_resources();
+    set_thread_resource(\mark_renew());
+}
+
+#! the code of a child Program whose top-level local variable is given a new value by the destructor of its value
+/** It makes at most 1000 values, so that the case always ends
+*/
+const RenewCode = "
+class LocalRenewer {
+    private { int n; }
+    constructor(int n) { self.n = n; }
+    destructor() {
+        stderr.printf(\"+pass\\n\");
+        if (n < 1000) {
+            renew(n + 1);
+        }
+    }
+}
+auto v;
+sub renew(int n = 1) {
+    v = new LocalRenewer(n);
+}
+sub handler(auto p) {
+    stderr.printf(\"+handler called\\n\");
+}
+sub set_own(auto p) {
+    set_thread_resource(\\handler(), p);
+}
+";
+
+#! the same in the main Program
+class OwnLocalRenewer {
+    private {
+        int n;
+    }
+
+    constructor(int n) {
+        self.n = n;
+    }
+
+    destructor() {
+        stderr.printf("+pass\n");
+        if (n < 1000) {
+            renew_own_local(n + 1);
+        }
+    }
+}
+
+auto own_local;
+sub renew_own_local(int n = 1) {
+    own_local = new OwnLocalRenewer(n);
+}
+
+#! returns a child Program in which the calling thread has the value of the variable
+Program sub get_renewing_program() {
+    Program p(PO_NEW_STYLE);
+    p.parse(RenewCode, "deleted");
+    p.callFunction("renew");
+    return p;
+}
+
+#! a thread resource handler whose argument has the last reference to a Program, which is deleted after the handler ran
+sub drop_argument(Program p) {
+    stderr.printf("+handler %s\n", p.existsFunction("renew") ? "called" : "failed");
+}
+
+#! a Program with a class of thread resources, each of which sets itself again in its cleanup, up to 1000 times
+our Program base(PO_NEW_STYLE);
+base.parse("
+class RenewedResource inherits AbstractThreadResource {
+    private { int n = 0; bool done = False; }
+    cleanup() {
+        # called again when the object is destroyed
+        if (done) {
+            return;
+        }
+        stderr.printf(\"+pass\\n\");
+        if (++n >= 1000) {
+            done = True;
+            return;
+        }
+        try {
+            set_thread_resource(self);
+        } catch (hash<ExceptionInfo> ex) {
+            done = True;
+            stderr.printf(\"+refused %s\\n\", ex.err);
+        }
+    }
+}
+sub import_into(Program p) {
+    p.importClass(\"RenewedResource\");
+}
+", "base");
+
+#! a Program whose class inherits the cleanup from the class of the other Program
+our Program derived(PO_NEW_STYLE);
+base.callFunction("import_into", derived);
+derived.parse("
+class DerivedResource inherits RenewedResource {
+}
+our auto r;
+sub set() {
+    r = new DerivedResource();
+    set_thread_resource(r);
+}
+", "derived");
+
+#! the path of the module with a class of such resources, given after the name of the case
+our string module_path;
+
+#! a Program of a case that exists until its thread has ended
+our *Program third_pgm;
+
+#! holds a Program
+class ProgramHolder {
+    public {
+        *Program p = get_renewing_program();
+    }
+}
+
+#! a thread resource handler that deletes a Program
+sub delete_in_handler(ProgramHolder h) {
+    stderr.printf("+handler called\n");
+    delete h.p;
+}
+
+#! calls the cleanup function and reports the exceptions
+sub clean_up() {
+    try {
+        throw_thread_resource_exceptions();
+    } catch (hash<ExceptionInfo> ex) {
+        for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+            stderr.printf("+caught %s: %s\n", e.err, e.desc);
+        }
+    }
+}
+
+#! the child Program of the case "local-renews", which outlives the thread
+our Program child(PO_NEW_STYLE);
+child.parse(RenewCode, "child");
+
+const Cases = {
+    "data-renews": sub () {
+        background sub () { save_thread_data("renewed", new DataRenewer(new RenewState())); }();
+    },
+    "nested-delete": sub () {
+        background sub () { save_thread_data("nested", new NestedOuter(new RenewState())); }();
+    },
+    "chain": sub () {
+        background sub () { save_thread_data("A", new Chain("A", "B")); }();
+    },
+    "local-renews": sub () {
+        background sub () { child.callFunction("renew"); }();
+    },
+    "own-local-renews": sub () {
+        background sub () { renew_own_local(); }();
+    },
+    "argument-renews": sub () {
+        background sub () { set_thread_resource(\drop_argument(), get_renewing_program()); }();
+    },
+    "argument-renews-function": sub () {
+        set_thread_resource(\drop_argument(), get_renewing_program());
+        clean_up();
+    },
+    "own-argument-renews": sub () {
+        background sub () {
+            Program p = get_renewing_program();
+            p.callFunction("set_own", p);
+        }();
+    },
+    "inherited-cleanup": sub () {
+        background sub () { derived.callFunction("set"); }();
+    },
+    "inherited-module-cleanup": sub () {
+        Program p(PO_NEW_STYLE);
+        p.loadModule(module_path);
+        p.parse("
+class DerivedResource inherits RenewedModuleResource {
+}
+our auto r;
+sub set() {
+    r = new DerivedResource();
+    set_thread_resource(r);
+}
+", "module-derived");
+        Counter done(1);
+        background sub () {
+            on_exit { done.dec(); }
+            p.callFunction("set");
+        }();
+        done.waitForZero();
+        # the Program exists until the thread has ended
+        third_pgm = p;
+    },
+    "inherited-cleanup-third-program": sub () {
+        # the Programs of the class and of the object share a manager, and with it a count
+        SandboxManager sm();
+        base.setSandboxManager(sm);
+        derived.setSandboxManager(sm);
+        third_pgm = new Program(PO_NEW_STYLE);
+        third_pgm.setSandboxManager(new SandboxManager());
+        third_pgm.parse("
+sub run(code f) {
+    f();
+}
+sub start(code f) {
+    background run(f);
+}
+", "third");
+        third_pgm.callFunction("start", sub () { derived.callFunction("set"); });
+    },
+    "handler-renews": sub () {
+        background sub () { set_thread_resource(\delete_in_handler(), new ProgramHolder()); }();
+    },
+    "handler-renews-function": sub () {
+        set_thread_resource(\delete_in_handler(), new ProgramHolder());
+        clean_up();
+    },
+    "signal-handler": sub () {
+        # the second run of the handler starts when the values of the first one have been released
+        Counter first(1);
+        Counter second(1);
+        set_signal_handler(SIGUSR1, sub (softint sig) {
+            if (first.getCount()) {
+                save_thread_data("renewed", new DataRenewer(new RenewState()));
+                set_thread_resource(\renew_a(), "a");
+                first.dec();
+                return;
+            }
+            stderr.printf("+next signal: %s\n", exists get_thread_data("renewed") ? "data" : "none");
+            second.dec();
+        });
+        kill(getpid(), SIGUSR1);
+        first.waitForZero();
+        kill(getpid(), SIGUSR1);
+        second.waitForZero();
+        remove_signal_handler(SIGUSR1);
+    },
+    "two-resources": sub () {
+        background sub () {
+            set_thread_resource(\renew_a(), "a");
+            set_thread_resource(\renew_b(), "b");
+        }();
+    },
+    "locks": sub () {
+        LockState state(True);
+        background sub () { set_thread_resource(\renew_with_lock(), state); }();
+        state.refused.waitForZero();
+        # both locks are the ended thread's until its last pass has released them
+        state.check();
+    },
+    "locks-function": sub () {
+        LockState state(False);
+        # the report of the thread gives all exceptions; the hash of a caught exception has only the first ones
+        background sub () {
+            set_thread_resource(\renew_with_lock(), state);
+            throw_thread_resource_exceptions();
+        }();
+        state.refused.waitForZero();
+        state.check();
+    },
+    "marks-at-limit": sub () {
+        set_marks(100);
+        throw_thread_resource_exceptions();
+    },
+    "marks-over-limit": sub () {
+        set_marks(101);
+        try {
+            throw_thread_resource_exceptions();
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("+caught %s: %s\n", ex.err, ex.desc);
+        }
+    },
+    "mark-renews": sub () {
+        background sub () { set_thread_resource(\mark_renew()); }();
+    },
+    "call-async": sub () {
+        call_async(sub () { save_thread_data("renewed", new DataRenewer(new RenewState())); });
+    },
+    "thread-pool": sub () {
+        # one worker: the second task runs on the thread of the first, after the release of its data
+        ThreadPool pool(1, 1, 1, 60s);
+        pool.submit(sub () { save_thread_data("renewed", new DataRenewer(new RenewState())); });
+        pool.submit(sub () { stderr.printf("+next task: %s\n", exists get_thread_data("renewed") ? "data" : "none"); });
+        pool.stopWait();
+    },
+    "main-thread": sub () {
+        save_thread_data("renewed", new DataRenewer(new RenewState()));
+    },
+};
+
+string name = shift ARGV;
+module_path = shift ARGV ?? "";
+Cases{name}();
+stdout.print("end\n");

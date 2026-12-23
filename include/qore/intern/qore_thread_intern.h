@@ -45,6 +45,7 @@ class RuntimeConfig;
 #include <set>
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -485,17 +486,320 @@ DLLLOCAL void inc_active_exceptions(int diff);
 */
 DLLLOCAL unsigned q_active_exception_count();
 
-// returns 0 if the last mark has been cleared, -1 if there are more marks to check
+//! The bound of a loop that releases values which the code that the release runs can store again (qore#9751)
+/** The destructors and the thread resource handlers run by a release are Qore code, which can store new values where
+    the release has passed already: save thread-local data, set thread resources, mark them, enter a Program for the
+    first time in the thread (which gives the thread new data there), start a transaction or acquire a pooled
+    connection.  Each loop that releases such values therefore releases them in passes: a pass releases what was
+    stored before it started, and the values stored meanwhile are released by the next pass.
+
+    A pass is counted for the code of a Program that stores a value in it (its counted owner): for a Program that a
+    sandbox governs, the governing sandbox, or for one that governed code created, the counted owner of that code (so
+    that all Programs that a sandbox's code creates share one count), for any other Program the Program itself; code
+    that governed code calls, or whose objects it releases, is counted for the innermost governed Program of the
+    thread's calls (see qore_release_store_owner()).  The values of an owner that stored values in \c OWNER_PASSES
+    passes of the release are refused from then on, and the values of the governed owners together after \c
+    GOVERNED_PASSES passes.  The values of other owners are not: the code of one Program cannot make the release of the
+    values of another one fail.  The first entry of the thread into a Program that no sandbox governs is never refused
+    because of a governed count: the destructor of an object of that Program runs; the values that its code stores in a
+    call of governed code are counted for the governed owner and can be refused.
+
+    Release loops nest (a Program deleted by a destructor that a release runs, for example): a value is counted by
+    every bound of the thread's stack of bounds, once in each pass of each of them, and refused if one of them refuses
+    it, so that a loop whose passes store their values in nested loops ends as well.
+
+    What is guaranteed: the stores of the code that sandboxes govern are refused after at most \c GOVERNED_PASSES
+    passes of a release, and those of one Program that no sandbox governs after \c OWNER_PASSES passes; a release that
+    runs code of Programs that no sandbox governs takes as long as that code does.
+
+    The loop owners are the end of a thread (ThreadData), the release of a pool worker's data between two tasks and the
+    deletion of a Program; a loop that runs outside of them (ex: throw_thread_resource_exceptions()) has a bound of its
+    own.  The values that exist are always released; only new ones are refused.
+
+    Used by the thread that owns it only.  Allocates nothing until a value is stored during a release.
+*/
+class QoreReleaseBound {
+public:
+    //! the loop owner
+    enum Kind : unsigned char {
+        //! a release loop outside of the loop owners below
+        RB_LOOP,
+        //! the end of a thread
+        RB_THREAD_END,
+        //! the release of a pool worker's data between two tasks: refused thread-local data is dropped silently
+        RB_TASK_CLEAR,
+        //! the deletion of a Program
+        RB_PROGRAM_DELETION,
+    };
+
+    //! the passes in which the code of one owner can store values
+    /** High enough for a chain of resources, each of which sets the next one, that ends by itself (qore#9789)
+    */
+    static constexpr unsigned OWNER_PASSES = 100;
+    //! the passes in which the code of the owners that a sandbox governs can store values together
+    static constexpr unsigned GOVERNED_PASSES = 256;
+
+    DLLLOCAL explicit QoreReleaseBound(Kind kind = RB_LOOP) : kind(kind) {
+    }
+
+    DLLLOCAL QoreReleaseBound(const QoreReleaseBound&) = delete;
+    DLLLOCAL QoreReleaseBound& operator=(const QoreReleaseBound&) = delete;
+
+    //! Starts a new pass: the loop releases the values that were stored during its last pass
+    DLLLOCAL void nextPass() {
+        ++pass;
+    }
+
+    //! Records a value that the code of \a pgm stores in this bound and in every bound below it on the thread's stack
+    //! of bounds; returns the limit (a number of passes) by which one of them refuses the value, or 0
+    /** @param pgm the Program of the code that stores the value, or nullptr for code of no Program
+        @param first_entry true for the first entry of the thread into \a pgm: an entry into a Program that no
+        sandbox governs is never refused because of the count of a governed owner, and it is counted for that owner
+        only while the owner has not reached the limit
+
+        Never throws: a count that cannot be recorded (std::bad_alloc) refuses the value
+    */
+    DLLLOCAL unsigned storeRefused(const QoreProgram* pgm, bool first_entry = false) noexcept;
+
+    //! Returns true if the code of an owner has used up its passes, or that of the governed owners together theirs,
+    //! since the last call of takeLimitReached(): its values are refused from the next pass on
+    DLLLOCAL bool limitReached() const {
+        return limit_reached;
+    }
+
+    //! Returns limitReached() and resets it; each limit is reported once
+    DLLLOCAL bool takeLimitReached() {
+        const bool rv = limit_reached;
+        limit_reached = false;
+        return rv;
+    }
+
+    //! Returns true if thread-local data refused by the bound is dropped without an exception
+    DLLLOCAL bool silentSaveRefusal() const {
+        return kind == RB_TASK_CLEAR;
+    }
+
+    //! Returns the loop owner
+    DLLLOCAL Kind getKind() const {
+        return kind;
+    }
+
+private:
+    friend class QoreReleaseBoundScope;
+
+    //! an owner's passes
+    struct OwnerCount {
+        //! the last pass in which the owner stored a value
+        uint64_t last_pass = 0;
+        //! the passes in which it stored values
+        unsigned passes = 0;
+    };
+
+    //! Returns the limit by which this bound refuses a value of the owner \a key in its current pass, or 0
+    DLLLOCAL unsigned refuses(uint64_t key, bool governed) const;
+
+    //! Counts a value of the owner \a key in the current pass; may throw std::bad_alloc
+    DLLLOCAL void count(uint64_t key, bool governed);
+
+    //! the counts, by owner: the keys are made of IDs that are never used again (see qore_release_owner_key())
+    std::unordered_map<uint64_t, OwnerCount> counts;
+    //! the current pass
+    uint64_t pass = 1;
+    //! the passes in which governed owners stored values, counted for each owner
+    unsigned governed_passes = 0;
+    //! true if an owner has used up its passes since the last call of takeLimitReached()
+    bool limit_reached = false;
+    //! the loop owner
+    Kind kind;
+    //! the bound that was the thread's current one before this one (see QoreReleaseBoundScope)
+    QoreReleaseBound* prev = nullptr;
+};
+
+//! Makes a bound the calling thread's current one while a release loop runs (qore#9751)
+/** The values stored while a thread has a current bound are counted by it (see QoreReleaseBound::storeRefused()).
+*/
+class QoreReleaseBoundScope {
+public:
+    //! Makes \a bound the thread's current bound, the bound of a loop owner; nothing if \a bound is nullptr
+    DLLLOCAL explicit QoreReleaseBoundScope(QoreReleaseBound* bound);
+
+    //! For a release loop: uses the thread's current bound, or a bound of its own if the thread has none
+    DLLLOCAL QoreReleaseBoundScope();
+
+    DLLLOCAL ~QoreReleaseBoundScope();
+
+    DLLLOCAL QoreReleaseBoundScope(const QoreReleaseBoundScope&) = delete;
+    DLLLOCAL QoreReleaseBoundScope& operator=(const QoreReleaseBoundScope&) = delete;
+
+    //! Starts a new pass of the bound (see QoreReleaseBound::nextPass())
+    DLLLOCAL void nextPass() {
+        if (bound) {
+            bound->nextPass();
+        }
+    }
+
+private:
+    //! the bound of a loop that runs while the thread has none
+    QoreReleaseBound own;
+    //! the bound used, or nullptr (the thread has no data)
+    QoreReleaseBound* bound = nullptr;
+    //! the thread's data, if the scope made a bound its current one
+    ThreadData* td = nullptr;
+
+    DLLLOCAL void push(ThreadData* td, QoreReleaseBound* b);
+};
+
+//! One budget of the limits of the sandboxes of a Program for the governed code that its deletion runs (qore#9751)
+/** The budgets of the sandboxes of the deleted Program (its own and its creator's, for each limit that applies to a
+    call into the Program) are started when the release of its values starts, and are attached to the thread whenever
+    the deletion enters code that one of these sandboxes governs (see attachFor()), in place of a budget of its own for
+    each entry: all of the governed code that the deletion runs shares them, so that a deletion that runs many
+    destructors, each of them within the limits, ends in time as well.  The code of other Programs that the deletion
+    runs is not under them: the destructor of an object of the deleting code that the Program held runs to its end,
+    that of an object of a host class that governed code created has the budget of the object's provenance, as
+    outside of a deletion; the governed code that it calls is under them.  Once a budget is used up, the destructors of
+    the governed classes are skipped (see qore_class_private::deletionTimeOver()), so that the deletion reports it once.
+
+    The wall time counts from the start of the release, the CPU time only while governed code runs.  A budget that
+    cannot be recorded makes each governed entry of the deletion a call whose limits cannot be enforced (it raises
+    \c SANDBOX-ERROR, as such a call does); if the list of the budgets cannot be allocated, each governed entry has
+    budgets of its own, as when no deletion runs.  Never throws.
+
+    A deletion that governed code runs, inside a budget of the same sandbox, is a part of that call: it starts nothing;
+    and a deletion that runs within the deletion of a Program of the same sandbox (from the destructor of an object of
+    other code) shares the outer deletion's budget.
+*/
+class QoreProgramDeletionBudgetScope {
+public:
+    //! Starts the budgets; nothing if \a pp is nullptr or no sandbox governs the Program
+    DLLLOCAL explicit QoreProgramDeletionBudgetScope(qore_program_private* pp) noexcept;
+
+    DLLLOCAL ~QoreProgramDeletionBudgetScope();
+
+    DLLLOCAL QoreProgramDeletionBudgetScope(const QoreProgramDeletionBudgetScope&) = delete;
+    DLLLOCAL QoreProgramDeletionBudgetScope& operator=(const QoreProgramDeletionBudgetScope&) = delete;
+
+    //! Attaches the budgets that the deletions of the thread have for the sandboxes of the entered code
+    /** Called when the thread enters a Program that \a own or \a creator governs, before the budgets of the entry are
+        started, which then exist already for these sandboxes, and when a deletion starts, before its own budgets are
+        started (a deletion that a host destructor runs within the deletion of a Program of the same sandbox shares the
+        outer deletion's budget).  One budget of each sandbox is attached, the innermost deletion's; a budget that the
+        thread has already is not attached again
+
+        @param td the calling thread's data
+        @param own the sandbox of the entered Program, or nullptr
+        @param creator the sandbox of the code that created it, or nullptr
+        @param owner the helper that leaves the entry (QoreSandboxBudgetStack::leave())
+    */
+    DLLLOCAL static void attachFor(ThreadData* td, const QoreSandboxManager* own, const QoreSandboxManager* creator,
+            const void* owner);
+
+    //! Returns 1 if \a pgm is the Program of a deletion that the thread runs and a budget of that deletion has
+    //! expired, 0 if it is one and none has, -1 if it is none of them
+    /** Compares the pointer only, so that a Program to which no reference can be taken any more (it is being
+        deleted) can be given
+    */
+    DLLLOCAL static int deletedProgramExpired(ThreadData* td, const QoreProgram* pgm);
+
+    //! Returns true if a budget that a deletion that the thread runs has for \a own or \a creator has expired or is
+    //! used up (see governedEnd()); the budgets of other sandboxes that the deletion has do not count
+    DLLLOCAL static bool expiredFor(ThreadData* td, const QoreSandboxManager* own, const QoreSandboxManager* creator);
+
+    //! Called when governed code that \a owner attached the budgets of the deletions for ends
+    /** A deletion's budget that \a owner attached counts as used up if another budget of the same sandbox on the
+        thread's frames has expired: the code ended under it (the budget of the host part of an object whose release
+        runs the code, or of a host destructor that calls it), and no later code of the sandbox in the deletion may run,
+        so that the deletion reports the end of its time once.  The mark is the budget's, not the deletion's: the
+        deletion's budgets of other sandboxes are not used up, and a deletion that shares the budget sees it, also one
+        that starts later.  The code of host classes does not call it, and code of the sandbox that did not run, or
+        started when the other budget had expired already, marks nothing: the host part's own use of its budget uses up
+        nothing
+    */
+    DLLLOCAL static void governedEnd(ThreadData* td, const void* owner);
+
+private:
+    //! the thread's data if the scope is the thread's innermost deletion
+    ThreadData* td = nullptr;
+    //! the deleted Program, for its identity only (see deletedProgramExpired())
+    const QoreProgram* pgm = nullptr;
+    //! the deletion below this one on the thread
+    QoreProgramDeletionBudgetScope* prev = nullptr;
+    //! the sandboxes of the deleted Program (referenced), or nullptr
+    QoreSandboxManager* own = nullptr;
+    QoreSandboxManager* creator = nullptr;
+    //! the budgets (referenced)
+    QoreSandboxBudgetList budgets;
+};
+
+//! The budgets of the destructors of one object with sandbox provenance (qore#9751)
+/** An object's destructors run under two budgets at most, which take turns on the thread under the owner of the
+    object's provenance helper (QoreSandboxProvenanceHelper):
+    - the budget of the sandbox part, for the destructors of the classes that a sandbox governs: the budgets that the
+      provenance started, or in a deletion of a Program of the object's sandbox the deletion's budgets, which replace
+      them, so that the end of the time by the sandbox's code is one end for the object and the deletion;
+    - the budget of the host part, for the destructors of all other classes of the hierarchy (host and builtin
+      classes, with the release of the private data of a builtin class without a destructor of its own): started when
+      the first host part begins, and attached again for each later one, so that all host parts of the object share
+      one extra limit.
+
+    When the hierarchy changes from one kind of part to the other, the budgets of the part that ends are left and those
+    of the part that begins are attached, with what is left of them: the CPU time of a budget counts only while it is
+    attached; its wall time runs on.  Nothing is done for an object without provenance, for a helper whose context was
+    already in effect (the destructors then share the budget of the outer call, as any code there), and in a trusted
+    build, where each entry has budgets of its own.  The budgets that are attached at the end are left by the
+    provenance helper.  Never throws: a list that cannot be allocated leaves the budgets as they are (the host parts
+    then share the budget of the sandbox part).
+*/
+class QoreObjectDestructorBudgets {
+public:
+    //! Takes the budgets of the sandbox part; \a provenance must have applied the object's context just before
+    DLLLOCAL explicit QoreObjectDestructorBudgets(const QoreSandboxProvenanceHelper& provenance);
+
+    //! Releases the references of the lists (the frames on the thread are left by the provenance helper)
+    DLLLOCAL ~QoreObjectDestructorBudgets();
+
+    //! Called before the destructor (or the release of the private data) of each class of the hierarchy
+    DLLLOCAL void enterPart(const qore_class_private& cls) {
+        if (active) {
+            enterPartIntern(cls);
+        }
+    }
+
+    //! Called when the destructor of the class entered last runs: it was not skipped
+    DLLLOCAL void destructorRuns() {
+        if (active && !in_host) {
+            sandbox_ran = true;
+        }
+    }
+
+    DLLLOCAL QoreObjectDestructorBudgets(const QoreObjectDestructorBudgets&) = delete;
+    DLLLOCAL QoreObjectDestructorBudgets& operator=(const QoreObjectDestructorBudgets&) = delete;
+
+private:
+    ThreadData* td = nullptr;
+    const QoreSandboxProvenanceHelper* helper = nullptr;
+    //! the budgets of the sandbox part and of the host part (referenced)
+    QoreSandboxBudgetList sandbox_part, host_part;
+    //! true if the budgets take turns
+    bool active = false;
+    //! true while the host part's budgets are attached
+    bool in_host = false;
+    //! true once the host part's budgets were started
+    bool host_started = false;
+    //! true once a destructor ran in the current sandbox part (see QoreProgramDeletionBudgetScope::governedEnd())
+    bool sandbox_ran = false;
+
+    DLLLOCAL void enterPartIntern(const qore_class_private& cls);
+};
+
+// purges the resources set since the last mark, also those that their cleanup sets, then removes the mark; returns 0
+// if the last mark has been cleared, -1 if there are more marks to check
 DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
 DLLLOCAL void purge_thread_resources(ExceptionSink* xsink);
-//! As purge_thread_resources(), with a limit for the rounds in which a cleanup can set other resources
-/** For the releases that the library makes itself in a thread that goes on after it, such as a pool worker between two
-    tasks.  All resources have been cleaned up on return (qore#9699, qore#9789)
-*/
-DLLLOCAL void release_thread_resources(ExceptionSink* xsink);
 //! Cleans up the resources of the calling thread, which is ending, and those that their cleanup sets
-/** At the limit of the rounds, this returns with resources left, and the thread takes no new ones: the caller must
-    release the thread's data and then the rest of the resources with end_thread_data() (qore#9699, qore#9789)
+/** When the code of a Program has used up the passes in which it can store values (see QoreReleaseBound), this returns
+    with resources left: the caller must release the thread's data and then the rest of the resources, as
+    end_thread_data() does (qore#9699, qore#9789)
 */
 DLLLOCAL void end_thread_resources(ExceptionSink* xsink);
 DLLLOCAL void purge_pgm_thread_resources(const QoreProgram* pgm, ExceptionSink* xsink);
@@ -2852,11 +3156,13 @@ private:
 DLLLOCAL void qore_set_thread_ending();
 
 //! Counts an OS thread against the thread limit of the sandbox manager that governs it, until the thread is joined
-/** A thread stops counting against @ref QoreSandboxManager::setMaxThreads() when its work ends
-    (QoreInheritedSandbox::releaseSlot()), which is before the OS thread is joined by a reaper, so threads that start
-    and end quickly can exist in much larger numbers than the limit.  This count ends when the thread is joined, and
-    is the one that bounds the OS threads (qore#9437).  Moves with the thread: the thread function takes it from the
-    ThreadArg or the QoreInheritedSandbox, and hands it to the reaper, which destroys it after the join.
+/** A thread stops counting against @ref QoreSandboxManager::setMaxThreads() when it releases its thread slot: a thread
+    when its data has been released (QoreInheritedSandbox::releaseSlot()), a pool worker when it leaves the pool
+    (ThreadPoolThread::releaseSlot()), and the own thread of a ThreadPool when the pool has stopped and the cancel
+    callbacks of its queued tasks have run.  All of these are before the OS thread is joined by a reaper, so threads
+    that start and end quickly can exist in much larger numbers than the limit.  This count ends when the thread is
+    joined, and is the one that bounds the OS threads (qore#9437).  Moves with the thread: the thread function takes it
+    from the ThreadArg or the QoreInheritedSandbox, and hands it to the reaper, which destroys it after the join.
 */
 class QoreOsThreadCharge {
 public:
@@ -2927,8 +3233,8 @@ public:
     DLLLOCAL ~QoreInheritedSandbox();
 
     //! Stops counting the thread against the thread limit; the sandbox still governs the thread
-    /** Called when the thread's work has ended, before its Program sees the thread end, so that code that waits
-        for a Program's threads to end can rely on the slots being free.
+    /** Called when the object is destroyed: at the end of a thread after the thread's data has been released, before
+        it publishes its \c FINISHED event (qore#9751)
     */
     DLLLOCAL void releaseSlot();
 
@@ -4627,7 +4933,13 @@ DLLLOCAL uint64_t qore_thread_destructor_runs();
 class QoreDestructorCancelHelper {
 public:
     //! Applies the rule for a class whose code is (\a sandboxed true) or is not governed by a sandbox manager
-    DLLLOCAL QoreDestructorCancelHelper(bool sandboxed);
+    /** @param sandboxed true if the code of the class is restricted (see
+        qore_class_private::isRestrictedDestructorCode())
+        @param cls the class whose Qore destructor runs, or nullptr for the native destructor of a builtin class: the
+        destructor of a class of a Program that a sandbox governs is skipped, without an exception, in the deletion of a
+        Program of that sandbox whose budget is used up (qore#9751; see qore_class_private::deletionTimeOver())
+    */
+    DLLLOCAL QoreDestructorCancelHelper(bool sandboxed, const qore_class_private* cls = nullptr);
 
     //! Restores the deferral state of the thread
     DLLLOCAL ~QoreDestructorCancelHelper();
@@ -6027,6 +6339,38 @@ DLLLOCAL int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const cha
 */
 DLLLOCAL void clear_all_program_thread_local_data();
 
+//! Checks that the code of the current Program can save thread-local data
+/** While the thread releases values, the code of a Program that saved values in too many passes of the release cannot
+    save more (see QoreReleaseBound).
+
+    @return 0 = OK, 1 = refused without an exception (between two tasks of a pool worker, qore#7398), -1 = refused:
+    \c DESTRUCTOR-ERROR was raised in \a xsink
+*/
+DLLLOCAL int qore_check_save_thread_data(ExceptionSink* xsink);
+//! Checks that the code of the current Program can take a thread resource whose cleanup can run Qore code
+/** While the thread releases values, the code of a Program that stored values in too many passes of the release cannot
+    take more (see QoreReleaseBound).  To be called before the resource is taken.
+
+    @param xsink for \c THREAD-RESOURCE-ERROR
+    @param what what is refused, for the message
+
+    @return 0 = OK, -1 = refused: an exception was raised in \a xsink
+*/
+DLLLOCAL int qore_check_set_thread_resource(ExceptionSink* xsink, const char* what = "set a thread resource");
+
+//! Sets a thread resource whose cleanup can run Qore code; what the cleanup sets is counted for the resource's owner
+/** set_thread_resource() sets a resource without an owner (a lock, for example, whose cleanup sets nothing)
+*/
+DLLLOCAL void qore_set_owned_thread_resource(AbstractThreadResource* atr);
+
+class AbstractQoreThreadResource;
+
+//! As qore_set_owned_thread_resource(), for an object, whose cleanup() method can run in a Program of its own
+/** @param r the resource
+    @param xsink see qore_class_private::getCleanupProgramId(); the resource is not set if an exception is raised
+*/
+DLLLOCAL void qore_set_object_thread_resource(AbstractQoreThreadResource* r, ExceptionSink* xsink);
+
 //! identifies a Datasource or a DatasourcePool in the threads whose last commit with it failed (qore#9799)
 /** A pool gives its identity to its connections, as a thread can get another connection for its next call.  A thread
     refers to the identity weakly, so neither a deleted datasource nor a thread that ends leaves anything behind, and
@@ -6040,17 +6384,10 @@ DLLLOCAL void qore_thread_set_failed_commit(const qore_ds_identity_t& ds);
 DLLLOCAL bool qore_thread_has_failed_commit(const qore_ds_identity_t& ds);
 //! the current thread ended or repeated the work of a failed commit, if there was one
 DLLLOCAL void qore_thread_clear_failed_commit(const qore_ds_identity_t& ds);
-
-//! Returns true while the thread's thread-local data of the Programs is released for the last time between two tasks
-//! of a pool worker: save_thread_data() saves nothing then (qore#7398)
-DLLLOCAL bool thread_data_saves_refused();
-//! Checks that the current thread can take a thread resource whose cleanup can run Qore code
-/** An ending thread that was given resources or data again in each round of their release refuses such a resource (see
-    end_thread_data()).  To be called before the resource is taken.
-
-    @return 0 = OK, -1 = refused: an exception was raised in \a xsink
+//! Returns the key of the count of the governed code that the thread runs in a QoreReleaseBound, or 0 if there is none
+/** For the constructor of a Program that governed code creates
 */
-DLLLOCAL int qore_check_set_thread_resource(ExceptionSink* xsink);
+DLLLOCAL uint64_t qore_release_creator_key();
 DLLLOCAL void parse_cond_push(bool mark = false);
 DLLLOCAL bool parse_cond_else();
 DLLLOCAL bool parse_cond_can_else(const QoreProgramLocation* loc);

@@ -950,6 +950,33 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
     return (nspgm && nspgm != ::getProgram()) ? qore_check_pgm_context(nspgm) : nullptr;
 }
 
+qore_program_id_t qore_class_private::findCleanupProgramId(ExceptionSink* xsink) const {
+    const QoreMethod* m = runtimeFindAnyCommittedMethod("cleanup");
+    if (!m) {
+        return 0;
+    }
+    qore_program_id_t id = 0;
+    ExceptionSink xsink2;
+    {
+        QoreSourceProgramHolder holder(&xsink2);
+        // the holder has the Program that a call of the method enters, also if it is the current one, for which
+        // nullptr is returned
+        qore_get_method_pgm_context(*m->getClass(), holder, nullptr);
+        // a Program that is being deleted is an error for a call only
+        xsink2.clear();
+        if (const QoreProgram* p = holder.get()) {
+            id = p->getProgramId();
+        }
+    }
+    if (xsink2) {
+        xsink->assimilate(xsink2);
+    }
+    if (id) {
+        cleanup_pgm_id.store(id, std::memory_order_relaxed);
+    }
+    return id;
+}
+
 const QoreProgram* qore_type_owner_program(const qore_class_private* owner) {
     return owner->getNamespaceProgram();
 }
@@ -12955,6 +12982,23 @@ void BCSMList::execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* 
     }
 }
 
+void BCSMList::execDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreObjectDestructorBudgets& budgets) const {
+    View v = view();
+    for (const_reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
+        if (i->second) {
+            continue;
+        }
+        const qore_class_private* cls = i->first->priv;
+        // a host or builtin class runs under the budget of the object's host part, a class of a sandbox under that of
+        // its sandbox part (qore#9751)
+        if (cls->hasDestructorPart()) {
+            budgets.enterPart(*cls);
+        }
+        cls->execBaseClassDestructor(o, rc, xsink, &budgets);
+    }
+}
+
 void BCSMList::execSystemDestructors(QoreObject* o, RuntimeConfig& rc, ExceptionSink* xsink) const {
     View v = view();
     for (const_reverse_iterator i = v.rbegin(), e = v.rend(); i != e; ++i) {
@@ -15425,10 +15469,16 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             scl->sml.execSystemDestructors(self, rc, &de);
         }
     } else {
-        if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
-            // see above
-            QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+        // the budgets of the parts of the object: the classes of a sandbox share those of the sandbox part, the other
+        // classes those of the host part (qore#9751)
+        QoreObjectDestructorBudgets budgets(provenance);
+        if (hasDestructorPart()) {
+            budgets.enterPart(*this);
+            // see above; the destructor of a class of a sandbox can be skipped in a deletion whose time is over, the
+            // native destructor of a builtin class never (qore#9751)
+            QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
             if (!dch.skip()) {
+                budgets.destructorRuns();
                 if (destructor) {
                     destructor->priv->evalDestructor(self, rc, &de);
                 } else {
@@ -15438,7 +15488,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
         }
         // execute superclass destructors
         if (scl) {
-            scl->sml.execDestructors(self, rc, &de);
+            scl->sml.execDestructors(self, rc, &de, budgets);
         }
     }
 
@@ -15448,7 +15498,8 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
     }
 }
 
-void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const {
+void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink,
+        QoreObjectDestructorBudgets* budgets) const {
     // we use a new, blank exception sink to ensure all destructor code gets executed
     // in case there were already exceptions in the current exceptionsink
     ExceptionSink de;
@@ -15457,8 +15508,11 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     // a class whose private data is released after the destructors has nothing to run (qore#8753)
     if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
-        QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
+        QoreDestructorCancelHelper dch(isRestrictedDestructorCode(), sys ? nullptr : this);
         if (!dch.skip()) {
+            if (budgets) {
+                budgets->destructorRuns();
+            }
             if (destructor) {
                 destructor->priv->evalDestructor(self, rc, &de);
             } else {

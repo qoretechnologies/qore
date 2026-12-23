@@ -154,10 +154,11 @@ extern QoreClass* QC_TIMEZONE;
 // the hash without holding any lock, so destructors run by changing it can use thread-local data; the reference
 // keeps the hash valid if the family's root frees the family's data meanwhile, so the hash is changed through
 // qore_hash_private, as QoreHashNode's own changing methods require a unique reference
-static QoreHashNode* get_thread_data_ref(bool create) {
-    // the data that a destructor saves while the thread's data is released for the last time would survive into the
-    // next task of the thread (qore#7398): it is not saved
-    if (create && thread_data_saves_refused()) {
+static QoreHashNode* get_thread_data_ref(bool create, ExceptionSink* xsink = nullptr) {
+    // while the thread releases values, the code of a Program that saved data in too many passes of the release saves
+    // nothing more (qore#9751); between two tasks of a pool worker without an exception, as the data would survive
+    // into the next task of the thread (qore#7398)
+    if (create && qore_check_save_thread_data(xsink)) {
         return nullptr;
     }
     return qore_program_private::get(*getProgram())->getThreadDataRef(create);
@@ -519,14 +520,18 @@ save_thread_data(h);
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
     release is repeated while data is left, and data saved during its last repetition is not saved (without an
     exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
-    family had been released before (since %Qore 3.0; issue #7398)
+    family had been released before (since %Qore 3.0; issue #7398).  See @ref thread_release_passes for the
+    limit of the repetitions.
 
-    @note At the end of a thread, data saved by the code run there (destructors, the cleanup of @ref thread_resources
-    "thread resources") is released too; after 100 rounds of the release of data and thread resources, data is not saved
-    any more (without an exception; since %Qore 3.0)
+    @note At the end of a thread and when a %Program is deleted, data saved by the destructors and the
+    @ref thread_resources "thread resource" handlers that the release runs is released too, in passes, until no data
+    is left; the code of a %Program that saved data, set thread resources or entered a %Program for the first time
+    in the thread in @ref thread_release_passes "100 passes" of the release cannot save more (this function raises
+    \c DESTRUCTOR-ERROR; since %Qore 3.0)
 
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
-    are freed
+    are freed, or while the thread releases its values and the code of the calling %Program stored new values in
+    each of the last passes of the release
 
     @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
         process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
@@ -537,7 +542,7 @@ nothing save_thread_data(hash<auto> data) [flags=NAMED_ARGS,OWN_PROGRAM_STATE;do
     if (qore_program_check_governed_store(nullptr, getProgram(), args, "save thread-local data of", xsink)) {
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> thread_data(get_thread_data_ref(true), xsink);
+    ReferenceHolder<QoreHashNode> thread_data(get_thread_data_ref(true, xsink), xsink);
     if (!*thread_data) {
         return QoreValue();
     }
@@ -567,15 +572,19 @@ save_thread_data("key1", value);
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
     release is repeated while data is left, and data saved during its last repetition is not saved (without an
     exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
-    family had been released before (since %Qore 3.0; issue #7398)
+    family had been released before (since %Qore 3.0; issue #7398).  See @ref thread_release_passes for the
+    limit of the repetitions.
 
-    @note At the end of a thread, data saved by the code run there (destructors, the cleanup of @ref thread_resources
-    "thread resources") is released too; after 100 rounds of the release of data and thread resources, data is not saved
-    any more (without an exception; since %Qore 3.0)
+    @note At the end of a thread and when a %Program is deleted, data saved by the destructors and the
+    @ref thread_resources "thread resource" handlers that the release runs is released too, in passes, until no data
+    is left; the code of a %Program that saved data, set thread resources or entered a %Program for the first time
+    in the thread in @ref thread_release_passes "100 passes" of the release cannot save more (this function raises
+    \c DESTRUCTOR-ERROR; since %Qore 3.0)
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
-    are freed
+    are freed, or while the thread releases its values and the code of the calling %Program stored new values in
+    each of the last passes of the release
 
     @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
         process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
@@ -592,7 +601,7 @@ nothing save_thread_data(string key, auto value) [flags=NAMED_ARGS,OWN_PROGRAM_S
             && qore_program_check_governed_store(nullptr, getProgram(), args, "save thread-local data of", xsink)) {
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> data(get_thread_data_ref(true), xsink);
+    ReferenceHolder<QoreHashNode> data(get_thread_data_ref(true, xsink), xsink);
     if (!*data) {
         return QoreValue();
     }
@@ -718,8 +727,8 @@ delete_all_thread_data();
     of the values freed before are gone), and they can save values, which are freed after the values that the data
     had; while those are freed, nothing can be saved (save_thread_data() raises \c DESTRUCTOR-ERROR), so that the
     release ends also when destructors save values again and again; the same holds at the end of a task of a
-    thread pool, where the release is repeated while data is left, and data saved during its last repetition is not
-    saved (without an exception)
+    thread pool, where the release is repeated while data is left, and the code of a %Program that saved data in 16
+    of its repetitions saves nothing more (without an exception; see @ref thread_release_passes)
 */
 nothing delete_all_thread_data() [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
     qore_program_private::get(*getProgram())->clearThreadData(xsink);
@@ -1144,9 +1153,15 @@ try {
     - throw_thread_resource_exceptions_to_mark()
     - @ref Qore::Thread::AbstractThreadResource "AbstractThreadResource"
 
+    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program stored new
+    values in each of the last passes of the release (see @ref thread_release_passes)
+
     @since %Qore 0.8.4
  */
 nothing mark_thread_resources() [dom=THREAD_CONTROL] {
+    if (qore_check_set_thread_resource(xsink, "mark thread resources")) {
+        return QoreValue();
+    }
     mark_thread_resources();
 }
 
@@ -1261,9 +1276,8 @@ set_thread_resource(obj);
 
     @param resource the thread resource to set
 
-    @throw THREAD-RESOURCE-ERROR the resources of the thread are being released, for example at its end, and its code
-    still set thread resources or saved thread-local data after 100 rounds of their release (see
-    @ref thread_resources)
+    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program stored new
+    values in each of the last passes of the release (see @ref thread_release_passes)
 
     @see
     - @ref thread_resources
@@ -1284,7 +1298,7 @@ nothing set_thread_resource(AbstractThreadResource[AbstractQoreThreadResource] r
     if (qore_check_set_thread_resource(xsink)) {
         return QoreValue();
     }
-    set_thread_resource(*resource);
+    qore_set_object_thread_resource(*resource, xsink);
 }
 
 //! removes a thread resource from the current thread
@@ -1320,9 +1334,8 @@ set_thread_resource(\func(), code);
     @param resource the thread resource handler to set
     @param argument an argument to use when calling the thread resource handler
 
-    @throw THREAD-RESOURCE-ERROR the resources of the thread are being released, for example at its end, and its code
-    still set thread resources or saved thread-local data after 100 rounds of their release (see
-    @ref thread_resources)
+    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program stored new
+    values in each of the last passes of the release (see @ref thread_release_passes)
 
     @see
     - @ref thread_resources

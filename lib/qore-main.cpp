@@ -439,10 +439,10 @@ void qore_cleanup() {
     // clean up global async I/O logger before modules and threading are torn down
     qore_async_io_logger_cleanup();
 
-    // purge thread resources before deleting modules
+    // purge thread resources before deleting modules: all of them, unlike end_thread_resources()
     {
         ExceptionSink xsink;
-        release_thread_resources(&xsink);
+        purge_thread_resources(&xsink);
         // the queue of the warnings of the URL parse mode Warn is released while its class can still be torn down
         // (qore#8827)
         qore_url_parse_warning_cleanup(&xsink);

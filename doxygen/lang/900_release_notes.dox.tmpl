@@ -2123,6 +2123,12 @@
     of its type (ex: \c "12abc", read as \c 12 before) raises an exception when read or written; see
     @ref fixedlengthnumericvalues (<a href="https://github.com/qoretechnologies/qore/issues/300">issue 300</a>).
 
+    @par A Thread Resource Set Again by Its Cleanup Routine Is Cleaned Up in the Same Call
+    If a cleanup routine sets its @ref thread_resources "thread resource" again each time, the same cleanup runs it again,
+    not the next call; after 100 passes, setting it raises \c THREAD-RESOURCE-ERROR, and it is not set afterwards.  Set
+    it again after the call of the cleanup function, not in the routine (see @ref thread_resource_cleanup_changes;
+    <a href="https://github.com/qoretechnologies/qore/issues/9751">issue 9751</a>).
+
     @par Exceptions at the End of a Thread Are Reported Separately
     An unhandled exception of a thread's code and an exception raised when the thread's resources and data are released
     are reported on their own, no longer as one chained exception; see @ref thread_resources
@@ -5373,6 +5379,10 @@
       and the options of @ref Qore::SSLCertificate "SSLCertificate" accept @ref weak_assignment_operator "weak references"
       in lists and hashes, which crashed the process before, as did an object without its class name in serialized data
       (<a href="https://github.com/qoretechnologies/qore/issues/9759">issue 9759</a>)
+    - the number of @ref thread_release_passes "passes" in which the code that the release of values at the end of a
+      thread or at the deletion of a %Program runs can store new values is counted for each %Program, and the thread
+      resources that such code sets are released, while the code of other Programs goes on
+      (<a href="https://github.com/qoretechnologies/qore/issues/9751">issue 9751</a>)
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option

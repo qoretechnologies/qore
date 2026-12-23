@@ -19,8 +19,7 @@
 /** The data of the task of a ThreadPool worker is released between two tasks, one Program family after the other: a
     destructor run by the release of one family could save data in a family released before it, and the data was not
     released: it stayed in the worker's thread-local data for the next task.  The release now repeats until it finds no
-    data, and refuses what destructors save in its last pass, so that it ends if a destructor saves data again at
-    each pass.
+    data; the code of a Program can save data in 100 of its passes (qore#9751).
 */
 class PoolThreadDataReleaseTest inherits QUnit::Test {
     constructor() : QUnit::Test("thread-local data saved by a destructor in the release between pool tasks", "1.0",
@@ -60,7 +59,7 @@ class PoolThreadDataReleaseTest inherits QUnit::Test {
     }
 
     perpetualSaveTest() {
-        # without the refusal of the last pass the release would never end and the test would hang
+        # the destructors of both modules save data again each time that it is released
         hash<auto> seen = run(True);
         assertEq({"a": {}, "b": {}}, seen, "the release ended and left no data");
     }

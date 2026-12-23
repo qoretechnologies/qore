@@ -68,6 +68,9 @@ public:
    DLLLOCAL virtual QoreProgram* getProgram() {
       return obj.getProgram();
    }
+
+   //! Returns the ID of the Program that cleanup() runs in, or 0; see qore_class_private::getCleanupProgramId()
+   DLLLOCAL qore_program_id_t getCleanupProgramId(ExceptionSink* xsink) const;
 };
 
 #endif
