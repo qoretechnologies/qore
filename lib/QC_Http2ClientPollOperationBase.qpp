@@ -1587,6 +1587,14 @@ void Http2ClientPollOperationPriv::abort(ExceptionSink* xsink) {
         }
     }
     h2_state.store(H2State::CLOSED, std::memory_order_release);
+    // Write any pending HTTP/2 session output (e.g. a queued RST_STREAM from a
+    // cancelled request) once without blocking before the abort closes the
+    // connection, so the peer sees the stream reset instead of an abrupt EOF (qore#9816).
+    if (sock_obj && sock_obj->getPollableDescriptor() >= 0) {
+        ExceptionSink flush_xsink;
+        qore_socket_object_private(sock_obj).flushHttp2PendingDataNonBlocking(&flush_xsink);
+        flush_xsink.clear();
+    }
     SocketPollOperationBase* op = refCurrentOp();
     if (op) {
         op->abort(xsink);

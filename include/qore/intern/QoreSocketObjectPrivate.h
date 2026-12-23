@@ -266,6 +266,8 @@ public:
         @since %Qore 3.0
     */
     DLLLOCAL int flushHttp2PendingDataForAsyncPoll(ExceptionSink* xsink);
+    //! Writes pending HTTP/2 session output once without blocking on any thread (qore#9816)
+    DLLLOCAL int flushHttp2PendingDataNonBlocking(ExceptionSink* xsink);
 
     //! Internal async-poll helper for HTTP/2 stream DATA enqueue.
     /** Public synchronous callers must use @ref sendHttp2StreamData(), which
