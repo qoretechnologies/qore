@@ -7828,8 +7828,8 @@ int qore_container_store_probe(LValueHelper& lvh, const QoreValue& operand, bool
                 } else {
                     // as qore_list_private::checkVal() checks a value for the list that the operation makes
                     const QoreTypeInfo* src_ti = holder->getTypeInfo();
-                    if (QoreTypeInfo::hasType(list_elem) && list_elem != src_ti
-                            && !QoreTypeInfo::superSetOf(list_elem, src_ti)) {
+                    if (QoreTypeInfo::hasType(list_elem)
+                            && !QoreTypeInfo::storesListElementUnchecked(list_elem, src_ti, *holder)) {
                         QoreValue v(holder.release());
                         if (policy) {
                             QoreTypeInfo::acceptAssignment(list_elem, "<list element assignment>", v, &check_xsink,

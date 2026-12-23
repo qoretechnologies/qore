@@ -1370,13 +1370,42 @@ public:
         return hasType(second);
     }
 
+    //! Checks a list element before skipping assignment conversion (qore#9775).
+    /** A date has the plain date type at run time. A matching signature can still require validation of the
+        subtype or conversion by another union member. The same applies to the values of a nested container.
+    */
+    DLLLOCAL static bool storesListElementUnchecked(const QoreTypeInfo* target, const QoreTypeInfo* source,
+            const QoreValue& value) {
+        if (target == source) {
+            return true;
+        }
+        // A date's subtype and a union's exact members decide the result without comparing signatures.
+        if (source == dateTypeInfo && target) {
+            if (int subtype = getDateSubtype(target)) {
+                return subtype == getDateSubtype(getKnownValueType(value));
+            }
+            if (target->isUnion()) {
+                return target->unionAcceptsExactly(value, NT_DATE);
+            }
+        }
+        if (!superSetOf(target, source)) {
+            return false;
+        }
+        qore_type_t type = value.getType();
+        if (type == NT_LIST || type == NT_HASH) {
+            return target && target->isUnion() ? target->unionAcceptsExactly(value, type)
+                : acceptsValuesUnchecked(target, source);
+        }
+        return true;
+    }
+
     //! Returns true if the value can be stored as it is in a slot of type \a ti without the slot's type check: its type
     //! is a subset of \a ti, and it is not a value that a type takes as no value (see isDeadValue())
     /** a deleted object, or a list or hash freed under a weak reference, has the type of its class or container, but
         is no value for the slot's type, which checks it (qore#7760)
     */
     DLLLOCAL static bool storesValueUnchecked(const QoreTypeInfo* ti, const QoreValue& n) {
-        return superSetOf(ti, n.getTypeInfo()) && !(n.isPointer() && isDeadValue(n));
+        return storesListElementUnchecked(ti, n.getTypeInfo(), n) && !(n.isPointer() && isDeadValue(n));
     }
 
     // returns true if first's output is a superset of second's output with a strict interpretation that the order of return declarations must also be the same

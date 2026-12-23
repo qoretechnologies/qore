@@ -10242,7 +10242,7 @@ static bool qoreIrContainerLiteralMayRaise(const QoreTypeInfo* ti, bool hash, si
     // a constant value whose type is accepted as it is cannot fail the check
     for (size_t i = 0; i < count; ++i) {
         QoreValue value = entry(i);
-        if (!value.isValue() || !QoreTypeInfo::superSetOf(vt, value.getTypeInfo())) {
+        if (!value.isValue() || !QoreTypeInfo::storesListElementUnchecked(vt, value.getTypeInfo(), value)) {
             return true;
         }
     }
