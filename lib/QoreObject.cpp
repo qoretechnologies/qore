@@ -3357,7 +3357,9 @@ static int check_governed_store_intern(const QoreObject* self, QoreProgram* p, c
 
 int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
         const char* what, ExceptionSink* xsink) {
-    if (!args || qore_scalar_args(args) || qore_program_change_allowed(self, p)) [[likely]] {
+    // the test of the process first: it costs less than a look at the values
+    if (!args || qore_no_governed_code_seen() || qore_scalar_args(args)
+            || qore_program_change_allowed(self, p)) [[likely]] {
         return 0;
     }
     return check_governed_store_intern(self, p, args, what, qore_program_change_caller(p), xsink);
