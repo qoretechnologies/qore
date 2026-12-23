@@ -287,6 +287,31 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
             assertTrue(h.l[0] == b);
             h.l = ();
         });
+        # after a first change the member alone holds the container, which is then changed in place until the write waits
+        balanced("a key of a container that only the member holds", sub () {
+            Box b();
+            h.h = {"a": Label::First, "b": 1};
+            h.h.b = 2;
+            wait(sub () { }, sub () { h.h.a = b; });
+            assertTrue(h.h.a == b);
+            h.h = {};
+        });
+        balanced("a nested key of a container that only the member holds", sub () {
+            Box b();
+            h.h = {"x": {"a": Label::First, "b": 1}};
+            h.h.x.b = 2;
+            wait(sub () { }, sub () { h.h.x.a = b; });
+            assertTrue(h.h.x.a == b);
+            h.h = {};
+        });
+        balanced("an element of a container that only the member holds", sub () {
+            Box b();
+            h.l = (Label::First, 1);
+            h.l[1] = 2;
+            wait(sub () { }, sub () { h.l[0] = b; });
+            assertTrue(h.l[0] == b);
+            h.l = ();
+        });
         balanced("a member that another thread changes", sub () {
             Box b();
             h.v = Label::First;

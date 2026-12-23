@@ -3,7 +3,10 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+
 %exec-class RegisteredEnumReleaseTest
 
 enum Label : string { First = "first", Second = "second" }
