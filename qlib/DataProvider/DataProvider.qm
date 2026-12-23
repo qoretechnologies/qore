@@ -53,9 +53,15 @@ module DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks), and starts
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync());
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
-    # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that);
+    # THREAD_CONTROL also for the module's own code that defers thread cancellation (defer_thread_cancel()) while it
+    # records a failure or the end of a call: the end of a catalog change listener call, a retained options failure,
+    # an initialization failure, the failures of a round of output-type callbacks, the start and end of a job of a
+    # catalog worker and the end of a worker, a delivery of catalog changes that a stop ended, the restore and the end
+    # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
+    # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.31";
+    version = "3.32";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2312,6 +2318,19 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_32 DataProvider v3.32
+    - a reader that may not build the deferred output type of an action keeps getting the retained failure of its
+      callback when its retry is due and no catalog worker can attempt the callback again (there is none, the workers
+      were stopped, also while the retry was queued, or one cannot start) or the reader is loading a module, rather
+      than \c DATA-PROVIDER-LAZY-INIT-ERROR or \c DATA-PROVIDER-LAZY-WORKER-STOPPED
+      (<a href="https://github.com/qoretechnologies/qore/issues/9692">issue 9692</a>)
+    - an error raised by an action callback or by a catalog change listener is given to sandboxed callers only as
+      plain data
+      (<a href="https://github.com/qoretechnologies/qore/issues/9682">issue 9682</a>)
+    - a lazy registration that fails with an error code that is not a string is retained as failed, rather than run
+      again by each reader, which got a type error
+      (<a href="https://github.com/qoretechnologies/qore/issues/9682">issue 9682</a>)
 
     @section dataprovider_v3_31 DataProvider v3.31
     - fixed @ref DataProvider::Observable::handoverObservers() "Observable::handoverObservers()", which raised

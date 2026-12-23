@@ -270,21 +270,21 @@ sub run(code reg, string app, bool batch, bool dup) {
             \crossThreadWritersTest());
         addTestCase("the values that a list replaces are released after it is registered", \replacedValueTest());
         addTestCase("a pending registration that a list registers is released after it", \listPendingTest());
-        addTestCase("a failure retained for an action of a list is released after it", \listFailureTest());
+        addTestCase("a failure retained for an action of a list holds no object of the error", \listFailureTest());
         addTestCase("a pending registration that registerAction() registers is released after it",
             \singlePendingTest());
-        addTestCase("a failure retained for an action that registerAction() registers is released after it",
+        addTestCase("a failure retained for an action that registerAction() registers holds no object of the error",
             \singleFailureTest());
         addTestCase("an action that registerAction() replaces is released after it", \singleReplaceTest());
         addTestCase("an exception of a released pending registration leaves the action registered",
             \singlePendingThrowTest());
         addTestCase("the pending registrations of a deregistered app are released after the catalog lock",
             \deregisterReleaseTest());
-        addTestCase("a retained failure that another one replaces is released after the catalog lock",
+        addTestCase("a retained failure that another one replaces holds no object of the error",
             \failureReplaceTest());
         addTestCase("the pending registration of an app that registerApp() registers is released after the lock",
             \appPendingReleaseTest());
-        addTestCase("an output-type failure that another one replaces is released after the catalog lock",
+        addTestCase("an output-type failure that another one replaces holds no object of the error",
             \outputTypeFailureReplaceTest());
         addTestCase("a lazy value that a failed module load removes is released after its lock",
             \lazyValueRollbackTest());
@@ -890,6 +890,9 @@ sub run(code reg, string app, bool batch, bool dup) {
     }
 
     #! Retains a failure for an action whose exception argument is a ReleaseProbe
+    /** The catalog retains the failure as plain data (qore#9682), so it holds no object of the exception: the probe
+        is destroyed when the catch block here ends, which held the exception
+    */
     private static failureProbe(string app, string action, string name, string probe_app) {
         try {
             throw "PUB-BATCH-RETAINED", "a retained failure", new ReleaseProbe(name, probe_app);
@@ -911,16 +914,20 @@ sub run(code reg, string app, bool batch, bool dup) {
         assertEq(("b1", "list-pending-d"), sort(registered(b_app)));
     }
 
-    #! S2 of the fu7 review: the failure retained for an action of a list is released after the list and the lock
+    #! S2 of the fu7 review: the failure retained for an action of a list holds no object, and a list that registers
+    #! the action drops it
+    /** The failure is retained as plain data (qore#9682): the catalog holds no object of the exception, which the
+        catch block of failureProbe() held
+    */
     listFailureTest() {
         string a_app = registerTempApp("PubBatchKeepFailA");
         string b_app = registerTempApp("PubBatchKeepFailB");
         failureProbe(a_app, "f1", "list-failure", b_app);
-        assertFalse(Slot::rel_saw.hasKey("list-failure"), "the premise: the catalog holds the probe");
-        assertEq(1, DataProviderActionCatalog::getInitializationFailures((a_app,)).size(), "the premise: retained");
+        assertEq((), Slot::rel_saw{"list-failure"}, "the catalog holds no object of the error: the probe is destroyed "
+            "when the failure is recorded");
+        assertEq(("<object of class ReleaseProbe>",), map $1.argument,
+            DataProviderActionCatalog::getInitializationFailures((a_app,)), "the failure holds the probe as text");
         DataProviderActionCatalog::registerActions((action(a_app, "f1"), action(b_app, "b1")));
-        assertEq(("b1",), Slot::rel_saw{"list-failure"}, "the probe is released after the whole list is stored");
-        assertEq("OK", Slot::rel_reg{"list-failure"}, "the destructor runs without the catalog lock");
         assertEq((), DataProviderActionCatalog::getInitializationFailures((a_app,)), "the failure no longer applies");
         assertEq(("b1", "list-failure-d"), sort(registered(b_app)));
     }
@@ -936,14 +943,18 @@ sub run(code reg, string app, bool batch, bool dup) {
         assertEq(("p1", "single-pending-d"), sort(registered(a_app)));
     }
 
-    #! S1 of the fu7 review: the failure retained for the action that registerAction() registers is released after it
+    #! S1 of the fu7 review: the failure retained for the action that registerAction() registers holds no object, and
+    #! the registration drops it
+    /** As listFailureTest() (qore#9682)
+    */
     singleFailureTest() {
         string a_app = registerTempApp("PubBatchSingleFail");
         failureProbe(a_app, "f1", "single-failure", a_app);
-        assertFalse(Slot::rel_saw.hasKey("single-failure"), "the premise: the catalog holds the probe");
+        assertEq((), Slot::rel_saw{"single-failure"}, "the catalog holds no object of the error: the probe is "
+            "destroyed when the failure is recorded");
+        assertEq(("<object of class ReleaseProbe>",), map $1.argument,
+            DataProviderActionCatalog::getInitializationFailures((a_app,)), "the failure holds the probe as text");
         DataProviderActionCatalog::registerAction(action(a_app, "f1"));
-        assertEq(("f1",), Slot::rel_saw{"single-failure"}, "the probe is released after the action is stored");
-        assertEq("OK", Slot::rel_reg{"single-failure"}, "the destructor runs without the catalog lock");
         assertEq((), DataProviderActionCatalog::getInitializationFailures((a_app,)), "the failure no longer applies");
         assertEq(("f1", "single-failure-d"), sort(registered(a_app)));
     }
@@ -1019,19 +1030,22 @@ sub run(code reg, string app, bool batch, bool dup) {
         assertEq(("b1", "dereg-d"), sort(registered(b_app)));
     }
 
-    #! A failure retained for an action that another failure replaces is released after the catalog lock
+    #! A failure retained for an action, which another failure replaces, holds no object
+    /** As listFailureTest() (qore#9682)
+    */
     failureReplaceTest() {
         string a_app = registerTempApp("PubBatchFailReplA");
         string b_app = registerTempApp("PubBatchFailReplB");
         failureProbe(a_app, "f1", "fail-replaced", b_app);
-        assertFalse(Slot::rel_saw.hasKey("fail-replaced"), "the premise: the catalog holds the probe");
+        assertEq((), Slot::rel_saw{"fail-replaced"}, "the catalog holds no object of the error: the probe is "
+            "destroyed when the failure is recorded");
+        assertEq(("<object of class ReleaseProbe>",), map $1.argument,
+            DataProviderActionCatalog::getInitializationFailures((a_app,)), "the failure holds the probe as text");
         try {
             throw "PUB-BATCH-RETAINED-2", "another failure";
         } catch (hash<ExceptionInfo> ex) {
             DataProviderActionCatalog::reportInitializationFailure("action", a_app, "f1", ex);
         }
-        assertEq((), Slot::rel_saw{"fail-replaced"});
-        assertEq("OK", Slot::rel_reg{"fail-replaced"}, "the destructor runs without the catalog lock");
         assertEq(("PUB-BATCH-RETAINED-2",), map $1.error,
             DataProviderActionCatalog::getInitializationFailures((a_app,)));
         assertEq(("fail-replaced-d",), registered(b_app));
@@ -1070,8 +1084,11 @@ sub run(code reg, string app, bool batch, bool dup) {
         assertEq(("app-pending-d",), registered(b_app));
     }
 
-    #! SF1 of the fu8 review: the failure of an output-type callback that a later failure of the callback replaces is
-    #! released after the catalog lock
+    #! SF1 of the fu8 review: the failure of an output-type callback, which a later failure of the callback replaces,
+    #! holds no object
+    /** The catalog catches the exception of the callback, so its object is destroyed where the catalog drops the
+        exception: when it has copied the failure as plain data (qore#9682), without the catalog lock
+    */
     outputTypeFailureReplaceTest() {
         string a_app = registerTempApp("PubBatchOtfReplA");
         string b_app = registerTempApp("PubBatchOtfReplB");
@@ -1084,15 +1101,17 @@ sub run(code reg, string app, bool batch, bool dup) {
                 throw "PUB-BATCH-OTF-2", "the second failure";
             },
         }));
-        # the exceptions raised to the reader are not kept, so that only the retained failure holds the probe
+        # the exceptions raised to the reader are not kept, so that only the catalog could hold the probe
         readActionError(a_app, "o1");
-        assertFalse(Slot::rel_saw.hasKey("otf-replaced"), "the premise: the retained failure holds the probe");
+        assertEq((), Slot::rel_saw{"otf-replaced"}, "the catalog holds no object of the error: the probe is destroyed "
+            "when the failure is recorded");
+        assertEq("OK", Slot::rel_reg{"otf-replaced"}, "the destructor runs without the catalog lock");
         assertEq(("PUB-BATCH-OTF-1",), map $1.error, DataProviderActionCatalog::getInitializationFailures((a_app,)),
             "the premise: the first failure is retained");
+        assertEq(("<object of class ReleaseProbe>",), map $1.argument,
+            DataProviderActionCatalog::getInitializationFailures((a_app,)), "the failure holds the probe as text");
         readActionError(a_app, "o1");
         assertEq(2, Slot::otf_calls, "the premise: the callback ran again");
-        assertEq((), Slot::rel_saw{"otf-replaced"}, "the probe is released");
-        assertEq("OK", Slot::rel_reg{"otf-replaced"}, "the destructor runs without the catalog lock");
         assertEq(("PUB-BATCH-OTF-2",), map $1.error, DataProviderActionCatalog::getInitializationFailures((a_app,)),
             "the second failure is retained");
         assertEq(("otf-replaced-d",), registered(b_app));

@@ -978,6 +978,322 @@ class DataProviderSandboxState {
         }
         return keys modules;
     }
+
+    #! The deepest nesting of lists and hashes that toPlainData() follows (qore#9682)
+    /** A value nested deeper is replaced by toPlainData(): only a weak reference can make a container hold itself,
+        and the copy follows weak references
+    */
+    const PlainDataMaxDepth = 256;
+
+    #! The most values that a copy visits: those past it are not visited (qore#9682)
+    /** A value whose lists and hashes are shared would be copied once for each path that reaches them, which can be
+        exponential in the nodes of the value: the copy, which only describes the value in a failure record, stops
+        there.  The bound is on the values visited, not only on those copied: a list or hash ends with one
+        \c "<truncated>" at the bound, and the elements after it are not visited, so the work and the size of the
+        copy of a failure are bounded by it, for all of its values together (see toPlainFailure())
+    */
+    const PlainDataMaxValues = 100000;
+
+    #! The most values that a copy of a failure visits when it is made again, because a stop of the thread ended the
+    #! first one (see toPlainFailure()); it runs with the cancellation of the thread deferred, so its work is small
+    const PlainDataStoppedMaxValues = 1000;
+
+    #! The longest string, in bytes, that a copy keeps whole; and the largest binary (qore#9682)
+    /** A longer string is cut to at most PlainDataMaxString bytes, at a character, followed by \c "<truncated>", or
+        replaced by \c "<string of N bytes>" when it has an invalid character in the part that would be kept; a larger
+        binary is replaced by \c "<binary of N bytes>"; a longer hash key is cut or replaced as a string is
+    */
+    const PlainDataMaxString = 65536;
+
+    #! The most bytes of strings, binaries and hash keys that a copy keeps, for all of its values together (qore#9682)
+    /** Each string, binary and hash key that a copy keeps counts with its size, also when it is the same value as
+        another one (a list that refers to one string many times is copied with one string for each reference): once
+        the bound is reached, a string or a binary is replaced by \c "<truncated>", one that would pass it is cut to
+        what is left of it, and a list or a hash ends with \c "<truncated>", so that the size of the copy of a failure
+        (its error, description and argument together; see toPlainFailure()) is bounded by it
+    */
+    const PlainDataMaxBytes = 1048576;
+
+    #! Returns a copy of a value with plain data in place of code and objects (qore#9682)
+    /** For a value that the catalog keeps as information only, such as the argument of an exception that a failure
+        record retains: code becomes \c "<code>", an object \c "<object of class NAME>" (\c "<deleted object>" for
+        one that is deleted, also by another thread while it is copied), a value of any other type
+        that is not plain data (a reference, for example) \c "<TYPE>" (its type name), a value nested deeper than
+        @ref PlainDataMaxDepth, as a value that holds itself through a weak reference is, \c "<recursive>", the
+        values past the first @ref PlainDataMaxValues \c "<truncated>", the strings, binaries and hash keys larger
+        than @ref PlainDataMaxString are cut or replaced, and so are those past @ref PlainDataMaxBytes for the whole
+        copy; the hashes and lists of the copy are its own (an empty hash or
+        list stays empty), which every reader of the catalog can be given.  It calls no code of the value: the type of
+        each value is read with \c type(), not with a method call such as \c typeCode(), which would call a method of
+        the same name of an object, or code that a hash holds under that key.
+
+        It raises no exception, as it runs where a failure is recorded: should the copy fail, the value is replaced by
+        \c "<value that cannot be copied>", so that the failure is still recorded.  This includes a stop of the thread
+        (a cancellation, an interrupt, a limit of its sandbox) that a cancellation point of the copy (a loop) raises:
+        the copy can be stopped, and is not run with the cancellation of the thread deferred, so that the stop and
+        the limits of a sandbox apply to it; such a stop is a request that stays pending, and the next cancellation
+        point raises it again, after the caller has recorded the failure with the cancellation deferred (only the
+        record is deferred, which is bounded).  The copy of a failure is then made again with the cancellation
+        deferred and a small bound (see toPlainFailure()).  A \c STACK-LIMIT-EXCEEDED is not raised again: the
+        failure is recorded with the text in place of the value
+
+        @param value the value to copy
+
+        @return the copy, with plain data only
+    */
+    static auto toPlainData(auto value) {
+        PlainDataCopy copy();
+        auto rv = DataProviderSandboxState::toPlainDataWith(copy, value);
+        # made again, as a copy of a failure is (see toPlainFailure())
+        if (copy.failed) {
+            rv = defer_thread_cancel(\DataProviderSandboxState::toPlainDataWith(),
+                new PlainDataCopy(PlainDataStoppedMaxValues), value);
+        }
+        return rv;
+    }
+
+    #! Returns a string for a value that a failure record gives as text, such as an exception's error (qore#9682)
+    /** An exception can be raised with any value as its error code or description; a string is returned as it is
+        (cut as by toPlainData()), any other value as the text of toPlainData(), cut as a string is, and counted in
+        the bound of the copy; calls no code of the value and raises no exception (see toPlainData())
+
+        @param value the value
+
+        @return the string
+    */
+    static string toPlainString(auto value) {
+        PlainDataCopy copy();
+        string rv = DataProviderSandboxState::toPlainStringWith(copy, value);
+        # made again, as a copy of a failure is (see toPlainFailure())
+        if (copy.failed) {
+            rv = defer_thread_cancel(\DataProviderSandboxState::toPlainStringWith(),
+                new PlainDataCopy(PlainDataStoppedMaxValues), value);
+        }
+        return rv;
+    }
+
+    #! Returns a copy of an exception with its error, description and argument as plain data (qore#9682)
+    /** For a failure that the catalog retains and gives to every caller of the process, or that the catalog worker
+        raises to the reader that it ran a job for: the error and the description as with toPlainString(), the
+        argument as with toPlainData(), with one bound of @ref PlainDataMaxValues and one of @ref PlainDataMaxBytes for
+        the three; the other members of
+        the exception (its location, call stack and chained exception) are not kept.  Calls no code of the
+        exception's values and raises no exception (see toPlainData())
+
+        A copy that a stop of the thread, or another failure, ended is made once more with the cancellation of the
+        thread deferred and a bound of @ref PlainDataStoppedMaxValues values (qore#9682): the stop is raised at the
+        next cancellation point after it, and a small argument is complete in the copy, not replaced by
+        \c "<value that cannot be copied>"
+
+        @param ex the exception
+
+        @return the copy
+    */
+    static hash<ExceptionInfo> toPlainFailure(hash<ExceptionInfo> ex) {
+        PlainDataCopy copy();
+        hash<ExceptionInfo> rv = DataProviderSandboxState::toPlainFailureWith(copy, ex);
+        if (copy.failed) {
+            rv = defer_thread_cancel(\DataProviderSandboxState::toPlainFailureWith(),
+                new PlainDataCopy(PlainDataStoppedMaxValues), ex);
+        }
+        return rv;
+    }
+
+    #! toPlainFailure() with the bound of the copy given
+    private:internal static hash<ExceptionInfo> toPlainFailureWith(PlainDataCopy copy, hash<ExceptionInfo> ex) {
+        return <ExceptionInfo>{
+            "err": DataProviderSandboxState::toPlainStringWith(copy, ex.err),
+            "desc": DataProviderSandboxState::toPlainStringWith(copy, ex.desc),
+            "arg": DataProviderSandboxState::toPlainDataWith(copy, ex.arg),
+        };
+    }
+
+    #! toPlainData() with the bound of a copy that also copies other values (see toPlainFailure())
+    static auto toPlainDataWith(PlainDataCopy copy, auto value) {
+        try {
+            return DataProviderSandboxState::toPlainDataIntern(copy, value, 0);
+        } catch (hash<ExceptionInfo> ex) {
+            # a failure of the copy, or a stop of the thread, does not lose the failure that the copy describes; the
+            # exception of a failure of the copy itself holds no value of the copy (the naming of each value raises
+            # none), so its release raises nothing
+            copy.failed = True;
+        }
+        return "<value that cannot be copied>";
+    }
+
+    #! toPlainString() with the bound of a copy that also copies other values (see toPlainFailure())
+    static string toPlainStringWith(PlainDataCopy copy, auto value) {
+        int bytes = copy.bytes;
+        try {
+            auto plain = DataProviderSandboxState::toPlainDataIntern(copy, value, 0);
+            if (type(plain) == Qore::Type::String) {
+                return plain;
+            }
+            # the copy holds plain data only, whose text calls no code; the text is longer than the copy (quotes,
+            # separators), so it is cut and counted as a string of the copy is, in place of the copy's own strings
+            copy.bytes = bytes;
+            return DataProviderSandboxState::keepString(copy, sprintf("%y", plain));
+        } catch (hash<ExceptionInfo> ex) {
+            # as in toPlainDataWith()
+            copy.failed = True;
+        }
+        return "<value that cannot be copied>";
+    }
+
+    #! Returns the text of an object for toPlainData()
+    /** get_class_name() raises for an object that is deleted: also for one that another thread deletes after its type
+        was read, so the name is read in a try block, not after a check of the object
+    */
+    private:internal static string nameObject(auto value) {
+        try {
+            return sprintf("<object of class %s>", get_class_name(value));
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return "<deleted object>";
+    }
+
+    #! Returns a string as a copy keeps it: cut to @ref PlainDataMaxString bytes and to what is left of
+    #! @ref PlainDataMaxBytes, and counted there
+    /** Cut at a character, not inside one: a cut of as many characters as the bound has bytes is shortened until its
+        bytes fit (each step by the ratio of its bytes to its characters, so a few steps), and only a string that was
+        cut is marked with \c "<truncated>"; a string that cannot be cut, as it has an invalid character in the part
+        that would be kept, is replaced by \c "<string of N bytes>"
+    */
+    private:internal static string keepString(PlainDataCopy copy, string value) {
+        int room = copy.max_bytes - copy.bytes;
+        if (room <= 0) {
+            return "<truncated>";
+        }
+        int limit = min(PlainDataMaxString, room);
+        if (value.size() > limit) {
+            string cut;
+            try {
+                cut = value.substr(0, limit);
+                while (cut.size() > limit) {
+                    int chars = cut.length();
+                    cut = cut.substr(0, min(chars - 1, chars * limit / cut.size()));
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a string with an invalid character in the part that is kept cannot be cut at a character
+                if (ex.err != "INVALID-ENCODING") {
+                    rethrow;
+                }
+                return DataProviderSandboxState::keepString(copy, sprintf("<string of %d bytes>", value.size()));
+            }
+            value = cut + "<truncated>";
+        }
+        copy.bytes += value.size();
+        return value;
+    }
+
+    #! Returns a copy of a value with plain data only; see toPlainData()
+    /** The type is read with type(), which calls nothing; the types that are not plain data, and those that are not
+        known here, are replaced by text (fails closed).  Each value visited is counted, and a list or a hash ends
+        with one \c "<truncated>" at the bound, so that the elements past it are not visited
+    */
+    private:internal static auto toPlainDataIntern(PlainDataCopy copy, auto value, int depth) {
+        if (++copy.values > copy.max_values) {
+            return "<truncated>";
+        }
+        string t = type(value);
+        switch (t) {
+            case Qore::Type::Hash: {
+                if (depth >= PlainDataMaxDepth) {
+                    return "<recursive>";
+                }
+                hash<auto> rv = {};
+                # the keys are read one at a time, so that the work at the bound does not depend on the size of the
+                # hash
+                HashKeyIterator i(value);
+                while (i.next()) {
+                    if (copy.values >= copy.max_values || copy.bytes >= copy.max_bytes) {
+                        rv{"<truncated>"} = "<truncated>";
+                        break;
+                    }
+                    string k = i.getValue();
+                    # a key counts in the bound as a string does, and is cut as one is; a cut key that another one
+                    # cut gave already loses its value, which the hash marks
+                    string key = DataProviderSandboxState::keepString(copy, k);
+                    if (key != k && rv.hasKey(key)) {
+                        rv{"<truncated>"} = "<truncated>";
+                        continue;
+                    }
+                    rv{key} = DataProviderSandboxState::toPlainDataIntern(copy, value{k}, depth + 1);
+                }
+                return rv;
+            }
+            case Qore::Type::List: {
+                if (depth >= PlainDataMaxDepth) {
+                    return "<recursive>";
+                }
+                list<auto> rv = ();
+                foreach auto e in (value) {
+                    if (copy.values >= copy.max_values || copy.bytes >= copy.max_bytes) {
+                        push rv, "<truncated>";
+                        break;
+                    }
+                    push rv, DataProviderSandboxState::toPlainDataIntern(copy, e, depth + 1);
+                }
+                return rv;
+            }
+            case Qore::Type::String:
+                return DataProviderSandboxState::keepString(copy, value);
+            case Qore::Type::Binary:
+                if (value.size() > PlainDataMaxString) {
+                    return DataProviderSandboxState::keepString(copy, sprintf("<binary of %d bytes>", value.size()));
+                }
+                if (copy.bytes + value.size() > copy.max_bytes) {
+                    copy.bytes = copy.max_bytes;
+                    return "<truncated>";
+                }
+                copy.bytes += value.size();
+                return value;
+            # the texts that replace values count in the bound of the bytes, as the strings of the copy do
+            case Qore::Type::Object:
+                return DataProviderSandboxState::keepString(copy, DataProviderSandboxState::nameObject(value));
+            case Qore::Type::Closure:
+            case Qore::Type::CallReference:
+                return DataProviderSandboxState::keepString(copy, "<code>");
+            case Qore::Type::NothingType:
+            case Qore::Type::NullType:
+            case Qore::Type::Boolean:
+            case Qore::Type::Int:
+            case Qore::Type::Float:
+            case Qore::Type::Number:
+            case Qore::Type::Date:
+                return value;
+        }
+        return DataProviderSandboxState::keepString(copy, sprintf("<%s>", t));
+    }
+}
+
+#! The state of a copy of toPlainData() (DataProviderSandboxState::toPlainData())
+class PlainDataCopy {
+    public {
+        #! the values visited
+        int values = 0;
+        #! the bound of \a values: @ref DataProviderSandboxState::PlainDataMaxValues, or less (see
+        #! DataProviderSandboxState::toPlainFailure())
+        int max_values;
+        #! the bytes of the strings, binaries, hash keys and texts kept
+        int bytes = 0;
+%ifdef QoreDebug
+        #! the bound of \a bytes: @ref DataProviderSandboxState::PlainDataMaxBytes, or the bound that a test sets
+        int max_bytes = test_max_bytes ?? DataProviderSandboxState::PlainDataMaxBytes;
+
+        #! the bound that a test sets (DataProviderActionCatalog::setPlainDataMaxBytes(), debug builds only)
+        static *int test_max_bytes;
+%else
+        #! the bound of \a bytes: @ref DataProviderSandboxState::PlainDataMaxBytes
+        int max_bytes = DataProviderSandboxState::PlainDataMaxBytes;
+%endif
+        #! set when the copy of a value failed, or a stop of the thread ended it
+        bool failed = False;
+    }
+
+    constructor(int max_values = DataProviderSandboxState::PlainDataMaxValues) {
+        self.max_values = max_values;
+    }
 }
 }
 

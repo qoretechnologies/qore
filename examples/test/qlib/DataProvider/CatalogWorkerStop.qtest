@@ -1,0 +1,312 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - cancellation of the threads of the catalog workers and of their readers
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires DataProvider
+
+%exec-class CatalogWorkerStopTest
+
+#! The source of the sandboxed readers: the catalog worker builds the dynamic options of an action for them
+const ReaderSource = "%requires DataProvider
+hash<auto> sub readOptions(string app, string action) {
+    try {
+        return {\"desc\": DataProviderActionCatalog::checkAppActionOptions(app, action).desc};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err};
+    }
+}
+";
+
+#! A stop of one reader of a job of the catalog worker, or of the worker itself, does not become the result of the
+#! other readers that wait for the job, or for a job queued behind it: they get the result of the job, or start
+#! again, and none waits for ever (qore#9682)
+/** The tests need exactly one catalog worker: the bound of the workers is set before any is started, and the cases
+    run in this process only
+*/
+public class CatalogWorkerStopTest inherits QUnit::Test {
+    public {
+        #! the most that a step of a test waits for: a safety net, whose end fails the test
+        const StopWait = 60s;
+    }
+
+    private {
+        int seq = 0;
+    }
+
+    constructor() : Test("CatalogWorkerStop", "1.0") {
+%ifdef QoreDebug
+        # one worker, so that the jobs of the tests queue behind each other on it
+        DataProviderActionCatalog::setMaxLazyWorkers(1);
+%endif
+        addTestCase("a reader that is cancelled while another waits for its job: the other gets the options",
+            \readerCancelTest());
+        addTestCase("a worker that is cancelled while readers wait: they start again on another worker",
+            \workerCancelTest());
+        addTestCase("a worker that is cancelled when it starts: the job queued for it runs on another worker",
+            \workerStartCancelTest());
+        set_return_value(main());
+    }
+
+    #! The first reader is cancelled while the worker runs its job and a second reader waits for that job: the
+    #! cancelled reader gets its own stop, and the second reader the options that the job built
+    readerCancelTest() {
+%ifdef QoreDebug
+        string app = newApp();
+        int runs = 0;
+        Queue entered();
+        Queue gate();
+        registerOptions(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            ++runs;
+            entered.push(True);
+            # the test releases the callback (QUEUE-TIMEOUT only if it does not, which fails the test)
+            gate.get(StopWait);
+            info.desc = "built";
+        });
+        bool released;
+        on_exit if (!released) {
+            gate.push(True);
+        }
+
+        int waits = DataProviderActionCatalog::getOutputTypeWaits();
+        Counter done1(1);
+        Counter done2(1);
+        hash<auto> res1;
+        hash<auto> res2;
+        Program r1 = reader();
+        Program r2 = reader();
+        int t1 = background sub () {
+            on_exit done1.dec();
+            res1 = r1.callFunction("readOptions", app, "opts");
+            clear_thread_cancel();
+        }();
+        # the worker runs the callback for the first reader
+        assertTrue(entered.get(StopWait));
+        background sub () {
+            on_exit done2.dec();
+            res2 = r2.callFunction("readOptions", app, "opts");
+        }();
+        # the second reader waits for the job of the first
+        assertTrue(DataProviderActionCatalog::waitForOutputTypeWaits(waits + 1, StopWait));
+
+        cancel_thread(t1);
+        assertEq(0, done1.waitForZero(StopWait), "the wait of the cancelled reader ends");
+        assertEq("THREAD-CANCELLED", res1.err, "the cancelled reader gets its own stop");
+        # the job runs on: the second reader still waits for it
+        assertEq(1, done2.getCount(), "the other reader waits for the job");
+
+        released = True;
+        gate.push(True);
+        assertEq(0, done2.waitForZero(StopWait), "the other reader gets a result");
+        assertEq({"desc": "built"}, res2, "the other reader gets the options that the job built");
+        assertEq(1, runs, "the callback ran once");
+        # the options are published: a later reader does not run the callback
+        assertEq({"desc": "built"}, reader().callFunction("readOptions", app, "opts"));
+        assertEq(1, runs, "the callback still ran once");
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    #! The worker is cancelled in the callback of a job while a second reader waits for that job and the job of a
+    #! third reader is queued behind it: the reader of the job gets DATA-PROVIDER-LAZY-WORKER-STOPPED, once; the
+    #! second reader, which queues its job again, and the third reader get their options from another worker
+    /** The test hook holds the stopped worker after it released the reader of its job, until the second reader has
+        queued its job again: a worker that ended only after that would leave both jobs queued, with no worker
+    */
+    workerCancelTest() {
+%ifdef QoreDebug
+        string app = newApp();
+        int runs = 0;
+        Queue entered();
+        Queue gate();
+        int worker;
+        registerOptions(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            if (++runs == 1) {
+                worker = gettid();
+                entered.push(True);
+                # the test cancels this thread here, which ends the wait with THREAD-CANCELLED (QUEUE-TIMEOUT only
+                # if it does not, which fails the test)
+                gate.get(StopWait);
+            }
+            info.desc = "built";
+        });
+        string app2 = newApp();
+        int runs2 = 0;
+        registerOptions(app2, sub (reference<hash<DataProviderActionInfo>> info) {
+            ++runs2;
+            info.desc = "built 2";
+        });
+
+        int waits = DataProviderActionCatalog::getOutputTypeWaits();
+        list<Counter> done = (new Counter(1), new Counter(1), new Counter(1));
+        list<hash<auto>> res = ({}, {}, {});
+        list<Program> readers = (reader(), reader(), reader());
+        code read = sub (int i, string a) {
+            background sub () {
+                on_exit done[i].dec();
+                res[i] = readers[i].callFunction("readOptions", a, "opts");
+            }();
+        };
+        read(0, app);
+        # the only worker runs the callback for the first reader
+        assertTrue(entered.get(StopWait));
+        read(1, app);
+        # the second reader waits for the job of the first
+        assertTrue(DataProviderActionCatalog::waitForOutputTypeWaits(waits + 1, StopWait));
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+        read(2, app2);
+        # the job of the third reader is queued behind the job of the first
+        assertTrue(DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, StopWait));
+
+        # the stopped worker waits until the second reader has queued its job again
+        queued = DataProviderActionCatalog::getLazyInitsQueued();
+        *bool requeued;
+        *bool registered;
+        DataProviderActionCatalog::dbgSetWorkerStopHook(sub () {
+            # the hook runs after the readers were released
+            registered = inlist(gettid(), DataProviderActionCatalog::getLazyWorkers());
+            requeued = DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, StopWait);
+        });
+        on_exit DataProviderActionCatalog::dbgSetWorkerStopHook();
+        cancel_thread(worker);
+
+        for (int i = 0; i < 3; ++i) {
+            assertEq(0, done[i].waitForZero(StopWait), sprintf("reader %d gets a result", i));
+        }
+        assertTrue(requeued, "the second reader queued its job again");
+        assertEq(False, registered, "the stopped worker ended before its readers were released");
+        assertEq({"err": "DATA-PROVIDER-LAZY-WORKER-STOPPED"}, res[0],
+            "the reader of the job of the stopped worker gets the error of a stopped worker");
+        assertEq({"desc": "built"}, res[1], "the reader that waited for the job starts again");
+        assertEq({"desc": "built 2"}, res[2], "the job queued behind runs on another worker");
+        assertEq(2, runs, "the callback ran again for the second reader");
+        assertEq(1, runs2, "the callback of the queued job ran once");
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    #! The worker is cancelled in the callback of a job while the job of a second reader is queued behind it, and the
+    #! worker started for the queued job is cancelled before it registers, as a host that cancels a new thread can:
+    #! it takes the reservation of its start, and the job runs (on it, or on a worker started after it ended)
+    /** A worker that a stop ended before it took the reservation of its start would leave it taken: no worker would
+        be started for the job, and its reader would wait for ever (the test cancels it then, and fails)
+    */
+    workerStartCancelTest() {
+%ifdef QoreDebug
+        string app = newApp();
+        Queue entered();
+        Queue gate();
+        int worker;
+        registerOptions(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            worker = gettid();
+            entered.push(True);
+            # the test cancels this thread here (QUEUE-TIMEOUT only if it does not, which fails the test)
+            gate.get(StopWait);
+            info.desc = "built";
+        });
+        string app2 = newApp();
+        int runs2 = 0;
+        registerOptions(app2, sub (reference<hash<DataProviderActionInfo>> info) {
+            ++runs2;
+            info.desc = "built 2";
+        });
+
+        list<Counter> done = (new Counter(1), new Counter(1));
+        list<hash<auto>> res = ({}, {});
+        list<int> tids = (0, 0);
+        list<Program> readers = (reader(), reader());
+        code read = sub (int i, string a) {
+            tids[i] = background sub () {
+                on_exit done[i].dec();
+                res[i] = readers[i].callFunction("readOptions", a, "opts");
+            }();
+        };
+        read(0, app);
+        # the only worker runs the callback for the first reader
+        assertTrue(entered.get(StopWait));
+        int queued = DataProviderActionCatalog::getLazyInitsQueued();
+        read(1, app2);
+        # the job of the second reader is queued behind the job of the first
+        assertTrue(DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, StopWait));
+
+        # the first worker started after this point is cancelled before it registers: its hook gives its thread to
+        # the test, which cancels it (a thread cannot cancel itself), and waits until the test did; the hook runs with
+        # the cancellation of the thread deferred, so the stop is raised after it
+        int calls = 0;
+        Queue starting();
+        Queue cancelled();
+        DataProviderActionCatalog::dbgSetWorkerStartHook(sub () {
+            if (!calls++) {
+                starting.push(gettid());
+                cancelled.get(StopWait);
+            }
+        });
+        on_exit DataProviderActionCatalog::dbgSetWorkerStartHook();
+        cancel_thread(worker);
+        int started = starting.get(StopWait);
+        assertTrue(cancel_thread(started), "the worker that starts is cancelled");
+        cancelled.push(True);
+
+        for (int i = 0; i < 2; ++i) {
+            if (done[i].waitForZero(StopWait)) {
+                # a reader that waits for ever: its wait is ended, and the test fails
+                cancel_thread(tids[i]);
+                done[i].waitForZero();
+                fail(sprintf("reader %d got no result", i));
+            }
+        }
+        assertEq({"err": "DATA-PROVIDER-LAZY-WORKER-STOPPED"}, res[0],
+            "the reader of the job of the stopped worker gets the error of a stopped worker");
+        assertEq({"desc": "built 2"}, res[1], "the queued job runs");
+        assertEq(1, runs2, "the callback of the queued job ran once");
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    private string newApp() {
+        string app = sprintf("CatalogWorkerStop%d", ++seq);
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "worker stop test",
+            "desc": "worker stop test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+        return app;
+    }
+
+    #! Registers the action "opts" of the app with the dynamic-options callback given
+    private static registerOptions(string app, code get_dynamic_options) {
+        DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>({
+            "app": app,
+            "action": "opts",
+            "path": "/opts",
+            "display_name": "opts",
+            "short_desc": "worker stop test",
+            "desc": "worker stop test",
+            "action_code": DPAT_API,
+            "get_dynamic_options": get_dynamic_options,
+        }));
+    }
+
+    #! Returns a sandboxed reader
+    private static Program reader() {
+        Program p(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(ReaderSource, "worker-stop-reader");
+        return p;
+    }
+}
