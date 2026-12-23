@@ -111,6 +111,9 @@ qclass TimeZone [arg=TimeZoneData* z; vparent=Serializable; serializer=reinterpr
 //! Creates the TimeZone object based on the region name (ex: \c "America/Chicago")
 /** @param region The region name for the time zone (ex: \c "America/Chicago"); if the zoneinfo file for the region cannot be found or parsed (on UNIX) or if the registry entry cannot be found (on Windows), then an exception is thrown
 
+    @note On UNIX, the name returned by the local zone's region() also works when @ref unix_time_zones "TZ"
+    specified a POSIX rule. Other rules cannot be supplied directly to the constructor.
+
     @note On Windows zoneinfo region names (ex: \c "Europe/Prague") are converted to registry entries under <tt>HKEY_LOCAL_MACHINE SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones</tt> (ex: \c "Central Europe Standard Time"); on Windows you can also pass a registry key directly (ex: \c "Central Europe Standard Time") as the region, in this case it will be used to find the timezone info in registry, however the region name will then be converted to the first corresponding zoneinfo region according to alphabet (ex: \c "Central Europe Standard Time" -> \c "Europe/Belgrade"); if an absolute path to a file is given as the argument, then a zoneinfo file is read and parsed from the given location
 
     @par Example:
@@ -185,6 +188,9 @@ bool TimeZone::hasDST() [flags=CONSTANT] {
 
 //! Returns the region name as a string; if the current zone is based on a UTC offset, then the UTC offset is returned as a string like \c "+01:00"
 /** @return the region name as a string; if the current zone is based on a UTC offset, then the UTC offset is returned as a string like \c "+01:00"
+
+    @note For a local zone defined by a POSIX rule in @ref unix_time_zones "TZ", the name is the rule without
+    the optional leading colon.
 
     @note the region name is the name with which the zone was loaded, except for a spelling of a region (ex: a case
     variant on macOS) after the first 512 spellings in the process, which gets the name of the zoneinfo entry that it
