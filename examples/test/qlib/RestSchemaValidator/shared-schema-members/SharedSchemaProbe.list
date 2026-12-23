@@ -1,3 +1,4 @@
+classes 164 members 274 methods 545
 class AsyncApi::AsyncApi3Schema AsyncApi::AsyncApi3Schema
 class AsyncApi::AsyncApi3Schema AsyncApi::ObjectBase
 class AsyncApi::AsyncApi3Schema DataProvider::PublishedSchemaObject

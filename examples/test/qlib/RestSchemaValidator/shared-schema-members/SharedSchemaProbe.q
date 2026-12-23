@@ -18,13 +18,26 @@ class SweepPlan {
     constructor(string file) {
         recording = file == "--record";
         if (!recording) {
-            foreach string key in (split("\n", trim(ReadOnlyFile::readTextFile(file)))) {
+            list<string> lines = split("\n", trim(ReadOnlyFile::readTextFile(file)));
+            string header = shift lines;
+            foreach string key in (lines) {
                 if (!key || required{key}) {
                     throw "SWEEP-PLAN-ERROR", "empty or duplicate entry " + key;
                 }
                 required{key} = True;
             }
+            if (header != counts(required)) {
+                throw "SWEEP-PLAN-ERROR", sprintf("expected %s, found %s", header, counts(required));
+            }
         }
+    }
+
+    private string counts(hash<string, bool> entries) {
+        hash<string, int> totals = {"class": 0, "member": 0, "method": 0};
+        foreach string key in (keys entries) {
+            ++totals{split(" ", key)[0]};
+        }
+        return sprintf("classes %d members %d methods %d", totals{"class"}, totals.member, totals.method);
     }
 
     bool wants(string key) {
@@ -88,7 +101,7 @@ class SweepPlan {
             }
         }
         if (recording) {
-            printf("%s\n", join("\n", sort(keys seen)));
+            printf("%s\n%s\n", counts(seen), join("\n", sort(keys seen)));
         } else {
             printf("shared schema probe: %d calls, %d entries\n", calls, seen.size());
         }

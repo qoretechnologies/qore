@@ -174,7 +174,11 @@ string sub snapshot(object root, reference<list<object>> objs) {
                 try {
                     v = cast<NormalMember>(m).getValue(o);
                 } catch (hash<ExceptionInfo> ex) {
+%ifdef FrozenSchemaProbe
+                    throw "SWEEP-PLAN-ERROR", sprintf("cannot read %s.%s: %s", c.getPathName(), m.getName(), ex.err);
+%else
                     continue;
+%endif
                 }
                 l += sprintf("%s.%s=%s", c.getName(), m.getName(), describe(v, \ids, \objs));
             }
