@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - qcc, compiled programs and qore loading compiled modules run in child processes
+# test-platform: macos - AOT executable and module linking and loading
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTModuleVersionsTest
+
+class AOTModuleVersionsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string lib = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir;
+    }
+
+    constructor() : QUnit::Test("AOT module version checks", "1.0", \ARGV) {
+        addTestCase("requirements in compiled programs and modules", \versions());
+        set_return_value(main());
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(dir + "/" + path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write("%modern\n" + body);
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> invoke(int v, string command) {
+        return ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+            "QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s/art:%s/%d %s", lib, lib, lib, dir, dir, v, command));
+    }
+
+    private check(int v, string cmd, string expected) {
+        hash<ExecModeHarness::ModeRunResult> r = invoke(v, cmd);
+        assertEq(0, r.rc, cmd + ": " + r.out);
+        assertEq(expected + "\n", r.stdout, cmd);
+    }
+
+    private refuse(int v, string cmd, string constraint) {
+        hash<ExecModeHarness::ModeRunResult> r = invoke(v, cmd);
+        assertNeq(0, r.rc, cmd + ": " + r.out);
+        assertEq("", r.stdout);
+        assertTrue(r.stderr.find("LOAD-MODULE-ERROR") >= 0, r.stderr);
+        assertEq(-1, r.stderr.find("MODULE-LOAD-ERROR: LOAD-MODULE-ERROR"), r.stderr);
+        assertTrue(r.stderr.find("loaded module 'VersionProbe' does not satisfy the following requirement: "
+            + v + ".0 " + constraint) >= 0, r.stderr);
+    }
+
+    private compile(string opt, bool qm, int v = 2) {
+        string cmd = qcc + " " + opt + (qm ? " -m -o " + dir + "/art/Wrapper.qmod " + dir + "/Wrapper.qm"
+            : " -o " + dir + "/app " + dir + "/app.q");
+        hash<ExecModeHarness::ModeRunResult> r = invoke(v, cmd);
+        assertEq(0, r.rc, r.out);
+    }
+
+    versions() {
+        TmpDir tmp("aot-versions-");
+        dir = tmp.path;
+        mkdir(dir + "/art");
+        foreach int v in ((1, 2, 3)) {
+            mkdir(dir + "/" + v);
+            write(v + "/VersionProbe.qm", "module VersionProbe { version = \"" + v
+                + ".0\"; desc = \"probe\"; author = \"Qore\"; license = \"MIT\"; }\n");
+        }
+        string app = dir + "/app";
+        string wrapper = qore_bin + " " + dir + "/load.q";
+        string header = "module Wrapper { version = \"1.0\"; desc = \"wrapper\"; author = \"Qore\"; license = \"MIT\"; }\n";
+        string success = "printf(\"ok\\n\");\n";
+        foreach string opt in (("-O0", "-O2")) {
+            write("load.q", "%requires Wrapper\n" + success);
+            foreach string constraint in (("< 3.0", "<= 2.0", "= 2.0", ">= 2.0", "> 1.0")) {
+                int bad = constraint =~ /^</ ? 3 : 1;
+                # An earlier, satisfied requirement must not hide a second one on the same provider.
+                string req = "%requires VersionProbe >= 1.0\n%requires VersionProbe " + constraint + "\n";
+                write("app.q", req + success);
+                write("Wrapper.qm", req + header);
+                compile(opt, False);
+                compile(opt, True);
+                check(2, app, "ok");
+                check(2, wrapper, "ok");
+                if (constraint != "= 2.0") {
+                    int other = bad == 1 ? 3 : 1;
+                    check(other, app, "ok");
+                    check(other, wrapper, "ok");
+                }
+                refuse(bad, qore_bin + " " + app + ".q", constraint);
+                refuse(bad, app, constraint);
+                refuse(bad, wrapper, constraint);
+            }
+            write("Wrapper.qm", "%requires(reexport) VersionProbe >= 2.0\n" + header);
+            compile(opt, True);
+            write("app.q", "%requires Wrapper\n" + success);
+            compile(opt, False);
+            check(2, app, "ok");
+            refuse(1, app, ">= 2.0");
+            write("load.q", "%requires VersionProbe\n%requires Wrapper\n" + success);
+            refuse(1, wrapper, ">= 2.0");
+
+            string optional = "%try-module VersionProbe >= 2.0\n%define Unavailable\n%endtry\n";
+            write("app.q", optional + "%ifdef Unavailable\nprintf(\"fallback\\n\");\n%else\n" + success + "%endif\n");
+            compile(opt, False);
+            refuse(1, app, ">= 2.0");
+            compile(opt, False, 1);
+            check(1, app, "fallback");
+            check(2, app, "fallback");
+            write("Wrapper.qm", optional + header);
+            compile(opt, True);
+            refuse(1, wrapper, ">= 2.0");
+
+            compile(opt, True, 1);
+            check(1, wrapper, "ok");
+
+            write("Wrapper.qm", "%try-child-module VersionProbe >= 2.0\n" + header);
+            compile(opt, True);
+            write("load.q", "%requires Wrapper\nhash<string, hash<auto>> mh = get_module_hash();\n"
+                "printf(\"%s\\n\", mh.Wrapper.\"child-modules\".VersionProbe.status);\n");
+            check(1, wrapper, "failed");
+            check(2, wrapper, "attached");
+        }
+    }
+}

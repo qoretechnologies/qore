@@ -191,6 +191,9 @@ DLLLOCAL const char* qore_child_module_status_string(ChildModuleStatus status);
 */
 DLLLOCAL void qore_declare_child_module(const QoreProgramLocation* loc, const char* spec);
 
+//! Check a versioned AOT requirement against an already loaded provider without importing it.
+DLLLOCAL void qore_check_aot_module_version(const char* spec, ExceptionSink& xsink);
+
 //! returns the feature name in the given module specification (i.e. without any version constraint)
 DLLLOCAL void qore_get_module_spec_name(const char* spec, QoreString& name);
 
