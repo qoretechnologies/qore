@@ -558,6 +558,13 @@ static bool qore_binary_load_error_can_fallback_to_source(ExceptionSink& xsink) 
         return false;
     }
 
+    // Do not fall back to loading the source module when user code already ran and failed (e.g. a dependency's
+    // constant/var initializer threw, was interrupted/cancelled, or hit a limit), or when module init failed or
+    // sandbox policy refused the load: falling back would swallow the real error and re-run user code (qore#9747).
+    if (module_load_user_code_ran || module_load_last_init_failed || module_load_last_policy_refused) {
+        return false;
+    }
+
     QoreValue desc = xsink.getExceptionDesc();
     if (desc.getType() == NT_STRING) {
         QoreStringValueHelper str(desc);
@@ -3015,7 +3022,7 @@ void QoreBuiltinModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink
         // provisional feature so subsequent loads reach that check instead of reporting success
         // through either Program feature lookup (qore#9248). For other namespace errors keep the
         // feature to prevent a retry that would double-register the same items.
-        if (is_aot_user && isInitFailed()) {
+        if (is_aot_user && (isInitFailed() || !qmc.isNamespaceMerged())) {
             qore_program_private::get(*tpgm)->removeUserFeature(name.c_str());
             return;
         }
