@@ -1,0 +1,437 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - name lookups of every client through the c-ares resolver, with a local DNS server
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ../../../DnsTestServer.qm
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires DataProvider
+
+%exec-class CaresHostBackslashTest
+
+#! A host name that is not valid is refused before it is looked up
+/** A host name with a backslash is refused with \c QOREADDRINFO-GETINFO-ERROR and the status \c EBADNAME before any
+    lookup, through every way that takes a host without a URL; the URL clients refuse such a host with the error of
+    the URL parser or of the client, also before any lookup.  Address literals and valid names are looked up as
+    before.  In a debug build, a local DNS server (dbg_cares_set_servers()) shows that no query is sent.
+*/
+class CaresHostBackslashTest inherits QUnit::Test {
+    public {
+        #! the description of the error of the resolver, which does not give the name
+        const Desc = "the host name is not valid: it contains a backslash";
+
+        #! the text of the error of the URL parser and the HTTP clients for such a host, which does not give the host
+        const HostText = "has an invalid character in the host: '\\' and control characters are not allowed";
+
+        #! names with a backslash
+        const Names = (
+            "q9640bs\\065x.qore-test.",
+            "q9640bs\\.x.qore-test.",
+            "q9640bs\\_x.qore-test.",
+            "q9640bs\\\\x.qore-test.",
+            "q9640bs\\x.qore-test.",
+            "q9640bs\\",
+        );
+    }
+
+    private {
+        *DnsTestServer dns;
+        string old_servers;
+    }
+
+    constructor() : QUnit::Test("CaresHostBackslash", "1.0") {
+        addTestCase("the lookup functions refuse a name with a backslash", \functionsTest());
+        addTestCase("sockets and host options refuse a name with a backslash", \socketsTest());
+        addTestCase("a poll operation fails with the error", \pollOperationTest());
+        addTestCase("the URL clients refuse such a host before it is looked up", \urlClientsTest());
+        addTestCase("a redirect to such a host is refused before it is looked up", \redirectTest());
+        addTestCase("the error of the resolver is a definite answer that is not retried", \retryTest());
+        addTestCase("valid names and address literals are looked up as before", \validNamesTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            dns = new DnsTestServer();
+            old_servers = call_function("dbg_cares_set_servers", dns.getServer());
+        }
+    }
+
+    globalTearDown() {
+        if (dns) {
+            call_function("dbg_cares_set_servers", old_servers);
+            dns.stop();
+        }
+    }
+
+    functionsTest() {
+        int before = queries();
+        foreach string name in (Names) {
+            checkRefused(name, "getaddrinfo()", auto sub () { return getaddrinfo(name); });
+            checkRefused(name, "getaddrinfo() with a service", auto sub () {
+                return getaddrinfo(name, "80", AF_INET);
+            });
+            checkRefused(name, "getaddrinfo_async()", sub () { getaddrinfo_async(name).get(); });
+            checkRefused(name, "Socket::resolveAddrInfo()", auto sub () {
+                return Socket::resolveAddrInfo(name, "80");
+            });
+            # these functions return nothing for a name that cannot be looked up
+            assertNothing(gethostbyname(name), name + ": gethostbyname()");
+            assertNothing(gethostbyname_long(name), name + ": gethostbyname_long()");
+        }
+        # a host that parse_url() percent-decodes can hold a backslash: it is refused when it is looked up
+        foreach string name in (Names) {
+            *hash<UrlInfo> info;
+            try {
+                info = parse_url("http://" + replace(name, "\\", "%5C") + "/", QURL_DECODE);
+            } catch (hash<ExceptionInfo> ex) {
+                # the URL parser refuses the decoded host itself
+                continue;
+            }
+            assertEq(name, info.host, name + ": the decoded host");
+            checkRefused(name, "a host decoded by parse_url()", auto sub () { return getaddrinfo(info.host); });
+        }
+        checkNoQueries(before);
+    }
+
+    socketsTest() {
+        int before = queries();
+        foreach string name in (Names) {
+            checkRefused(name, "Socket::connect()", sub () { Socket s(); s.connect(name + ":80", 10s); });
+            checkRefused(name, "Socket::connectINET()", sub () { Socket s(); s.connectINET(name, 80, 10s); });
+            checkRefused(name, "Socket::connectINET() UDP", sub () {
+                Socket s();
+                s.connectINET(name, 80, 10s, AF_INET, SOCK_DGRAM);
+            });
+            checkRefused(name, "Socket::bindINET()", sub () {
+                Socket s();
+                s.bindINET(name, "0", True, AF_INET);
+            });
+            checkRefused(name, "Socket::startPollSendTo()", sub () {
+                Socket s();
+                s.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+                on_exit s.close();
+                drive(s.startPollSendTo(name, 9, binary("x")));
+            });
+            checkRefused(name, "Socket::startPollQuicConnect()", sub () {
+                Socket s();
+                s.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+                on_exit s.close();
+                s.setSslVerifyMode(SSL_VERIFY_NONE);
+                drive(s.startPollQuicConnect(name, 443, AF_INET));
+            });
+            # the host option of FtpClient takes a host without a URL
+            checkRefused(name, "FtpClient::setHostName()", sub () {
+                FtpClient f();
+                f.setHostName(name);
+                f.connect();
+            });
+        }
+        checkNoQueries(before);
+    }
+
+    #! a poll operation that looks up the name ends as failed with the error at once: it does not wait or try again
+    pollOperationTest() {
+        int before = queries();
+        foreach string name in (Names) {
+            Socket s();
+            AbstractPollOperation op = s.startPollConnect(name + ":80");
+            int start = clock_get_monotonic_us();
+            hash<ExceptionInfo> ex = getError(sub () { drive(op); });
+            assertEq("QOREADDRINFO-GETINFO-ERROR", ex.err, name + ": the error code");
+            assertEq(Desc, ex.desc, name + ": the description");
+            assertEq("EBADNAME", ex.arg.status, name + ": the status");
+            assertLt(10000000, clock_get_monotonic_us() - start, name + ": it ended at once");
+            assertFalse(s.isOpen(), name + ": the socket is not connected");
+        }
+        checkNoQueries(before);
+    }
+
+    #! the URL clients refuse a URL with such a host with the error of the URL parser, and the HTTP clients refuse
+    #! such a host also where parse_url() keeps it (a string without a scheme, a port or user information)
+    urlClientsTest() {
+        int before = queries();
+        foreach string name in (Names) {
+            string url = "http://" + name + "/";
+            checkClient(name, "parse_url()", "PARSE-URL-ERROR", "URL " + HostText, sub () { parse_url(url); });
+            checkClient(name, "FtpClient", "FTP-URL-ERROR", "URL " + HostText, sub () {
+                FtpClient f("ftp://" + name + "/");
+            });
+            checkClient(name, "HTTPClient", "HTTP-CLIENT-URL-ERROR", "URL " + HostText, sub () {
+                HTTPClient c({"url": url, "connect_timeout": 10s, "timeout": 10s});
+            });
+            checkClient(name, "HTTPClient proxy", "HTTP-CLIENT-URL-ERROR", "proxy URL " + HostText, sub () {
+                HTTPClient c({"url": "http://127.0.0.1:9/", "proxy": url, "connect_timeout": 10s, "timeout": 10s});
+            });
+            # the manager gives the error of parse_url() alone, or after the URL as get_masked_url() gives it
+            checkClient(name, "HttpClientConnectionManager", "HTTPCLIENT-URL-ERROR", ("invalid URL: URL " + HostText,
+                    sprintf("invalid URL %y: URL %s", get_masked_url(url), HostText)), sub () {
+                HttpClientIo::HttpClientConnectionManager m(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "connect_timeout": 10000,
+                    "request_timeout": 10000,
+                });
+                on_exit m.closeAll();
+                m.request(url, "GET", "/", NOTHING, NOTHING, 10s);
+            });
+            checkClient(name, "RestClient", "HTTP-CLIENT-URL-ERROR", "URL " + HostText, sub () {
+                RestClient c({"url": url, "connect_timeout": 10s, "timeout": 10s}, True);
+            });
+            checkClient(name, "RestClientIo", "PARSE-URL-ERROR", "URL " + HostText, sub () {
+                RestClientIo c({"url": url, "connect_timeout": 10s, "timeout": 10s});
+                c.restDoRequest("GET", "/");
+            });
+
+            # without a scheme, a port or user information, parse_url() keeps the text as the host (it can be a
+            # path), but the HTTP clients refuse it before they use it
+            assertEq(name, parse_url(name).host, name + ": parse_url() keeps the host");
+            checkClient(name, "HTTPClient without a scheme", "HTTP-CLIENT-URL-ERROR", "URL " + HostText, sub () {
+                HTTPClient c({"url": name, "connect_timeout": 10s, "timeout": 10s});
+            });
+            checkClient(name, "HTTPClient proxy without a scheme", "HTTP-CLIENT-URL-ERROR", "URL " + HostText,
+                    sub () {
+                HTTPClient c({"url": "http://127.0.0.1:9/", "proxy": name, "connect_timeout": 10s,
+                    "timeout": 10s});
+            });
+            checkClient(name, "HttpClientConnectionManager without a scheme", "HTTPCLIENT-URL-ERROR",
+                    "invalid URL: URL " + HostText, sub () {
+                HttpClientIo::HttpClientConnectionManager m(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "connect_timeout": 10000,
+                    "request_timeout": 10000,
+                });
+                on_exit m.closeAll();
+                m.request(name, "GET", "/", NOTHING, NOTHING, 10s);
+            });
+            checkClient(name, "HttpClientConnectionManager proxy without a scheme", "HTTPCLIENT-OPTION-ERROR",
+                    "the proxy URL " + HostText, sub () {
+                HttpClientIo::HttpClientConnectionManager m(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "proxy_url": name,
+                    "connect_timeout": 10000,
+                    "request_timeout": 10000,
+                });
+            });
+        }
+        checkNoQueries(before);
+    }
+
+    #! a redirect whose location has such a host is refused for its host with HTTP-CLIENT-REDIRECT-ERROR, by
+    #! HTTPClient and by the connection manager, before the host is looked up
+    redirectTest() {
+        int before = queries();
+        foreach string location in ("http://q9640bs\\.x.qore-test./p", "//q9640bs\\065x.qore-test./p") {
+            foreach string client in ("HTTPClient", "HttpClientConnectionManager") {
+                string label = sprintf("%s: %y", client, location);
+                RedirectServer srv(location);
+                on_exit srv.stop();
+                string url = sprintf("http://127.0.0.1:%d/", srv.port);
+                hash<ExceptionInfo> ex = getError(sub () {
+                    if (client == "HTTPClient") {
+                        HTTPClient c({"url": url, "connect_timeout": 10s, "timeout": 10s});
+                        c.get("/");
+                    } else {
+                        HttpClientIo::HttpClientConnectionManager m(
+                                <HttpClientIo::HttpClientConnectionManagerOptions>{
+                            "protocol": "h1",
+                            "connect_timeout": 10000,
+                            "request_timeout": 10000,
+                        });
+                        on_exit m.closeAll();
+                        m.request(url, "GET", "/", NOTHING, NOTHING, 10s);
+                    }
+                });
+                assertEq(Qore::NOTHING, findLookupError(ex), label + ": not looked up");
+                # both clients refuse the location for its host before the origin of the redirect is read
+                assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, label + ": the error");
+                assertRegex("has an invalid host$", ex.desc, label + ": the error of the host");
+                assertEq(1, srv.requests(), label + ": the server answered the first request");
+            }
+        }
+        checkNoQueries(before);
+    }
+
+    #! the error of the resolver for such a name is a definite answer of the resolver: the data providers and the
+    #! connection manager, which retries a failed connection, do not retry it; a URL with such a host does not reach
+    #! the resolver (urlClientsTest())
+    retryTest() {
+        hash<ExceptionInfo> ex = getError(sub () { Socket s(); s.connect("q9640bs\\.x.qore-test.:80", 10s); });
+        assertEq(Desc, ex.desc, "the error of the lookup");
+        assertEq("EBADNAME", ex.arg.status, "the status");
+        assertTrue(DataProviderRetryUtil::isNameResolutionError(ex), "a definite name resolution failure");
+        assertFalse(DataProviderRetryUtil::isRetriableTransportError(ex, {"HTTPCLIENT-CONNECT-ERROR": True}),
+            "not a transport error that is retried");
+    }
+
+    #! names with '_' and '-', with and without a trailing dot, in punycode, and address literals are looked up
+    validNamesTest() {
+        # address literals, also with a zone, need no lookup
+        assertEq("127.0.0.1", getaddrinfo("127.0.0.1", NOTHING, AF_INET)[0].address);
+        assertEq("::1", getaddrinfo("::1", NOTHING, AF_INET6)[0].address);
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_cares_set_servers() is only registered in a library-debug build");
+        }
+        # the DNS server answers SERVFAIL for these names: the lookup is made, and its error is the resolver's
+        foreach string label in ("q9640ok-y", "q9640ok_y", "xn--q9640ok-0ka", "q9640okdot") {
+            foreach string name in (label + ".qore-test.", label + ".qore-test") {
+                int before = dns.getQueries(label);
+                hash<ExceptionInfo> ex = getError(auto sub () { return getaddrinfo(name); });
+                assertEq("QOREADDRINFO-GETINFO-ERROR", ex.err, name);
+                assertNeq(Desc, ex.desc, name + ": not refused before the lookup");
+                assertEq("ESERVFAIL", ex.arg.status, name + ": the resolver's status");
+                assertGt(0, dns.getQueries(label) - before, name + ": looked up");
+            }
+        }
+    }
+
+    #! checks that the code raises the error of a refused name, given directly or in the chain of the client's error
+    private checkRefused(string name, string what, code c) {
+        string label = sprintf("%s: %y", what, name);
+        hash<ExceptionInfo> ex = getError(c);
+        *hash<auto> lookup = findLookupError(ex);
+        assertEq(Desc, lookup.desc, label + ": the error");
+        assertEq("EBADNAME", lookup.arg.status, label + ": the status");
+        # the error does not give the name
+        assertEq(-1, sprintf("%s %y", lookup.desc, lookup.arg).find("q9640bs"), label + ": the name is not given");
+    }
+
+    #! checks that a URL client refuses the host with its error before any lookup; the description is one of the
+    #! descriptions given (a fixed text, or one with the URL as get_masked_url() gives it)
+    private checkClient(string name, string what, string err, softlist<string> descs, code c) {
+        string label = sprintf("%s: %y", what, name);
+        hash<ExceptionInfo> ex = getError(c);
+        assertEq(err, ex.err, label + ": the error code");
+        assertTrue(inlist(ex.desc, descs), label + sprintf(": the description %y", ex.desc));
+        assertEq(Qore::NOTHING, findLookupError(ex), label + ": not looked up");
+        if (ex.desc == descs[0]) {
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find("q9640bs"), label + ": the host is not given");
+        }
+    }
+
+    #! returns the QOREADDRINFO-GETINFO-ERROR of the exception, its argument or a chained exception
+    private *hash<auto> findLookupError(*hash<auto> ex) {
+        while (ex) {
+            if (ex.err == "QOREADDRINFO-GETINFO-ERROR") {
+                return ex;
+            }
+            if (ex.arg.typeCode() == NT_HASH && ex.arg.err.typeCode() == NT_STRING) {
+                *hash<auto> rv = findLookupError(ex.arg);
+                if (rv) {
+                    return rv;
+                }
+            }
+            ex = ex.next.typeCode() == NT_HASH ? ex.next : NOTHING;
+        }
+    }
+
+    #! the number of queries that the DNS server of the test answered, for any name (0 without library debugging)
+    private int queries() {
+        return dns ? dns.getTotalQueries() : 0;
+    }
+
+    private checkNoQueries(int before) {
+        if (dns) {
+            assertEq(0, queries() - before, "no name was sent to the DNS server");
+        }
+    }
+
+    #! drives a poll operation until it ends; raises its error
+    private drive(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + 30000000;
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            int left = (deadline - clock_get_monotonic_us()) / 1000;
+            if (left <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", "the operation did not end within 30 seconds";
+            }
+            Socket::poll((pi,), left);
+        }
+    }
+
+    private hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception";
+    }
+}
+
+#! a server on 127.0.0.1 that answers each request of one connection with a redirect to a location
+class RedirectServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter running(1);
+        int count;
+        Mutex m();
+        bool stopping;
+    }
+
+    constructor(string location) {
+        listener.bindINET("127.0.0.1", "0", True, AF_INET);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background serve(location);
+    }
+
+    #! the number of the requests that the server answered
+    int requests() {
+        m.lock();
+        on_exit m.unlock();
+        return count;
+    }
+
+    #! ends the server: a client that did not connect is replaced by a connection of its own, which the server closes
+    stop() {
+        m.lock();
+        stopping = True;
+        m.unlock();
+        if (running.getCount()) {
+            try {
+                Socket s();
+                s.connect(sprintf("127.0.0.1:%d", port), 10s);
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        running.waitForZero();
+        listener.close();
+    }
+
+    private serve(string location) {
+        on_exit running.dec();
+        try {
+            Socket s = listener.accept();
+            on_exit s.close();
+            while (True) {
+                {
+                    m.lock();
+                    on_exit m.unlock();
+                    if (stopping) {
+                        break;
+                    }
+                }
+                hash<auto> hdr = s.readHTTPHeader(10s);
+                if (hdr.typeCode() != NT_HASH) {
+                    break;
+                }
+                {
+                    m.lock();
+                    on_exit m.unlock();
+                    ++count;
+                }
+                s.sendHTTPResponse(302, "Found", "1.1", {"Location": location, "Content-Length": "0"});
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+    }
+}

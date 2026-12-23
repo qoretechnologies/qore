@@ -1454,6 +1454,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 # (qore#9707)
                 throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host";
             }
+            # a proxy host with a raw '\' or ASCII control character is refused, also when parse_url() keeps it (a
+            # string without a scheme, a port or user information)
+            if (purl.host =~ /[\\\x00-\x1f\x7f]/) {
+                throw "HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid character in the host: '\\' and "
+                    "control characters are not allowed";
+            }
             # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy); the URL is not shown in the error
             # since a malformed or undecrypted value can contain secrets (qore#9707)
             if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
@@ -5048,6 +5054,13 @@ printf("%d connection(s) migrated\n", migrated);
         # a URL without a scheme takes the scheme of getRequestScheme(), which code that gives a client its TLS
         # options uses to tell whether the connection uses TLS (qore#9007)
         url_info.protocol = getRequestScheme(url_info);
+        # a host that would be looked up or connected to is refused with a raw '\' or ASCII control character, also
+        # when parse_url() keeps it (a string without a scheme, a port or user information, such as "a\b"); the
+        # path of a UNIX domain socket is not a host
+        if (!isUnixSocketTarget(url_info) && url_info.host =~ /[\\\x00-\x1f\x7f]/) {
+            throw "HTTPCLIENT-URL-ERROR", "invalid URL: URL has an invalid character in the host: '\\' and control "
+                "characters are not allowed";
+        }
         if (isUnixSocketTarget(url_info)) {
             if (url_info.protocol != "http") {
                 # only the socket path is reported: the URL can carry credentials

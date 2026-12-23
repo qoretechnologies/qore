@@ -265,6 +265,14 @@ struct con_info {
         if (!host.empty() && (host[0] == '#' || host[0] == '?')) {
             host.clear();
         }
+        // a host that would be looked up or connected to is refused with a raw '\' or ASCII control character, also
+        // when the parser kept it (a string without a scheme, a port or user information, such as "a\b"); the path
+        // of a UNIX domain socket is not a host
+        if (!host.empty() && (url.getPort() || host[0] != '/')
+                && q_url_has_invalid_authority_char(host.data(), host.size())) {
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL %s", q_url_invalid_host_text);
+            return -1;
+        }
 
         // an explicit port 0 was read as no port (qore#8710)
         if (url.hasPort() && !url.getPort()) {

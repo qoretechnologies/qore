@@ -9113,6 +9113,15 @@ int QoreCaresAddrInfoResolver::start(ExceptionSink* xsink) {
     if (startNumeric()) {
         return 0;
     }
+    // a host name that is not valid (here: one with a backslash) is refused before it is looked up; the error does
+    // not give the name, and its status is that of a name that the resolver refuses, so nothing retries the lookup
+    if (has_host && host.find('\\') != std::string::npos) {
+        started = done = true;
+        status = ARES_EBADNAME;
+        xsink->raiseExceptionArg("QOREADDRINFO-GETINFO-ERROR", qore_cares_error_arg(status),
+            "the host name is not valid: it contains a backslash");
+        return -1;
+    }
     if (qore_cares_library_init(xsink)) {
         return -1;
     }
