@@ -708,7 +708,7 @@ DLLLOCAL void qore_dbg_http_wait_submit_after_close();
 enum class QoreDbgHttpHoldPoint : unsigned char {
     //! HTTPClient::startPollSendRecv() has checked out its connection and is about to submit the request
     Submit,
-    //! an HTTP/1 or HTTP/2 client connection's closeConnection() has invalidated it and is about to close it
+    //! an HTTP/1, HTTP/2 or HTTP/3 client connection's closeConnection() has invalidated it and is about to close it
     CloseAfterInvalidate,
     //! HTTPClient::startPollSendRecv() submitted the request on a ready connection, the submit raised an exception, and
     //! the error is about to be classified (whether it is reported through the poll operation)
@@ -972,6 +972,27 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! (HttpClientConnectionBase::setIdleCloseHold(); the I/O thread, with no lock of the connection held; the point
     //! only reports it; qore#9677)
     IdleHeld,
+    //! an HTTP/2 client poll operation submitted a request to its session and is about to register it (the submitting
+    //! thread, which holds the operation's submission lock and not its stream lock: a read pass of the I/O thread is
+    //! skipped meanwhile, and stream data that another thread sends sends the request with it; qore#9677)
+    Http2Register,
+    //! an HTTP/2 client poll operation received GOAWAY and marked its connection as draining (the I/O thread; the point
+    //! only reports it; qore#9677)
+    Http2Draining,
+    //! an HTTP/2 client poll operation is about to submit a request: it found itself open, and checks this again with
+    //! its lock held after this point (the submitting thread, with no lock held; qore#9677)
+    Http2Submit,
+    //! simulate an error of the wake of the I/O thread, which raises none today, after an HTTP/2 client poll operation
+    //! registered a request (the submitting thread, with the operation's submission lock held; qore#9677)
+    Http2WakeError,
+    //! an HTTP/1.1, HTTP/2 or HTTP/3 client poll operation ended with an error and takes no request any more, and its
+    //! connection is not marked as closed yet (the I/O thread; the read pass of an HTTP/2 operation holds its
+    //! submission lock; qore#9677)
+    OperationClosed,
+    //! an HTTP/1.1 client poll operation delivered the last part of a streamed response (the header of a response
+    //! without a body, or the data that completes its Content-Length), and not its end yet (the I/O thread, with no
+    //! lock held; qore#9677)
+    Http1LastPart,
     //! the number of hold points
     Count,
 };

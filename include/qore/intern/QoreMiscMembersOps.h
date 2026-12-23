@@ -629,6 +629,12 @@ public:
         cleanupImpl(b, xsink);
     }
 
+    //! Closes the connections as QoreHttpClientObject::disconnect() does, but a persistent client stays persistent
+    DLLLOCAL static void closeConnectionsImpl(QoreHttpClientObject* b);
+    DLLLOCAL void closeConnections() {
+        closeConnectionsImpl(b);
+    }
+
     DLLLOCAL static void addSensitiveHeadersImpl(QoreHttpClientObject* b, const QoreListNode* names,
             ExceptionSink* xsink);
     DLLLOCAL void addSensitiveHeaders(const QoreListNode* names, ExceptionSink* xsink) {

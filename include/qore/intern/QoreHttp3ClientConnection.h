@@ -117,6 +117,9 @@ public:
         return max_concurrent_streams_;
     }
 
+    //! Returns true if the poll operation is closed, which it is before the connection is marked as closed (qore#9677)
+    DLLLOCAL bool isOperationClosed() const;
+
     DLLEXPORT int getActiveStreamCount() const override;
 
     //! Pushes the maximum size of a response body received into memory down to the socket of the QUIC session

@@ -1,0 +1,235 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the close of an HTTP/2 connection while a request is submitted, over loopback sockets
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    An HTTP/2 request that the session already has when its connection closes, before the request is registered for its
+    response, can have been sent (qore#9677): its submit succeeds, and the request fails with the error of the
+    connection, as an error of the submit would mean that nothing was sent.
+
+    The submitting thread is held at "h2-register", between the two steps.  Data sent on another stream meanwhile sends
+    the request as well, which the server confirms, and abort() then closes the connection.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class Http2ClosedDuringSubmissionTest
+
+public class Http2ClosedDuringSubmissionTest inherits QUnit::Test {
+    private {
+        #! hang guard for what the test waits for; never waited out when the test passes
+        /** It ends a wait before the idle timeout of the connection and the debug hold point do (60 seconds)
+        */
+        const Guard = 30s;
+        #! the timeouts of the client: much longer than the guard, so that they end nothing that the test waits for
+        const ClientTimeout = 10m;
+    }
+
+    constructor() : Test("Http2ClosedDuringSubmissionTest", "1.0", \ARGV) {
+        addTestCase("a request that was sent before the close is submitted", \closedAfterSendTest());
+        addTestCase("a request made after the close is refused", \closedBeforeSubmitTest());
+        addTestCase("a request is refused when the connection closes before it is submitted", \closedAtSubmitTest());
+        addTestCase("a request that the session has when the wake of the I/O thread fails (simulated)",
+            \wakeErrorTest());
+        set_return_value(main());
+    }
+
+    private static int submit(Http2ClientPollOperation op, string method, string path, Channel channel,
+            bool streaming = False) {
+        return op.submitRequestStreaming(method, path, NOTHING, NOTHING, channel, 0, streaming);
+    }
+
+    #! returns the stream ID of the next request header
+    private static int readHeader(RawHttp2Connection conn) {
+        while (True) {
+            hash<auto> frame = conn.readFrame(Guard);
+            if (frame.type == FrameHeaders) {
+                return frame.stream_id;
+            }
+        }
+    }
+
+    private RawHttp2Connection connect(RawHttp2Listener listener, HttpClientConnectionManager mgr,
+            reference<HttpClientStreamHandle> stream) {
+        Queue conns();
+        background sub () {
+            try {
+                conns.push(listener.accept(Guard));
+            } catch (hash<ExceptionInfo> ex) {
+                conns.push(ex);
+            }
+        }();
+        stream = mgr.acquireStream(listener.getUrl());
+        auto conn = conns.get(Guard);
+        assertEq(NT_OBJECT, conn.typeCode(), sprintf("the server has the connection: %y", conn));
+        return conn;
+    }
+
+    private HttpClientConnectionManager getManager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": ClientTimeout,
+            "request_timeout": ClientTimeout,
+            "max_request_retries": 0,
+        });
+    }
+
+    closedAfterSendTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points need a debug build of the library");
+        }
+        RawHttp2Listener listener();
+        on_exit listener.close();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream;
+        RawHttp2Connection conn = connect(listener, mgr, \stream);
+        on_exit conn.close();
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(stream.getConnection().getPollOperation());
+
+        # an upload, whose data sends what the session has
+        int upload = submit(op, "POST", "/upload", new Channel(10), True);
+        assertEq(upload, readHeader(conn));
+
+        Counter held(1);
+        Counter release(1);
+        Counter done(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_clear");
+            done.waitForZero(Guard);
+        }
+        call_function("dbg_http_hold_at", "h2-register", held, release, op);
+        Channel channel(10);
+        Queue result();
+        background sub () {
+            on_exit done.dec();
+            try {
+                result.push(submit(op, "GET", "/request", channel));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertEq(0, held.waitForZero(Guard), "the request is submitted and not registered");
+        op.sendStreamData(upload, <00>);
+        int request = readHeader(conn);
+        assertGt(upload, request, "the server has the request");
+        op.abort();
+        assertTrue(op.isClosed());
+        release.dec();
+
+        assertEq(request, result.get(Guard), "the submit reports the stream of the request that was sent");
+        *hash<auto> response = channel.recv(Guard);
+        assertEq("HTTP2-ABORT", response.err, "the request fails with the error of the connection");
+    }
+
+    closedBeforeSubmitTest() {
+        RawHttp2Listener listener();
+        on_exit listener.close();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream;
+        RawHttp2Connection conn = connect(listener, mgr, \stream);
+        on_exit conn.close();
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(stream.getConnection().getPollOperation());
+        op.abort();
+        Channel channel(10);
+        *hash<ExceptionInfo> err;
+        try {
+            submit(op, "GET", "/request", channel);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("HTTP2-STATE-ERROR", err.err, "the submit is refused: nothing was sent");
+    }
+
+    #! the request can have been sent: the submit succeeds, and the request fails with the error
+    /** The error is simulated: the wake raises none today
+    */
+    wakeErrorTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points need a debug build of the library");
+        }
+        RawHttp2Listener listener();
+        on_exit listener.close();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream;
+        RawHttp2Connection conn = connect(listener, mgr, \stream);
+        on_exit conn.close();
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(stream.getConnection().getPollOperation());
+        on_exit call_function("dbg_http_hold_clear");
+        Counter reached(1);
+        call_function("dbg_http_hold_at", "h2-wake-error", reached, new Counter(), op);
+        Channel channel(10);
+        assertGt(0, submit(op, "GET", "/request", channel), "the submit reports the stream of the request");
+        assertEq(0, reached.getCount(), "the wake failed");
+        *hash<auto> response = channel.recv(Guard);
+        assertEq("HTTP2-WAKE-ERROR", response.err, "the request fails with the error");
+    }
+
+    #! the connection closes after the submit has found it open: the submit is refused, and the request does not wait
+    closedAtSubmitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points need a debug build of the library");
+        }
+        RawHttp2Listener listener();
+        on_exit listener.close();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        HttpClientStreamHandle stream;
+        RawHttp2Connection conn = connect(listener, mgr, \stream);
+        on_exit conn.close();
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(stream.getConnection().getPollOperation());
+        Counter held(1);
+        Counter release(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_clear");
+        }
+        call_function("dbg_http_hold_at", "h2-submit", held, release, op);
+        Channel channel(10);
+        Queue result();
+        background sub () {
+            try {
+                result.push(submit(op, "GET", "/request", channel));
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq(0, held.waitForZero(Guard), "the submit has found the operation open");
+        op.abort();
+        release.dec();
+        assertEq("HTTP2-ABORT", result.get(Guard), "the submit is refused with the error of the connection");
+    }
+}

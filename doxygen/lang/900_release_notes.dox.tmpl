@@ -302,6 +302,12 @@
     %Qore 2 sent both as given directly and through a \c CONNECT tunnel; see @ref http_client_migration_qore2_targets
     (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>).
 
+    @par A Persistent HTTPClient Fails Instead of Reconnecting
+    @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()" binds the client to its connection: when it is
+    closed, requests raise \c PERSISTENCE-ERROR until @ref Qore::HTTPClient::connect() "connect()" is called or
+    persistence is ended; before, the flag was reset and the next request reconnected
+    (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
+
     @par HTTP Client Redirects to Another Origin Verify Its Server
     A redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer applies the original origin's
     verification opt-out or client certificate, so it fails if the other server cannot be verified, also under
@@ -2497,7 +2503,7 @@
     pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).
 
     @par Persistent HTTPClient Option
-    The @ref Qore::Option::HAVE_HTTPCLIENT_PERSISTENT_PIN "HAVE_HTTPCLIENT_PERSISTENT_PIN" option and parse define mark
+    The @ref Qore::Option::HAVE_HTTPCLIENT_PERSISTENT_CONNECTION "HAVE_HTTPCLIENT_PERSISTENT_CONNECTION" option and parse define mark
     that @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()" binds the client to its connection
     (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>).
 
@@ -5167,20 +5173,6 @@
     - @ref Util::parse_to_qore_value() "parse_to_qore_value()" no longer raises \c RUNTIME-TYPE-ERROR for a list
       whose first two values are a raw and a quoted string, as in <tt>a'b', 1</tt>, or with a key given twice
       (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
-
-    - @ref Qore::HTTPClient::setPersistent() "HTTPClient::setPersistent()" binds the client to its connection again,
-      as documented: a request of a persistent client is sent on the connection that the client had when the method was
-      called, or fails with \c PERSISTENCE-ERROR; it is never sent on, or repeated on, another connection.  The client
-      must be connected when the method is called, as with %Qore 2.2.1.  The client stays persistent when the connection
-      is closed, or when the client is given another origin or proxy, until
-      @ref Qore::HTTPClient::clearPersistent() "HTTPClient::clearPersistent()",
-      @ref Qore::HTTPClient::disconnect() "HTTPClient::disconnect()" or
-      @ref Qore::HTTPClient::connect() "HTTPClient::connect()" is called, while %Qore 2.2.1 could reset the flag when a
-      request failed (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>)
-
-    - an HTTP/2 or HTTP/3 request whose connection closes while it is submitted fails with the connection's error, as
-      one that waits for its response, and is no longer repeated on another connection as if it had not been sent
-      (<a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>)
 
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their

@@ -301,6 +301,9 @@ stream.close();
             #! \c 204 or \c 304 response, or a \c 2xx response to \c CONNECT
             bool no_body = False;
 
+            #! True if the response ended with its header, so that nothing of it is left on the connection (qore#9677)
+            bool ended_with_header = False;
+
             #! True once the decompressor of a body read in parts has received data (qore#8991)
             bool decoder_fed = False;
         }
@@ -402,7 +405,7 @@ stream.close();
             }
             timeout use_to = to ?? read_timeout;
             # a response that has no body by the rules of HTTP has nothing to read or decode, whatever its
-            # Content-Encoding and Content-Length (qore#8991); the connection is not reused (see close())
+            # Content-Encoding and Content-Length (qore#8991)
             if (no_body) {
                 eof = True;
                 return;
@@ -522,17 +525,30 @@ stream.close();
             return read_timeout;
         }
 
-        #! Closes the stream and disconnects the client
-        /** After calling close(), no more data can be read from the stream.
+        #! Closes the stream and the connections of the client
+        /** After calling close(), no more data can be read from the stream.  The client can be used again.
+
+            The connection of a persistent client (see HTTPClient::setPersistent()) stays open if the response was read
+            to its end (see @ref isEof()) or has no body, as the next request can be sent on it.  Otherwise it is
+            closed, and the client stays persistent: its requests raise \c PERSISTENCE-ERROR until its owner calls
+            HTTPClient::clearPersistent(), HTTPClient::connect() or HTTPClient::disconnect().  The same applies when
+            the stream is closed because a limit is exceeded or the body cannot be decoded, and when the stream is
+            destroyed.
         */
         close() {
             if (!closed) {
                 closed = True;
-                client.disconnect();
+                # the only connection of a persistent client is kept when it can carry the next request (qore#9677)
+                if (client.isPersistent() && (no_body ? ended_with_header : eof)) {
+                    return;
+                }
+                # does not end the persistence of the client, which belongs to the caller: the server must not be able
+                # to make a persistent client reconnect (qore#9677)
+                client.closeConnections();
             }
         }
 
-        #! Destructor ensures the connection is closed
+        #! Closes the stream; see close()
         destructor() {
             close();
         }
@@ -570,6 +586,8 @@ stream.close();
             int code = resp.status_code ?? 0;
             no_body = (method ?? "").upr() == "HEAD" || (code >= 100 && code < 200) || code == 204 || code == 304
                 || ((method ?? "").upr() == "CONNECT" && code >= 200 && code < 300);
+            # after a 1xx response as the last one or a tunnel, the connection carries no other request
+            ended_with_header = no_body && code >= 200 && (method ?? "").upr() != "CONNECT";
         }
 
         #! @private Closes the stream and raises an error of the decoding of a body read in parts

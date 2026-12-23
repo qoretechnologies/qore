@@ -369,6 +369,9 @@ public:
     //! Returns the ALPN protocol captured from the async SSL upgrade output.
     DLLLOCAL std::string getNegotiatedProtocol() const;
 
+    //! Returns true if the poll operation is closed, which it is before the connection is marked as closed (qore#9677)
+    DLLLOCAL bool isOperationClosed() const;
+
     //! Returns the raw poll-op priv pointer (for setIdleTimeout from the
     //! connection manager, etc.).  Null until @ref buildAndSubmit completes.
     DLLLOCAL Http1ClientPollOperationPriv* getPollOpPriv() const {

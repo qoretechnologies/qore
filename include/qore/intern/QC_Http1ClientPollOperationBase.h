@@ -1209,7 +1209,33 @@ private:
         @since %Qore 3.0
     */
     DLLLOCAL void dispatchStreamingSwitchEnd(ExceptionSink* xsink);
-    DLLLOCAL QoreHashNode* dispatchStreamingEnd(ExceptionSink* xsink);
+    //! The last part of a response that is delivered with its end
+    enum class LastPart : unsigned char {
+        //! the last part was delivered before, or it was not known to be the last
+        None,
+        //! the header of a response that has no body (to HEAD, 204, 304)
+        HeaderNoBody,
+        //! the header of a response with a \c Content-Length of 0
+        HeaderEmptyBody,
+        //! the data that completes the \c Content-Length of the response
+        Body,
+    };
+
+    //! Delivers the last part of the response, if any, and the end of the stream
+    /** A connection that can carry another request is released before the last part is delivered, as the caller of the
+        request then has the whole response and can send its next request (qore#9677).  I/O thread only.
+
+        @param last the last part of the response, if it was not delivered yet
+        @param data the data for LastPart::Body, and nullptr otherwise
+    */
+    DLLLOCAL QoreHashNode* dispatchStreamingEnd(ExceptionSink* xsink, LastPart last = LastPart::None,
+            const BinaryNode* data = nullptr);
+    //! Delivers the last part of the response while the stream still has the connection
+    /** @return false if the delivery of the header raised an exception
+    */
+    DLLLOCAL bool dispatchLastPart(LastPart last, const BinaryNode* data, ExceptionSink* xsink);
+    //! Returns the response header as it is delivered to a stream
+    DLLLOCAL QoreHashNode* makeStreamingHeaders(int stream_id, ExceptionSink* xsink) const;
     DLLLOCAL void resetResponseState(ExceptionSink* xsink);
 
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());

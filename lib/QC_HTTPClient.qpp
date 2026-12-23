@@ -1755,6 +1755,8 @@ httpclient.setSecure(True);
 
     @param secure if @ref True, a SSL/TLS connection will be attempted on the next connection. If @ref False, an unencrypted cleartext connection will be established
     @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the new setting changes the scheme of connection-owned TLS credentials
+
+    @note A persistent client stays persistent, and its requests fail if the setting changes; see @ref setPersistent()
  */
 nothing HTTPClient::setSecure(softbool secure = True) [flags=NAMED_ARGS] {
     qore_httpclient_set_secure(*client, secure, xsink);
@@ -1791,6 +1793,9 @@ httpclient.connect();
     @ref EVENT_START_SSL, @ref EVENT_SSL_ESTABLISHED
 
     @note For possible exceptions, see the Socket::connect() method (or Socket::connectSSL() for secure connections).
+
+    @note This method ends the persistence of the client, whatever the persistent connection count; see
+    @ref setPersistent()
 */
 nothing HTTPClient::connect() {
     client->connect(xsink);
@@ -1803,7 +1808,8 @@ nothing HTTPClient::connect() {
 httpclient.disconnect();
     @endcode
 
-    This method also sets the persistent connection count to zero
+    This method also sets the persistent connection count to zero and so ends the persistence of the client; see
+    @ref setPersistent()
 
     The poll operations of this client that have not ended (see @ref startPollConnect(), @ref startPollSendRecv() and
     @ref startPollSendAndStream()) end: their next \c continuePoll() call throws \c SOCKET-NOT-OPEN, also if a response or
@@ -1814,6 +1820,33 @@ httpclient.disconnect();
 */
 nothing HTTPClient::disconnect() {
     client->disconnect();
+}
+
+//! Closes the connections of the client because of what the server sent; a persistent client stays persistent
+/** For code that must give up a connection because of what the server sent, such as a response that is larger than a
+    limit of that code.  The difference to @ref disconnect() is that this method does not end the persistence of the
+    client.
+
+    @par Example:
+    @code{.py}
+hash<auto> h = httpclient.sendAndStream("GET", "/data");
+if (h."content-length" > MaxSize) {
+    # the body is not read, so the connection cannot be used for another request
+    httpclient.closeConnections();
+    throw "RESPONSE-TOO-LARGE", "the response is larger than the limit";
+}
+    @endcode
+
+    A client that is not persistent makes a new connection for its next request.  A persistent client keeps its count,
+    and its requests raise \c PERSISTENCE-ERROR until @ref clearPersistent(), @ref connect() or @ref disconnect() is
+    called, so the server cannot make it reconnect; see @ref setPersistent()
+
+    The poll operations of the client end as with @ref disconnect().
+
+    @since %Qore 3.0
+*/
+nothing HTTPClient::closeConnections() {
+    qore_http_client_object_ops(client).closeConnections();
 }
 
 //! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to send a message and receive the response
@@ -1940,7 +1973,15 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
 /** This method is intended for long-lived streaming responses where the caller
     only needs to validate the HTTP response headers, such as SSE connection
     checks.  The response body is not returned; the underlying streaming
-    request is closed after the headers are received.
+    request is closed after the headers are received.  This closes the connection, except for an HTTP/2
+    connection of a persistent client, where only the stream of the request ends: over HTTP/1.x and HTTP/3, a
+    persistent client has no connection after this call and raises \c PERSISTENCE-ERROR for its next request (see
+    @ref setPersistent()).
+
+    A redirect to the same origin is followed by a persistent client on its connection.  Over HTTP/1.x, the rest of the
+    redirect response is read first, at most 1 MiB (or the maximum response body size if that is smaller); the operation
+    has no timeout of its own for it, as for the rest of the response.  Over HTTP/3, the redirect is not followed: the
+    connection is closed as described above, and the operation raises \c PERSISTENCE-ERROR.
 
     @param method The HTTP method
     @param path The request path
@@ -2496,7 +2537,8 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     @return SseMessageInfo hash or NOTHING for EOF
 
     @throw SSE-EVENT-TOO-LARGE the event exceeds the maximum event size; the rest of a streamed response cannot be
-    read, so the response is abandoned by disconnecting the client (see disconnect())
+    read, so the connections of the client are closed as by disconnect(), but
+    a persistent client stays persistent (see setPersistent())
 
     @since %Qore 3.0
 */
@@ -2525,7 +2567,8 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     @return SseMessageInfo hash or NOTHING for EOF
 
     @throw SSE-EVENT-TOO-LARGE the event exceeds the maximum event size; the rest of a streamed response cannot be
-    read, so the response is abandoned by disconnecting the client (see disconnect())
+    read, so the connections of the client are closed as by disconnect(), but
+    a persistent client stays persistent (see setPersistent())
 
     @since %Qore 3.0
 */
@@ -2555,7 +2598,8 @@ hash<auto> HTTPClient::readHTTPChunk(timeout timeout_ms = -1) [flags=NAMED_ARGS]
     read a body in the parts that arrive, use readHTTPChunk().
 
     @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a streamed response body exceeds the maximum response body size (see
-    setMaxResponseBodySize()); the response is abandoned by disconnecting the client (see disconnect())
+    setMaxResponseBodySize()); the connections of the client are closed as by disconnect(), but
+    a persistent client stays persistent (see setPersistent())
 
     @since %Qore 3.0
 */
@@ -2581,7 +2625,8 @@ hash<auto> HTTPClient::readHTTPChunkedBody(timeout timeout_ms = -1) [flags=NAMED
     read a body in the parts that arrive, use readHTTPChunk().
 
     @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a streamed response body exceeds the maximum response body size (see
-    setMaxResponseBodySize()); the response is abandoned by disconnecting the client (see disconnect())
+    setMaxResponseBodySize()); the connections of the client are closed as by disconnect(), but
+    a persistent client stays persistent (see setPersistent())
 
     @since %Qore 3.0
 */
@@ -2611,7 +2656,8 @@ hash<auto> HTTPClient::readHTTPChunkedBodyBinary(timeout timeout_ms = -1) [flags
     read a body in the parts that arrive, use readHTTPChunk().
 
     @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE a streamed response body read at once exceeds the maximum response
-    body size (see setMaxResponseBodySize()); the response is abandoned by disconnecting the client (see disconnect())
+    body size (see setMaxResponseBodySize()); the connections of the client are closed as by disconnect(), but
+    a persistent client stays persistent (see setPersistent())
 
     @since %Qore 3.0
 */
@@ -3597,6 +3643,9 @@ httpclient.setURL("https://user:password@hostname:8080/path");
 
     @see HTTPClient::getURL()
 
+    @note A persistent client stays persistent, and its requests fail if the URL has another origin; see
+    @ref setPersistent()
+
     @note The URL is read as text in any encoding: it is converted to the default encoding, as by setProxyURL().  A
     URL in the \c url or \c proxy option of the constructor in an encoding whose ASCII characters are other bytes
     (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 (before %Qore 3.0 its bytes were read
@@ -3710,6 +3759,8 @@ httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
 
     @note a proxy URL that is refused does not change the proxy URL of the client
 
+    @note a persistent client stays persistent, and its requests fail; see @ref setPersistent()
+
     @note a request that another thread has already started when the proxy URL is set goes on with the proxy URL that
     it started with: it takes one copy of the client's URL and proxy URL under the client's lock, and the proxy that it
     connects through, the \c Proxy-Authorization value sent there and the credentials that answer a \c 407 challenge
@@ -3807,6 +3858,8 @@ nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
     @code{.py}
 httpclient.setProxyURL();
     @endcode
+
+    @note a persistent client stays persistent, and its requests fail; see @ref setPersistent()
 */
 nothing HTTPClient::clearProxyURL() {
     client->clearProxyURL();
@@ -3914,6 +3967,9 @@ int HTTPClient::getMaxRedirects() [flags=CONSTANT] {
 
     A response body delivered incrementally to a callback or an output stream is not limited, except when it has
     to be buffered to decode its content encoding.
+
+    The next request of a persistent client (see @ref setPersistent()) applies the new limit to its connection, also for
+    the responses that are still being received on it; the client stays bound to the connection.
 
     @param max_response_body_size the maximum size in bytes; \c 0 means no limit
 
@@ -4578,8 +4634,17 @@ httpclient.get("/session/start");
 httpclient.get("/session/data");
     @endcode
 
-    While the client is persistent, every request is sent on the connection that the client had when this method was
-    called.  The client never opens another connection for a request, and no request is repeated on another one.
+    Every request that is started while the client is persistent is sent on the connection that the client had when
+    this method was called, or fails.  The client never opens another connection for such a request, and does not
+    repeat it on another one.  A request that another thread started before the client was persistent is not bound:
+    it can use the same connection or another one.
+
+    This method can bind the client to any idle connection that the client has.  Code that checks who the server is or
+    signs in on the connection must do so after this call, not before.
+
+    The connection is the one that the client's requests use: with a proxy for an \c http URL, it is the connection to
+    the proxy, and the proxy decides which connection it uses to the server; for HTTP/3, it is the QUIC connection,
+    which can continue on another network path.
 
     <b>Errors:</b>
     - a request that cannot be sent on the connection, as the connection is closed, raises \c PERSISTENCE-ERROR;
@@ -4587,11 +4652,15 @@ httpclient.get("/session/data");
     - a request whose connection is lost after the request was sent raises the error of the connection (such as a
       receive error); the server may have processed it
     - if a call sends more than one message, as it follows a redirect to the same origin or answers an authentication
-      challenge, \c PERSISTENCE-ERROR means that the last of them was not sent; the server answered the earlier ones
+      challenge, \c PERSISTENCE-ERROR means that the last of them was not sent; the server answered the earlier ones.
+      On an HTTP/1.x connection, a streaming request first reads the rest of a redirect or of an authentication
+      challenge that it does not use, at most 1 MiB (or the maximum response body size if that is smaller) and within
+      the timeout of the request; if there is more, the connection is closed
     - a request that needs another connection raises \c PERSISTENCE-ERROR: a request to another origin with
       @ref sendUrl(), a redirect to another origin, a WebSocket upgrade, and an HTTP/3 CONNECT request if the
       connection is not an HTTP/3 one.  Redirects to the same origin and authentication retries are sent on the
       connection
+    - @ref startPollConnect() uses the connection as well, and does not open another one; it does not end persistence
 
     <b>The end of persistence:</b> the client stays persistent when its connection is closed: every request raises
     \c PERSISTENCE-ERROR until one of the following methods is called:
@@ -4600,8 +4669,33 @@ httpclient.get("/session/data");
     - @ref connect(), whatever the count; call this method again to bind the client to the new connection
 
     A change that the connection does not serve has the same effect as the close of the connection: another origin set
-    with @ref setURL() or @ref setSecure(), a call of @ref setProxyURL() or @ref clearProxyURL(), and a change of the
-    TLS settings or the HTTP version of the client.  The timeouts can be changed.
+    with @ref setURL() or @ref setSecure() (the letter case of a host name makes no difference), a call of
+    @ref setProxyURL() or @ref clearProxyURL(), and a change of the TLS settings, the HTTP version or the proxy
+    credentials of the client.  This includes a process-wide setting that the client follows, such as the TLS verify
+    mode or the use of HTTP/2.  If this method is called again after such a change while a request is still in progress
+    on the connection, the call succeeds, but every request raises \c PERSISTENCE-ERROR all the same.
+
+    The timeouts, the maximum response body size (@ref setMaxResponseBodySize()) and the assumed encoding
+    (@ref setAssumedEncoding()) can be changed: the next request applies them to the connection, also for the responses
+    that are still being received on it.
+
+    The client also closes its connection, and stays persistent:
+    - when it gives up a streamed response that is larger than its limit or cannot be decoded (see
+      @ref readHTTPChunkedBody() and @ref readServerSentEvent())
+    - on an HTTP/1.x or HTTP/3 connection, when an operation returned by @ref startPollSendAndStream() has ended, as
+      the rest of the response is not read, and on an HTTP/3 connection when such an operation gets a redirect
+    - when a request that another thread started before the client was persistent changes the client to HTTP/3 or back
+      from it
+
+    A WebSocket upgrade that another thread started before the client was persistent has a connection of its own and
+    does not end persistence.
+
+    A class based on this one that calls @ref connect() or @ref disconnect() itself, as
+    @ref RestClient::RestClient "RestClient" does to drop a connection whose response is larger than its limit, ends
+    persistence as well; @ref isPersistent() tells whether the client is still persistent.  Code that gives up a
+    connection because of what the server sent uses @ref closeConnections(), which keeps the client persistent, as
+    @ref HttpStreamClient::HTTPResponseStream "HTTPResponseStream" does when it is closed before its end.
+    @ref RestClient::RestClient::copyWithUrl() "RestClient::copyWithUrl()" returns a client that is not persistent.
 
     <b>Concurrent requests:</b> a request that cannot share the connection with the request of another thread waits
     for it, at most for its own timeout, and raises \c PERSISTENCE-ERROR then; an HTTP/1.x connection serves one
@@ -4612,6 +4706,12 @@ httpclient.get("/session/data");
     - if the connection is in use by a poll operation, by a response that is still read after @ref sendAndStream(), or
       by a request that another thread started before the client was persistent
 
+    On an HTTP/1.x connection, a streamed response without a body, or with a \c Content-Length, is no longer read once
+    its header, or the last byte of its body, was returned.  The end of a chunked response comes after its last data:
+    it is still read until a read reports the end (@ref readHTTPChunk() returns no \c "body" key), so read it to the end
+    before the next request, also when its size is known.  A connection that is still sending the body of the request
+    is in use until the body was sent, even if the response has arrived.
+
     The client's connection is not closed for being idle while the client is persistent; the server can still close
     it.
 
@@ -4619,7 +4719,7 @@ httpclient.get("/session/data");
 
     @throw PERSISTENCE-ERROR the client is not connected, or it is persistent already and its connection is closed
 
-    @see @ref Qore::Option::HAVE_HTTPCLIENT_PERSISTENT_PIN "HAVE_HTTPCLIENT_PERSISTENT_PIN"
+    @see @ref Qore::Option::HAVE_HTTPCLIENT_PERSISTENT_CONNECTION "HAVE_HTTPCLIENT_PERSISTENT_CONNECTION"
 
     @since Qore 0.8.10
 */
@@ -4823,6 +4923,9 @@ string HTTPClient::getHostHeaderValue() [flags=CONSTANT] {
     @code{.py}
 httpclient.setAssumedEncoding("utf-8");
     @endcode
+
+    The next request of a persistent client (see @ref setPersistent()) applies the encoding to its connection; the
+    client stays bound to the connection.
 
     @param encoding the encoding to set; if empty or not present, the default \c "ISO-8859-1" will be set
 

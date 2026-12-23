@@ -423,6 +423,10 @@ int Http2ClientConnection::getActiveStreamCount() const {
     return poll_op_priv->getActiveStreamCount();
 }
 
+bool Http2ClientConnection::isOperationClosed() const {
+    return poll_op_priv && poll_op_priv->isClosed();
+}
+
 QoreHashNode* Http2ClientConnection::submitRequest(const char* method, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         ExceptionSink* xsink, HttpClientEventSink* event_sink) {

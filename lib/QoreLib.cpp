@@ -557,8 +557,8 @@ const qore_option_s qore_option_list_l[] = {
      true
    },
    // HTTPClient::setPersistent() binds the client to its connection since Qore 3.0 (qore#9677)
-   { QORE_OPT_HTTPCLIENT_PERSISTENT_PIN,
-     "HAVE_HTTPCLIENT_PERSISTENT_PIN",
+   { QORE_OPT_HTTPCLIENT_PERSISTENT_CONNECTION,
+     "HAVE_HTTPCLIENT_PERSISTENT_CONNECTION",
      QO_OPTION,
      true
    },

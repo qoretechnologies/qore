@@ -329,17 +329,26 @@ HttpClientConnectionManagerBase::~HttpClientConnectionManagerBase() {
 // ============================================================
 
 std::string qore_http_manager_ops::poolKeyImpl(HttpClientConnectionManagerBase* b, const char* host, int port, bool ssl) {
-    const char* scheme = ssl ? "https" : "http";
-    char buf[512];
+    std::string key;
+    // a host name is the same in every letter case, as in the comparison of two origins (see is_same_origin(); RFC 3986
+    // section 3.2.2, qore#9677); the path of a UNIX domain socket, which has a '/' in place of a host name, is not
+    auto add = [&key](bool https, const char* h, int p) {
+        key += https ? "https://" : "http://";
+        const bool path = strchr(h, '/');
+        for (; *h; ++h) {
+            key += path || *h < 'A' || *h > 'Z' ? *h : static_cast<char>(*h - 'A' + 'a');
+        }
+        key += ':';
+        key += std::to_string(p);
+    };
     if (b->proxy_info_) {
         // Proxied: include the proxy in the key so the same target
         // reached through different proxies gets distinct entries.
-        snprintf(buf, sizeof(buf), "%s://%s:%d|%s://%s:%d", b->proxy_info_->ssl ? "https" : "http",
-            b->proxy_info_->host.c_str(), b->proxy_info_->port, scheme, host, port);
-    } else {
-        snprintf(buf, sizeof(buf), "%s://%s:%d", scheme, host, port);
+        add(b->proxy_info_->ssl, b->proxy_info_->host.c_str(), b->proxy_info_->port);
+        key += '|';
     }
-    return std::string(buf);
+    add(ssl, host, port);
+    return key;
 }
 
 // ============================================================
@@ -1239,6 +1248,17 @@ bool qore_http_manager_ops::isConnectionClosedError(ExceptionSink& xsink) {
     // the error code can be an inline short string, which has no node (issue #7038)
     QoreStringDataHelper e(xsink.getExceptionErr());
     return e == "HTTP1-CONNECTION-CLOSED" || e == "HTTP2-CONNECTION-CLOSED" || e == "SOCKET-CLOSED";
+}
+
+bool qore_http_manager_ops::isOperationClosed(const HttpClientConnectionBase& conn) {
+    if (const Http1ClientConnection* h1 = dynamic_cast<const Http1ClientConnection*>(&conn)) {
+        return h1->isOperationClosed();
+    }
+    if (const Http2ClientConnection* h2 = dynamic_cast<const Http2ClientConnection*>(&conn)) {
+        return h2->isOperationClosed();
+    }
+    const Http3ClientConnection* h3 = dynamic_cast<const Http3ClientConnection*>(&conn);
+    return h3 && h3->isOperationClosed();
 }
 
 bool qore_http_manager_ops::replaceErrorWithPendingCancel(ExceptionSink& xsink) {
@@ -2362,7 +2382,12 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
         // request for any other reason, is still healthy and stays pooled.
         // The protocol poll operation publishes its closed error before its callback updates
         // the pooled connection state. A submit in that window must evict and retry too.
-        bool closed = conn->isClosed() || isConnectionClosedError(*xsink);
+        // The error of the submit does not tell this: it can be a state error, or the error that the connection ended
+        // with (qore#9677).
+        bool closed = conn->isClosed() || isConnectionClosedError(*xsink) || isOperationClosed(*conn);
+        // also a connection that another thread is closing, which is left to that thread, or that is draining: it
+        // refused the request, which a pinned client can send on no other one (qore#9677)
+        bool pin_lost = pinned && (closed || conn->isInvalidated() || conn->isDraining());
         // a cancellation of this thread that ended the request is reported as such, and the request is not repeated
         bool cancelled = replaceErrorWithPendingCancel(*xsink) || isCancelPending();
         if (closed) {
@@ -2373,11 +2398,12 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
             // the request was not sent, so it is repeated whatever its method (qore#7385)
             if (retry && !cancelled) {
                 *retry = true;
-            } else if (pinned && !cancelled) {
-                // the request was not sent, and it can be sent on no other connection (qore#9677)
-                xsink->clear();
-                raisePinnedClosed(xsink);
             }
+        }
+        if (pin_lost && !cancelled) {
+            // the request was not sent, and it can be sent on no other connection (qore#9677)
+            xsink->clear();
+            raisePinnedClosed(xsink);
         }
         return nullptr;
     }
@@ -2573,7 +2599,9 @@ int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionMana
         // connection closed, so a submit in that window fails while the connection still looks reusable; without
         // the eviction, the repeat of the request can be handed the same dead connection, fail the same way and
         // be reported as final.
-        bool closed = conn->isClosed() || (*xsink && isConnectionClosedError(*xsink));
+        bool closed = conn->isClosed() || (*xsink && isConnectionClosedError(*xsink)) || isOperationClosed(*conn);
+        // see requestOnceImpl()
+        bool pin_lost = pinned && (closed || conn->isInvalidated() || conn->isDraining());
         // a cancellation of this thread that ended the request is reported as such, and the request is not repeated
         bool cancelled = replaceErrorWithPendingCancel(*xsink) || isCancelPending();
         if (closed) {
@@ -2583,11 +2611,12 @@ int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionMana
             // a reused connection closed while it waited in the pool, with or without an error of its own
             if (retry && !cancelled) {
                 *retry = true;
-            } else if (pinned && !cancelled) {
-                // the request was not sent, and it can be sent on no other connection (qore#9677)
-                xsink->clear();
-                raisePinnedClosed(xsink);
             }
+        }
+        if (pin_lost && !cancelled) {
+            // the request was not sent, and it can be sent on no other connection (qore#9677)
+            xsink->clear();
+            raisePinnedClosed(xsink);
         }
         return -1;
     }

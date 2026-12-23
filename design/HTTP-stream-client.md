@@ -123,7 +123,7 @@ constructor(HTTPClient http_client, hash<auto> response_info, timeout default_ti
 | `isClosed()` | Returns True if stream has been closed |
 | `setReadTimeout(timeout)` | Sets default read timeout |
 | `getReadTimeout()` | Gets current default timeout |
-| `close()` | Closes stream and disconnects client |
+| `close()` | Closes stream and the connections of the client with `HTTPClient::closeConnections()`; a persistent client stays persistent, and keeps its connection if the response was read to its end |
 
 #### sendAndStream() Function
 

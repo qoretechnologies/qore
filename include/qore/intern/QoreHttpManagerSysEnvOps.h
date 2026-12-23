@@ -218,6 +218,14 @@ public:
     */
     DLLLOCAL static bool isConnectionClosedError(ExceptionSink& xsink);
 
+    //! Returns true if the poll operation of an HTTP connection is closed and takes no request any more (qore#9677)
+    /** The I/O thread closes the operation before it marks the connection as closed.  A request submitted in between is
+        refused, and nothing of it is sent, while HttpClientConnectionBase::isClosed() still returns false
+
+        @param conn the connection, which the caller has a reference to
+    */
+    DLLLOCAL static bool isOperationClosed(const HttpClientConnectionBase& conn);
+
     //! Returns true if the HTTP method is idempotent (RFC 9110 section 9.2.2), so a request with it can be repeated
     //! automatically when the connection fails before a response is received
     /** @since %Qore 3.0

@@ -325,6 +325,11 @@ there, which accepts URLs that the strict reading refuses or reads with another 
 strict reading for a security decision must therefore be paired with a library that has the modes (Qore 3.0 as
 released).
 
+The macro `QORE_OPT_HTTPCLIENT_PERSISTENT_CONNECTION` (qore/QoreLib.h), the name of the option that marks the binding
+of a persistent `HTTPClient` to its connection, is added under API 2.4 (#9677). No class layout, signature or inline
+function of the public headers changes, and a module that uses the name reads the option at run time, so the API is
+not incremented.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

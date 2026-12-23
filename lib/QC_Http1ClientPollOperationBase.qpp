@@ -2882,11 +2882,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
                 // Deliver the header frame before end_stream so the channel
                 // consumer sees status_code; otherwise 204/304/HEAD/1xx
                 // streaming responses raise "no response received".
-                dispatchStreamingHeaders(xsink);
-                if (*xsink) {
-                    return nullptr;
-                }
-                return dispatchStreamingEnd(xsink);
+                return dispatchStreamingEnd(xsink, LastPart::HeaderNoBody);
             }
             return dispatchResponse(xsink);
         }
@@ -2945,11 +2941,7 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvHeader(ExceptionSink* xsin
             if (streaming_active_io) {
                 // See 204/HEAD note above - channel consumer needs status_code
                 // before end_stream or it raises "no response received".
-                dispatchStreamingHeaders(xsink);
-                if (*xsink) {
-                    return nullptr;
-                }
-                return dispatchStreamingEnd(xsink);
+                return dispatchStreamingEnd(xsink, LastPart::HeaderEmptyBody);
             }
             return dispatchResponse(xsink);
         } else if (connection_close) {
@@ -3050,11 +3042,11 @@ QoreHashNode* Http1ClientPollOperationPriv::handleRecvBodyLength(ExceptionSink* 
                     "the response body", xsink);
                 return nullptr;
             }
-            dispatchStreamingData(data, xsink);
             streaming_body_remaining -= data->size();
             if (streaming_body_remaining <= 0) {
-                return dispatchStreamingEnd(xsink);
+                return dispatchStreamingEnd(xsink, LastPart::Body, data);
             }
+            dispatchStreamingData(data, xsink);
             releaseCurrentOp(xsink);
             if (startStreamingBodyRecv(streaming_body_remaining, xsink)) {
                 return nullptr;
@@ -3828,6 +3820,26 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchResponse(ExceptionSink* xsin
     return armIdleDeadline(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
 }
 
+QoreHashNode* Http1ClientPollOperationPriv::makeStreamingHeaders(int stream_id, ExceptionSink* xsink) const {
+    ReferenceHolder<QoreHashNode> hdr_resp(new QoreHashNode(autoTypeInfo), xsink);
+    hdr_resp->setKeyValue("status_code", response_status_code, xsink);
+    if (response_status_message) {
+        hdr_resp->setKeyValue("status_message", response_status_message->stringRefSelf(), xsink);
+    }
+    if (response_http_version) {
+        hdr_resp->setKeyValue("http_version", response_http_version->stringRefSelf(), xsink);
+    }
+    if (response_headers) {
+        hdr_resp->setKeyValue("headers", response_headers->hashRefSelf(), xsink);
+    }
+    if (response_headers_raw) {
+        hdr_resp->setKeyValue("headers_raw", response_headers_raw->hashRefSelf(), xsink);
+    }
+    hdr_resp->setKeyValue("protocol", new QoreStringNode("h1"), xsink);
+    hdr_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
+    return hdr_resp.release();
+}
+
 bool Http1ClientPollOperationPriv::dispatchStreamingHeaders(ExceptionSink* xsink) {
     AbstractAsyncAction* action = nullptr;
     int stream_id;
@@ -3846,23 +3858,7 @@ bool Http1ClientPollOperationPriv::dispatchStreamingHeaders(ExceptionSink* xsink
 
     if (action) {
         flushStreamingRecvChunkStats(action->getEventSink());
-        ReferenceHolder<QoreHashNode> hdr_resp(new QoreHashNode(autoTypeInfo), xsink);
-        hdr_resp->setKeyValue("status_code", response_status_code, xsink);
-        if (response_status_message) {
-            hdr_resp->setKeyValue("status_message", response_status_message->stringRefSelf(), xsink);
-        }
-        if (response_http_version) {
-            hdr_resp->setKeyValue("http_version", response_http_version->stringRefSelf(), xsink);
-        }
-        if (response_headers) {
-            hdr_resp->setKeyValue("headers", response_headers->hashRefSelf(), xsink);
-        }
-        if (response_headers_raw) {
-            hdr_resp->setKeyValue("headers_raw", response_headers_raw->hashRefSelf(), xsink);
-        }
-        hdr_resp->setKeyValue("protocol", new QoreStringNode("h1"), xsink);
-        hdr_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
-        action->execute(hdr_resp.release(), xsink);
+        action->execute(makeStreamingHeaders(stream_id, xsink), xsink);
         const bool delivered = !*xsink;
         // a request that a cancel or a failure of the connection ended during the delivery did not receive the
         // response: a 101 response then hands nothing over (see handleRecvHeader())
@@ -3977,7 +3973,25 @@ void Http1ClientPollOperationPriv::dispatchStreamingSwitchEnd(ExceptionSink* xsi
     action->deref(xsink);
 }
 
-QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* xsink) {
+bool Http1ClientPollOperationPriv::dispatchLastPart(LastPart last, const BinaryNode* data, ExceptionSink* xsink) {
+    if (last == LastPart::Body) {
+        dispatchStreamingData(data, xsink);
+    } else {
+        dispatchStreamingHeaders(xsink);
+        if (*xsink) {
+            return false;
+        }
+    }
+#ifdef DEBUG
+    // the stream has the last part of its response, and is not released yet (qore#9677)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1LastPart, *self);
+#endif
+    return true;
+}
+
+QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* xsink, LastPart last,
+        const BinaryNode* data) {
+    assert((last == LastPart::Body) == (data != nullptr));
     empty_read_count = 0;
     // the response arrived: a send that failed before it is not reported
     send_failure_pending = false;
@@ -3992,6 +4006,10 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
     if (send_buffered_body && send_state != SendState::DONE) {
         ASYNC_IO_TRACE("H1 dispatchStreamingEnd: response complete with the request body still going out "
             "- waiting for it fd=%d\n", sock_obj ? sock_obj->getPollableDescriptor() : -1);
+        // the caller gets the response now; the connection is in use until the request has been sent
+        if (last != LastPart::None && !dispatchLastPart(last, data, xsink)) {
+            return nullptr;
+        }
         releaseCurrentOp(xsink);
         deferred_streaming_end = true;
         req_state = ReqState::AWAIT_SEND;
@@ -4020,6 +4038,36 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
     // a connection whose data does not end with the response is not used again (qore#7471)
     if (!close && connectionEndsWithResponse()) {
         close = true;
+    }
+    // A connection that can carry another request is released before the last part of the response is delivered: with
+    // that part, the caller has the whole response and can send its next request at once, which must find the
+    // connection free (qore#9677).  Nothing of the response is read from the connection after that: what is delivered
+    // is made here, and the action is taken with the stream, so that neither the next request nor an error of the
+    // connection can reach it.  A connection that the response ends is not used again: the last part is delivered
+    // first, so that a thread that is still sending the request does not see the close before the response
+    ReferenceHolder<QoreHashNode> last_resp(xsink);
+    if (last != LastPart::None) {
+        if (close) {
+            if (!dispatchLastPart(last, data, xsink)) {
+                return nullptr;
+            }
+        } else {
+            {
+                ReferenceHolder<HttpClientEventSink> sink(getReferencedEventSink(), xsink);
+                flushStreamingRecvChunkStats(*sink);
+            }
+            if (last == LastPart::Body) {
+                last_resp = new QoreHashNode(autoTypeInfo);
+                last_resp->setKeyValue("body", data->refSelf(), xsink);
+            } else {
+                int sid;
+                {
+                    AutoLocker al(stream_lock);
+                    sid = active_sid;
+                }
+                last_resp = makeStreamingHeaders(sid, xsink);
+            }
+        }
     }
     // see dispatchResponse(): the connection that this response ends accepts no further request before its stream
     // is released; the caller of the request can have stopped reading the response, and its next request must not
@@ -4077,6 +4125,13 @@ QoreHashNode* Http1ClientPollOperationPriv::dispatchStreamingEnd(ExceptionSink* 
     }
 
     if (action) {
+        if (last_resp) {
+            action->execute(last_resp.release(), xsink);
+#ifdef DEBUG
+            // the stream has the last part of its response, and has been released (qore#9677)
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http1LastPart, *self);
+#endif
+        }
         ReferenceHolder<QoreHashNode> end_resp(new QoreHashNode(autoTypeInfo), xsink);
         end_resp->setKeyValue("end_stream", true, xsink);
         end_resp->setKeyValue("stream_id", (int64_t)stream_id, xsink);
@@ -4326,6 +4381,11 @@ void Http1ClientPollOperationPriv::publishError(const char* err, const char* des
     }
 #endif
     h1_state.store(H1State::CLOSED, std::memory_order_release);
+#ifdef DEBUG
+    // tests hold the I/O thread here: the operation takes no request any more, and the connection is not marked as
+    // closed yet (qore#9677)
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::OperationClosed, *self);
+#endif
     // Close the socket to release the fd and transition from CLOSE-WAIT to CLOSED.
     // Without this, dead sockets accumulate when the remote closes the connection
     // and degrade I/O controller performance.  The epoll cleanup handles EBADF

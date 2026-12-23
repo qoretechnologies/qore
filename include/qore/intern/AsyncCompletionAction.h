@@ -45,6 +45,7 @@
 #include "qore/QoreQueue.h"
 #include "qore/QoreString.h"
 
+#include <atomic>
 #include <memory>
 #include "qore/intern/QoreConsumeHook.h"
 #include "qore/intern/HttpClientEventSink.h"
@@ -646,6 +647,21 @@ public:
 
     DLLLOCAL bool isStreaming() const override { return true; }
 
+    //! Resolves the promise with a redirect response only once the response has been read to its end
+    /** For a request whose redirect is sent on the same HTTP/1.x connection, which cannot carry it before
+        (qore#9677); called before the request is submitted
+
+        @param redirect returns true for the status codes of the responses to read to their end
+        @param max_size the most body data that is read; the promise is resolved at once if there is more
+        @param ended set to true before the promise is resolved if the response was read to its end
+    */
+    DLLLOCAL void readRedirectToEnd(bool (*redirect)(int), int64 max_size,
+            const std::shared_ptr<std::atomic<bool>>& ended) {
+        redirect_code = redirect;
+        redirect_max_size = max_size;
+        redirect_ended = ended;
+    }
+
     DLLLOCAL void execute(QoreValue output, ExceptionSink* xsink) override {
         // the body data that reaches this action is discarded (or handed over with the headers) at once, so it
         // counts as consumed now (issue #5820)
@@ -654,6 +670,10 @@ public:
             if (n) {
                 consume_hook->consumed(n);
             }
+        }
+        if (!done && redirect_code && output.getType() == NT_HASH && !readRedirect(output.get<QoreHashNode>())) {
+            output.discard(xsink);
+            return;
         }
         if (!done && output.getType() == NT_HASH
                 && output.get<QoreHashNode>()->getKeyValue("status_code").getType()) {
@@ -672,7 +692,7 @@ public:
 
     DLLLOCAL void executeError(const char* err, const char* desc,
             ExceptionSink* xsink) override {
-        if (!done) {
+        if (!done && !resolveRedirect(xsink)) {
             done = true;
             promise->setError(err, desc, QoreValue(), xsink);
             notifier->notify();
@@ -680,7 +700,7 @@ public:
     }
 
     DLLLOCAL void complete(ExceptionSink* xsink) override {
-        if (!done) {
+        if (!done && !resolveRedirect(xsink)) {
             done = true;
             promise->setError("HTTPCLIENT-STREAM-CLOSED",
                 "stream closed before response headers were received", QoreValue(), xsink);
@@ -689,6 +709,10 @@ public:
     }
 
     DLLLOCAL void cleanup(ExceptionSink* xsink) override {
+        if (redirect_headers) {
+            redirect_headers->deref(xsink);
+            redirect_headers = nullptr;
+        }
         if (promise) {
             promise->deref(xsink);
             promise = nullptr;
@@ -710,6 +734,62 @@ private:
     //! grants the flow-control credit of the data that the action receives; see setConsumeHook()
     std::shared_ptr<QoreConsumeHook> consume_hook;
     bool done = false;
+    //! see readRedirectToEnd(); nullptr if every response resolves the promise with its headers
+    bool (*redirect_code)(int) = nullptr;
+    int64 redirect_max_size = 0;
+    //! the size of the body data of the redirect response received so far
+    int64 redirect_size = 0;
+    std::shared_ptr<std::atomic<bool>> redirect_ended;
+    //! the headers of the redirect response that is being read to its end (referenced), or nullptr
+    QoreHashNode* redirect_headers = nullptr;
+
+    //! Processes a part of a response of a request for which readRedirectToEnd() was called
+    /** @return true if the part is processed as any other one: it is not one of a redirect response, or it is the
+        header of one that has ended with it; false if it is to be discarded: the response is still being read, or
+        the promise has been resolved here
+    */
+    DLLLOCAL bool readRedirect(QoreHashNode* h) {
+        QoreValue code = h->getKeyValue("status_code");
+        const bool is_header = !redirect_headers && code.getType();
+        if (!redirect_headers && (!is_header || !redirect_code((int)code.getAsBigInt()))) {
+            return true;
+        }
+        const bool end = h->getKeyValue("end_stream").getAsBool();
+        if (is_header) {
+            if (end) {
+                redirect_ended->store(true, std::memory_order_release);
+                return true;
+            }
+            redirect_headers = h->hashRefSelf();
+        }
+        QoreValue body = h->getKeyValue("body");
+        if (body.getType() == NT_BINARY) {
+            redirect_size += body.get<const BinaryNode>()->size();
+        }
+        const bool failed = !h->getKeyValue("err").isNullOrNothing();
+        if (end && !failed) {
+            redirect_ended->store(true, std::memory_order_release);
+        } else if (!failed && redirect_size <= redirect_max_size) {
+            return false;
+        }
+        ExceptionSink xsink;
+        resolveRedirect(&xsink);
+        xsink.clear();
+        return false;
+    }
+
+    //! Resolves the promise with the redirect response that is being read, if any; returns false if there is none
+    DLLLOCAL bool resolveRedirect(ExceptionSink* xsink) {
+        if (!redirect_headers) {
+            return false;
+        }
+        done = true;
+        QoreHashNode* h = redirect_headers;
+        redirect_headers = nullptr;
+        promise->set(h, xsink);
+        notifier->notify();
+        return true;
+    }
 };
 
 //! Parses a single SSE message from a text buffer into an SseMessageInfo hash

@@ -227,6 +227,9 @@ public:
 
     DLLEXPORT void closeConnection(ExceptionSink* xsink) override;
 
+    //! Returns true if the poll operation is closed, which it is before the connection is marked as closed (qore#9677)
+    DLLLOCAL bool isOperationClosed() const;
+
     //! Returns the raw poll-op priv pointer (for setIdleTimeout from the
     //! connection manager, etc.).  Null until @ref buildAndSubmit completes.
     DLLLOCAL Http2ClientPollOperationPriv* getPollOpPriv() const {

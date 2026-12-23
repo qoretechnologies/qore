@@ -325,6 +325,11 @@ Http3ClientPollOperationPriv* Http3ClientConnection::getReferencedPollOp() const
     return poll_op_priv;
 }
 
+bool Http3ClientConnection::isOperationClosed() const {
+    Http3PollOperationReaderRef op(getReferencedPollOp());
+    return op && op->isClosed();
+}
+
 QoreHashNode* Http3ClientConnection::submitRequest(const char* method, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         ExceptionSink* xsink, HttpClientEventSink* event_sink) {
@@ -758,6 +763,10 @@ void Http3ClientConnection::closeConnection(ExceptionSink* xsink) {
     // teardown that follows is race-free with Qore-visible API callers.
     markInvalidated();
     drainInFlight();
+#ifdef DEBUG
+    // tests hold the close here, after new calls are refused and before the connection is closed
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::CloseAfterInvalidate);
+#endif
     finishStreamingSend();
 
     // the poll operation and socket, read under the lock; the close is no reader: it runs outside the connection's

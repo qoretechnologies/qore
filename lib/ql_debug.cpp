@@ -58833,7 +58833,7 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
 
 //! holds the next HTTP client thread that reaches the given point until \a release reaches zero (one-shot)
 /** @param point \c "submit": HTTPClient::startPollSendRecv() has checked out its connection and is about to submit
-    the request; \c "close": an HTTP/1 or HTTP/2 client connection that is being closed has been invalidated (new
+    the request; \c "close": an HTTP client connection that is being closed has been invalidated (new
     calls on it are refused) and is not closed yet; \c "submit-failed": the submit of a request on a ready connection
     raised an exception, which is about to be classified; \c "finalize": HTTPClient::startPollSendRecv() found an
     ALPN-negotiating connection ready and is about to hand it over to a concrete connection (while it is armed, the
@@ -58915,7 +58915,22 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "conn-mgr-retire": a request of an HTTPClient took the client's connection managers to retire them and has not
     retired them yet (with no lock held; qore#9663); \c "idle-held": the idle timeout of an HTTP client connection expired
     and does not close it, as the connection is held (to be armed only with a release Counter of 0, so that it only
-    reports it; qore#9677); \c "stream-end-close": an
+    reports it; qore#9677); \c "h2-register": an HTTP/2 client poll operation submitted a request to its session and is
+    about to register it (the submitting thread, with the operation's submission lock held: read passes of the I/O
+    thread are skipped meanwhile, and stream data that another thread sends sends the request with it; qore#9677);
+    \c "h2-draining": an HTTP/2 client poll operation received GOAWAY and marked its connection as draining (to be armed
+    only with a release Counter of 0, so that it only reports it; qore#9677); \c "h2-submit": an HTTP/2 client poll
+    operation is about to submit a request: it found itself open, and checks this again with its lock held after this
+    point (the submitting thread, with no lock held; qore#9677); \c "h2-wake-error": simulates an
+    error of the wake of the I/O thread, which raises none today, after an HTTP/2 client poll operation registered a
+    request (qore#9677);
+    \c "operation-closed": an HTTP/1.1, HTTP/2 or HTTP/3
+    client poll operation ended with an error and takes no request any more, and its connection is not marked as closed
+    yet (the I/O thread; the read pass of an HTTP/2 operation holds its submission lock; qore#9677);
+    \c "h1-last-part": an HTTP/1.1 client poll operation delivered the last part of a streamed response (the header of a
+    response without a body, or the data that completes its Content-Length), and not its end yet (the I/O thread, with
+    no lock held; qore#9677);
+    \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
@@ -58989,6 +59004,7 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
     \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
+    \c "h2-register", \c "h2-submit", \c "h2-wake-error", \c "operation-closed", \c "h1-last-part",
     \c "h3-end-unclaimed" and \c "h3-session-ended" points, the HTTP/3 client poll operation of the
     \c "quic-client-sent", \c "quic-client-abort-lock" and \c "quic-client-output" points (a target given for them
     must be one; without one, the point holds the first thread that reaches it for any operation), the
@@ -58997,7 +59013,7 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     the \c "channel-error-delivered" point (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
-    (\c "create-wait", \c "connection-closed", \c "idle-held", \c "client-stream-closed" or
+    (\c "create-wait", \c "connection-closed", \c "idle-held", \c "h2-draining", \c "client-stream-closed" or
     \c "quic-streaming-response-full") was given a release Counter that is not 0
 */
 static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -59045,6 +59061,18 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3ResponseBuffered);
     } else if (!strcmp(name->c_str(), "h2-read-closed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2ReadClosed);
+    } else if (!strcmp(name->c_str(), "h2-register")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2Register);
+    } else if (!strcmp(name->c_str(), "h2-submit")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2Submit);
+    } else if (!strcmp(name->c_str(), "h2-wake-error")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2WakeError);
+    } else if (!strcmp(name->c_str(), "operation-closed")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::OperationClosed);
+    } else if (!strcmp(name->c_str(), "h1-last-part")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1LastPart);
+    } else if (!strcmp(name->c_str(), "h2-draining")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http2Draining);
     } else if (!strcmp(name->c_str(), "h2-client-send")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2ClientSend);
     } else if (!strcmp(name->c_str(), "h3-read-closed")) {
@@ -59179,6 +59207,7 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::Http2Draining)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull))
             && release->getCount()) {
