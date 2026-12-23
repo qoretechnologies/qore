@@ -184,6 +184,163 @@ class SseClientThreadEnd {
     }
 }
 
+#! The start of an event thread, that connect() waits for
+class SseEventThreadStart {
+    public {
+        #! True if the thread runs or has run
+        bool running = False;
+        #! released once the thread holds the client only by a weak reference, or if it will never run
+        Counter started(1);
+    }
+}
+
+#! The start of an event thread, held by the code that the thread is to run
+/** The \c start_thread code of the client's user can return without running that code, now or later, or the thread that
+    is to run it can end before it does; the code is then released, and this object with it, so that connect() does not
+    wait for the thread forever (qore#9683)
+*/
+class SseEventThreadCode {
+    private:internal {
+        #! protects the client: it is taken by the thread or by abandon()
+        Mutex cm();
+        #! the client; removed by the thread
+        *ServerSentEventClient client;
+        SseEventThreadStart start;
+    }
+
+    constructor(ServerSentEventClient client, SseEventThreadStart start) {
+        self.client = client;
+        self.start = start;
+    }
+
+    destructor() {
+        abandon();
+    }
+
+    #! called first in the thread: returns the client; nothing if the code has been run already or was abandoned
+    *ServerSentEventClient take() {
+        *ServerSentEventClient rv;
+        # a cancelled thread also takes the client, and ends its records
+        defer_thread_cancel(sub () {
+            AutoLock al(cm);
+            rv = remove client;
+            if (rv) {
+                start.running = True;
+            }
+        });
+        return rv;
+    }
+
+    #! releases the client of a thread that does not run, so that the code does nothing if it is run later
+    /** @return False if the thread has taken the client
+    */
+    bool abandon() {
+        bool rv = False;
+        defer_thread_cancel(sub () {
+            *ServerSentEventClient c;
+            {
+                AutoLock al(cm);
+                c = remove client;
+            }
+            if (c) {
+                # not the last reference: connect() holds the client until it has seen the release
+                remove c;
+                start.started.dec();
+                rv = True;
+            }
+        });
+        return rv;
+    }
+
+    #! called by the thread once it holds the client only by a weak reference: connect() can go on
+    released() {
+        start.started.dec();
+    }
+}
+
+#! A reconnect thread from its record until its end, held by the code that the thread is to run
+/** The \c start_thread code of the client's user can return without running that code, now or later, or the thread that
+    is to run it can end before it does; the code is then released, and this object with it, which releases the client
+    and ends the record and the thread's count in its run, so that disconnect() does not wait for the thread forever
+    (qore#9683)
+*/
+class SseReconnectThread {
+    public {
+        ProducerClose::ProducerCloseRun run;
+        SseClientRunState state;
+    }
+
+    private:internal {
+        #! protects the client: it is taken by the thread or by abandon()
+        Mutex rm();
+        *ServerSentEventClient client;
+        SseClientThreadEnd thread_end;
+        string key;
+        #! the TID of the thread that has taken the client, until it ends
+        int tid = 0;
+    }
+
+    #! the reconnect thread is recorded with \a key and counted in \a run
+    constructor(ServerSentEventClient client, ProducerClose::ProducerCloseRun run, SseClientRunState state,
+            SseClientThreadEnd thread_end, string key) {
+        self.client = client;
+        self.run = run;
+        self.state = state;
+        self.thread_end = thread_end;
+        self.key = key;
+    }
+
+    destructor() {
+        abandon();
+    }
+
+    #! called first in the thread: records it and returns the client; nothing if the thread was abandoned
+    *ServerSentEventClient take() {
+        *ServerSentEventClient rv;
+        defer_thread_cancel(sub () {
+            {
+                AutoLock al(rm);
+                rv = remove client;
+            }
+            if (rv) {
+                tid = gettid();
+                run.threadRunning();
+                thread_end.reconnectRunning(key);
+            }
+        });
+        return rv;
+    }
+
+    #! called at the end of the thread, which holds no reference to the client; does nothing if it did not take it
+    ended() {
+        if (tid != gettid()) {
+            return;
+        }
+        tid = 0;
+        on_exit run.threadEnded();
+        thread_end.reconnectEnded(key);
+    }
+
+    #! ends the record and the count of a thread that does not run; does nothing if it has taken the client
+    abandon() {
+        defer_thread_cancel(sub () {
+            *ServerSentEventClient c;
+            {
+                AutoLock al(rm);
+                c = remove client;
+            }
+            if (!c) {
+                return;
+            }
+            # the client's destructor, if this is the last reference, does not wait for the record of its own thread
+            thread_end.reconnectRunning(key);
+            remove c;
+            thread_end.reconnectEnded(key);
+            run.threadNotStarted();
+        });
+    }
+}
+
 #! The state of a run of a client that its close request sets (qore#8815)
 /** Each connect() makes a run with a state of its own, so that the close request of a run stops only that run, also
     when the host makes it after the run has ended and a new run has been started
@@ -976,8 +1133,10 @@ sse.connect();
                 disconnectQuiet();
                 raiseError("the client for %y was closed while it was %s", hc.getSafeURL(), closed_desc);
             }
+            # nothing reads the stream if the event thread does not run
             on_error {
                 clearTid();
+                disconnectQuiet();
             }
 
             # Spawn the event loop on a background thread holding only a
@@ -991,13 +1150,32 @@ sse.connect();
             # @ref runEventLoop, which then converts it to a weak ref via
             # @c := remove.  The @ref Counter ensures the caller does not
             # return from @ref start until the strong→weak conversion is
-            # complete.
-            Counter started(1);
-            code<nothing()> fn = ServerSentEventClient::makeEventLoopClosure(self, started, connected, thread_end,
-                run, state);
-            updateTid(start_thread ? start_thread(fn) : background fn());
+            # complete, or the closure was released without having been run
+            # (see SseEventThreadStart): no reference to it is kept here.
+            SseEventThreadStart start();
+            SseEventThreadCode thread_code(self, start);
+            code<nothing()> fn = ServerSentEventClient::makeEventLoopClosure(thread_code, connected, thread_end, run,
+                state);
+            int new_tid;
+            try {
+                new_tid = start_thread ? start_thread(fn) : background fn();
+            } catch (hash<ExceptionInfo> ex) {
+                # the code can still be held; a thread that runs it already ends its own count
+                if (!thread_code.abandon()) {
+                    thread_started = True;
+                    state.signal();
+                }
+                rethrow;
+            }
+            updateTid(new_tid);
+            remove fn;
+            remove thread_code;
+            start.started.waitForZero();
+            if (!start.running) {
+                raiseError("the event thread of the client for %y did not run: the \"start_thread\" code or its "
+                    "thread released the code that it was given", hc.getSafeURL());
+            }
             thread_started = True;
-            started.waitForZero();
         }
 
         logDebug("Connected; SSE I/O thread TID %d; raising connected event: %y", tid,
@@ -1658,11 +1836,11 @@ sse.setEventQueue();
 
         @since ServerSentEventClient 1.1
     */
-    private static code<nothing()> makeEventLoopClosure(ServerSentEventClient w,
-            Counter started, Counter connected, SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run,
+    private static code<nothing()> makeEventLoopClosure(SseEventThreadCode start,
+            Counter connected, SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run,
             SseClientRunState state) {
         return sub () {
-            ServerSentEventClient::runEventLoop(remove w, started, connected, thread_end, run, state);
+            ServerSentEventClient::runEventLoop(start, connected, thread_end, run, state);
         };
     }
 
@@ -1698,8 +1876,13 @@ sse.setEventQueue();
 
         @since ServerSentEventClient 1.1
     */
-    private static runEventLoop(ServerSentEventClient client0, Counter started, Counter connected,
+    private static runEventLoop(SseEventThreadCode start, Counter connected,
             SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run, SseClientRunState state) {
+        *ServerSentEventClient client0 = start.take();
+        if (!client0) {
+            # the start_thread code has run the code before
+            return;
+        }
         # the thread is a thread of its run until it ends; a reconnect thread that it starts is counted before
         on_exit run.threadEnded();
         # the end of the thread is reported on every exit path, after the last call of the client has returned: a
@@ -1712,11 +1895,15 @@ sse.setEventQueue();
                 call_function(dbg_thread_end_hook);
             }
         }
+        ServerSentEventClient client;
+        {
+            # before the ends above, which need the lock that connect() holds, also if the thread was cancelled
+            on_exit start.released();
+            client := remove client0;
+        }
         run.threadRunning();
-        ServerSentEventClient client := remove client0;
         # Background thread now holds only a weak reference; signal the
         # caller that it is safe to return from start().
-        started.dec();
         # the stream's events follow the connected event
         connected.waitForZero();
 
@@ -1851,13 +2038,13 @@ sse.setEventQueue();
             logInfo("Disconnected sse connection; the client was closed: no reconnect");
             return;
         }
-        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self, run, state, thread_end, end_key);
+        SseReconnectThread thread(self, run, state, thread_end, end_key);
+        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(thread);
         int tid;
         try {
             tid = start_thread ? start_thread(fn) : background fn();
         } catch (hash<ExceptionInfo> ex) {
-            thread_end.reconnectEnded(end_key);
-            run.threadNotStarted();
+            thread.abandon();
             rethrow;
         }
         thread_end.reconnectStarted(end_key);
@@ -1871,10 +2058,9 @@ sse.setEventQueue();
 
         @since ServerSentEventClient 1.1
     */
-    private static code<nothing()> makeReconnectClosure(ServerSentEventClient w, ProducerClose::ProducerCloseRun run,
-            SseClientRunState state, SseClientThreadEnd thread_end, string end_key) {
+    private static code<nothing()> makeReconnectClosure(SseReconnectThread thread) {
         return sub () {
-            ServerSentEventClient::runReconnect(remove w, run, state, thread_end, end_key);
+            ServerSentEventClient::runReconnect(thread);
         };
     }
 
@@ -1886,18 +2072,19 @@ sse.setEventQueue();
 
         @since ServerSentEventClient 1.1
     */
-    private static runReconnect(ServerSentEventClient client0, ProducerClose::ProducerCloseRun run,
-            SseClientRunState state, SseClientThreadEnd thread_end, string end_key) {
-        # the thread is a thread of its run until it ends; the event thread of the new connection is counted before
-        on_exit run.threadEnded();
+    private static runReconnect(SseReconnectThread thread) {
+        # the thread is a thread of its run until it ends; the event thread of the new connection is counted before;
         # reported on every exit path, after the last call of the client has returned (qore#9683)
-        on_exit thread_end.reconnectEnded(end_key);
-        thread_end.reconnectRunning(end_key);
-        run.threadRunning();
+        on_exit thread.ended();
+        *ServerSentEventClient client0 = thread.take();
+        if (!client0) {
+            # the start of the thread failed, or the start_thread code has run the code before
+            return;
+        }
         ServerSentEventClient client := remove client0;
         try {
             if (client) {
-                client.doReconnectInRun(run, state);
+                client.doReconnectInRun(thread.run, thread.state);
             }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "OBJECT-ALREADY-DELETED") {

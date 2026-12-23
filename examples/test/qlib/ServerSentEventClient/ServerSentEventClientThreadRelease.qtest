@@ -54,11 +54,20 @@ class HeldInputStream inherits InputStream {
 class HeldStreamHandler inherits AbstractHttpRequestHandler {
     public {
         Queue streams();
+        #! a client of this path can be closed while its reconnect request is on the way, so that the request arrives
+        #! later, in another test case: only its first stream is queued, and the others end at once
+        const OncePath = "once";
+        #! the number of requests of that path
+        Counter once();
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         HeldInputStream stream();
-        streams.push(stream);
+        if (hdr.path =~ /once$/ && once.inc() > 1) {
+            stream.end.dec();
+        } else {
+            streams.push(stream);
+        }
         return <HttpResponseInfo>{
             "code": 200,
             "hdr": {
@@ -233,6 +242,15 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         addTestCase("disconnect() in the code that starts the reconnect thread", \reconnectStartDisconnectTest());
         addTestCase("disconnect() in the reconnect thread", \reconnectSelfDisconnectTest());
         addTestCase("a reconnect thread that does not run yet", \reconnectNotRunningTest());
+        addTestCase("the code of the reconnect thread is released without having been run", \reconnectReleasedTest());
+        addTestCase("the code of the reconnect thread has the last reference", \reconnectReleasedLastTest());
+        addTestCase("the code of the reconnect thread is kept by a start that fails", \reconnectKeptTest());
+        addTestCase("the code of the event thread is released without having been run", \eventThreadReleasedTest());
+        addTestCase("the code of the event thread is kept by a start that fails", \eventThreadKeptTest());
+        addTestCase("the start of the event thread raises an error with the thread started",
+            \eventThreadRanErrorTest());
+        addTestCase("the event thread is cancelled before it runs", \eventThreadCancelledTest());
+        addTestCase("the code of a thread is run again after the thread has ended", \codeRunTwiceTest());
         addTestCase("a thread with the TID of a cancelled event thread is not taken for it", \reusedTidTest());
         addTestCase("the record of an ended thread does not apply to a new thread with its TID", \staleRecordTest());
         addTestCase("a restricted context cannot set the hook", \hookAccessTest());
@@ -790,6 +808,7 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         }
         int starts = 0;
         object client = makeClient(kind, destroyed, {
+            "url": sprintf("sse://127.0.0.1:%d/%s", port, HeldStreamHandler::OncePath),
             "reconnect": True,
             "start_thread": int sub (code<nothing()> fn) {
                 bool hold = ++starts == 2;
@@ -813,8 +832,361 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         gate.dec();
         assertReturns(sub () { client.disconnect(); }, "disconnect() returns");
         assertEq({}, thread_end.reconnecting ?? {}, "no record is left");
-        while (handler.streams.size()) {
-            handler.streams.get().end.dec();
+    }
+
+    #! accepts the code of a thread, but does not run it
+    /** @param code_ the code
+        @param cancelled if @ref True, a thread is started that is cancelled before it runs the code
+
+        @return the TID
+    */
+    private static int startNothing(code<nothing()> code_, bool cancelled) {
+        if (!cancelled) {
+            return 0;
+        }
+        Counter never(1);
+        int tid = background sub () {
+            try {
+                never.waitForZero(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                # cancelled: the code is released without having been run
+                return;
+            }
+            code_();
+        }();
+        cancel_thread(tid, "test");
+        return tid;
+    }
+
+    #! checks that the current run of the client has completed
+    private checkRunCompleted(string kind, object client, string label) {
+        Class cls = Class::forName("ServerSentEventClient::" + kind);
+        auto run = cast<NormalMember>(cls.getMember("close_run")).getValue(client);
+        assertTrue(run.waitClosed(HangGuard), label + "the run has completed");
+    }
+
+    reconnectReleasedTest() {
+        foreach bool cancelled in (False, True) {
+            string label = cancelled ? "cancelled: " : "dropped: ";
+            Queue destroyed();
+            QueueObserver observer();
+            Counter released(1);
+            int starts = 0;
+            object client = makeClient("ServerSentEventClient", destroyed, {
+                "reconnect": True,
+                "start_thread": int sub (code<nothing()> fn) {
+                    if (++starts == 2) {
+                        released.dec();
+                        return ServerSentEventClientThreadReleaseTest::startNothing(fn, cancelled);
+                    }
+                    return background fn();
+                },
+            });
+            client.registerObserver(observer);
+            client.connect();
+            HeldInputStream stream = handler.streams.get(HangGuard);
+            ServerSentEventClientThreadReleaseTest::waitData(observer);
+            stream.end.dec();
+            assertEq(0, released.waitForZero(HangGuard), label + "the code has been given to start_thread");
+            assertReturns(sub () { client.disconnect(); }, label + "disconnect() returns");
+            checkRunCompleted("ServerSentEventClient", client, label);
+            remove client;
+            assertEq(gettid(), destroyed.get(HangGuard), label + "the client is destroyed in the owner's thread");
+            assertEq(0, handler.streams.size(), label + "no reconnect was made");
+        }
+    }
+
+    reconnectReleasedLastTest() {
+        # the client's destructor calls disconnect(), which must not wait for the record of the code that is released
+        Queue destroyed();
+        QueueObserver observer();
+        Queue kept();
+        int starts = 0;
+        *object client = makeClient("ServerSentEventClient", destroyed, {
+            "reconnect": True,
+            "start_thread": int sub (code<nothing()> fn) {
+                if (++starts == 2) {
+                    kept.push(fn);
+                    return 0;
+                }
+                return background fn();
+            },
+        });
+        client.registerObserver(observer);
+        client.connect();
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        ServerSentEventClientThreadReleaseTest::waitData(observer);
+        stream.end.dec();
+        *code<nothing()> fn = kept.get(HangGuard);
+        remove client;
+        assertEq(0, destroyed.size(), "the code holds the client");
+        Queue done();
+        background sub () {
+            remove fn;
+            done.push(gettid());
+        }();
+        int tid = done.get(HangGuard);
+        assertEq(tid, destroyed.get(HangGuard), "the client is destroyed with the code");
+    }
+
+    reconnectKeptTest() {
+        # nothing is left to wait for after the error, although the code still exists
+        Queue destroyed();
+        QueueObserver observer();
+        Queue kept();
+        int starts = 0;
+        object client = makeClient("ServerSentEventClient", destroyed, {
+            "reconnect": True,
+            "start_thread": int sub (code<nothing()> fn) {
+                if (++starts == 2) {
+                    kept.push(fn);
+                    throw "TEST-START-ERROR", "no thread is started";
+                }
+                return background sub () {
+                    try {
+                        fn();
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the event thread ends with the error of the start of the reconnect thread
+                    }
+                }();
+            },
+        });
+        client.registerObserver(observer);
+        client.connect();
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        ServerSentEventClientThreadReleaseTest::waitData(observer);
+        stream.end.dec();
+        code<nothing()> fn = kept.get(HangGuard);
+        assertReturns(sub () { client.disconnect(); }, "disconnect() returns");
+        checkRunCompleted("ServerSentEventClient", client, "");
+        remove client;
+        assertEq(gettid(), destroyed.get(HangGuard), "the code does not hold the client");
+        # the code does nothing now
+        fn();
+        assertEq(0, handler.streams.size(), "no reconnect was made");
+    }
+
+    eventThreadReleasedTest() {
+        foreach string kind in (Kinds) {
+            foreach bool cancelled in (False, True) {
+                string label = sprintf("%s %s: ", kind, cancelled ? "cancelled" : "dropped");
+                Queue destroyed();
+                bool run = False;
+                object client = makeClient(kind, destroyed, {
+                    "start_thread": int sub (code<nothing()> fn) {
+                        return run ? background fn()
+                            : ServerSentEventClientThreadReleaseTest::startNothing(fn, cancelled);
+                    },
+                });
+                Queue result();
+                background sub () {
+                    try {
+                        client.connect();
+                        result.push("connected");
+                    } catch (hash<ExceptionInfo> ex) {
+                        result.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+                string rv;
+                try {
+                    rv = result.get(HangGuard);
+                } catch (hash<ExceptionInfo> ex) {
+                    rv = ex.err;
+                }
+                # only the synchronous client waits for its event thread in connect()
+                if (kind == "ServerSentEventClient") {
+                    assertRegex("^SSE-ERROR: .*did not run", rv, label + "connect() raises an error");
+                } else {
+                    assertEq("connected", rv, label + "connect() returns");
+                }
+                # also before the client is closed
+                checkRunCompleted(kind, client, label + "after connect(): ");
+                assertReturns(sub () { client.disconnect(); }, label + "disconnect() returns");
+                assertFalse(client.isOpen(), label + "the client is closed");
+                checkRunCompleted(kind, client, label);
+                handler.streams.get(HangGuard).end.dec();
+
+                # the client can be connected again
+                run = True;
+                QueueObserver observer();
+                client.registerObserver(observer);
+                client.connect();
+                ServerSentEventClientThreadReleaseTest::waitData(observer);
+                assertTrue(client.isOpen(), label + "the client is open again");
+                handler.streams.get(HangGuard).end.dec();
+                assertReturns(sub () { client.disconnect(); }, label + "disconnect() returns again");
+                remove client;
+                assertEq(gettid(), destroyed.get(HangGuard), label + "the client is destroyed in the owner's thread");
+            }
+        }
+    }
+
+    eventThreadKeptTest() {
+        foreach string kind in (Kinds) {
+            foreach bool keep in (False, True) {
+                string label = sprintf("%s %s: ", kind, keep ? "kept" : "released");
+                Queue destroyed();
+                Queue kept();
+                object client = makeClient(kind, destroyed, {
+                    "start_thread": int sub (code<nothing()> fn) {
+                        if (keep) {
+                            kept.push(fn);
+                        }
+                        throw "TEST-START-ERROR", "no thread is started";
+                    },
+                });
+                # the error of the start is reported, and no other
+                assertThrows("TEST-START-ERROR", "no thread is started", \client.connect());
+                handler.streams.get(HangGuard).end.dec();
+                assertFalse(client.isOpen(), label + "the client is closed");
+                checkRunCompleted(kind, client, label);
+                assertReturns(sub () { client.disconnect(); }, label + "disconnect() returns");
+                if (keep) {
+                    # the code does nothing now
+                    code<nothing()> fn = kept.get(HangGuard);
+                    fn();
+                    assertFalse(client.isOpen(), label + "the client is still closed");
+                }
+                remove client;
+                assertEq(gettid(), destroyed.get(HangGuard), label + "the client is destroyed in the owner's thread");
+            }
+        }
+    }
+
+    eventThreadRanErrorTest() {
+        # the synchronous client's start_thread code cannot see whether the thread has run the code before the error is
+        # raised: both orders are valid, and the case is repeated so that both are made
+        foreach string kind in (Kinds + (map "ServerSentEventClient", xrange(10))) {
+            Queue destroyed();
+            Queue ended();
+            *string result;
+            object client = makeClient(kind, destroyed, {
+                "start_thread": int sub (code<nothing()> fn) {
+                    Counter gate(1);
+                    Queue tids();
+                    background sub () {
+                        *string err;
+                        try {
+                            # the request is made while it is deferred: the thread runs the code and is cancelled in it
+                            defer_thread_cancel(sub () {
+                                tids.push(gettid());
+                                gate.waitForZero(HangGuard);
+                            });
+                            fn();
+                        } catch (hash<ExceptionInfo> ex) {
+                            # with every error that followed it; the loop is a cancellation point
+                            defer_thread_cancel(sub () {
+                                for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                                    err = (err ? err + ", " : "") + e.err;
+                                }
+                            });
+                        }
+                        ended.push(err ?? "returned");
+                    }();
+                    cancel_thread(tids.get(HangGuard), "test");
+                    gate.dec();
+                    # the event thread of the synchronous client reports its end with a lock that connect() holds here
+                    if (kind == "ServerSentEventClientIo") {
+                        result = ended.get(HangGuard);
+                    }
+                    throw "TEST-START-ERROR", "the thread was started";
+                },
+            });
+            *hash<ExceptionInfo> error;
+            try {
+                client.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            assertEq("TEST-START-ERROR", error.err, kind + ": the error of the start_thread code is raised");
+            # the thread ends its own count in the run: it is not ended by the failed start also
+            assertNothing(error.next, kind + ": no other error is raised");
+            handler.streams.get(HangGuard).end.dec();
+            if (!result) {
+                result = ended.get(HangGuard);
+            }
+            assertRegex("^(returned|THREAD-CANCELLED(, THREAD-CANCELLED)*)$", result,
+                kind + ": no other error in the thread");
+            assertFalse(client.isOpen(), kind + ": the client is closed");
+            checkRunCompleted(kind, client, kind + ": ");
+            assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() returns");
+            remove client;
+            assertEq(gettid(), destroyed.get(HangGuard), kind + ": the client is destroyed in the owner's thread");
+        }
+    }
+
+    codeRunTwiceTest() {
+        foreach string kind in (Kinds) {
+            Queue destroyed();
+            Queue second();
+            QueueObserver observer();
+            object client = makeClient(kind, destroyed, {
+                "reconnect": kind == "ServerSentEventClient",
+                "reconnect_delay": 1ms,
+                "start_thread": int sub (code<nothing()> fn) {
+                    return background sub () {
+                        fn();
+                        string rv = "returned";
+                        try {
+                            fn();
+                        } catch (hash<ExceptionInfo> ex) {
+                            rv = ex.err + ": " + ex.desc;
+                        }
+                        second.push(rv);
+                    }();
+                },
+            });
+            client.registerObserver(observer);
+            client.connect();
+            HeldInputStream stream = handler.streams.get(HangGuard);
+            ServerSentEventClientThreadReleaseTest::waitData(observer);
+            if (kind == "ServerSentEventClient") {
+                # the event thread and then the reconnect thread end
+                stream.end.dec();
+                stream = handler.streams.get(HangGuard);
+                assertEq("returned", second.get(HangGuard), kind + ": nothing is done by the second call");
+                assertEq("returned", second.get(HangGuard), kind + ": nothing is done by the next second call");
+            }
+            assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() returns");
+            stream.end.dec();
+            assertEq("returned", second.get(HangGuard), kind + ": nothing is done by the last second call");
+            checkRunCompleted(kind, client, kind + ": ");
+            remove client;
+            assertEq(gettid(), destroyed.get(HangGuard), kind + ": the client is destroyed in the owner's thread");
+        }
+    }
+
+    eventThreadCancelledTest() {
+        foreach string kind in (Kinds) {
+            Queue destroyed();
+            object client = makeClient(kind, destroyed, {
+                "start_thread": int sub (code<nothing()> fn) {
+                    Queue tids();
+                    Counter gate(1);
+                    int tid = background sub () {
+                        try {
+                            # the request is made while it is deferred: it is pending when the thread's code is called
+                            defer_thread_cancel(sub () {
+                                tids.push(gettid());
+                                gate.waitForZero(HangGuard);
+                            });
+                            fn();
+                        } catch (hash<ExceptionInfo> ex) {
+                            # the thread is cancelled
+                        }
+                    }();
+                    tids.get(HangGuard);
+                    cancel_thread(tid, "test");
+                    gate.dec();
+                    return tid;
+                },
+            });
+            assertReturns(sub () { client.connect(); }, kind + ": connect() returns");
+            assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() returns");
+            checkRunCompleted(kind, client, kind + ": ");
+            handler.streams.get(HangGuard).end.dec();
+            remove client;
+            assertEq(gettid(), destroyed.get(HangGuard), kind + ": the client is destroyed in the owner's thread");
         }
     }
 

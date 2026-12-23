@@ -54,7 +54,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -176,6 +176,15 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_9 Version 1.9
+    - \c connect(), \c disconnect() and the destructor of a client no longer wait forever if the \c "start_thread" code
+      releases the code that it was given without running it, or its thread ends before it runs it:
+      @ref ServerSentEventClient::ServerSentEventClient::connect() "ServerSentEventClient::connect()" raises
+      \c SSE-ERROR then, and a @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" is
+      closed (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
+    - if the \c "start_thread" code raises an error, \c connect() closes the connection, and the code that it was given
+      does nothing if it is run later (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
 
     @subsection serversenteventclient_v1_8 Version 1.8
     - the event thread of a client, and the reconnect thread of a
