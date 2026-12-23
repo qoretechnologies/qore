@@ -126,7 +126,9 @@ endforeach()
 
     def test_variants_targets_exist_for_modules_with_optional_modules_only(self):
         for name in ("Base", "Top", "Direct", "Lone"):
-            self.assertIn(f"{name}-qmod", self.target_dependencies(f"{name}-qmod-variants"))
+            # the variants wait for the module's own .qmod (<name>-qmod-main); <name>-qmod builds both (qore#9306)
+            self.assertIn(f"{name}-qmod-main", self.target_dependencies(f"{name}-qmod-variants"))
+            self.assertIn(f"{name}-qmod-variants", self.target_dependencies(f"{name}-qmod"))
         result = subprocess.run([CMAKE, "--build", str(self.build), "--target", "Mid-qmod-variants"],
                                 capture_output=True, text=True, timeout=60)
         self.assertNotEqual(0, result.returncode, "Mid has no optional module, so no variants target")
