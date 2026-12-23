@@ -1557,7 +1557,7 @@ static int dbg_pending_placeholder_hold_point_arg(const QoreListNode* params, Ex
     it is removed from the registry of the pending classes; point 1: the thread that releases its last reference waits
     after it is marked retired and before its retirement takes its own reference; point 2: the thread that retires a
     declaration that a pending class is bound to waits, quiescent, after it collected the retired derived types that
-    name it and before it enters its epoch to orphan them (issue #6419); until dbg_pending_placeholder_release()
+    name it and before it orphans them (issue #6419); until dbg_pending_placeholder_release()
 */
 static QoreValue f_dbg_pending_placeholder_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
