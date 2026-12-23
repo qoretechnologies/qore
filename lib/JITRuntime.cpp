@@ -6700,6 +6700,20 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_static_method_call_ref_aot(QoreAOTC
             class_path, method_name);
         return toBits(QoreValue());
     }
+    if (!cls || !qore_class_private::runtimeCheckSelfClassAccess(*qc, cls)) {
+        const char* caller_name = cls ? cls->name.c_str() : "<none>";
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' from class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name, caller_name, qc->getName(), caller_name);
+        return toBits(QoreValue());
+    }
+    if (!qore_class_private::runtimeCheckSelfClassMembership(*qc, qore_class_private::get(*obj->getClass()))) {
+        const char* obj_cls_name = obj->getClassName();
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' on object of class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name, obj_cls_name, qc->getName(), obj_cls_name);
+        return toBits(QoreValue());
+    }
     return toBits(QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, obj, method, cls)));
 } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
@@ -6754,6 +6768,20 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_local_method_call_ref_aot(QoreAOTCo
     }
 
     const qore_class_private* cls = rc.getClass() ? rc.getClass() : runtime_get_class();
+    if (!cls || !qore_class_private::runtimeCheckSelfClassAccess(*qc, cls)) {
+        const char* caller_name = cls ? cls->name.c_str() : "<none>";
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' from class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name, caller_name, qc->getName(), caller_name);
+        return toBits(QoreValue());
+    }
+    if (!qore_class_private::runtimeCheckSelfClassMembership(*qc, qore_class_private::get(*obj->getClass()))) {
+        const char* obj_cls_name = obj->getClassName();
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' on object of class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name, obj_cls_name, qc->getName(), obj_cls_name);
+        return toBits(QoreValue());
+    }
     return toBits(QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, obj, method, cls)));
 } QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 

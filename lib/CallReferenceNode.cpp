@@ -3435,6 +3435,20 @@ ResolvedCallReferenceNode* DeferredStaticMethodCallReferenceNode::resolve(Runtim
             class_path.c_str(), method_name.c_str());
         return nullptr;
     }
+    if (!cls || !qore_class_private::runtimeCheckSelfClassAccess(*qc, cls)) {
+        const char* caller_name = cls ? cls->name.c_str() : "<none>";
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' from class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name.c_str(), caller_name, qc->getName(), caller_name);
+        return nullptr;
+    }
+    if (!qore_class_private::runtimeCheckSelfClassMembership(*qc, qore_class_private::get(*obj->getClass()))) {
+        const char* obj_cls_name = obj->getClassName();
+        xsink->raiseException("ILLEGAL-CALL-REFERENCE",
+            "cannot take a reference to non-static method '%s::%s()' on object of class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method_name.c_str(), obj_cls_name, qc->getName(), obj_cls_name);
+        return nullptr;
+    }
     return new RunTimeResolvedMethodReferenceNode(loc, obj, method, cls);
 }
 
@@ -3621,6 +3635,7 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         if (import_qc) {
             qore_class_private* import_priv = qore_class_private::get(*import_qc);
             import_method = parse_context.oflag && parse_check_parse_option(PO_ALLOW_BARE_REFS)
+                    && class_ctx && qore_class_private::parseCheckSelfClassAccess(*import_qc, class_ctx)
                 ? import_priv->parseFindAnyMethodStaticFirst(scope->getIdentifier(), class_ctx)
                 : import_priv->parseFindStaticMethod(scope->getIdentifier(), class_ctx);
         }
@@ -3719,10 +3734,11 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
     }
 
     const QoreMethod* qm = nullptr;
-    // try to find a pointer to a non-static method if parsing in the class's context
-    // and bare references are enabled
+    // try to find a pointer to a non-static method only if parsing in the class's context,
+    // bare references are enabled, and self is an instance of qc (qore#9344)
     bool bare_method = parse_context.oflag && parse_check_parse_option(PO_ALLOW_BARE_REFS);
-    if (bare_method) {
+    bool self_is_qc = bare_method && class_ctx && qore_class_private::parseCheckSelfClassAccess(*qc, class_ctx);
+    if (self_is_qc) {
         qm = qore_class_private::get(*qc)->parseFindAnyMethodStaticFirst(scope->getIdentifier(), class_ctx);
         //assert(!qm || !qm->isStatic());
 
@@ -3775,9 +3791,23 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
     }
 
     if (!qm) {
-        if (bare_method) {
+        if (self_is_qc) {
             parseException(*loc, "INVALID-METHOD", "class '%s' has no accessible method '%s'", qc->getName(),
                 scope->getIdentifier());
+        } else if (bare_method) {
+            const QoreClass* caller_cls = QoreTypeInfo::getUniqueReturnClass(parse_context.oflag->getTypeInfo());
+            const QoreMethod* nonstatic = (!caller_cls || !qore_class_private::get(*caller_cls)->parseHasUnresolvedBase())
+                ? qore_class_private::get(*qc)->parseFindAnyMethodStaticFirst(scope->getIdentifier(), class_ctx)
+                : nullptr;
+            if (nonstatic && !nonstatic->isStatic()) {
+                const char* caller_name = caller_cls ? caller_cls->getName() : "<unknown>";
+                parseException(*loc, "INVALID-METHOD", "cannot take a reference to non-static method '%s::%s()' "
+                    "from class '%s': '%s' is not a base class of '%s'", qc->getName(), scope->getIdentifier(),
+                    caller_name, qc->getName(), caller_name);
+            } else {
+                parseException(*loc, "INVALID-METHOD", "class '%s' has no accessible static method '%s'", qc->getName(),
+                    scope->getIdentifier());
+            }
         } else {
             parseException(*loc, "INVALID-METHOD", "class '%s' has no accessible static method '%s'", qc->getName(),
                 scope->getIdentifier());

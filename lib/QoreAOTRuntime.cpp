@@ -1638,12 +1638,28 @@ static uint64_t resolveExprSlotIntern(AOTExprKind kind, const char* ref1, const 
                 aot_slot_resolve_error() = describeUnresolvedAOTSymbol("class", class_desc.c_str(), pgm);
                 return 0;
             }
+            const QoreClass* self_cls = nullptr;
+            if (containing_signature) {
+                if (LocalVar* selfid = containing_signature->getSelfId()) {
+                    self_cls = QoreTypeInfo::getUniqueReturnClass(selfid->getTypeInfo());
+                }
+            }
+            const qore_class_private* call_class_ctx = self_cls
+                ? qore_class_private::get(*const_cast<QoreClass*>(self_cls)) : nullptr;
             const QoreMethod* m = qore_aot_local_static_call(qc, method_ref);
             if (!m) {
                 m = findAOTStaticMethod(qc, method_name);
             }
             if (!m) {
-                m = findAOTInstanceMethod(qc, method_name, nullptr);
+                if (call_class_ctx && qore_class_private::runtimeCheckSelfClassAccess(*qc, call_class_ctx)) {
+                    m = findAOTInstanceMethod(qc, method_name, call_class_ctx);
+                } else if (findAOTInstanceMethod(qc, method_name, call_class_ctx)) {
+                    const char* caller_name = call_class_ctx ? call_class_ctx->name.c_str() : "<none>";
+                    aot_slot_resolve_error() = "cannot call non-static method '" + std::string(qc->getName())
+                        + "::" + method_name + "()' from class '" + caller_name + "': '"
+                        + qc->getName() + "' is not a base class of '" + caller_name + "'";
+                    return 0;
+                }
             }
             if (!m) {
                 if (const FunctionEntry* fe = qore_aot_resolve_function_entry_for_static_call_fallback(
@@ -5010,7 +5026,20 @@ static QoreAOTContext* buildContextFromSlotMap(
                             m = findAOTStaticMethod(qc, method_name);
                         }
                         if (!m) {
-                            m = findAOTInstanceMethod(qc, method_name, call_class_ctx);
+                            if (call_class_ctx && qore_class_private::runtimeCheckSelfClassAccess(*qc, call_class_ctx)) {
+                                m = findAOTInstanceMethod(qc, method_name, call_class_ctx);
+                            } else if (findAOTInstanceMethod(qc, method_name, call_class_ctx)) {
+                                const char* caller_name = call_class_ctx ? call_class_ctx->name.c_str() : "<none>";
+                                setAOTExprSlotResolveError(i, expr_kind_name,
+                                    "cannot call non-static method '" + std::string(qc->getName())
+                                        + "::" + method_name + "()' from class '" + caller_name + "': '"
+                                        + qc->getName() + "' is not a base class of '" + caller_name + "'");
+                                if (call_args) {
+                                    call_args->deref(nullptr);
+                                }
+                                has_unsupported = true;
+                                continue;
+                            }
                         }
                         if (m) {
                             const QoreTypeInfo* receiver_type_info = nullptr;

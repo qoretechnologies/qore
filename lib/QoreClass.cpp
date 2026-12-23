@@ -7996,13 +7996,39 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
 }
 
+// A private:internal edge hides a base from the receiver's ordinary lookup. On a miss only,
+// code of that base can still call its own public method on self (#9773). Do not grant the caller
+// private access to the receiver or change which override wins (#7220).
+static QORE_INTERN_NOINLINE const QoreMethod* find_hidden_self_method(const qore_class_private& receiver,
+        const char* name, ClassAccess& access, const qore_class_private* class_ctx) {
+    // A dot call can have dropped the class context because a parent of the receiver
+    // inherited the calling class as private:internal.
+    const qore_class_private* caller = class_ctx ? class_ctx : runtime_get_class_if_any();
+    if (!caller || caller == &receiver) {
+        return nullptr;
+    }
+    // A reference can be invoked after its creator returns. Use its saved class context,
+    // not the object on the current stack, to check membership as for A::method() (#9344).
+    if (!caller->runtimeCheckSelfClassMembership(&receiver)) {
+        return nullptr;
+    }
+    const QoreMethod* method = caller->findLocalCommittedMethod(name);
+    // The private-method negative in SelfCallPrivateInternalParent.qtest (#8359) still applies.
+    if (!method || method->getAccess() != Public || qore_method_private::get(*method)->isAbstract()) {
+        return nullptr;
+    }
+    access = Public;
+    return method;
+}
+
 const QoreMethod* QoreClass::findMethod(const char* nme) const {
     const qore_class_private* class_ctx = runtime_get_class_if_any();
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
     ClassAccess access = Public;
-    return priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    const QoreMethod* method = priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    return method ? method : find_hidden_self_method(*priv, nme, access, class_ctx);
 }
 
 const QoreMethod* QoreClass::findMethod(const char* nme, ClassAccess& access) const {
@@ -8010,7 +8036,8 @@ const QoreMethod* QoreClass::findMethod(const char* nme, ClassAccess& access) co
     if (class_ctx && !priv->runtimeCheckPrivateClassAccess(class_ctx)) {
         class_ctx = nullptr;
     }
-    return priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    const QoreMethod* method = priv->runtimeFindCommittedMethod(nme, access, class_ctx);
+    return method ? method : find_hidden_self_method(*priv, nme, access, class_ctx);
 }
 
 const QoreMethod* QoreClass::findLocalStaticMethod(const char* nme) const {
@@ -11732,8 +11759,8 @@ const QoreMethod* qore_class_private::parseResolveSelfMethod(const QoreProgramLo
     if (!qc)
         return nullptr;
 
-    // see if class is base class of this class
-    if (qc != cls && (!scl || !scl->isBaseClass(qc, true))) {
+    // see if class is base class of this class (qore#9344)
+    if (!qore_class_private::parseCheckSelfClassAccess(*qc, this)) {
         parse_error(*loc, "'%s' is not a base class of '%s'", qc->getName(), name.c_str());
         return nullptr;
     }
@@ -13478,7 +13505,8 @@ const QoreMethod* qore_class_private::getMethodForEval(const char* nme, QoreProg
         ns_pgm_helper.lockRootOf(n);
 
         if (!(w = runtimeFindCommittedMethodForEval(nme, access, class_ctx))
-            && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))) {
+            && !(w = runtimeFindCommittedStaticMethod(nme, access, class_ctx))
+            && !(w = find_hidden_self_method(*this, nme, access, class_ctx))) {
             failed_lookup_release.set(entry);
             if (isolation_refused) {
                 return raiseIsolatedMethodLookup(nme, entry_pgm, class_ctx, false, xsink);
@@ -17448,6 +17476,43 @@ bool qore_class_private::parseCheckPrivateClassAccess(const qore_class_private* 
     return opc->getAccessClassIntern(*this, access, true) || (scl && scl->getAccessClass(*opc, access, true));
 }
 
+bool qore_class_private::parseCheckSelfClassAccess(const qore_class_private* opc) const {
+    if (!opc) {
+        return false;
+    }
+
+    const_cast<qore_class_private*>(opc)->parseResolveHierarchy();
+    ClassAccess access = Public;
+    return opc->getAccessClassIntern(*this, access, true) != nullptr;
+}
+
+bool qore_class_private::parseHasUnresolvedBase() const {
+    if (!scl) {
+        return false;
+    }
+    std::vector<const qore_class_private*> stack;
+    std::unordered_set<const qore_class_private*> seen;
+    stack.push_back(this);
+    seen.insert(this);
+    while (!stack.empty()) {
+        const qore_class_private* cur = stack.back();
+        stack.pop_back();
+        if (!cur->scl) {
+            continue;
+        }
+        for (const BCNode* n : *cur->scl) {
+            if (!n->sclass) {
+                return true;
+            }
+            const qore_class_private* base_priv = n->sclass->priv;
+            if (seen.insert(base_priv).second) {
+                stack.push_back(base_priv);
+            }
+        }
+    }
+    return false;
+}
+
 bool qore_class_private::runtimeCheckPrivateClassAccess(const qore_class_private* qc) const {
     if (!qc) {
         //printd(5, "runtimeCheckPrivateClassAccess() this: %p '%s' no runtime class context: failed\n", this, name.c_str());
@@ -17459,6 +17524,24 @@ bool qore_class_private::runtimeCheckPrivateClassAccess(const qore_class_private
     // the classes by identity, never by name and signature: a class with the name and the signature of another class
     // has no private access to it (qore#7036)
     return qc->getAccessClassIntern(*this, access, true) || (scl && scl->getAccessClass(*qc, access, true));
+}
+
+bool qore_class_private::runtimeCheckSelfClassAccess(const qore_class_private* qc) const {
+    if (!qc) {
+        return false;
+    }
+
+    ClassAccess access = Public;
+    return qc->getAccessClassIntern(*this, access, true) != nullptr;
+}
+
+bool qore_class_private::runtimeCheckSelfClassMembership(const qore_class_private* qc) const {
+    if (!qc) {
+        return false;
+    }
+
+    ClassAccess access = Public;
+    return qc->inAccessHierarchy(*this, access);
 }
 
 const QoreClass* qore_class_private::getContextBoundMethodClass(const QoreClass& obj_cls, const QoreClass& mcls,

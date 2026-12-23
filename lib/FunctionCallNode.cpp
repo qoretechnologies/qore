@@ -1462,6 +1462,16 @@ QORE_INTERN_ALWAYS_INLINE QoreValue SelfFunctionCallNode::evalCommon(LexicalSema
     // the location of this call is the location of the call stack frame of the called code
     QoreRcCallSiteHelper call_site(rc, loc);
 
+    // Defense-in-depth runtime check for class-qualified non-static calls (e.g. deferred AOT expressions):
+    // self must be an instance of the target class (membership, ignoring private:internal edge visibility; qore#9344)
+    if (qc && self->getClass() != qc
+            && !qore_class_private::runtimeCheckSelfClassMembership(*qc, qore_class_private::get(*self->getClass()))) {
+        xsink->raiseException("METHOD-CALL-ERROR",
+            "cannot call non-static method '%s::%s()' on object of class '%s': '%s' is not a base class of '%s'",
+            qc->getName(), method->getName(), self->getClassName(), qc->getName(), self->getClassName());
+        return QoreValue();
+    }
+
     // an override's call of the version of its base class can select the variant that it overrides also if it is
     // private for a class that sandboxed code declared (qore#6843); out of line, as only such a call needs it
     if (sandbox_super_variant) {
@@ -1857,6 +1867,11 @@ int SelfFunctionCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
             // parse exception raised if !qc
             if (!qc) {
                 // parse exception raised already
+                return -1;
+            }
+            // target class must be the calling class or an accessible base class of it (qore#9344)
+            if (!qore_class_private::parseCheckSelfClassAccess(*qc, class_ctx)) {
+                parse_error(*loc, "'%s' is not a base class of '%s'", qc->getName(), class_ctx->name.c_str());
                 return -1;
             }
             // raises a parse exception if it fails
@@ -2911,8 +2926,8 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                         return -1;
                     }
                 }
-            } else if (pc && class_ctx) {
-                // checks access already
+            } else if (pc && class_ctx && qore_class_private::parseCheckSelfClassAccess(*qc, class_ctx)) {
+                // checks access already; non-static methods may only be called when self is an instance of qc (qore#9344)
                 method = qore_class_private::get(*qc)->parseFindAnyMethodStaticFirst(scope->getIdentifier(),
                     class_ctx);
                 if (method && !method->isStatic() && !strcmp(method->getName(), "copy")) {
@@ -3073,6 +3088,7 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                         if (import_qc) {
                             qore_class_private* import_priv = qore_class_private::get(*import_qc);
                             import_method = pc && class_ctx
+                                    && qore_class_private::parseCheckSelfClassAccess(*import_qc, class_ctx)
                                 ? import_priv->parseFindAnyMethodStaticFirst(
                                     scope->getIdentifier(), class_ctx)
                                 : import_priv->parseFindStaticMethod(
@@ -3099,6 +3115,18 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                     }
 
                     return parseArgs(parse_context, nullptr, nullptr);
+                }
+            }
+
+            if (qc && pc && !qore_class_private::get(*pc)->parseHasUnresolvedBase()
+                    && !qore_class_private::parseCheckSelfClassAccess(*qc, qore_class_private::get(*pc))) {
+                const QoreMethod* nonstatic = qore_class_private::get(*qc)->parseFindAnyMethodStaticFirst(
+                    scope->getIdentifier(), class_ctx);
+                if (nonstatic && !nonstatic->isStatic()) {
+                    parse_error(*loc, "cannot call non-static method '%s::%s()' from class '%s': '%s' is not a "
+                        "base class of '%s'", qc->getName(), scope->getIdentifier(), pc->getName(), qc->getName(),
+                        pc->getName());
+                    return -1;
                 }
             }
 

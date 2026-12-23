@@ -441,7 +441,11 @@ OldApi o();
     <tt><b>private:internal</b></tt> method: it resolves to a method of the named class that the caller can call, and
     is a parse error if there is none (a <tt><b>private:internal</b></tt> method of another class is never found).  A
     static call that names a subclass of the calling class (<tt>Child::m()</tt> in the code of its parent class) calls
-    the calling class's own <tt><b>private:internal</b></tt> static method.  The special methods \c constructor(),
+    the calling class's own <tt><b>private:internal</b></tt> static method.  A class-qualified call or call reference
+    to a non-static method (<tt>C::m()</tt>, <tt>\\C::m()</tt>, or old-style <tt>C::$.m()</tt> / <tt>\\C::$.m()</tt>)
+    requires the calling class to be \c C or inherit from \c C; otherwise only static methods of \c C are resolved, and
+    calling a non-static method of a subclass or unrelated class is refused (at parse time, or at run time for deferred
+    AOT calls and call references).  The special methods \c constructor(),
     \c destructor() and \c copy() cannot be called this way.\n\n
     Methods declared as <tt><b>private:hierarchy</b></tt> are equivalent to those declared <tt><b>private</b></tt> and are only private from outside the class hierarchy.\n\n
     A call of a method by name skips the methods that the caller cannot call: the private methods of a class that the
