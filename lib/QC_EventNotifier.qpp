@@ -63,7 +63,7 @@ notifier.acknowledge();
 
     @see EventLoop
 */
-qclass EventNotifier [dom=NETWORK; arg=QoreEventNotifier* en; ns=Qore; vparent=AbstractPollableIoObjectBase];
+qclass EventNotifier [dom=NETWORK; arg=QoreEventNotifier* en; ns=Qore; vparent=AbstractPollableIoObjectBase; flags=noQoreValues];
 
 //! Creates a new EventNotifier object
 /** @par Example:
