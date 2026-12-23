@@ -211,7 +211,8 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     commit() {
         binary json_data = getJsonData();
         if (exists path) {
-            ProviderOutputStream::writeAll(opener(), json_data);
+            # the destructor does not send complete data again, also if the receiver answers with an error
+            ProviderOutputStream::writeAll(opener(), json_data, sub () { committed = True; });
         } else if (exists output_stream) {
             output_stream.write(json_data);
             output_stream.close();

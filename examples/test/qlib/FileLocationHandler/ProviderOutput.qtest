@@ -94,6 +94,7 @@ string sub moveLink(string root, string name, hash<auto> rec) {
         addTestCase("different threads", \threadTest());
         addTestCase("refused and later records", \recordTest());
         addTestCase("failed outputs", \failedOutputTest());
+        addTestCase("complete data that the receiver refuses are not sent again", \refusedDataTest());
         set_return_value(main());
     }
 
@@ -572,6 +573,40 @@ string sub moveLink(string root, string name, hash<auto> rec) {
         }
     }
 
+    #! The error of the receiver is raised, and dropping the provider does not send the complete data once more
+    /** Without a new call, the receiver gets the data once; a new call sends them again, as the caller asks for it
+    */
+    refusedDataTest() {
+        TestHandler handler();
+        FileLocationHandler::registerHandler("providerrefused", handler);
+        const string Location = "providerrefused://x";
+        handler.io_error = <ExceptionInfo>{"err": "TEST-ERROR", "desc": "refused"};
+        foreach string name in ("json", "yaml", "csv", "fixed") {
+            foreach string call in (name =~ /json|yaml/ ? ("finishCreate", "commit") : ("finishCreate",)) {
+                string label = name + " " + call;
+                TestStream stream();
+                handler.streams = (stream, new TestStream(), new TestStream());
+                handler.opened = 0;
+                AbstractDataProvider p = provider(name, Location);
+                p.createRecord(record(name, ""));
+                assertThrows("TEST-ERROR", "refused", sub () { call_object_method(p, call); }, NOTHING, label);
+                assertEq((1, 1), (handler.opened, stream.closes), label);
+                delete p;
+                assertEq(1, handler.opened, label);
+            }
+        }
+        # a repeated call
+        handler.streams = (new TestStream(), new TestStream(), new TestStream());
+        handler.opened = 0;
+        JsonFileWriteDataProvider p({"path": Location});
+        p.createRecord({"a": "x"});
+        assertThrows("TEST-ERROR", "refused", \p.commit());
+        remove handler.io_error;
+        p.commit();
+        delete p;
+        assertEq(2, handler.opened);
+    }
+
     #! A failed output never looks complete
     failedOutputTest() {
         TestHandler handler();
@@ -701,6 +736,8 @@ class TestHandler inherits AbstractFileLocationHandler {
         list<auto> streams = ();
         int opened = 0;
         *code hook;
+        #! the error of the background output, such as the answer of a server
+        *hash<ExceptionInfo> io_error;
     }
 
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
@@ -709,7 +746,11 @@ class TestHandler inherits AbstractFileLocationHandler {
             hook();
         }
         auto stream = shift streams;
-        return new OutputStreamWrapper(stream instanceof Qore::OutputStream ? stream : stream(), new WaitGroup());
+        OutputStreamWrapper w(stream instanceof Qore::OutputStream ? stream : stream(), new WaitGroup());
+        if (io_error) {
+            w.setIoError(io_error);
+        }
+        return w;
     }
 
     private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
