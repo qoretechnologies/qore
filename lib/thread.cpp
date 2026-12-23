@@ -28271,6 +28271,16 @@ QoreNamespace* get_thread_ns(QoreNamespace &qorens) {
     return Thread;
 }
 
+bool ThreadProgramData::hasThreadData() {
+    AutoLocker al(pslock);
+    for (auto& i : tld_map) {
+        if (!i.second->empty()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void ThreadProgramData::clearAllProgramThreadData(ExceptionSink* xsink) {
     // a destructor run by the release of one family's data can save data in the data of a family that was cleared
     // before, which would survive into the thread's next task (qore#7398): the release repeats until a pass finds no
@@ -28340,6 +28350,8 @@ private:
 */
 template <typename F>
 static void release_values_of_task(ThreadData* td, QoreReleaseBoundScope& bound_scope, F&& release_data) {
+    // called between two tasks or handlers, never by the cleanup of a resource
+    assert(!td->trlist->isPurging());
     for (bool first = true; ; first = false) {
         if (!first) {
             bound_scope.nextPass();
@@ -28379,6 +28391,9 @@ static void release_values_of_task(ThreadData* td, QoreReleaseBoundScope& bound_
             break;
         }
     }
+
+    // the code that the thread runs next did not make the commit that failed (qore#9799)
+    td->failed_commits.clear();
 }
 
 void clear_all_program_thread_local_data() {
@@ -28404,8 +28419,15 @@ void clear_all_program_thread_local_data() {
     release_values_of_task(td, bound_scope, [td](ExceptionSink* xsink) {
         td->tpd->clearAllProgramThreadData(xsink);
     });
-    // the next task of the thread did not make the commit that failed
-    td->failed_commits.clear();
+}
+
+void clear_late_thread_local_data() {
+    ThreadData* td = thread_data.get();
+    // most items leave nothing: this costs one lock and a look at the data of each Program family
+    if (td && (!td->tlvmap.empty() || !td->trlist->empty() || td->trlist->prev || !td->failed_commits.empty()
+            || td->tpd->hasThreadData())) {
+        clear_all_program_thread_local_data();
+    }
 }
 
 void end_signal_thread() {

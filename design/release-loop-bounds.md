@@ -118,7 +118,11 @@ release that meets many existing values, each of which stores one value, counts 
   values, then the thread-local data, then the thread resources. Another round follows if resources were cleaned up, if
   the thread-local data's release raised an exception (whose values are destroyed when it has been reported) or if a
   `thread_local` variable has an entry again; each is a pass. A task that leaves no values and no resources has one
-  round.
+  round. At its end, the failed commits of the thread are forgotten. Code can still run on the thread after it: the
+  signal thread releases a removed handler, and an I/O worker leaves the Program of its item, whose exit handler runs
+  then, and can call the logger. The values are therefore released once more, as an operation
+  with its own bound: `end_signal_thread()` again, and on an I/O worker `clear_late_thread_local_data()`, which does
+  nothing if no value is there. Nothing repeats these calls, so they end as the first one does.
 - `qore_program_private::clearProgramThreadData()`: the entries that have data when the pass starts. Only the clearing
   thread's own entry gets data again while `tclear` is set.
 - `qore_program_private::freeFamilyThreadData()`: swaps the registry.

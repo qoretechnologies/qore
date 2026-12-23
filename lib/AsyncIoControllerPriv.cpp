@@ -5530,6 +5530,14 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                 }
             }
         }
+
+        // the exit handler of the item's Program, the release of the Program and the logger ran after the release of
+        // the item's values: the next item does not find what they stored
+        clear_late_thread_local_data();
+        // the destructors that this runs can fork as well (qore#7579)
+        if (forked_here()) {
+            return;
+        }
     }
 }
 

@@ -766,6 +766,8 @@ void QoreSignalManager::signal_handler_thread() {
             // an exception raised by a destructor while the handler is released is reported here; left in the
             // exception sink, it would prevent the next callback from running
             xsink.handleExceptions();
+            // the next handler does not find what these destructors stored
+            end_signal_thread();
             sl.lock();
             setHandlerIdleUnlocked();
         }

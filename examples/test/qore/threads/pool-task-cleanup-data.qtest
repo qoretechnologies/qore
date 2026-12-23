@@ -19,6 +19,8 @@
     variables: these values are released as well, before the next task starts.  A routine that stores a value each time
     is refused after a number of passes, so that the release ends.  A worker of the AsyncIoController that calls the
     abort() and then the onComplete() of an operation releases the values of abort() before it calls onComplete().
+    The values that the thread exit handler of an operation's Program stores when the worker leaves the Program after a
+    step are released as well.
 
     Each case of pool-task-cleanup-data/cases.q runs in a process of its own, in each execution mode.
 */
@@ -42,6 +44,8 @@ class PoolTaskCleanupDataTest inherits QUnit::Test {
             "own": {"events": ("+own \"own data\" \"own value\"",) + Clean, "errors": ()},
             "left": {"events": Clean, "errors": ()},
             "abort": {"events": Clean, "errors": (), "kinds": ("async",)},
+            "exit-handler-data": {"events": Clean, "errors": (), "kinds": ("async",)},
+            "exit-handler-variable": {"events": Clean, "errors": (), "kinds": ("async",)},
         };
 
         #! the highest number of runs of a routine that stores a value without end

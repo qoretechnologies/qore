@@ -55,7 +55,7 @@
     - Thread-local storage is not persistent in signal handlers; it is deleted after every signal handler is run: the
       data saved with @ref Qore::save_thread_data() "save_thread_data()", the values of @ref thread_local variables and
       the @ref thread_resources "thread resources", which are cleaned up, with the values that their cleanup and the
-      destructors of the deleted values store.
+      destructors of the deleted values store; use a global variable for a value that handlers share.
     - @anchor signal_handler_object_deletion
       An object that a signal handler destroys (with @ref delete "delete", or by releasing its last reference) is
       destroyed as by any other thread, although the signal handling thread has TID 0: while its destructor runs, a

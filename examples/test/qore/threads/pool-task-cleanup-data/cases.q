@@ -4,8 +4,9 @@
 #
 # The cases of pool-task-cleanup-data.qtest: each runs a task and then another one in the same worker thread, which
 # reports what it finds.  In the case "abort", they are the abort() and the onComplete() of an operation, which one
-# worker calls one after the other.  The arguments are the case and the kind of the worker ("pool" or "async").  Lines
-# on stdout: "+pass" for each run of a cleanup routine that stores a value without end, "+..." for other events.
+# worker calls one after the other; in the cases "exit-handler-*", a step and the onComplete() of an operation.  The
+# arguments are the case and the kind of the worker ("pool" or "async").  Lines on stdout: "+pass" for each run of a
+# cleanup routine that stores a value without end, "+..." for other events.
 
 %modern
 %enable-all-warnings
@@ -135,6 +136,49 @@ class CanceledOperation inherits AbstractPollOperation<auto> {
     }
 }
 
+#! the code of the Program of the cases "exit-handler-*": an operation that has one step
+const OperationSource = "%modern
+class StepOperation inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        code on_step;
+        code on_complete;
+        bool done = False;
+    }
+
+    constructor(EventNotifier notifier, code on_step, code on_complete) {
+        self.notifier = notifier;
+        self.on_step = on_step;
+        self.on_complete = on_complete;
+    }
+
+    string getGoal() {
+        return \"done\";
+    }
+
+    string getState() {
+        return done ? \"done\" : \"waiting\";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        on_step();
+        done = True;
+    }
+
+    nothing onComplete(hash<SocketPollResultInfo> result) {
+        on_complete();
+    }
+}
+
+object sub create(EventNotifier notifier, code on_step, code on_complete) {
+    return new StepOperation(notifier, on_step, on_complete);
+}
+";
+
 const Cases = {
     # the cleanup routine saves data
     "data": sub () {
@@ -185,6 +229,11 @@ const Cases = {
     # the value that the cleanup routine gives the variable sets the routine again when it is released
     "renew-variable": sub () {
         set_thread_resource(\renew_variable(), 1);
+    },
+    # the step leaves nothing; the thread exit handler of its Program stores a value when the worker leaves the Program
+    "exit-handler-data": sub () {
+    },
+    "exit-handler-variable": sub () {
     },
     # a task that leaves nothing
     "own": sub () {
@@ -240,6 +289,28 @@ if (kind == "pool") {
     AsyncIoController::cancelByOwner(owner);
     tid = q.get();
     found = q.get();
+} else if (name =~ /^exit-handler-/) {
+    AsyncIoController::setMaxCallbackWorkers(1);
+    Program p(PO_NEW_STYLE);
+    p.parse(OperationSource, "operation");
+    EventNotifier notifier();
+    object op = p.callFunction("create", notifier, first, next_task);
+    p.setThreadEntryHandler(NOTHING, sub (auto arg) {
+        if (name == "exit-handler-data") {
+            save_thread_data("left", "data of the exit handler");
+        } else {
+            tl = "value of the exit handler";
+        }
+    });
+    AsyncIoController::submit(<SocketPollOperationInfo>{
+        "sock": notifier,
+        "spop": op,
+        "owner": sprintf("pool-task-cleanup-data-%d", getpid()),
+        "to": -1s,
+    });
+    tid = q.get();
+    found = q.get();
+    p.setThreadEntryHandler();
 } else {
     # one callback worker, which runs the next callback after the release of the values of the first one
     AsyncIoController::setMaxCallbackWorkers(1);

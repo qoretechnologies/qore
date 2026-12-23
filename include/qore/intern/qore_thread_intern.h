@@ -6341,6 +6341,12 @@ DLLLOCAL int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const cha
 */
 DLLLOCAL void clear_all_program_thread_local_data();
 
+//! Releases the values stored after clear_all_program_thread_local_data(), if there are any
+/** For a worker that can run %Qore code once more before its next task: a thread exit handler, the destructors of a
+    Program that is released, or a logger.  The next task then does not find the values that this code stored.
+*/
+DLLLOCAL void clear_late_thread_local_data();
+
 //! Checks that the code of the current Program can save thread-local data
 /** While the thread releases values, the code of a Program that saved values in too many passes of the release cannot
     save more (see QoreReleaseBound).
@@ -9635,6 +9641,9 @@ public:
    }
 #endif
    DLLLOCAL bool canRunDebugCallbacks() const;
+
+   //! Returns true if the thread has thread-local data in a Program family
+   DLLLOCAL bool hasThreadData();
 
    //! Clears the thread's thread-local data in all Program families without unregistering the thread
    /** Clears the thread-local hash (tld) of each Program family this thread has data in.  Unlike del(), this does

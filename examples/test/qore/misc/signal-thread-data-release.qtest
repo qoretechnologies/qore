@@ -8,6 +8,10 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
 %exec-class SignalThreadDataReleaseTest
 
 thread_local auto tl;
@@ -78,7 +82,9 @@ sub assign_saver(auto arg) {
 #! A signal handler finds no thread data and no thread_local value of the handler that ran before it
 /** The signal handling thread runs all handlers.  After each one it releases the thread_local values, the thread-local
     data and the thread resources, with the values that the cleanup of the resources, the destructors of the values and
-    those of the values of the exceptions store.
+    those of the values of the exceptions store.  A handler that is removed while it runs is released after that, with
+    the values that its closure captured: what their destructors store is released as well.  A commit that failed in a
+    handler does not count for the next one.
 */
 class SignalThreadDataReleaseTest inherits QUnit::Test {
     public {
@@ -117,8 +123,63 @@ class SignalThreadDataReleaseTest inherits QUnit::Test {
         }
         addTestCase("a cleanup routine whose data sets it again ends", \renewTest(), False);
         addTestCase("a cleanup routine whose variable sets it again ends", \renewTest(), True);
+        addTestCase("data saved by the destructor of an object of a removed handler", \removedTest());
+%ifndef NoDbiTest
+        addTestCase("a commit that failed in the handler", \commitTest());
+%endif
         set_return_value(main());
     }
+
+    removedTest() {
+        Queue q();
+        setRemovedHandler(q);
+        kill(getpid(), SIGUSR1);
+        assertTrue(q.get(30s), "the first handler ran");
+        # the next signal is handled after the release of the first handler
+        set_signal_handler(SIGUSR2, sub (int sig) {
+            q.push({"data": get_thread_data("left")});
+        });
+        on_exit remove_signal_handler(SIGUSR2);
+        kill(getpid(), SIGUSR2);
+        assertEq({"data": NOTHING}, q.get(60s), "the next handler");
+    }
+
+    #! sets a handler that removes itself; only its closure holds the object that saves data when it is destroyed
+    private setRemovedHandler(Queue q) {
+        if (!HAVE_SIGNAL_HANDLING) {
+            testSkip("signal handling is not available (disabled with -b or on this platform)");
+        }
+        SignalDataSaver saver();
+        set_signal_handler(SIGUSR1, sub (int sig) {
+            remove_signal_handler(SIGUSR1);
+            q.push(exists saver);
+        });
+    }
+
+%ifndef NoDbiTest
+    commitTest() {
+        if (!HAVE_SIGNAL_HANDLING) {
+            testSkip("signal handling is not available (disabled with -b or on this platform)");
+        }
+        Datasource ds({"type": "dbitest", "user": "u", "pass": "p", "db": "d", "options": {"fault": "commit"}});
+        Queue q();
+        set_signal_handler(SIGUSR1, sub (int sig) {
+            try {
+                ds.commit();
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        });
+        on_exit remove_signal_handler(SIGUSR1);
+        # each handler gets the error of its own commit; one that repeated the failed commit would get
+        # DATASOURCE-COMMIT-ERROR
+        for (int i = 1; i <= 2; ++i) {
+            kill(getpid(), SIGUSR1);
+            assertEq("DBI-TEST-COMMIT-ERROR", q.get(60s), "handler " + i);
+        }
+    }
+%endif
 
     releaseTest(code first) {
         checkNext(first);
