@@ -459,6 +459,10 @@ auto v = t.getDefaultValue();
         if (!new_fields) {
             return self;
         }
+        # the fields are made, and for a frozen type shared and checked (qore#7728), before the type is changed, so
+        # that a refusal leaves it as it was (qore#8992)
+        hash<string, QoreDataField> new_field_map = {};
+        hash<string, bool> new_field_names = {};
         foreach hash<auto> i in (new_fields.pairIterator()) {
             if (fields{i.key}) {
                 throw "ADD-QORE-FIELDS-ERROR", sprintf("field %y already exists in hash %y", i.key, name);
@@ -476,6 +480,22 @@ auto v = t.getDefaultValue();
             on_error rethrow $1.err, sprintf("%s (while adding field %y to type %y from hash: %y)", $1.desc, i.key,
                 name, field_desc);
             QoreDataField field(field_desc);
+            # the fields are added only once all are made: a field whose name is that of a field of the type, or of
+            # another field of the call, is refused before the type is changed
+            string field_name = field.getName();
+            if (fields{field_name} || new_field_names{field_name}) {
+                throw "ADD-QORE-FIELDS-ERROR", sprintf("field %y already exists in hash %y", field_name, name);
+            }
+            new_field_names{field_name} = True;
+            if (frozen) {
+                freezeHeld(field);
+            }
+            new_field_map{i.key} = field;
+        }
+        foreach hash<auto> i in (new_field_map.pairIterator()) {
+            QoreDataField field = i.value;
+            on_error rethrow $1.err, sprintf("%s (while adding field %y to type %y from hash)", $1.desc, i.key,
+                name);
             addFieldIntern(field);
 
             if (exists (auto fv = field.getDefaultValue())) {
@@ -584,6 +604,11 @@ response.setFieldList((id_field, name_field));
     */
     HashDataType setFieldList(list<AbstractDataField> fields) {
         checkChange("fields");
+        # the fields of a frozen type are shared as well (qore#7728), and are checked before the type is changed, so
+        # that a refusal leaves it as it was (qore#8992)
+        if (frozen) {
+            map freezeHeld($1), fields;
+        }
         self.fields = {};
         remove default_value;
         default_value_needs_check = False;

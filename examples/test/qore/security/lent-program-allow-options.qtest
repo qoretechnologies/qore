@@ -23,7 +23,10 @@
 #! host unless every borrower in the lent-call chain allows them (qore#9559); a borrower that may read external
 #! information but does not hold the DEBUGGER domain gets a debugger-only record in a call of a host that allows the
 #! debugger, which decides only the host's debugger, also in the threads that the call starts and in nested calls,
-#! and the ProgramControl getters that return a source label or a path are refused in a lent call (qore#8782)
+#! and the ProgramControl getters that return a source label or a path are refused in a lent call (qore#8782); the
+#! ProgramControl operations are refused to module code in a call with a debugger-only record of a sandboxed borrower,
+#! which is refused them when it calls a module that makes them by name directly, but not of another borrower
+#! (qore#9624)
 class LentProgramAllowOptionsTest inherits QUnit::Test {
     private {
         const BaseOpts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
@@ -239,6 +242,7 @@ public auto sub pcCall(int id, string method) {
         ProgramControl pc = ProgramControl::resolveProgramId(id);
         switch (method) {
             case \"getGlobalVars\": return pc.getGlobalVars();
+            case \"getGlobalVariable\": return pc.getGlobalVariable(\"g\");
             case \"getDefine\": return pc.getDefine(\"LENT_DBG_8782\");
             case \"getAllDefines\": return pc.getAllDefines();
             case \"getSourceFileNames\": return pc.getSourceFileNames();
@@ -247,8 +251,46 @@ public auto sub pcCall(int id, string method) {
             case \"getScriptPath\": return pc.getScriptPath();
             case \"getSourceLabels\": return pc.getSourceLabels();
             case \"getStatementIdInfo\": return pc.getStatementIdInfo(pc.getStatementIds()[0]);
+            case \"createEvalProgram\": return pc.createEvalProgram().getProgramId() > 0 ? \"created\" : \"none\";
+            case \"setGlobalVarValue\": pc.setGlobalVarValue(\"g\", \"lent-set\"); return \"set\";
         }
         throw \"UNKNOWN-METHOD\", method;
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+#! calls pcCall() in an AsyncIoController timer that the module code adds: module code of work handed on, which
+#! makes no further lent call (qore#9624)
+public auto sub timerPcCall(int id, string method) {
+    Queue q();
+    AsyncIoController::addTimerDelay(1ms, sub () { q.push(pcCall(id, method)); });
+    return q.get(30s);
+}
+
+#! calls pcCall() in a thread that the module code starts (qore#9624)
+public auto sub bgPcCall(int id, string method) {
+    Queue q();
+    background q.push(pcCall(id, method));
+    return q.get(30s);
+}
+
+#! returns the description of the exception that ProgramControl::createEvalProgram() raises, else \"created\"
+public string sub pcCreateDesc(int id) {
+    try {
+        ProgramControl pc = ProgramControl::resolveProgramId(id);
+        pc.createEvalProgram();
+        return \"created\";
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+
+#! resolves the Program with the given ID with a call by name, whose DEBUGGER domain is decided for the caller
+public string sub pcResolveByName(int id) {
+    try {
+        ProgramControl pc = call_static_method(\"ProgramControl\", \"resolveProgramId\", id);
+        return sprintf(\"resolved %d\", pc.getProgramId());
     } catch (hash<ExceptionInfo> ex) {
         return err(ex);
     }
@@ -470,6 +512,32 @@ auto sub pc_call(int id, string method) {
     return LentDbgOnly8782::pcCall(id, method);
 }
 
+string sub pc_create_desc(int id) {
+    return LentDbgOnly8782::pcCreateDesc(id);
+}
+
+auto sub bg_pc_call(int id, string method) {
+    Queue q();
+    background q.push(LentDbgOnly8782::pcCall(id, method));
+    return q.get();
+}
+
+# the module's code in a timer that the host's code adds (a closure of the host; qore#9624)
+auto sub timer_pc_call(int id, string method) {
+    Queue q();
+    AsyncIoController::addTimerDelay(1ms, sub () { q.push(LentDbgOnly8782::pcCall(id, method)); });
+    return q.get(30s);
+}
+
+# a timer and a thread that the module's code hands its own code to (qore#9624)
+auto sub mod_timer_pc_call(int id, string method) {
+    return LentDbgOnly8782::timerPcCall(id, method);
+}
+
+auto sub mod_bg_pc_call(int id, string method) {
+    return LentDbgOnly8782::bgPcCall(id, method);
+}
+
 Program sub make_prog(int opts) {
     return new Program(opts, True);
 }
@@ -647,6 +715,9 @@ ParseOptions sub grandchild(int opts, bool independent) {
             \testDebuggerOnlyNested());
         addTestCase("a sandboxed borrower is refused the host's debugger in a lent call (qore#8782)",
             \testDebuggerOnlySandboxed());
+        addTestCase("module code in a call with a debugger-only record of a sandboxed borrower is refused the "
+            "ProgramControl operations, as the borrower calling the module directly is by name (qore#9624)",
+            \testDebuggerOnlySandboxedProgramControl());
         addTestCase("a borrower that is only locked or only sandboxed is refused the host's debugger in a process "
             "with no restricting option (qore#8782)", \testDebuggerLackWithoutRestrictions());
         addTestCase("module threads: trusted ones keep the host's debugger, ones started by restricted code do not "
@@ -1163,8 +1234,10 @@ hash<auto> sub make_own(int req) {
             assertTrue(info.may_read, label + ": the host's code may read external information in the call");
             assertEq(hostname, info.hostname, label + ": gethostname() answers for the host in the call");
             # the ProgramControl operations that a call for a borrower restricted from external information refuses
-            # are not refused in a call with a debugger-only record (module code, which the DEBUGGER domain of the
-            # call does not decide, makes them)
+            # are not refused in a call with a debugger-only record of a borrower that is not sandboxed (module code,
+            # which the DEBUGGER domain of the call does not decide, makes them): such a borrower may call the module
+            # that makes them directly as well (qore#9624; for a sandboxed borrower, see
+            # testDebuggerOnlySandboxedProgramControl())
             auto gv = b.callFunction("call_host", h, "pc_call", (id, "getGlobalVars"));
             assertEq("hash", gv.type(), sprintf("%s: getGlobalVars() works in the call: %y", label, gv));
             assertEq(DbgDefineValue, b.callFunction("call_host", h, "pc_call", (id, "getDefine")),
@@ -1177,6 +1250,15 @@ hash<auto> sub make_own(int req) {
             assertEq("hash", files.type(), sprintf("%s: getSourceFileNames() works in the call: %y", label, files));
             assertEq(DbgScriptPath, b.callFunction("call_host", h, "pc_call", (id, "getScriptPath")),
                 label + ": getScriptPath() works in the call");
+            assertEq("created", b.callFunction("call_host", h, "pc_call", (id, "createEvalProgram")),
+                label + ": createEvalProgram() works in the call");
+            assertEq("set", b.callFunction("call_host", h, "pc_call", (id, "setGlobalVarValue")),
+                label + ": setGlobalVarValue() works in the call");
+            # and in the work that the call hands on (no over-refusal of the carried flag)
+            foreach string f in (("bg_pc_call", "timer_pc_call", "mod_timer_pc_call", "mod_bg_pc_call")) {
+                assertEq("set", b.callFunction("call_host", h, f, (id, "setGlobalVarValue")),
+                    sprintf("%s: setGlobalVarValue() works in the work of %s()", label, f));
+            }
         }
     }
 
@@ -1290,6 +1372,76 @@ hash<auto> sub make_own(int req) {
         Program x = b.callFunction("call_host", h, "make_prog", PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
         assertFalse(x.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
             "sandboxed: a Program created in the call does not get PO_ALLOW_DEBUGGER");
+    }
+
+    #! a sandboxed borrower that does not hold the DEBUGGER domain is refused the ProgramControl operations when it
+    #! calls a module that makes them by name directly; in a call of a host that allows the debugger, whose code calls
+    #! that module, it has a debugger-only record, under which the module code is refused them as well, also in a
+    #! nested call, in a thread that the call starts and through a reference that the host gives it (qore#9624)
+    testDebuggerOnlySandboxedProgramControl() {
+        Program h = getDbgHost();
+        int id = getDbgTargetId();
+        string hostname = gethostname();
+        Program b = makeDbgBorrower(BaseOpts, False, "sandboxed_pc", True);
+        # a value of the target's global variable that no call of this case sets
+        dbg_target.getProgram().setGlobalVarValue("g", "sandboxed-orig");
+        assertFalse(b.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), "the borrower has no PO_ALLOW_DEBUGGER");
+        # the call needs no record of a borrower restricted from external information: the host's code answers as the
+        # host, and an operation that does not give a Program is not refused (no over-refusal)
+        hash<auto> info = b.callFunction("call_host", h, "ext_info");
+        assertTrue(info.may_read, "sandboxed: the host's code may read external information in the call");
+        assertEq(hostname, info.hostname, "sandboxed: gethostname() answers for the host in the call");
+        # the borrower calls the module directly: a builtin that the module calls by name is refused by the DEBUGGER
+        # domain (a call whose variant was fixed when the module was parsed is checked against the caller for the
+        # external-information domain only, so the module that trusted code gives it is that code's grant); the
+        # test's trusted code loads the module (loaded already by the host) into the borrower by its path
+        b.loadModule(dbg_mod_dir.path + "/LentDbgOnly8782.qm");
+        assertEq(DebuggerRefused, b.callFunction("call_ref",
+            b.callFunction("get_call_reference", "LentDbgOnly8782::pcResolveByName"), id),
+            "sandboxed: ProgramControl::resolveProgramId() called by name is refused to the module called directly");
+        list<auto> methods = ("createEvalProgram", "setGlobalVarValue", "getAllDefines", "getDefine",
+            "getGlobalVars", "getGlobalVariable", "getScriptPath", "getScriptDir", "getScriptName",
+            "getSourceFileNames", "getSourceLabels", "getStatementIdInfo");
+        # the same module, called by the host's code in a call for the borrower: refused as well
+        Program h2 = getDbgHost2();
+        code ref = b.callFunction("get_ref", h, "pc_call");
+        foreach string m in (methods) {
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "pc_call", (id, m)),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in the call", m));
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "nested", (h2, "pc_call", (id, m))),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in a nested call", m));
+            # work handed on whose code makes no further lent call gets no new decision: it is refused by the flag
+            # that it carries (a timer has both carriers, so these rows check the carried record that feeds both, not
+            # each carrier alone); the timers come before the threads, whose carrier is only the runtime options, so
+            # that the loss of a timer's carriers fails at a timer row
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "timer_pc_call", (id, m)),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in a timer of the host's code", m));
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "mod_timer_pc_call", (id, m)),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in a timer of the module's code",
+                    m));
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "bg_pc_call", (id, m)),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in a thread started in the call",
+                    m));
+            assertEq("PROGRAM-ERROR", b.callFunction("call_host", h, "mod_bg_pc_call", (id, m)),
+                sprintf("sandboxed: ProgramControl::%s() is refused to module code in a thread of the module's code",
+                    m));
+            # a reference that the host's Program object gives the borrower carries the record, also when trusted code
+            # calls it
+            assertEq("PROGRAM-ERROR", ref(id, m),
+                sprintf("sandboxed: ProgramControl::%s() is refused through a reference from "
+                    "Program::getCallReference()", m));
+        }
+        # the refusal is the one of the record of a sandboxed borrower, not another error of the same code
+        assertRegex("^PROGRAM-ERROR: cannot call ProgramControl::createEvalProgram\\(\\) in a call of a Program for "
+            "sandboxed code that does not hold the DEBUGGER domain", b.callFunction("call_host", h, "pc_create_desc",
+            id), "sandboxed: the refusal names the sandboxed code without the DEBUGGER domain");
+        # the target's global variable was not changed by any of the calls
+        assertEq("sandboxed-orig", dbg_target.callFunction("get_g"),
+            "sandboxed: the target's global variable is unchanged");
+        # outside of a lent call, the host's code makes them
+        assertEq(DbgDefineValue, h.callFunction("pc_call", id, "getDefine"), "getDefine() outside of a lent call");
+        assertEq("created", h.callFunction("pc_call", id, "createEvalProgram"),
+            "createEvalProgram() outside of a lent call");
     }
 
     testDebuggerLackWithoutRestrictions() {
@@ -1516,6 +1668,14 @@ hash<auto> sub make_own(int req) {
         assertThrows("OPTIONS-LOCKED", sub () {
             x.setParseOptions(PO_ALLOW_DEBUGGER);
         }, NOTHING, "PO_ALLOW_DEBUGGER still cannot be set");
+        # nor does it regain the DEBUGGER domain through the Programs that it creates: with options that are not
+        # locked otherwise, an independent Program that its code creates does not get PO_ALLOW_DEBUGGER either
+        # (qore_program_private_base::po_debugger_locked in createsUnrestrictedPrograms())
+        x.parse(DbgBorrowerCode + CreatedProgramCode, "created_independent_host");
+        ParseOptions gc = x.callFunction("grandchild", PO_NEW_STYLE | PO_ALLOW_DEBUGGER, True);
+        assertFalse(gc.hasAny(PO_ALLOW_DEBUGGER),
+            "an independent Program that the Program created in the debugger-only call creates does not get "
+            "PO_ALLOW_DEBUGGER");
     }
 
     testDebuggerTenantHost() {

@@ -31,7 +31,7 @@
 %requires json
 
 module GeminiBodyShape {
-    version = "1.1";
+    version = "1.2";
     desc = "Shared Gemini generateContent wire format: request/response shapers "
         "plus the common AbstractGeminiModelProvider base — shared between the "
         "native GeminiRestClient provider and the Vertex AI Gemini-on-Vertex "
@@ -253,6 +253,10 @@ try {
     Gemini and Vertex AI streaming calls now report an incomplete response when the stream ends without
     a model completion or safety-block verdict. Partial output is no longer reported as a successful completion.
 
+
+    @section geminibodyshape_v1_2 GeminiBodyShape v1.2
+    - merged user turns place non-\c functionResponse parts before \c functionResponse parts so no part follows a
+      \c functionResponse part, as required by Vertex AI (see @ref GeminiBodyShape::shapeChatRequest())
 
     @section geminibodyshape_v1_1 GeminiBodyShape v1.1
     - Gemini Helium supports thinking levels from \c MINIMAL through \c XHIGH
@@ -1975,8 +1979,9 @@ public hash<auto> sub shapeChatBody(list<hash<QoreLlmUtils::ChatMessage>> messag
     shaper recovers it from the preceding call's stable id.  Gemini requires the roles of the turns to alternate,
     so consecutive messages that map to the same role (\c user and \c tool messages, or \c assistant messages) are
     sent as one turn with their parts in order, except that the \c functionResponse parts of a merged user turn
-    come first; a user message that follows tool results joins the turn of the \c functionResponse parts, after
-    them.  When the content parts of a message give no part, its text content is sent.
+    come last, in their order, after any other parts in their order (Vertex AI rejects any part after a
+    \c functionResponse part in a user turn with HTTP 400).  When the content parts of a message give no part, its
+    text content is sent.
 
     @par Example
     An operations assistant can request service status and alert details in
@@ -2160,9 +2165,10 @@ public hash<GeminiChatRequest> sub shapeChatRequest(list<hash<QoreLlmUtils::Chat
 #! Adds a turn with the given role and parts to the contents of a request
 /** Gemini requires the roles of the turns to alternate between \c user and \c model, so parts for the role of the
     last turn are added to that turn, after its parts: a user message that follows tool results, for example, joins
-    the user turn of the \c functionResponse parts.  The \c functionResponse parts of a merged user turn come
-    first, in their order, followed by its other parts in their order.  An empty turn gets a single empty text
-    part, which is dropped when parts are added to the turn.
+    the user turn of the \c functionResponse parts.  The \c functionResponse parts of a merged user turn come last,
+    in their order, after its other parts in their order, because Vertex AI rejects any part after a
+    \c functionResponse part in a user turn (HTTP 400).  An empty turn gets a single empty text part, which is
+    dropped when parts are added to the turn.
 */
 sub appendContent(reference<list<hash<auto>>> contents, string role, list<hash<auto>> parts) {
     int last = contents.size() - 1;
@@ -2183,10 +2189,11 @@ sub appendContent(reference<list<hash<auto>>> contents, string role, list<hash<a
         last_parts += parts;
     }
     if (role == "user") {
-        # the function responses first, then the other parts, each in their order
+        # non-functionResponse parts first, then functionResponse parts, each in their order;
+        # Vertex AI rejects a user turn that has any part after a functionResponse part (HTTP 400)
         list<hash<auto>> responses = select last_parts, exists $1.functionResponse;
         if (responses) {
-            last_parts = responses + select last_parts, !exists $1.functionResponse;
+            last_parts = (select last_parts, !exists $1.functionResponse) + responses;
         }
     }
     contents[last].parts = last_parts;

@@ -9837,30 +9837,25 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
     // between closures is dereferenced whenever one of them goes out of scope.  The frame's real reference is never
     // released here, as it is the last real reference.
     int fast = tryFastDeref(real);
-    if (fast > 0) {
+    if (__builtin_expect(fast > 0, 1)) {
         return;
     }
 
-    // Keep the variable ALLOCATED for the duration of the call, as qore_object_private::customDeref() does for an
-    // object.  This dereference has already released its own reference, and a scan started here holds references on
-    // the graph it walks and releases them when it ends (RSetHelper::releaseHeld(), called from ~RSetHelper inside
-    // the loop below).  When another thread has meanwhile released the variable's other references - a closure
-    // that captured it and ran on a handler thread, for example - releasing them dereferences this very variable on
-    // this thread: its last reference goes away, it is deleted, its last weak reference goes away, and its memory is
-    // freed while this frame still uses its lock.  RObject::derefDone() does not wait for a dereference that this
-    // thread owns (it would wait for itself), so nothing else stops that.  A weak reference does not keep the
-    // variable alive, only allocated, so this changes nothing about when its value is released.
-    // If an earlier dereference queued objects on the DGC OOM retry list, drain it once this dereference finishes
-    // releasing all locks and helpers (qore#9057)
-    bool drain_dgc_retry = qore_dgc_retry_count.load(std::memory_order_relaxed) != 0;
-    ON_BLOCK_EXIT([&]() {
-        if (drain_dgc_retry) {
-            qore_dgc_drain_retry_list(xsink);
-        }
-    });
+    derefSlow(xsink, real, fast);
+}
 
-    tRef();
-    ON_BLOCK_EXIT_OBJ(*static_cast<RObject*>(this), &RObject::tDeref);
+void ClosureVarValue::derefSlow(ExceptionSink* xsink, bool real, int fast) {
+    // Keep the variable ALLOCATED for the duration of the call, as qore_object_private::customDeref() does for an
+    // object, and drain the DGC OOM retry list afterwards if an earlier dereference queued entries on it
+    // (qore#9057, qore#9629).  This dereference has already released its own reference, and a scan started here holds
+    // references on the graph it walks and releases them when it ends (RSetHelper::releaseHeld(), called from
+    // ~RSetHelper inside the loop below).  When another thread has meanwhile released the variable's other references
+    // - a closure that captured it and ran on a handler thread, for example - releasing them dereferences this very
+    // variable on this thread: its last reference goes away, it is deleted, its last weak reference goes away, and its
+    // memory is freed while this frame still uses its lock.  RObject::derefDone() does not wait for a dereference that
+    // this thread owns (it would wait for itself), so nothing else stops that.  A weak reference does not keep the
+    // variable alive, only allocated, so this changes nothing about when its value is released.
+    RObjectDerefGuard deref_guard(static_cast<RObject*>(this), xsink);
 
     RSetDerefHelper cycle_cleanup(xsink);
     int ref_copy;
@@ -10034,8 +10029,13 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
     }
 
     if (do_del) {
-        // first invalidate any rset
-        removeInvalidateRSet();
+        // first invalidate any rset; the deletion of a variable in a valid recursive set rechecks the set's other
+        // members, in a function of its own, so that the deletion of any other variable runs the instructions that it
+        // ran before (qore#9077)
+        if (!removeInvalidateRSetIfNotValid()) [[unlikely]] {
+            deleteInValidSet(xsink, ref_copy, cycle_cleanup);
+            return;
+        }
         // the deletion releases a weak reference that keeps the variable allocated until it is made, as it can be
         // deferred: when this was the last reference, the initial weak reference, after whose release the variable
         // is deleted when no other weak reference remains (one held by an LValueHelper or by the watch of a
@@ -10049,6 +10049,25 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
         // now delete the value which should cause the entire chain to be destroyed
         deleteOrDefer(xsink, cycle_cleanup);
     }
+}
+
+void ClosureVarValue::deleteInValidSet(ExceptionSink* xsink, int ref_copy, RSetDerefHelper& cycle_cleanup) {
+    // the other members of the set are rechecked once the value is released (see RSetOrphans); the set can have been
+    // invalidated by another thread since removeInvalidateRSetIfNotValid() found it valid, in which case nothing is
+    // kept
+    RSetOrphans orphans;
+    removeInvalidateRSet(orphans);
+    // as in deref()
+    if (ref_copy) {
+        tRef();
+    } else {
+        printd(QORE_DEBUG_OBJ_REFS, "ClosureVarValue::deleteInValidSet() this: %p deleting\n", this);
+    }
+    deleteOrDefer(xsink, cycle_cleanup);
+    // a member held through the value has a reference from outside the remaining set while the value is not
+    // released, as when the deletion is deferred to an enclosing deletion loop, and is not rechecked here: the
+    // release of the value dereferences it, or it is rescanned by its next dereference, as without a recheck
+    orphans.recheck(xsink);
 }
 
 bool ClosureVarValue::scanMembers(RSetHelper& rsh) {

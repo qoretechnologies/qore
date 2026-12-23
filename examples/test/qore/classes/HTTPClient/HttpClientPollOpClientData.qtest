@@ -1,0 +1,1406 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTPClient poll operations and TLS hand-over over loopback sockets, with several threads
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A poll operation of an HTTPClient keeps its client's data until it ends (qore#9663): the client can be deleted at any
+    time.  The tests also check that the deletion closes the client's connections at once, however long the operation
+    lives.
+
+    Run this test with valgrind or an AddressSanitizer build to check the lifetime of the data: an operation that uses
+    its client's data too late can give the right results in a plain run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+%requires ../../../RawHttp2TestServer.qm
+
+%exec-class HttpClientPollOpClientDataTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! A timeout that must not end a wait of the test: longer than the guard, for the requests that only a disconnect or a
+#! deletion may end and for the reads of the servers that wait for the end of a connection, so that no timeout ends one
+const NoTimeout = 10m;
+
+#! The bound on a wait for the end of a connection: shorter than NoTimeout, and than the 60 seconds after which the
+#! client closes an idle connection itself
+const CloseGuard = 30s;
+
+#! Answers a request for the path that arm() returned once it is released, and anything else at once
+class SlowHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        *Counter entered;
+        *Counter gate;
+        #! the path of the request that is expected, without the leading slash; empty once it has arrived
+        string expected;
+        #! the number of the paths returned
+        int serial = 0;
+        #! the paths of the requests that arrived later than expected, or twice
+        list<string> late = ();
+        int posts = 0;
+    }
+
+    #! expects a request, and returns the path for it, which no other request has
+    string arm() {
+        # a request that still waits is not left waiting
+        release();
+        AutoLock al(m);
+        entered = new Counter(1);
+        gate = new Counter(1);
+        expected = "slow-" + ++serial;
+        return "/" + expected;
+    }
+
+    release() {
+        *Counter g;
+        {
+            AutoLock al(m);
+            g = remove gate;
+        }
+        if (g) {
+            g.dec();
+        }
+    }
+
+    #! waits for the request that arm() expects, which can have arrived before this call
+    int waitEntered() {
+        *Counter e;
+        {
+            AutoLock al(m);
+            e = entered;
+        }
+        return e ? e.waitForZero(HangGuard) : -1;
+    }
+
+    #! returns the paths of the requests that were not expected: of an earlier arm(), or a second one of the last
+    list<string> getLate() {
+        AutoLock al(m);
+        return late;
+    }
+
+    int getPosts() {
+        AutoLock al(m);
+        return posts;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *Counter e;
+        *Counter g;
+        {
+            AutoLock al(m);
+            if (hdr.method == "POST") {
+                ++posts;
+            }
+            if (*string path = (hdr.path =~ x/(slow.*)/)[0]) {
+                if (path == expected) {
+                    expected = "";
+                    # it stays for waitEntered(), which can be called later
+                    e = entered;
+                    g = gate;
+                } else {
+                    late += path;
+                }
+            }
+        }
+        if (e) {
+            e.dec();
+        }
+        if (g) {
+            g.waitForZero(HangGuard);
+        }
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+#! A server for one connection that never answers; it reports when the client has closed the connection
+class SilentServer {
+    public {
+        int port;
+        Counter accepted(1);
+        Counter closed(1);
+    }
+
+    private {
+        Socket listener();
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background serve();
+    }
+
+    stop() {
+        listener.close();
+        closed.waitForZero(CloseGuard);
+    }
+
+    private serve() {
+        on_exit closed.dec();
+        try {
+            Socket conn = listener.accept(HangGuard);
+            accepted.dec();
+            # the data that the client sends is dropped; the read ends when the client closes the connection
+            while (True) {
+                conn.recv(1, NoTimeout);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+}
+
+#! Runs code in its destructor
+class DestroyHook {
+    public {
+        *code on_destroy;
+    }
+
+    destructor() {
+        if (on_destroy) {
+            on_destroy();
+        }
+    }
+}
+
+#! The destructor of DestroyHook runs after the HTTPClient's own and before the object is marked as deleted
+class HookedClient inherits DestroyHook, HTTPClient {
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+    }
+}
+
+#! Its construction fails after it started a poll operation, which outlives it
+class FailedClient inherits HTTPClient {
+    constructor(hash<auto> opts, code started) : HTTPClient(opts) {
+        started(startPollSendRecv("GET", "/x"));
+        throw "FAILED-CLIENT";
+    }
+}
+
+#! Holds an operation of its own in a member
+class OwnOpClient inherits HTTPClient {
+    public {
+        *AbstractPollOperation op;
+    }
+
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+    }
+}
+
+#! An operation that a thread polls, held in the hand-over of its connection
+class HeldPoll {
+    public {
+        *AbstractPollOperation op;
+        string result;
+        Counter done(1);
+        Counter release(1);
+    }
+}
+
+#! Forwards one connection to a server, after \c go has reached zero
+/** The client's connect succeeds at once, and its TLS handshake cannot begin before */
+class HeldRelay {
+    public {
+        int port;
+        Counter go(1);
+    }
+
+    private {
+        Socket listener();
+        Counter running(1);
+    }
+
+    constructor(int target) {
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background serve(target);
+    }
+
+    stop() {
+        listener.close();
+        if (go.getCount()) {
+            go.dec();
+        }
+        running.waitForZero(HangGuard);
+    }
+
+    private serve(int target) {
+        on_exit running.dec();
+        try {
+            Socket client = listener.accept(HangGuard);
+            go.waitForZero(HangGuard);
+            Socket server();
+            server.connect("127.0.0.1:" + target, HangGuard);
+            running.inc();
+            background forward(server, client);
+            forward(client, server, False);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    private forward(Socket from, Socket to, bool counted = True) {
+        on_exit if (counted) {
+            running.dec();
+        }
+        try {
+            while (True) {
+                # what is available: a byte at a time makes the handshake of a slow process (helgrind) take longer than
+                # the client's connect timeout
+                binary data = from.recvBinary(0, NoTimeout);
+                if (!data) {
+                    break;
+                }
+                to.send(data);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        # the other direction ends as well
+        from.close();
+        to.close();
+    }
+}
+
+class HttpClientPollOpClientDataTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        SlowHandler handler();
+        int tls_port;
+        #! the options of a client for each protocol
+        hash<auto> clients;
+
+        #! the kinds of unfinished operations; see unfinished()
+        const OpTypes = ("inflight", "stream", "completed", "connecting", "connect", "connected");
+        #! the attempts of testDisconnectDuringRedirectHandOver()
+        const Attempts = 50;
+        const Methods = ("goalReached", "getState", "getGoal", "getOutput", "abort", "continuePoll", "release");
+    }
+
+    constructor() : Test("HttpClientPollOpClientDataTest", "1.0") {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        server.setHandler("slow", "", NOTHING, handler);
+        server.setDefaultHandler("slow", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        tls_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        hash<auto> tls = {
+            "url": "https://127.0.0.1:" + tls_port,
+            "ssl_verify_cert": False,
+            "timeout": 30s,
+            "connect_timeout": 30s,
+        };
+        clients = {
+            "h1": {"url": "http://127.0.0.1:" + port, "timeout": 30s, "ssl_verify_cert": False},
+            "h2": tls + {"http_version": "2.0", "http3_mode": "disabled"},
+            "h3": tls + {"http3_mode": "required"},
+            "alpn": tls + {"http_version": "auto", "http3_mode": "disabled"},
+        };
+
+        addTestCase("every method of an operation whose client is deleted", \testDeletedClient());
+        addTestCase("an operation polled while its client is being destroyed", \testPollInDestructor());
+        addTestCase("a client deleted during a poll of another thread", \testDeleteDuringPoll());
+        addTestCase("a client deleted while a poll takes the response", \testDeleteDuringResponse());
+        addTestCase("a client deleted while another thread calls goalReached()", \testDeleteDuringGoalReached());
+        addTestCase("stress: goalReached() beside the deletion of the client", \testStressGoalReached());
+        addTestCase("a client deleted while a redirect is followed", \testDeleteDuringRedirectAcquire());
+        addTestCase("a client deleted while a callback worker follows a redirect", \testDeleteDuringRedirectTask());
+        addTestCase("a client whose last reference is released by a poll", \testLastReferenceInPoll());
+        addTestCase("a client whose last reference is released by a request", \testLastReferenceInRequest());
+        addTestCase("an operation released last on another thread", \testReleaseOnOtherThread());
+        addTestCase("a deleted client closes its connections at once", \testConnectionClosedAtOnce());
+        addTestCase("a deleted client closes its HTTP/2 connection at once", \testHttp2ConnectionClosedAtOnce());
+        addTestCase("a client whose constructor fails lives as long as its operation", \testFailedConstructor());
+        addTestCase("a client that holds its own operation", \testOwnOperation());
+        addTestCase("a disconnect during the hand-over of a connection", \testDisconnectDuringHandOver());
+        addTestCase("no request is sent after a disconnect during the hand-over", \testNothingSentAfterDisconnect());
+        addTestCase("a disconnect during the hand-over in the start call", \testDisconnectDuringStart());
+        addTestCase("a disconnect during the hand-over for a redirect", \testDisconnectDuringRedirectHandOver());
+        addTestCase("a disconnect after the check of a poll", \testDisconnectAfterCheck());
+        addTestCase("a streaming request closes its connection when it ends", \testStreamCloses());
+        addTestCase("the connection of a streaming request is closed once", \testOneClose());
+        addTestCase("a disconnect is reported once, whatever was received before", \testReport());
+        addTestCase("the next poll reports a disconnect that is still in progress", \testReportDuringDisconnect());
+        addTestCase("a disconnect does not change an operation that has ended", \testEndedBeforeDisconnect());
+        addTestCase("an error without a disconnect is reported as it is", \testErrorWithoutDisconnect());
+        # the last one: it checks the requests of all cases before
+        addTestCase("no request arrives after the server stopped waiting for it", \testNoLateRequest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        handler.release();
+        server.stop();
+    }
+
+    #! polls until the operation ends; returns "ok" or the error
+    private string drive(AbstractPollOperation op) {
+        try {
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), HangGuard);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    #! runs code in a thread; the Counter returned reaches zero when it has ended
+    private Counter run(code c) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            c();
+        }();
+        return done;
+    }
+
+    #! the kinds of operations that are tested with a protocol: the silent server is a TCP one
+    private list<string> opTypes(string proto) {
+        return proto == "h3" ? (map $1, OpTypes, !inlist($1, ("connecting", "connect"))) : OpTypes;
+    }
+
+    #! a case that fails does not leave the server waiting
+    tearDown() {
+        handler.release();
+    }
+
+    testNoLateRequest() {
+        assertEq((), handler.getLate());
+    }
+
+    #! returns an operation of the given kind that has not ended; \a srv is the server that it waits for, if any
+    private AbstractPollOperation unfinished(HTTPClient hc, string proto, string type, reference<*SilentServer> srv) {
+        switch (type) {
+            case "inflight":
+            case "stream":
+            case "completed": {
+                hc.get("/fast");
+                string path = handler.arm();
+                AbstractPollOperation op = type == "stream"
+                    ? hc.startPollSendAndStream("GET", path)
+                    : hc.startPollSendRecv("GET", path);
+                # the start call submits the request only if its connection is ready, and a poll submits it otherwise
+                while (op.getState() == "connecting") {
+                    *hash<SocketPollInfo> info = op.continuePoll();
+                    if (op.getState() == "connecting") {
+                        Socket::poll((info,), HangGuard);
+                    }
+                }
+                assertEq(0, handler.waitEntered(), sprintf("the server got the request: %s %s", proto, type));
+                assertEq((), handler.getLate(), sprintf("no request of an earlier operation: %s %s", proto, type));
+                if (type == "completed") {
+                    *hash<SocketPollInfo> info = op.continuePoll();
+                    assertTrue(exists info, "the operation waits for the response");
+                    handler.release();
+                    Socket::poll((info,), HangGuard);
+                }
+                return op;
+            }
+            case "connected":
+                hc.get("/fast");
+                return hc.startPollConnect();
+            case "connecting":
+            case "connect": {
+                # the TLS handshake is never answered
+                srv = new SilentServer();
+                hc.setURL("https://127.0.0.1:" + srv.port);
+                AbstractPollOperation op = type == "connect"
+                    ? hc.startPollConnect()
+                    : hc.startPollSendRecv("GET", "/x");
+                assertEq(0, srv.accepted.waitForZero(HangGuard), "connected");
+                return op;
+            }
+        }
+        throw "TEST-ERROR", type;
+    }
+
+    testDeletedClient() {
+        foreach string proto in ("h1", "h2", "h3") {
+            foreach string type in (opTypes(proto)) {
+                foreach string method in (Methods) {
+                    string label = sprintf("%s %s %s", proto, type, method);
+                    HTTPClient hc(clients{proto});
+                    *SilentServer srv;
+                    *AbstractPollOperation op = unfinished(hc, proto, type, \srv);
+                    delete hc;
+                    switch (method) {
+                        case "goalReached":
+                            assertFalse(op.goalReached(), label);
+                            break;
+                        case "getState":
+                            assertTrue(op.getState().val(), label);
+                            break;
+                        case "getGoal":
+                            assertEq(inlist(type, ("connect", "connected")) ? "connect" : "received", op.getGoal(),
+                                label);
+                            break;
+                        case "getOutput":
+                            if (type == "completed") {
+                                # a response that was received and not processed stays readable
+                                assertEq(200, op.getOutput().code, label);
+                            } else {
+                                assertNothing(op.getOutput(), label);
+                            }
+                            break;
+                        case "abort":
+                            op.abort();
+                            assertFalse(op.goalReached(), label);
+                            break;
+                        case "continuePoll":
+                            assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll(), NOTHING, label);
+                            assertFalse(op.goalReached(), label);
+                            break;
+                    }
+                    # the destructor of the operation
+                    remove op;
+                    handler.release();
+                    if (srv) {
+                        srv.stop();
+                    }
+                }
+            }
+        }
+    }
+
+    testPollInDestructor() {
+        foreach string proto in ("h1", "h2") {
+            foreach string type in (OpTypes) {
+                HookedClient hc(clients{proto});
+                *SilentServer srv;
+                AbstractPollOperation op = unfinished(hc, proto, type, \srv);
+                *bool reached;
+                string err;
+                hc.on_destroy = sub () {
+                    reached = op.goalReached();
+                    err = drive(op);
+                };
+                delete hc;
+                handler.release();
+                string label = sprintf("%s %s", proto, type);
+                assertEq(False, reached, label);
+                # the client has closed its connections, and is not marked as deleted yet
+                assertEq("SOCKET-NOT-OPEN", err, label);
+                assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll(), NOTHING, label);
+                if (srv) {
+                    srv.stop();
+                }
+            }
+        }
+    }
+
+    #! starts an operation that hands over its connection in a poll, and holds the poll there; \a relay is the client's
+    #! connection to the server
+    private HeldPoll holdInHandOver(HTTPClient hc, string start, HeldRelay relay) {
+        HeldPoll rv();
+        hc.setURL("https://127.0.0.1:" + relay.port);
+        rv.op = start == "connect"
+            ? hc.startPollConnect()
+            : hc.startPollSendRecv("POST", "/fast", "x");
+        # the handshake has not begun
+        assertTrue(exists rv.op.continuePoll(), "the operation waits for its connection");
+        Counter reached(1);
+        call_function("dbg_http_hold_at", "swap", reached, rv.release);
+        background sub () {
+            on_exit rv.done.dec();
+            rv.result = drive(rv.op);
+        }();
+        relay.go.dec();
+        int rc = reached.waitForZero(HangGuard);
+        # a poll that ended instead gives its error
+        assertEq(0, rc, sprintf("the poll is held in the hand-over (ended: %y, result: %y)", !rv.done.getCount(),
+            rv.result));
+        return rv;
+    }
+
+    testDeleteDuringPoll() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach string start in ("sendrecv", "connect") {
+            on_exit call_function("dbg_http_hold_clear");
+            HeldRelay relay(tls_port);
+            on_exit relay.stop();
+            HTTPClient hc(clients.alpn);
+            HeldPoll poll = holdInHandOver(hc, start, relay);
+            int posts = handler.getPosts();
+            delete hc;
+            poll.release.dec();
+            assertEq(0, poll.done.waitForZero(HangGuard), start);
+            assertEq("SOCKET-NOT-OPEN", poll.result, start);
+            assertFalse(poll.op.goalReached(), start);
+            assertEq(posts, handler.getPosts(), "no request is sent for a deleted client");
+            assertThrows("OBJECT-ALREADY-DELETED", \poll.op.continuePoll(), NOTHING, start);
+        }
+    }
+
+    #! the poll has checked its client when another thread deletes it, and then takes the response, which was received
+    testDeleteDuringResponse() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach string proto in ("h1", "h2", "alpn", "h3") {
+            on_exit call_function("dbg_http_hold_clear");
+            HTTPClient hc(clients{proto});
+            *SilentServer srv;
+            HeldPoll poll();
+            poll.op = unfinished(hc, proto, "completed", \srv);
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "poll-checked", reached, poll.release);
+            background sub () {
+                on_exit poll.done.dec();
+                poll.result = drive(poll.op);
+            }();
+            assertEq(0, reached.waitForZero(HangGuard), "the poll takes the response");
+            delete hc;
+            poll.release.dec();
+            assertEq(0, poll.done.waitForZero(HangGuard), proto);
+            # the operation had ended with its response
+            assertEq("ok", poll.result, proto);
+            assertTrue(poll.op.goalReached(), proto);
+            assertEq("ok", poll.op.getOutput()."response-body", proto);
+        }
+    }
+
+    #! goalReached() is called while another thread is in the deletion of the client: before the deletion detaches the
+    #! client's connections, and while it closes them
+    testDeleteDuringGoalReached() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach string proto in ("h1", "h2") {
+            foreach string point in ("reset-conn-mgr-before-detach", "close") {
+                on_exit call_function("dbg_http_hold_clear");
+                HTTPClient hc(clients{proto});
+                *SilentServer srv;
+                AbstractPollOperation op = unfinished(hc, proto, "inflight", \srv);
+                Counter reached(1);
+                Counter release(1);
+                call_function("dbg_http_hold_at", point, reached, release);
+                Counter deleted = run(sub () { delete hc; });
+                string label = sprintf("%s %s", proto, point);
+                assertEq(0, reached.waitForZero(HangGuard), label);
+                bool goal = op.goalReached();
+                assertEq(1, deleted.getCount(), "the deletion is in progress: " + label);
+                release.dec();
+                assertEq(0, deleted.waitForZero(HangGuard), label);
+                handler.release();
+                assertFalse(goal, label);
+                assertFalse(op.goalReached(), label);
+            }
+        }
+    }
+
+    #! a stress test for valgrind and sanitizer builds: the calls and the deletion run at the same time in any order,
+    #! which is neither controlled nor checked
+    testStressGoalReached() {
+        foreach string proto in ("h1", "h2") {
+            for (int i = 0; i < 20; ++i) {
+                HTTPClient hc(clients{proto});
+                *SilentServer srv;
+                AbstractPollOperation op = unfinished(hc, proto, "inflight", \srv);
+                Counter started(1);
+                Counter deleted(1);
+                bool reached = False;
+                Counter done = run(sub () {
+                    started.dec();
+                    do {
+                        reached = reached || op.goalReached();
+                    } while (deleted.getCount());
+                });
+                started.waitForZero(HangGuard);
+                delete hc;
+                deleted.dec();
+                assertEq(0, done.waitForZero(HangGuard));
+                handler.release();
+                assertFalse(reached);
+            }
+        }
+    }
+
+    testDeleteDuringRedirectAcquire() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        # one answer with a redirect, on a connection that is kept
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Counter ended = run(sub () {
+            try {
+                Socket conn = listener.accept(HangGuard);
+                conn.readHTTPHeader(HangGuard);
+                conn.sendHTTPResponse(302, "Found", "1.1", {"Location": "/next", "Content-Type": MimeTypeText}, "x");
+                conn.recv(1, NoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": NoTimeout});
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/first");
+        # armed after the first acquire
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "acquire-start", reached, release);
+        string result;
+        Counter done = run(sub () { result = drive(op); });
+        assertEq(0, reached.waitForZero(HangGuard), "the redirect acquires its connection");
+        delete hc;
+        release.dec();
+        assertEq(0, done.waitForZero(HangGuard));
+        call_function("dbg_http_hold_clear");
+        assertEq("OBJECT-ALREADY-DELETED", result);
+        assertFalse(op.goalReached());
+        listener.close();
+        assertEq(0, ended.waitForZero(CloseGuard), "the connection is closed");
+    }
+
+    #! A server for one connection that answers its first request with a redirect to itself
+    private hash<auto> redirectServer() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        Counter ended = run(sub () {
+            try {
+                Socket conn = listener.accept(HangGuard);
+                conn.readHTTPHeader(HangGuard);
+                conn.sendHTTPResponse(302, "Found", "1.1", {"Location": "/next", "Content-Type": MimeTypeText}, "x");
+                # until the client closes the connection
+                conn.recv(1, NoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
+        return {"listener": listener, "ended": ended, "url": "http://127.0.0.1:" + listener.getSocketInfo().port};
+    }
+
+    #! the controller drives the operation, so a callback worker acquires the connection for the redirect
+    testDeleteDuringRedirectTask() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        hash<auto> srv = redirectServer();
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout});
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/first");
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "acquire-start", reached, release);
+        Queue results = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": hc,
+            "spop": op,
+            "owner": "HttpClientPollOpClientDataTest",
+            "to": HangGuard,
+        });
+        assertEq(0, reached.waitForZero(HangGuard), "a worker acquires the connection for the redirect");
+        delete hc;
+        release.dec();
+        hash<SocketPollResultInfo> result = results.get(HangGuard);
+        assertTrue(result.ex.val() || result.canceled, "the operation ended without its goal");
+        assertFalse(op.goalReached());
+        assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll());
+        srv.listener.close();
+        assertEq(0, srv.ended.waitForZero(CloseGuard));
+    }
+
+    #! the client is deleted while the poll holds a reference to it: the poll releases the last one
+    testLastReferenceInPoll() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        hash<auto> srv = redirectServer();
+        HTTPClient hc({"url": srv.url, "timeout": NoTimeout});
+        HeldPoll poll();
+        poll.op = hc.startPollSendRecv("GET", "/first");
+        Counter reached(1);
+        call_function("dbg_http_hold_at", "poll-redirect", reached, poll.release);
+        background sub () {
+            on_exit poll.done.dec();
+            poll.result = drive(poll.op);
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "the poll follows the redirect");
+        delete hc;
+        # closed by the deletion, not by the last release
+        assertEq(0, srv.ended.waitForZero(CloseGuard), "the connection is closed");
+        poll.release.dec();
+        assertEq(0, poll.done.waitForZero(HangGuard));
+        assertEq("OBJECT-ALREADY-DELETED", poll.result);
+        assertFalse(poll.op.goalReached());
+        srv.listener.close();
+    }
+
+    #! the client is deleted while a blocking request of another thread uses it: that thread releases the last reference
+    testLastReferenceInRequest() {
+        foreach string proto in ("h1", "h2", "h3") {
+            HTTPClient hc(clients{proto});
+            *SilentServer srv;
+            AbstractPollOperation op = unfinished(hc, proto, "connected", \srv);
+            string path = handler.arm();
+            string result = "ok";
+            Counter done = run(sub () {
+                try {
+                    hc.get(path);
+                } catch (hash<ExceptionInfo> ex) {
+                    result = ex.err;
+                }
+            });
+            assertEq(0, handler.waitEntered(), proto);
+            assertEq((), handler.getLate(), proto);
+            delete hc;
+            assertEq(0, done.waitForZero(HangGuard), proto);
+            handler.release();
+            assertNeq("ok", result, proto);
+            assertFalse(op.goalReached(), proto);
+            assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll(), NOTHING, proto);
+        }
+    }
+
+    #! the operation, which outlives its client, is destroyed on another thread
+    testReleaseOnOtherThread() {
+        foreach string proto in ("h1", "h2") {
+            foreach string type in (OpTypes) {
+                HTTPClient hc(clients{proto});
+                *SilentServer srv;
+                Queue ops();
+                ops.push(unfinished(hc, proto, type, \srv));
+                delete hc;
+                handler.release();
+                bool reached = True;
+                Counter done = run(sub () {
+                    AbstractPollOperation op = ops.get(HangGuard);
+                    reached = op.goalReached();
+                    # its last reference
+                    delete op;
+                });
+                assertEq(0, done.waitForZero(HangGuard));
+                assertFalse(reached, sprintf("%s %s", proto, type));
+                if (srv) {
+                    srv.stop();
+                }
+            }
+        }
+    }
+
+    testConnectionClosedAtOnce() {
+        foreach string type in ("sendrecv", "stream", "tls", "connect") {
+            SilentServer srv();
+            string scheme = inlist(type, ("tls", "connect")) ? "https" : "http";
+            HTTPClient hc({
+                "url": sprintf("%s://127.0.0.1:%d", scheme, srv.port),
+                "timeout": NoTimeout,
+                "connect_timeout": NoTimeout,
+            });
+            AbstractPollOperation op;
+            switch (type) {
+                case "stream": op = hc.startPollSendAndStream("GET", "/x"); break;
+                case "connect": op = hc.startPollConnect(); break;
+                default: op = hc.startPollSendRecv("GET", "/x"); break;
+            }
+            op.continuePoll();
+            assertEq(0, srv.accepted.waitForZero(HangGuard), type);
+            assertEq(1, srv.closed.getCount(), "open before the deletion: " + type);
+            delete hc;
+            # the operation still exists
+            assertEq(0, srv.closed.waitForZero(CloseGuard), "closed by the deletion: " + type);
+            assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll(), NOTHING, type);
+            srv.stop();
+        }
+    }
+
+    testHttp2ConnectionClosedAtOnce() {
+        foreach bool stream in (False, True) {
+            RawHttp2Listener listener();
+            on_exit listener.close();
+            HTTPClient hc({"url": listener.getUrl(), "timeout": NoTimeout});
+            hc.setHttp2Mode("h2c");
+            AbstractPollOperation op = stream
+                ? hc.startPollSendAndStream("GET", "/x")
+                : hc.startPollSendRecv("GET", "/x");
+            RawHttp2Connection conn = listener.accept(HangGuard);
+            # the request is sent by the poll that finds the connection ready
+            while (op.getState() == "connecting") {
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (op.getState() == "connecting") {
+                    Socket::poll((info,), HangGuard);
+                }
+            }
+            conn.readRequest(HangGuard);
+            Counter closed = run(sub () {
+                try {
+                    # the read ends when the client closes the connection
+                    while (True) {
+                        conn.readFrame(NoTimeout);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            });
+            assertEq(1, closed.getCount(), "open before the deletion");
+            delete hc;
+            # the operation still exists
+            assertEq(0, closed.waitForZero(CloseGuard), "closed by the deletion");
+            assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll());
+            conn.close();
+        }
+    }
+
+    testFailedConstructor() {
+        SilentServer srv();
+        *AbstractPollOperation op;
+        assertThrows("FAILED-CLIENT", sub () {
+            new FailedClient({
+                "url": "https://127.0.0.1:" + srv.port,
+                "timeout": NoTimeout,
+                "connect_timeout": NoTimeout,
+            }, sub (AbstractPollOperation o) { op = o; });
+        });
+        assertTrue(exists op);
+        # the operation holds a reference to the object, which is not deleted explicitly
+        assertFalse(op.goalReached());
+        assertTrue(exists op.continuePoll(), "the operation goes on");
+        assertEq(0, srv.accepted.waitForZero(HangGuard), "the client connected");
+        assertEq(1, srv.closed.getCount(), "the connection is open");
+        remove op;
+        assertEq(0, srv.closed.waitForZero(CloseGuard), "closed with the operation");
+        srv.stop();
+    }
+
+    #! nothing is left when the client, which holds the operation, is deleted: checked with valgrind
+    testOwnOperation() {
+        foreach string proto in ("h1", "h2") {
+            OwnOpClient hc(clients{proto});
+            *SilentServer srv;
+            hc.op = unfinished(hc, proto, "inflight", \srv);
+            AbstractPollOperation op = hc.op;
+            delete hc;
+            handler.release();
+            assertFalse(op.goalReached(), proto);
+            assertThrows("OBJECT-ALREADY-DELETED", \op.continuePoll(), NOTHING, proto);
+        }
+    }
+
+    testDisconnectDuringHandOver() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach string start in ("sendrecv", "connect") {
+            on_exit call_function("dbg_http_hold_clear");
+            HeldRelay relay(tls_port);
+            on_exit relay.stop();
+            HTTPClient hc(clients.alpn);
+            HeldPoll poll = holdInHandOver(hc, start, relay);
+            int posts = handler.getPosts();
+            hc.disconnect();
+            poll.release.dec();
+            assertEq(0, poll.done.waitForZero(HangGuard), start);
+            assertEq("SOCKET-NOT-OPEN", poll.result, start);
+            assertFalse(poll.op.goalReached(), start);
+            assertEq(posts, handler.getPosts(), "no request is sent after the disconnect");
+            hc.setURL(clients.alpn.url);
+            assertEq(200, hc.send(NOTHING, "GET", "/fast").status_code, "the client can be used again");
+        }
+    }
+
+    #! a TLS server for one connection without ALPN: it starts the handshake when told, and reports in \c result whether
+    #! it received a request or the client closed the connection first
+    /** with \a redirect, it answers a request on a connection before that one, for which it does not wait, with a redirect to
+        itself; \a shaken reaches zero after the handshake of the last connection
+    */
+    private hash<auto> tlsServer(Counter go, Queue result, bool redirect = False, *Counter shaken) {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        Counter ended = run(sub () {
+            try {
+                code accept = Socket sub (bool wait) {
+                    Socket rv = listener.accept(HangGuard);
+                    if (wait) {
+                        go.waitForZero(HangGuard);
+                    }
+                    rv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+                    rv.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+                    rv.upgradeServerToSSL(HangGuard);
+                    return rv;
+                };
+                if (redirect) {
+                    Socket first = accept(False);
+                    first.readHTTPHeader(HangGuard);
+                    first.sendHTTPResponse(302, "Found", "1.1", {
+                        "Location": "/next",
+                        "Content-Type": MimeTypeText,
+                        "Connection": "close",
+                    }, "x");
+                    first.close();
+                }
+                Socket conn = accept(True);
+                if (shaken) {
+                    shaken.dec();
+                }
+                # ends with an exception when the client has closed the connection
+                conn.readHTTPHeader(NoTimeout);
+                result.push("request");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push("closed");
+            }
+        });
+        return {"listener": listener, "ended": ended, "url": "https://127.0.0.1:" + listener.getSocketInfo().port};
+    }
+
+    #! what the server receives decides: a request sent after the disconnect or the deletion would reach it
+    testNothingSentAfterDisconnect() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach bool deleted in (False, True) {
+            on_exit call_function("dbg_http_hold_clear");
+            Counter go(1);
+            Queue received();
+            hash<auto> srv = tlsServer(go, received);
+            HTTPClient hc(clients.alpn + {"url": srv.url, "timeout": NoTimeout});
+            HeldPoll poll();
+            poll.op = hc.startPollSendRecv("POST", "/x", "x");
+            assertEq("connecting", poll.op.getState());
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "swap", reached, poll.release);
+            background sub () {
+                on_exit poll.done.dec();
+                poll.result = drive(poll.op);
+            }();
+            go.dec();
+            assertEq(0, reached.waitForZero(HangGuard), "the poll is held in the hand-over");
+            if (deleted) {
+                delete hc;
+            } else {
+                hc.disconnect();
+            }
+            poll.release.dec();
+            assertEq(0, poll.done.waitForZero(HangGuard));
+            assertEq("SOCKET-NOT-OPEN", poll.result);
+            assertEq("closed", received.get(CloseGuard), "the server receives no request");
+            srv.listener.close();
+            assertEq(0, srv.ended.waitForZero(CloseGuard));
+        }
+    }
+
+    #! the start call finds its connection ready, and the client is disconnected while it hands the connection over
+    testDisconnectDuringStart() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        # without ALPN: the connection handed over is an HTTP/1.1 one, which could take the request at once
+        Queue received();
+        hash<auto> srv = tlsServer(new Counter(), received);
+        HTTPClient hc(clients.alpn + {"url": srv.url, "timeout": NoTimeout});
+        # an armed "finalize" makes the start call wait for its connection
+        call_function("dbg_http_hold_at", "finalize", new Counter(1), new Counter());
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "swap", reached, release);
+        # tells only whether the start call submits the request: the connection can be closed before it is sent
+        Counter submitted(1);
+        call_function("dbg_http_hold_at", "submit", submitted, new Counter());
+        *AbstractPollOperation op;
+        *hash<ExceptionInfo> start_ex;
+        Counter done = run(sub () {
+            try {
+                op = hc.startPollSendRecv("POST", "/x", "x");
+            } catch (hash<ExceptionInfo> ex) {
+                start_ex = ex;
+            }
+        });
+        assertEq(0, reached.waitForZero(HangGuard), "the start call is held in the hand-over");
+        hc.disconnect();
+        release.dec();
+        assertEq(0, done.waitForZero(HangGuard));
+        assertNothing(start_ex, "the start call raises no error of the connection");
+        assertEq(1, submitted.getCount(), "the request is not submitted");
+        assertEq("SOCKET-NOT-OPEN", drive(op));
+        assertFalse(op.goalReached());
+        assertEq("closed", received.get(CloseGuard), "the server receives no request");
+        srv.listener.close();
+        assertEq(0, srv.ended.waitForZero(CloseGuard));
+    }
+
+    #! the poll that installs the connection acquired for a redirect finds it ready, and hands it over
+    /** No hook tells when the client has the connection ready: only the server's end of the handshake is known, which can
+        come a moment before.  The operation then waits for the connection and hands it over in a later poll.  Every
+        attempt is checked in the same way, and the test fails if no attempt reaches the poll that it is about.
+    */
+    testDisconnectDuringRedirectHandOver() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        bool installed = False;
+        for (int i = 0; i < Attempts && !installed; ++i) {
+            Counter shaken(1);
+            Queue received();
+            hash<auto> srv = tlsServer(new Counter(), received, True, shaken);
+            HTTPClient hc(clients.alpn + {"url": srv.url, "timeout": NoTimeout});
+            Queue events();
+            hc.setEventQueue(events);
+            HeldPoll poll();
+            poll.op = hc.startPollSendRecv("GET", "/first");
+            Counter acquiring(1);
+            Counter acquire(1);
+            call_function("dbg_http_hold_at", "acquire-start", acquiring, acquire);
+            background sub () {
+                on_exit poll.done.dec();
+                poll.result = drive(poll.op);
+            }();
+            assertEq(0, acquiring.waitForZero(HangGuard), "the redirect acquires its connection");
+            Counter checked(1);
+            Counter install(1);
+            call_function("dbg_http_hold_at", "poll-checked", checked, install);
+            acquire.dec();
+            assertEq(0, checked.waitForZero(HangGuard), "the poll is about to install the connection");
+            assertEq(0, shaken.waitForZero(HangGuard), "the handshake ended");
+            Counter reached(1);
+            call_function("dbg_http_hold_at", "swap", reached, poll.release);
+            install.dec();
+            assertEq(0, reached.waitForZero(HangGuard), "the poll is held in the hand-over");
+            installed = poll.op.getState() == "redirecting";
+            hc.disconnect();
+            poll.release.dec();
+            assertEq(0, poll.done.waitForZero(HangGuard));
+            assertEq("SOCKET-NOT-OPEN", poll.result);
+            assertEq("closed", received.get(CloseGuard), "the server receives no request");
+            # the client reports each request before it submits it
+            list<string> sent = ();
+            while (events.size()) {
+                hash<auto> ev = events.get();
+                if (ev.event == EVENT_HTTP_SEND_MESSAGE) {
+                    sent += ev.message;
+                }
+            }
+            assertEq(("GET /first HTTP/1.1",), sent, "only the first request is submitted");
+            srv.listener.close();
+            assertEq(0, srv.ended.waitForZero(CloseGuard));
+        }
+        assertTrue(installed, sprintf("none of %d attempts reached the hand-over in the poll that installs the "
+            "connection: the connection was never ready in time, so that hand-over was not tested", Attempts));
+    }
+
+    #! holds the next poll of an operation after its check, disconnects the client there, and returns the result
+    private string disconnectAfterCheck(HTTPClient hc, AbstractPollOperation op) {
+        HeldPoll poll();
+        poll.op = op;
+        Counter reached(1);
+        call_function("dbg_http_hold_at", "poll-checked", reached, poll.release);
+        background sub () {
+            on_exit poll.done.dec();
+            poll.result = drive(op);
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "the poll is held after its check");
+        hc.disconnect();
+        poll.release.dec();
+        assertEq(0, poll.done.waitForZero(HangGuard));
+        return poll.result;
+    }
+
+    #! the check of the poll has passed already when the client is disconnected, so that only the code of the phase can
+    #! report it; the next poll must not be needed for it
+    testDisconnectAfterCheck() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        foreach string proto in ("h1", "h2", "h3") {
+            foreach string type in (opTypes(proto)) {
+                if (type == "completed" || type == "connected") {
+                    # the result was received before the disconnect, which this poll did not see
+                    continue;
+                }
+                HTTPClient hc(clients{proto});
+                *SilentServer srv;
+                AbstractPollOperation op = unfinished(hc, proto, type, \srv);
+                string label = sprintf("%s %s", proto, type);
+                assertEq("SOCKET-NOT-OPEN", disconnectAfterCheck(hc, op), label);
+                assertFalse(op.goalReached(), label);
+                handler.release();
+                if (srv) {
+                    srv.stop();
+                }
+            }
+        }
+
+        # the poll that installs the connection acquired for a redirect
+        hash<auto> srv = redirectServer();
+        HTTPClient hc({"url": srv.url, "timeout": 30s});
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/first");
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "acquire-start", reached, release);
+        HeldPoll poll();
+        background sub () {
+            on_exit poll.done.dec();
+            poll.result = drive(op);
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "the redirect acquires its connection");
+        Counter checked(1);
+        call_function("dbg_http_hold_at", "poll-checked", checked, poll.release);
+        release.dec();
+        assertEq(0, checked.waitForZero(HangGuard), "the poll is held after its check");
+        hc.disconnect();
+        poll.release.dec();
+        assertEq(0, poll.done.waitForZero(HangGuard));
+        assertEq("SOCKET-NOT-OPEN", poll.result, "redirect");
+        srv.listener.close();
+        assertEq(0, srv.ended.waitForZero(CloseGuard));
+    }
+
+    #! the operation ends with the response headers, and its connection is closed then
+    testStreamCloses() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        Counter closed = run(sub () {
+            try {
+                Socket conn = listener.accept(HangGuard);
+                conn.readHTTPHeader(HangGuard);
+                conn.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000\r\n\r\nstart");
+                conn.recv(1, NoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        });
+        HTTPClient hc({"url": "http://127.0.0.1:" + listener.getSocketInfo().port, "timeout": NoTimeout});
+        AbstractPollOperation op = hc.startPollSendAndStream("GET", "/x");
+        assertEq("ok", drive(op));
+        # the client and the operation still exist
+        assertEq(0, closed.waitForZero(CloseGuard), "the connection is closed");
+        assertTrue(op.goalReached());
+        listener.close();
+    }
+
+    testOneClose() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach string proto in ("h1", "h2") {
+            HTTPClient hc(clients{proto});
+            *SilentServer srv;
+            AbstractPollOperation op = unfinished(hc, proto, "stream", \srv);
+            int closes = call_function("dbg_http_concurrent_closes");
+            Counter reached(1);
+            Counter release(1);
+            call_function("dbg_http_hold_at", "close", reached, release);
+            on_exit call_function("dbg_http_hold_clear");
+            Counter done = run(sub () { hc.disconnect(); });
+            assertEq(0, reached.waitForZero(HangGuard), "disconnect() closes the connection");
+            string result = drive(op);
+            int beside = call_function("dbg_http_concurrent_closes") - closes;
+            release.dec();
+            assertEq(0, done.waitForZero(HangGuard));
+            handler.release();
+            assertEq("SOCKET-NOT-OPEN", result, proto);
+            assertEq(0, beside, "no second close beside that of disconnect(): " + proto);
+        }
+    }
+
+    #! the number of exceptions that several polls of an operation raise; \a err is the first
+    private int errors(AbstractPollOperation op, reference<*string> err) {
+        int n = 0;
+        for (int i = 0; i < 3; ++i) {
+            try {
+                op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                err = err ?? ex.err;
+                ++n;
+            }
+        }
+        return n;
+    }
+
+    testReport() {
+        foreach string proto in ("h1", "h2", "h3") {
+            foreach string type in (opTypes(proto)) {
+                HTTPClient hc(clients{proto});
+                *SilentServer srv;
+                AbstractPollOperation op = unfinished(hc, proto, type, \srv);
+                hc.disconnect();
+                handler.release();
+                string label = sprintf("%s %s", proto, type);
+                assertFalse(op.goalReached(), label);
+                *string err;
+                assertEq(1, errors(op, \err), label);
+                assertEq("SOCKET-NOT-OPEN", err, label);
+                if (type == "completed") {
+                    # the operation failed, but the response that it had received stays readable
+                    assertEq(200, op.getOutput().code, label);
+                }
+                if (srv) {
+                    srv.stop();
+                }
+            }
+        }
+
+        # an operation whose connect failed reports its own error once
+        Socket unused();
+        unused.bindINET("127.0.0.1", "0", True);
+        HTTPClient hc({"url": "http://127.0.0.1:" + unused.getSocketInfo().port, "timeout": 30s});
+        AbstractPollOperation op = hc.startPollConnect();
+        string err = drive(op);
+        assertFalse(inlist(err, ("ok", "SOCKET-NOT-OPEN")), err);
+        *string again;
+        assertEq(0, errors(op, \again), "the error is reported once");
+        assertFalse(op.goalReached());
+    }
+
+    #! the first poll after the disconnect began reports it, also while the connections are being closed
+    testReportDuringDisconnect() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the hooks of a debug build");
+        }
+        foreach string proto in ("h1", "h2") {
+            foreach string type in ("inflight", "stream", "connecting", "connect") {
+                on_exit call_function("dbg_http_hold_clear");
+                HTTPClient hc(clients{proto});
+                *SilentServer srv;
+                AbstractPollOperation op = unfinished(hc, proto, type, \srv);
+                Counter reached(1);
+                Counter release(1);
+                call_function("dbg_http_hold_at", "close", reached, release);
+                Counter done = run(sub () { hc.disconnect(); });
+                string label = sprintf("%s %s", proto, type);
+                assertEq(0, reached.waitForZero(HangGuard), label);
+                *string err;
+                try {
+                    op.continuePoll();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                release.dec();
+                assertEq(0, done.waitForZero(HangGuard), label);
+                handler.release();
+                assertEq("SOCKET-NOT-OPEN", err, label);
+                if (srv) {
+                    srv.stop();
+                }
+            }
+        }
+    }
+
+    #! a result or an error that continuePoll() has returned already stays as it is
+    testEndedBeforeDisconnect() {
+        foreach string proto in ("h1", "h2", "h3") {
+            # with a response
+            HTTPClient hc(clients{proto});
+            AbstractPollOperation op = hc.startPollSendRecv("GET", "/fast");
+            assertEq("ok", drive(op), proto);
+            auto output = op.getOutput();
+            hc.disconnect();
+            *string err;
+            assertEq(0, errors(op, \err), proto);
+            assertTrue(op.goalReached(), proto);
+            assertEq(output, op.getOutput(), proto);
+
+            # with a connection
+            op = hc.startPollConnect();
+            assertEq("ok", drive(op), proto);
+            hc.disconnect();
+            assertEq(0, errors(op, \err), proto);
+            assertTrue(op.goalReached(), proto);
+        }
+
+        # with an error of the server
+        hash<string, string> ex = serverError("close", False, True);
+        assertNeq("SOCKET-NOT-OPEN", ex.err, ex.desc);
+    }
+
+    #! returns the error of a request that the server fails: it closes the connection ("close"), breaks the TLS
+    #! handshake ("tls"), or resets the HTTP/2 stream ("reset")
+    /** @param earlier the client was used and disconnected before the request
+        @param later the client is disconnected after the error was reported
+    */
+    private hash<string, string> serverError(string mode, bool earlier, bool later = False) {
+        HTTPClient hc(clients.h1);
+        if (earlier) {
+            hc.get("/fast");
+            hc.disconnect();
+        }
+        *RawHttp2Listener h2;
+        *Socket listener;
+        Counter served;
+        if (mode == "reset") {
+            h2 = new RawHttp2Listener();
+            hc.setURL(h2.getUrl());
+            hc.setHttp2Mode("h2c");
+            served = run(sub () {
+                try {
+                    RawHttp2Connection conn = h2.accept(HangGuard);
+                    conn.rstStream(conn.readRequest(HangGuard), RawHttp2TestServer::RefusedStream);
+                    # until the client closes the connection
+                    while (True) {
+                        conn.readFrame(NoTimeout);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            });
+        } else {
+            listener = new Socket();
+            listener.bindINET("127.0.0.1", "0", True);
+            listener.listen();
+            hc.setURL(sprintf("%s://127.0.0.1:%d", mode == "tls" ? "https" : "http", listener.getSocketInfo().port));
+            served = run(sub () {
+                try {
+                    Socket conn = listener.accept(HangGuard);
+                    if (mode == "tls") {
+                        conn.recv(1, HangGuard);
+                        conn.send("this is not a TLS record\r\n\r\n");
+                    } else {
+                        conn.readHTTPHeader(HangGuard);
+                    }
+                    conn.close();
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            });
+        }
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/x");
+        hash<string, string> rv = {"err": "", "desc": ""};
+        try {
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), HangGuard);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the port differs from run to run
+            rv = {"err": ex.err, "desc": regex_subst(ex.desc, "[0-9]+", "N", RE_Global)};
+        }
+        if (later) {
+            hc.disconnect();
+            *string again;
+            assertEq(0, errors(op, \again), "the error is not reported again as a disconnect");
+            assertFalse(op.goalReached());
+        }
+        delete hc;
+        assertEq(0, served.waitForZero(CloseGuard));
+        return rv;
+    }
+
+    #! an earlier disconnect of the client changes nothing in the errors of the requests after it
+    testErrorWithoutDisconnect() {
+        foreach string mode in ("close", "tls", "reset") {
+            hash<string, string> plain = serverError(mode, False);
+            assertTrue(plain.err.val(), mode);
+            assertNeq("SOCKET-NOT-OPEN", plain.err, mode);
+            assertFalse(plain.desc =~ /disconnected during poll operation/, plain.desc);
+            assertEq(plain, serverError(mode, True), mode);
+        }
+    }
+}

@@ -72,6 +72,7 @@ public class AnthropicStructuredOutputTest inherits QUnit::Test {
 
     constructor() : Test("AnthropicStructuredOutputTest", "1.0") {
         addTestCase("the schema is reduced to what Anthropic accepts", \reduceTest());
+        addTestCase("keywords that are not part of JSON Schema are not sent", \standardKeywordsTest());
         addTestCase("a schema Anthropic cannot express is not sent", \unexpressibleTest());
         addTestCase("response_format becomes output_config.format, beside the reasoning effort", \bodyTest());
         addTestCase("a schema beyond Anthropic's grammar limits is stated in the system prompt", \instructionTest());
@@ -95,6 +96,75 @@ public class AnthropicStructuredOutputTest inherits QUnit::Test {
         assertEq({"type": "number", "description": "(multipleOf 2)"}, p.either.anyOf[1], "anyOf branches are reduced");
         assertEq(Schema.required, rv.required);
         assertEq(False, rv.additionalProperties);
+    }
+
+    # Claude models later than 5.5 refuse them (qore#9662)
+    standardKeywordsTest() {
+        hash<auto> schema = {
+            "name": "result",
+            "x-order": ("a", "b"),
+            "type": "object",
+            "properties": {
+                # properties named like keywords
+                "name": {"type": "string", "example": "Joe"},
+                "nullable": {"type": "boolean", "nullable": False},
+                "x-tag": {"type": "string", "x-ui": {"nullable": True}},
+                "note": {"type": "string", "nullable": True, "description": "a note"},
+                "listed": {"type": ("string", "integer"), "nullable": True},
+                "already": {"type": ("string", "null"), "nullable": True},
+                "level": {"type": "string", "enum": ("low", "high"), "nullable": True, "description": "a level"},
+                "either": {"anyOf": ({"type": "string"}, {"type": "integer"}), "nullable": True},
+                "ref": {"$ref": "#/$defs/part", "nullable": True},
+                "inner": {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ("x",),
+                    "additionalProperties": False, "nullable": True},
+                "any": {"nullable": True},
+                "count": {"type": "integer", "minimum": 1, "nullable": True},
+            },
+            "$defs": {"part": {"type": "string", "name": "part"}},
+            "required": ("name",),
+            "default": {"name": "a default is a value", "x-1": 1},
+            "additionalProperties": False,
+        };
+        hash<auto> rv = AnthropicRestClient::AnthropicLlmProvider::standardSchemaKeywords(schema);
+        assertEq({
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "nullable": {"type": "boolean"},
+                "x-tag": {"type": "string"},
+                "note": {"type": ("string", "null"), "description": "a note"},
+                "listed": {"type": ("string", "integer", "null")},
+                "already": {"type": ("string", "null")},
+                "level": {"anyOf": ({"type": "string", "enum": ("low", "high")}, {"type": "null"}),
+                    "description": "a level"},
+                "either": {"anyOf": ({"type": "string"}, {"type": "integer"}, {"type": "null"})},
+                "ref": {"anyOf": ({"$ref": "#/$defs/part"}, {"type": "null"})},
+                "inner": {"anyOf": ({"type": "object", "properties": {"x": {"type": "integer"}}, "required": ("x",),
+                    "additionalProperties": False}, {"type": "null"})},
+                "any": {},
+                "count": {"type": ("integer", "null"), "minimum": 1},
+            },
+            "$defs": {"part": {"type": "string"}},
+            "required": ("name",),
+            "default": {"name": "a default is a value", "x-1": 1},
+            "additionalProperties": False,
+        }, rv);
+        assertEq(rv, AnthropicRestClient::AnthropicLlmProvider::standardSchemaKeywords(rv), "nothing left to change");
+        assertEq(Schema, AnthropicRestClient::AnthropicLlmProvider::standardSchemaKeywords(Schema),
+            "a JSON Schema is unchanged");
+        # the schema that is sent has them removed as well as the constraints Anthropic refuses
+        hash<auto> sent = AnthropicRestClient::AnthropicLlmProvider::structuredOutputSchema(schema);
+        assertFalse(sent.hasKey("name"));
+        assertEq({"type": ("integer", "null"), "description": "(minimum 1)"}, sent.properties.count);
+        # another keyword can restrict a value: it is stated, and only where it is a keyword
+        assertEq({"type": "integer", "description": "a count (ge 1, multiple_of 2)"},
+            AnthropicRestClient::AnthropicLlmProvider::structuredOutputSchema({"type": "integer",
+            "description": "a count", "ge": 1, "multiple_of": 2}));
+        hash<auto> named = {"type": "object", "properties": {"ge": {"type": "integer"}}, "required": ("ge",),
+            "additionalProperties": False, "$defs": {"le": {"type": "string"}}, "$schema": "s", "title": "t"};
+        assertEq(named, AnthropicRestClient::AnthropicLlmProvider::structuredOutputSchema(named));
+        # a nullable property counts as a union
+        assertEq(8, AnthropicRestClient::AnthropicLlmProvider::countStructuredOutputParameters(sent).union);
     }
 
     unexpressibleTest() {

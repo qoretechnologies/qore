@@ -1285,10 +1285,59 @@ void AsyncIoDeferredRelease::release(ExceptionSink* xsink) {
 #ifdef DEBUG
     // the references that a synchronous caller refused have been released: the controller is done with them
     dbg_sync_pending.reset();
+    dbg_pending.reset();
 #endif
 }
 
 #ifdef DEBUG
+// the sets of references handed to callback workers that are not released yet; see
+// AsyncIoControllerPriv::dbgWaitReleases()
+namespace {
+struct AsyncIoDebugPendingReleases {
+    QoreThreadLock lock;
+    //! signalled when no set is left, when a thread starts to wait, and when a set is handed over while one waits
+    QoreCondition cond;
+    //! the sets that are not released yet
+    int64 pending = 0;
+    //! the sets handed over since the process started
+    int64 made = 0;
+    //! the threads that wait for sets that are not released yet
+    unsigned waiting = 0;
+
+    //! Returns the state, which is never destroyed (see AsyncIoDebugSyncReleases::get())
+    static AsyncIoDebugPendingReleases& get() {
+        static AsyncIoDebugPendingReleases* state = new AsyncIoDebugPendingReleases;
+        return *state;
+    }
+};
+}
+
+void AsyncIoDeferredRelease::dbgSetPending() {
+    if (dbg_pending) {
+        return;
+    }
+    AsyncIoDebugPendingReleases& state = AsyncIoDebugPendingReleases::get();
+    {
+        AutoLocker al(state.lock);
+        ++state.pending;
+        ++state.made;
+        if (state.waiting) {
+            // for dbgWaitReleaseWaiter()
+            state.cond.broadcast();
+        }
+    }
+    // the deleter runs once the references are released, on any thread, and also when the shared pointer cannot
+    // allocate its control block; it takes no lock but the leaf lock of the state
+    dbg_pending = std::shared_ptr<void>(static_cast<void*>(&state), [](void*) noexcept {
+        AsyncIoDebugPendingReleases& state = AsyncIoDebugPendingReleases::get();
+        AutoLocker al(state.lock);
+        assert(state.pending > 0);
+        if (!--state.pending) {
+            state.cond.broadcast();
+        }
+    });
+}
+
 // the synchronous operations that the controller is not done with, by the thread that made them, for
 // dbg_async_io_wait_sync_releases(); see qore_dbg_sync_release_controller_handle()
 namespace {
@@ -1894,6 +1943,88 @@ int64_t AsyncIoControllerPriv::dbgDispatchHeldOffIoThreadReleases(size_t count, 
     return rv;
 }
 
+int64 AsyncIoControllerPriv::dbgWaitReleases(int64 timeout_ms, ExceptionSink* xsink) {
+    assert(!on_async_io_thread);
+    if (timeout_ms < 0) {
+        timeout_ms = 30000;
+    }
+    int64 deadline_us = q_get_monotonic_us() + timeout_ms * 1000;
+    AsyncIoDebugPendingReleases& state = AsyncIoDebugPendingReleases::get();
+    int64 rv = -1;
+    while (true) {
+        int64 made;
+        // true if no set waits for its release at the start of this pass
+        bool idle;
+        {
+            AutoLocker al(state.lock);
+            made = state.made;
+            idle = !state.pending;
+            if (rv < 0) {
+                rv = state.pending;
+            }
+        }
+        AsyncIoControllerPriv* ctrl;
+        {
+            AutoLocker al(aio_singleton_lock);
+            ctrl = aio_singleton;
+            if (ctrl) {
+                ctrl->ref();
+            }
+        }
+        if (ctrl) {
+            // a cancellation with a key that no operation has does nothing but wait until each I/O thread has
+            // processed its command.  A thread hands over the references of an operation before it processes its next
+            // command, so those of every operation that it had ended before this pass are counted then
+            if (!ctrl->forked()) {
+                ctrl->cancelByKeyOnAllThreads("dbg-wait-releases", xsink);
+            }
+            ctrl->deref(xsink);
+            if (*xsink) {
+                return -1;
+            }
+        }
+        AutoLocker al(state.lock);
+        ++state.waiting;
+        ON_BLOCK_EXIT([&state] () { --state.waiting; });
+        // for dbgWaitReleaseWaiter()
+        state.cond.broadcast();
+        while (state.pending) {
+            int64 remaining_us = deadline_us - q_get_monotonic_us();
+            if (remaining_us <= 0) {
+                xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms waiting for the "
+                    "release of " QLLD " set(s) of references that the async I/O threads handed over", timeout_ms,
+                    state.pending);
+                return -1;
+            }
+            state.cond.wait(state.lock, static_cast<int>((remaining_us + 999) / 1000));
+        }
+        // the destructors that the releases ran can have ended other operations, whose references an I/O thread can
+        // still be about to hand over: the wait ends with a pass in which there was nothing to release
+        if (idle && state.made == made) {
+            return rv;
+        }
+        if (q_get_monotonic_us() >= deadline_us) {
+            xsink->raiseException("ASYNC-IO-RELEASE-TIMEOUT", "timed out after " QLLD " ms: the async I/O threads "
+                "hand over more references all the time", timeout_ms);
+            return -1;
+        }
+    }
+}
+
+bool AsyncIoControllerPriv::dbgWaitReleaseWaiter(int64 timeout_ms) {
+    int64 deadline_us = q_get_monotonic_us() + timeout_ms * 1000;
+    AsyncIoDebugPendingReleases& state = AsyncIoDebugPendingReleases::get();
+    AutoLocker al(state.lock);
+    while (!state.waiting || !state.pending) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            return false;
+        }
+        state.cond.wait(state.lock, static_cast<int>((remaining_us + 999) / 1000));
+    }
+    return true;
+}
+
 void AsyncIoControllerPriv::dbgHoldOffIoThreadReleases(bool hold, ExceptionSink* xsink) {
     assert(!on_async_io_thread);
     AsyncIoDebugHeldReleases& state = AsyncIoDebugHeldReleases::get();
@@ -2269,6 +2400,7 @@ void AsyncIoControllerPriv::releaseOffIoThread(AsyncIoDeferredRelease& refs, Exc
     std::unique_ptr<AsyncIoDeferredRelease> deferred(new AsyncIoDeferredRelease(refs));
     refs = AsyncIoDeferredRelease();
 #ifdef DEBUG
+    deferred->dbgSetPending();
     {
         AsyncIoDebugHeldReleases& state = AsyncIoDebugHeldReleases::get();
         if (state.hold.load(std::memory_order_acquire)) {
@@ -3069,6 +3201,9 @@ void QoreCallDispatcher::dispatchPollCompleteAsync(QoreObject* spop_obj, const s
 }
 
 void QoreCallDispatcher::dispatchReleaseAsync(AsyncIoDeferredRelease* release) {
+#ifdef DEBUG
+    release->dbgSetPending();
+#endif
     AsyncWorkItem item{nullptr, nullptr, nullptr, nullptr, DT_RELEASE, nullptr, std::string()};
     item.release = release;
     enqueue(std::move(item));
@@ -4580,7 +4715,7 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         const bool submitter_lent = async_item.sandbox_ctx && async_item.sandbox_ctx->lent;
         if (submitter_lent) {
             item_po.setLentCall(async_item.sandbox_ctx->lent_target, async_item.sandbox_ctx->lent_borrower,
-                async_item.sandbox_ctx->lent_debugger_only);
+                async_item.sandbox_ctx->lent_debugger_only, async_item.sandbox_ctx->lent_sandboxed_borrower);
         }
         // and whether the submitting code acted for a borrower that does not hold the DEBUGGER domain, also without a
         // record (qore#8782)

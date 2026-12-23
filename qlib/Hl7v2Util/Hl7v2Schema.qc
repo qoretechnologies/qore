@@ -451,7 +451,9 @@ public namespace Hl7v2Util {
             Hl7v2Schema schema(data);
             # a cached schema is used by every caller: sandboxed code cannot change it (issue #7683)
             if (SandboxManager::createsSharedObjects()) {
-                SandboxManager::shareObject(schema);
+                SandboxManager::shareObject(schema, False);
+                # nor an object that it holds (qore#8992)
+                SandboxManager::checkPublishedObjects(schema);
             }
 
             AutoLock al(schema_mutex);
@@ -475,15 +477,24 @@ public namespace Hl7v2Util {
         /** The schema is marked as shared by every %Program (see
             @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), as
             getRegisteredSchema() returns it to every caller: code that is sandboxed or acts for sandboxed code cannot
-            change it
+            change it.  Every other object that the schema reaches (an object that a subclass holds in a member of its
+            own) must be frozen already, as every caller would share it (see
+            @ref Qore::SandboxManager::checkPublishedObjects() "SandboxManager::checkPublishedObjects()"): share it
+            first, or do not hold it
+
+            @throw SANDBOX-REGISTRATION-ERROR the schema reaches an object that is not frozen; the schema is not
+            registered (it was marked as shared)
         */
         public static registerSchema(Hl7v2Schema schema) {
             # a schema that sandboxed code registered would be used by other callers (qore#6747); code that a trusted
             # (governed) sandbox governs registers only a schema with no code or provenance of a sandbox (qore#7838)
             DataProvider::checkSharedRegistrationOf("HL7 v2 schema registry", "schema", schema.version, schema);
-            # a registered schema is returned to every caller: sandboxed code cannot change it (issue #7683)
+            # a registered schema is returned to every caller: sandboxed code cannot change it (issue #7683), nor an
+            # object that it holds, which must be frozen already; a schema that holds another object is refused, and
+            # not stored (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
-                SandboxManager::shareObject(schema);
+                SandboxManager::shareObject(schema, False);
+                SandboxManager::checkPublishedObjects(schema);
             }
             AutoLock al(schema_mutex);
             schema_cache{"version:" + schema.version} = schema;

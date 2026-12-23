@@ -11,8 +11,8 @@
 #! a Connect handler of the tenant, which disables the minimum send rate in its own copy of the context
 class TenantConnectHandler inherits Connect::ConnectHandler {
     private {
-        #! the rate of the stalled stream and the time on the monotonic clock in microseconds, pushed after its first
-        #! write
+        #! the rate of the stalled stream and the time on the monotonic clock in microseconds taken before its first
+        #! write, pushed after the write
         Queue started;
         #! the stalled stream writes again once the child has seen it reset
         Queue resume;
@@ -28,8 +28,9 @@ class TenantConnectHandler inherits Connect::ConnectHandler {
         # writes one message; once the child has seen the stream reset, writes another, which must fail
         registerServerStream("Test", "Stall",
             sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                int start_us = clock_get_monotonic_us();
                 stream.write({"data": "first"});
-                self.started.push({"rate": stream.getSendMinRate(), "us": clock_get_monotonic_us()});
+                self.started.push({"rate": stream.getSendMinRate(), "us": start_us});
                 self.resume.get(60000);
                 try {
                     stream.write({"data": "second"});

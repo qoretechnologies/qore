@@ -1132,6 +1132,12 @@ private:
     //! true while the window of the designation of the container is open (open())
     bool window = false;
 };
+
+//! Raises the publication generation if a check of a published value that may mark objects started at the current
+//! one (qore#8992); called after a weak reference to a list or a hash was taken (its weak holder count raised), as the
+//! container can then be changed in place, without a write of the members of the object that holds it (see
+//! qore_publication_note_change() in QoreObjectIntern.h)
+DLLLOCAL void qore_publication_note_weak_holder();
 //! pins a list or hash that a weak reference designates (qore#7318); another value is left as it is
 /** The caller makes sure that the holders of the container count it as needing a scan: the container is held by
     nothing but a variable, or the lvalue helper whose path holds it writes the change up the path

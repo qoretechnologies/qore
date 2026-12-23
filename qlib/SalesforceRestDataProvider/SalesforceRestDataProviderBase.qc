@@ -196,7 +196,7 @@ public class SalesforceRestDataProviderBase inherits DataProvider::AbstractDataP
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (rest) {
-            rest.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(rest, logger);
         }
     }
 

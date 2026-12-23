@@ -82,32 +82,34 @@ static int sandbox_pinned_stat(QoreSandboxManagerHelper& smh, const char* path, 
 #endif
 
 static bool check_stat(unsigned code, const QoreString& path, ExceptionSink* xsink) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
    // a path with a NUL character names no file; it fails with EINVAL before the sandbox check
-   if (q_check_path(path)) {
+   if (*xsink || q_check_path(**npath)) {
       return false;
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path.c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return false;
    }
 #ifndef _Q_WINDOWS
    if (smh) {
       struct stat sbuf;
-      return !sandbox_pinned_stat(smh, path.c_str(), true, sbuf, xsink) && (sbuf.st_mode & S_IFMT) == code;
+      return !sandbox_pinned_stat(smh, npath->c_str(), true, sbuf, xsink) && (sbuf.st_mode & S_IFMT) == code;
    }
 #endif
 
-   return (q_get_mode(path) & S_IFMT) == code;
+   return (q_get_mode(**npath) & S_IFMT) == code;
 }
 
 #ifdef HAVE_LSTAT
 static bool check_lstat(unsigned code, const QoreString& path, ExceptionSink* xsink) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
    // a path with a NUL character names no file; it fails with EINVAL before the sandbox check
-   if (q_check_path(path)) {
+   if (*xsink || q_check_path(**npath)) {
       return false;
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path.c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return false;
    }
 
@@ -116,10 +118,10 @@ static bool check_lstat(unsigned code, const QoreString& path, ExceptionSink* xs
 
 #ifndef _Q_WINDOWS
    if (smh) {
-      rc = sandbox_pinned_stat(smh, path.c_str(), false, sbuf, xsink);
+      rc = sandbox_pinned_stat(smh, npath->c_str(), false, sbuf, xsink);
    } else
 #endif
-   rc = lstat(path.getBuffer(), &sbuf);
+   rc = lstat(npath->getBuffer(), &sbuf);
    if (rc)
       return false;
 
@@ -218,7 +220,7 @@ void qore_dbg_rename_no_replace_fallback(int unlink_errno, const char* replaceme
 // renames an entry without replacing the target (qore#8069): with the atomic call of the system, or, where it is not
 // supported, a regular file with a hard link that is made with the target name and the removal of the source
 static void q_renameat_no_replace_intern(const char* fname, int odirfd, const char* oname, int ndirfd,
-      const char* nname, const QoreStringNode* source_path, const QoreStringNode* target_path, ExceptionSink* xsink) {
+      const char* nname, const QoreString* source_path, const QoreString* target_path, ExceptionSink* xsink) {
    // a target name that already names the source's file is an existing target: a name renamed to itself, another
    // name of the same file (a hard link), and on a file system that treats them as the same name (case-insensitive
    // or normalizing, such as the default APFS volume of macOS), a name that differs from the source's name only in
@@ -364,18 +366,26 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
 // (qore#8211)
 static void q_rename_path(const char* fname, const QoreStringNode* source_path, const QoreStringNode* target_path,
       bool no_replace, ExceptionSink* xsink) {
-   if (source_path->empty()) {
+   TempEncodingHelper nsrc(source_path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return;
+   }
+   TempEncodingHelper ntrg(target_path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return;
+   }
+   if (nsrc->empty()) {
       xsink->raiseException("RENAME-ERROR", "empty source_path argument");
       return;
    }
 
    // new file name
-   if (target_path->empty()) {
+   if (ntrg->empty()) {
       xsink->raiseException("RENAME-ERROR", "empty target_path argument");
       return;
    }
 
-   if (q_check_path(*source_path, "RENAME-ERROR", xsink) || q_check_path(*target_path, "RENAME-ERROR", xsink)) {
+   if (q_check_path(**nsrc, "RENAME-ERROR", xsink) || q_check_path(**ntrg, "RENAME-ERROR", xsink)) {
       return;
    }
 
@@ -385,10 +395,10 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
    int target_mode = no_replace ? QSEC_CREATE : (QSEC_CREATE | QSEC_DELETE);
    if (smh) {
       // Need delete access to source
-      if (!smh->checkFilesystemAccess(source_path->c_str(), QSEC_DELETE, xsink)) {
+      if (!smh->checkFilesystemAccess(nsrc->c_str(), QSEC_DELETE, xsink)) {
          return;
       }
-      if (!smh->checkFilesystemAccess(target_path->c_str(), target_mode, xsink)) {
+      if (!smh->checkFilesystemAccess(ntrg->c_str(), target_mode, xsink)) {
          return;
       }
    }
@@ -398,49 +408,49 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
    // (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath spin, tpin;
-      if (q_sandbox_pin_path(*smh.get(), source_path->c_str(), QSEC_DELETE, true, spin, xsink)
-            || q_sandbox_pin_path(*smh.get(), target_path->c_str(), target_mode, true, tpin, xsink)) {
+      if (q_sandbox_pin_path(*smh.get(), nsrc->c_str(), QSEC_DELETE, true, spin, xsink)
+            || q_sandbox_pin_path(*smh.get(), ntrg->c_str(), target_mode, true, tpin, xsink)) {
          if (!*xsink) {
             xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
-               qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
+               qore_msg_path(**nsrc).c_str(), qore_msg_path(**ntrg).c_str());
          }
          return;
       }
       if (no_replace) {
          q_renameat_no_replace_intern(fname, spin.dirfd, spin.leaf.c_str(), tpin.dirfd, tpin.leaf.c_str(),
-            source_path, target_path, xsink);
+            *nsrc, *ntrg, xsink);
          return;
       }
       if (renameat(spin.dirfd, spin.leaf.c_str(), tpin.dirfd, tpin.leaf.c_str())) {
          xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
-            qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
+            qore_msg_path(**nsrc).c_str(), qore_msg_path(**ntrg).c_str());
       }
       return;
    }
    if (no_replace) {
-      q_renameat_no_replace_intern(fname, AT_FDCWD, source_path->c_str(), AT_FDCWD, target_path->c_str(),
-         source_path, target_path, xsink);
+      q_renameat_no_replace_intern(fname, AT_FDCWD, nsrc->c_str(), AT_FDCWD, ntrg->c_str(),
+         *nsrc, *ntrg, xsink);
       return;
    }
 #else
    if (no_replace) {
       // without MOVEFILE_REPLACE_EXISTING, the move fails if the target exists
-      if (!MoveFileExA(source_path->c_str(), target_path->c_str(), 0)) {
+      if (!MoveFileExA(nsrc->c_str(), ntrg->c_str(), 0)) {
          DWORD err = GetLastError();
          if (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS) {
             xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
-               qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
+               qore_msg_path(**nsrc).c_str(), qore_msg_path(**ntrg).c_str());
          } else {
             xsink->raiseException("RENAME-ERROR", "%s('%s', '%s') failed: Windows error %lu", fname,
-               qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str(), (unsigned long)err);
+               qore_msg_path(**nsrc).c_str(), qore_msg_path(**ntrg).c_str(), (unsigned long)err);
          }
       }
       return;
    }
 #endif
-   if (rename(source_path->getBuffer(), target_path->getBuffer())) {
+   if (rename(nsrc->getBuffer(), ntrg->getBuffer())) {
       xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
-         qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
+         qore_msg_path(**nsrc).c_str(), qore_msg_path(**ntrg).c_str());
    }
 }
 
@@ -459,8 +469,9 @@ static inline void q_dbg_is_writable_probe(int fd) {
 }
 
 static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
    // a path with a NUL character names no file; it fails with EINVAL before the sandbox check
-   if (q_check_path(*path)) {
+   if (*xsink || q_check_path(**npath)) {
       return false;
    }
 #if defined HAVE_PWD_H
@@ -468,21 +479,21 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
    int rc;
 
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return false;
    }
 
 #ifndef _Q_WINDOWS
    if (smh) {
-      rc = sandbox_pinned_stat(smh, path->c_str(), true, sbuf, xsink);
+      rc = sandbox_pinned_stat(smh, npath->c_str(), true, sbuf, xsink);
    } else
 #endif
-   rc = stat(path->getBuffer(), &sbuf);
+   rc = stat(npath->getBuffer(), &sbuf);
    if (rc)
       return false;
 
    if (S_ISDIR(sbuf.st_mode)) { // If path is a directory.
-      QoreStringMaker tfn("%s/xxx_qore_tmp_test_xxx", path->getBuffer());
+      QoreStringMaker tfn("%s/xxx_qore_tmp_test_xxx", npath->getBuffer());
       if (smh && !smh->checkFilesystemAccess(tfn.c_str(), QSEC_CREATE | QSEC_DELETE, xsink)) {
          return false;
       }
@@ -524,17 +535,17 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
          unlink(tfn.getBuffer());
          return true;
       }
-      return errno == EEXIST && !faccessat(AT_FDCWD, path->getBuffer(), W_OK | X_OK, AT_EACCESS);
+      return errno == EEXIST && !faccessat(AT_FDCWD, npath->getBuffer(), W_OK | X_OK, AT_EACCESS);
    }
 
    if (smh) {
-      if (!smh->checkFilesystemAccess(path->c_str(), QSEC_WRITE, xsink)) {
+      if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_WRITE, xsink)) {
          return false;
       }
       // the access of the file checked, pinned against a concurrent change, without opening it (qore#7518)
-      return !q_sandbox_pinned_access(*smh.get(), path->c_str(), QSEC_WRITE, W_OK, xsink);
+      return !q_sandbox_pinned_access(*smh.get(), npath->c_str(), QSEC_WRITE, W_OK, xsink);
    }
-   rc = qore_move_internal_descriptor(open(path->getBuffer(), O_WRONLY | O_CLOEXEC));
+   rc = qore_move_internal_descriptor(open(npath->getBuffer(), O_WRONLY | O_CLOEXEC));
    if (rc != -1) {
       q_dbg_is_writable_probe(rc);
       close(rc);
@@ -544,19 +555,19 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
 
 #elif defined(HAVE_ACCESS) && defined(_Q_WINDOWS)
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_WRITE, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_WRITE, xsink)) {
       return false;
    }
    // only use access(2) on Windows
-   return access(path->getBuffer(), W_OK) == 0;
+   return access(npath->getBuffer(), W_OK) == 0;
 #elif defined _Q_WINDOWS
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return false;
    }
-   int ftype = q_get_mode(*path) & S_IFMT;
+   int ftype = q_get_mode(**npath) & S_IFMT;
    if (ftype & S_ISDIR) {
-      QoreStringMaker tfn("%s\\xxx_qore_tmp_test_xxx", path->getBuffer());
+      QoreStringMaker tfn("%s\\xxx_qore_tmp_test_xxx", npath->getBuffer());
       if (smh && !smh->checkFilesystemAccess(tfn.c_str(), QSEC_CREATE | QSEC_DELETE, xsink)) {
          return false;
       }
@@ -568,10 +579,10 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
    }
    else {
       // try to open the file with write permissions
-      if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_WRITE, xsink)) {
+      if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_WRITE, xsink)) {
          return false;
       }
-      int rc = open(path->getBuffer(), O_WRONLY);
+      int rc = open(npath->getBuffer(), O_WRONLY);
       if (rc == -1)
          return false;
       close(rc);
@@ -819,11 +830,12 @@ bool b = is_dev("/tmp/scanner");
     \c EINVAL; see @ref path_nul_characters
  */
 bool is_dev(string path) [flags=CONSTANT,NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath)) {
       return false;
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return false;
    }
 
@@ -832,13 +844,13 @@ bool is_dev(string path) [flags=CONSTANT,NAMED_ARGS;dom=FILESYSTEM] {
 
 #ifndef _Q_WINDOWS
    if (smh) {
-      rc = sandbox_pinned_stat(smh, path->c_str(), false, sbuf, xsink);
+      rc = sandbox_pinned_stat(smh, npath->c_str(), false, sbuf, xsink);
    } else
 #endif
 #ifdef HAVE_LSTAT
-   rc = lstat(path->getBuffer(), &sbuf);
+   rc = lstat(npath->getBuffer(), &sbuf);
 #else
-   rc = stat(path->getBuffer(), &sbuf);
+   rc = stat(npath->getBuffer(), &sbuf);
 #endif
    if (rc)
       return false;
@@ -886,20 +898,21 @@ bool b = is_readable("/etc/hosts");
     \c EINVAL; see @ref path_nul_characters
  */
 bool is_readable(string path) [flags=CONSTANT,NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath)) {
       return false;
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return false;
    }
 #ifndef _Q_WINDOWS
    // the access of the object checked, pinned against a concurrent change (qore#7518)
    if (smh) {
-      return !q_sandbox_pinned_access(*smh.get(), path->c_str(), QSEC_READ, R_OK, xsink);
+      return !q_sandbox_pinned_access(*smh.get(), npath->c_str(), QSEC_READ, R_OK, xsink);
    }
 #endif
-   return q_path_is_readable(path->getBuffer());
+   return q_path_is_readable(npath->getBuffer());
 }
 
 //! Returns @ref True if the string passed identifies a file or a directory writable by the current user, @ref False if not
@@ -960,11 +973,12 @@ bool b = is_executable("/bin/login");
  */
 bool is_executable(string path) [flags=CONSTANT,NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef HAVE_PWD_H
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath)) {
       return false;
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ | QSEC_EXECUTE, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ | QSEC_EXECUTE, xsink)) {
       return false;
    }
 
@@ -972,10 +986,10 @@ bool is_executable(string path) [flags=CONSTANT,NAMED_ARGS;dom=FILESYSTEM] {
    int rc;
 #ifndef _Q_WINDOWS
    if (smh) {
-      rc = sandbox_pinned_stat(smh, path->c_str(), true, sbuf, xsink);
+      rc = sandbox_pinned_stat(smh, npath->c_str(), true, sbuf, xsink);
    } else
 #endif
-   rc = stat(path->getBuffer(), &sbuf);
+   rc = stat(npath->getBuffer(), &sbuf);
    if (rc) {
       return false;
    }
@@ -1112,11 +1126,12 @@ nothing rename_no_replace(string source_path, string target_path) [flags=NAMED_A
  */
 *hash<FilesystemInfo> statvfs(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef Q_HAVE_STATVFS
-    if (q_check_path(*path)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath)) {
         return QoreValue();
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+    if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
         return QoreValue();
     }
 
@@ -1124,12 +1139,12 @@ nothing rename_no_replace(string source_path, string target_path) [flags=NAMED_A
 #ifndef _Q_WINDOWS
     // the file system of the object checked, pinned against a concurrent change (qore#7518)
     if (smh) {
-        if (q_sandbox_pinned_statvfs(*smh.get(), path->c_str(), vfs, xsink))
+        if (q_sandbox_pinned_statvfs(*smh.get(), npath->c_str(), vfs, xsink))
             return QoreValue();
         return statvfs_to_hash(vfs);
     }
 #endif
-    if (statvfs(path->getBuffer(), &vfs))
+    if (statvfs(npath->getBuffer(), &vfs))
         return QoreValue();
 
     return statvfs_to_hash(vfs);
@@ -1158,22 +1173,23 @@ if (!exists l)
     see @ref path_nul_characters
  */
 *list<auto> stat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-    if (q_check_path(*path)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath)) {
         return QoreValue();
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+    if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
         return QoreValue();
     }
 
     struct stat sbuf;
 #ifndef _Q_WINDOWS
     if (smh) {
-       if (sandbox_pinned_stat(smh, path->c_str(), true, sbuf, xsink))
+       if (sandbox_pinned_stat(smh, npath->c_str(), true, sbuf, xsink))
           return QoreValue();
     } else
 #endif
-    if (stat(path->getBuffer(), &sbuf))
+    if (stat(npath->getBuffer(), &sbuf))
         return QoreValue();
 
     return stat_to_list(sbuf);
@@ -1206,25 +1222,26 @@ if (!exists l)
     see @ref path_nul_characters
  */
 *list<auto> lstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath)) {
       return QoreValue();
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return QoreValue();
    }
 
    struct stat sbuf;
 #ifndef _Q_WINDOWS
    if (smh) {
-      if (sandbox_pinned_stat(smh, path->c_str(), false, sbuf, xsink))
+      if (sandbox_pinned_stat(smh, npath->c_str(), false, sbuf, xsink))
          return QoreValue();
    } else
 #endif
 #ifdef HAVE_LSTAT
-   if (lstat(path->getBuffer(), &sbuf))
+   if (lstat(npath->getBuffer(), &sbuf))
 #else
-   if (stat(path->getBuffer(), &sbuf))
+   if (stat(npath->getBuffer(), &sbuf))
 #endif
       return QoreValue();
 
@@ -1257,22 +1274,23 @@ if (!h)
     see @ref path_nul_characters
  */
 *hash<StatInfo> hstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath)) {
       return QoreValue();
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return QoreValue();
    }
 
    struct stat sbuf;
 #ifndef _Q_WINDOWS
    if (smh) {
-      if (sandbox_pinned_stat(smh, path->c_str(), true, sbuf, xsink))
+      if (sandbox_pinned_stat(smh, npath->c_str(), true, sbuf, xsink))
          return QoreValue();
    } else
 #endif
-   if (stat(path->getBuffer(), &sbuf))
+   if (stat(npath->getBuffer(), &sbuf))
       return QoreValue();
 
    return stat_to_hash(sbuf);
@@ -1304,25 +1322,26 @@ if (!exists h)
     see @ref path_nul_characters
  */
 *hash<StatInfo> hlstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath)) {
       return QoreValue();
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return QoreValue();
    }
 
    struct stat sbuf;
 #ifndef _Q_WINDOWS
    if (smh) {
-      if (sandbox_pinned_stat(smh, path->c_str(), false, sbuf, xsink))
+      if (sandbox_pinned_stat(smh, npath->c_str(), false, sbuf, xsink))
          return QoreValue();
    } else
 #endif
 #ifdef HAVE_LSTAT
-   if (lstat(path->getBuffer(), &sbuf))
+   if (lstat(npath->getBuffer(), &sbuf))
 #else
-   if (stat(path->getBuffer(), &sbuf))
+   if (stat(npath->getBuffer(), &sbuf))
 #endif
       return QoreValue();
 
@@ -1355,19 +1374,20 @@ if (!gl)
     left out of the list; see @ref sandbox_fs_listings
  */
 *list<string> glob(string pattern) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-    if (q_check_path(*pattern)) {
+    TempEncodingHelper npattern(pattern, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npattern)) {
         return QoreValue();
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
     if (smh) {
-        std::string check_path = get_glob_sandbox_path(pattern->c_str());
+        std::string check_path = get_glob_sandbox_path(npattern->c_str());
         if (!smh->checkFilesystemAccess(check_path.c_str(), QSEC_READ, xsink)) {
             return QoreValue();
         }
     }
 
     glob_t globbuf;
-    if (glob(pattern->getBuffer(), 0, 0, &globbuf)) {
+    if (glob(npattern->getBuffer(), 0, 0, &globbuf)) {
         globfree(&globbuf);
         return QoreValue();
     }
@@ -1421,13 +1441,17 @@ if (unlink(path))
     @ref path_nul_characters
  */
 int unlink(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   if (q_check_path(**npath)) {
       return -1;
    }
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
-      if (!smh->checkFilesystemAccess(path->c_str(), QSEC_DELETE, xsink)) {
+      if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_DELETE, xsink)) {
          return -1;
       }
    }
@@ -1435,13 +1459,13 @@ int unlink(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
    // the operation acts on the path that the policy checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_DELETE, true, pin, xsink)) {
+      if (q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_DELETE, true, pin, xsink)) {
          return -1;
       }
       return unlinkat(pin.dirfd, pin.leaf.c_str(), 0);
    }
 #endif
-   return unlink(path->getBuffer());
+   return unlink(npath->getBuffer());
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments
@@ -1508,20 +1532,24 @@ if (mkdir("/tmp/newdir", 0755)) {
     directory, or with \a parents a parent directory that would be created, to be created
  */
 int mkdir(string path, softint mode = 0777, bool parents = False) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-    if (q_check_path(*path)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (q_check_path(**npath)) {
         return -1;
     }
     // Check sandbox security restrictions (for non-parent case; parent case checked by QoreDir)
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
     if (smh && !parents) {
-        if (!smh->checkFilesystemAccess(path->c_str(), QSEC_CREATE, xsink)) {
+        if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_CREATE, xsink)) {
             return -1;
         }
 #ifndef _Q_WINDOWS
         // the directory is created in the directory that the policy checked, pinned against a concurrent change
         // (qore#7518)
         QoreSandboxPinnedPath pin;
-        if (q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_CREATE, true, pin, xsink)) {
+        if (q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_CREATE, true, pin, xsink)) {
             return -1;
         }
         return mkdirat(pin.dirfd, pin.leaf.c_str(), (int)mode);
@@ -1530,7 +1558,7 @@ int mkdir(string path, softint mode = 0777, bool parents = False) [flags=NAMED_A
 
     if (parents) {
         QoreDir dir(xsink);
-        if (dir.chdir(path->c_str()) == -1) {
+        if (dir.chdir(npath->c_str()) == -1) {
             if (!errno) {
                 errno = EPERM;
             }
@@ -1550,9 +1578,9 @@ int mkdir(string path, softint mode = 0777, bool parents = False) [flags=NAMED_A
         return rc < 0 ? -1 : 0;
     }
 #ifdef _Q_WINDOWS
-    return _mkdir(path->c_str());
+    return _mkdir(npath->c_str());
 #else
-    return mkdir(path->c_str(), mode);
+    return mkdir(npath->c_str(), mode);
 #endif
 }
 
@@ -1579,12 +1607,13 @@ mkdir_ex("/tmp/newdir", 0755);
     directory, or with \a parents a parent directory that would be created, to be created
  */
 nothing mkdir_ex(string path, softint mode = 0777, bool parents = False) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-    if (q_check_path(*path, "DIR-CREATE-FAILURE", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "DIR-CREATE-FAILURE", xsink)) {
         return QoreValue();
     }
     if (parents) {
         QoreDir dir(xsink);
-        if (dir.chdir(path->c_str(), xsink) == -1) {
+        if (dir.chdir(npath->c_str(), xsink) == -1) {
             assert(*xsink);
             return -1;
         }
@@ -1594,19 +1623,19 @@ nothing mkdir_ex(string path, softint mode = 0777, bool parents = False) [flags=
     }
 
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-    if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_CREATE, xsink)) {
+    if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_CREATE, xsink)) {
         return QoreValue();
     }
 
 #ifdef _Q_WINDOWS
-    int rc = _mkdir(path->c_str());
+    int rc = _mkdir(npath->c_str());
 #else
     int rc;
     // the directory is created in the directory that the policy checked, pinned against a concurrent change
     // (qore#7518)
     if (smh) {
         QoreSandboxPinnedPath pin;
-        rc = q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_CREATE, true, pin, xsink);
+        rc = q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_CREATE, true, pin, xsink);
         if (*xsink) {
             return QoreValue();
         }
@@ -1614,11 +1643,11 @@ nothing mkdir_ex(string path, softint mode = 0777, bool parents = False) [flags=
             rc = mkdirat(pin.dirfd, pin.leaf.c_str(), mode);
         }
     } else {
-        rc = mkdir(path->c_str(), mode);
+        rc = mkdir(npath->c_str(), mode);
     }
 #endif
     if (rc) {
-        xsink->raiseErrnoException("DIR-CREATE-FAILURE", errno, "cannot mkdir '%s'", qore_msg_path(*path).c_str());
+        xsink->raiseErrnoException("DIR-CREATE-FAILURE", errno, "cannot mkdir '%s'", qore_msg_path(**npath).c_str());
     }
     return QoreValue();
 }
@@ -1640,13 +1669,17 @@ if (rmdir("/tmp/newdir"))
     @ref path_nul_characters
  */
 int rmdir(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   if (q_check_path(**npath)) {
       return -1;
    }
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
-      if (!smh->checkFilesystemAccess(path->c_str(), QSEC_DELETE, xsink)) {
+      if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_DELETE, xsink)) {
          return -1;
       }
    }
@@ -1654,13 +1687,13 @@ int rmdir(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
    // the operation acts on the path that the policy checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_DELETE, true, pin, xsink)) {
+      if (q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_DELETE, true, pin, xsink)) {
          return -1;
       }
       return unlinkat(pin.dirfd, pin.leaf.c_str(), AT_REMOVEDIR);
    }
 #endif
-   return rmdir(path->getBuffer());
+   return rmdir(npath->getBuffer());
 }
 
 //! Changes the mode of a file or directory
@@ -1679,13 +1712,17 @@ if (chmod("/bin/login", 0755))
     @ref path_nul_characters
  */
 int chmod(string path, softint mode) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   if (q_check_path(**npath)) {
       return -1;
    }
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
-      if (!smh->checkFilesystemAccess(path->c_str(), QSEC_WRITE, xsink)) {
+      if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_WRITE, xsink)) {
          return -1;
       }
    }
@@ -1693,13 +1730,13 @@ int chmod(string path, softint mode) [flags=NAMED_ARGS;dom=FILESYSTEM] {
    // the operation acts on the path that the policy checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_WRITE, false, pin, xsink)) {
+      if (q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_WRITE, false, pin, xsink)) {
          return -1;
       }
       return q_fchmodat_nofollow(pin.dirfd, pin.leaf.c_str(), (int)mode);
    }
 #endif
-   return chmod(path->getBuffer(), (int)mode);
+   return chmod(npath->getBuffer(), (int)mode);
 }
 
 //! Changes the current working directory for the current process
@@ -1723,21 +1760,25 @@ if (chdir(dir))
     acts for such code (see @ref sandbox_process_control)
  */
 int chdir(string path) [flags=NAMED_ARGS;dom=PROCESS,FILESYSTEM] {
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   if (q_check_path(**npath)) {
       return -1;
    }
    // Check sandbox security restrictions: the filesystem policy first, which decides for the path, then whether the
    // code may change the working directory of the process at all
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
-      if (!smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+      if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
          return -1;
       }
    }
    if (qore_check_process_control("chdir", xsink)) {
       return QoreValue();
    }
-   return chdir(path->getBuffer());
+   return chdir(npath->getBuffer());
 }
 
 //! Returns a string giving the current working directory or @ref nothing if the current working directory could not be read
@@ -1792,13 +1833,17 @@ if (mkfifo("/tmp/pipe"))
  */
 int mkfifo(string path, softint mode = 0600) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef HAVE_MKFIFO
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   if (q_check_path(**npath)) {
       return -1;
    }
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
-      if (!smh->checkFilesystemAccess(path->c_str(), QSEC_CREATE, xsink)) {
+      if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_CREATE, xsink)) {
          return -1;
       }
    }
@@ -1806,13 +1851,13 @@ int mkfifo(string path, softint mode = 0600) [flags=NAMED_ARGS;dom=FILESYSTEM] {
    // the operation acts on the path that the policy checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_CREATE, true, pin, xsink)) {
+      if (q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_CREATE, true, pin, xsink)) {
          return -1;
       }
       return mkfifoat(pin.dirfd, pin.leaf.c_str(), mode);
    }
 #endif
-   return mkfifo(path->getBuffer(), mode);
+   return mkfifo(npath->getBuffer(), mode);
 #else
    return missing_function_error("mkfifo", "UNIX_FILEMGT", xsink);
 #endif
@@ -1841,13 +1886,17 @@ if (chown("/bin/login", 0, 0))
  */
 int chown(string path, softint owner = -1, softint group = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef HAVE_CHOWN
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   if (q_check_path(**npath)) {
       return -1;
    }
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
-      if (!smh->checkFilesystemAccess(path->c_str(), QSEC_WRITE, xsink)) {
+      if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_WRITE, xsink)) {
          return -1;
       }
    }
@@ -1855,13 +1904,13 @@ int chown(string path, softint owner = -1, softint group = -1) [flags=NAMED_ARGS
    // the operation acts on the path that the policy checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_WRITE, false, pin, xsink)) {
+      if (q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_WRITE, false, pin, xsink)) {
          return -1;
       }
       return fchownat(pin.dirfd, pin.leaf.c_str(), (uid_t)owner, (uid_t)group, AT_SYMLINK_NOFOLLOW);
    }
 #endif
-   return chown(path->getBuffer(), (uid_t)owner, (uid_t)group);
+   return chown(npath->getBuffer(), (uid_t)owner, (uid_t)group);
 #else
    return missing_function_error("chown", "UNIX_FILEMGT", xsink);
 #endif
@@ -1890,13 +1939,17 @@ if (lchown("/tmp/socket", 0, 0))
  */
 int lchown(string path, softint owner = -1, softint group = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef HAVE_LCHOWN
-   if (q_check_path(*path)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   if (q_check_path(**npath)) {
       return -1;
    }
    // Check sandbox security restrictions
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
-      if (!smh->checkFilesystemAccess(path->c_str(), QSEC_WRITE, xsink)) {
+      if (!smh->checkFilesystemAccess(npath->c_str(), QSEC_WRITE, xsink)) {
          return -1;
       }
    }
@@ -1904,13 +1957,13 @@ int lchown(string path, softint owner = -1, softint group = -1) [flags=NAMED_ARG
    // the operation acts on the path that the policy checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_WRITE, true, pin, xsink, true)) {
+      if (q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_WRITE, true, pin, xsink, true)) {
          return -1;
       }
       return fchownat(pin.dirfd, pin.leaf.c_str(), (uid_t)owner, (uid_t)group, AT_SYMLINK_NOFOLLOW);
    }
 #endif
-   return lchown(path->getBuffer(), (uid_t)owner, (uid_t)group);
+   return lchown(npath->getBuffer(), (uid_t)owner, (uid_t)group);
 #else
    return missing_function_error("lchown", "UNIX_FILEMGT", xsink);
 #endif
@@ -1934,11 +1987,12 @@ string str = readlink("/tmp/symbolic_link");
  */
 string readlink(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef HAVE_READLINK
-   if (q_check_path(*path, "READLINK-ERROR", xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "READLINK-ERROR", xsink)) {
       return QoreValue();
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return QoreValue();
    }
 
@@ -1948,7 +2002,7 @@ string readlink(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
    // the link is read from the directory checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_READ, true, pin, xsink, true)) {
+      if (q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_READ, true, pin, xsink, true)) {
          if (*xsink) {
             return QoreValue();
          }
@@ -1962,9 +2016,9 @@ string readlink(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
       }
    } else
 #endif
-   len = readlink(path->getBuffer(), buf, QORE_PATH_MAX);
+   len = readlink(npath->getBuffer(), buf, QORE_PATH_MAX);
    if (len < 0)
-      return xsink->raiseErrnoException("READLINK-ERROR", errno, "readlink('%s') failed", qore_msg_path(*path).c_str());
+      return xsink->raiseErrnoException("READLINK-ERROR", errno, "readlink('%s') failed", qore_msg_path(**npath).c_str());
    assert(len <= QORE_PATH_MAX);
    buf[len] = '\0';
    return new QoreStringNode(buf);
@@ -1999,19 +2053,27 @@ symlink("/tmp/temporary-dir", "/users/oracle/install");
  */
 nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef HAVE_SYMLINK
-   if (target_path->empty())
+   TempEncodingHelper ntarget(target_path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   TempEncodingHelper nlink(link_path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
+   if (ntarget->empty())
       return xsink->raiseException("SYMLINK-ERROR", "empty target_path argument");
 
    // new file name
-   if (link_path->empty())
+   if (nlink->empty())
       return xsink->raiseException("SYMLINK-ERROR", "empty link_path argument");
 
-   if (q_check_path(*target_path, "SYMLINK-ERROR", xsink) || q_check_path(*link_path, "SYMLINK-ERROR", xsink)) {
+   if (q_check_path(**ntarget, "SYMLINK-ERROR", xsink) || q_check_path(**nlink, "SYMLINK-ERROR", xsink)) {
       return QoreValue();
    }
 
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(link_path->c_str(), QSEC_CREATE, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(nlink->c_str(), QSEC_CREATE, xsink)) {
       return QoreValue();
    }
    // under a policy, the target is checked as the link will reach it: a relative target is resolved against the
@@ -2021,27 +2083,27 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
    // is then checked as before.  A target that cannot be resolved is refused (qore#7498)
    if (smh) {
       std::string target;
-      if (target_path->c_str()[0] == '/') {
-         target = target_path->c_str();
+      if (ntarget->c_str()[0] == '/') {
+         target = ntarget->c_str();
       } else {
-         const char* lp = link_path->c_str();
+         const char* lp = nlink->c_str();
          const char* sep = strrchr(lp, '/');
          if (!sep) {
-            target = target_path->c_str();
+            target = ntarget->c_str();
          } else {
             target.assign(lp, sep == lp ? 1 : sep - lp);
             if (target != "/") {
                target += '/';
             }
-            target += target_path->c_str();
+            target += ntarget->c_str();
          }
       }
       ExceptionSink check_xsink;
       if (!smh->checkFilesystemAccess(target.c_str(), 0, &check_xsink)) {
          check_xsink.clear();
          return xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "symlink('%s', '%s') denied: the target of the link "
-            "is not permitted by the security policy", qore_msg_path(*target_path).c_str(),
-            qore_msg_path(*link_path).c_str());
+            "is not permitted by the security policy", qore_msg_path(**ntarget).c_str(),
+            qore_msg_path(**nlink).c_str());
       }
    }
 
@@ -2050,20 +2112,20 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
    // the link is created in the directory that the policy checked, pinned against a concurrent change (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      if (q_sandbox_pin_path(*smh.get(), link_path->c_str(), QSEC_CREATE, true, pin, xsink)) {
+      if (q_sandbox_pin_path(*smh.get(), nlink->c_str(), QSEC_CREATE, true, pin, xsink)) {
          if (!*xsink) {
             xsink->raiseErrnoException("SYMLINK-ERROR", errno, "symlink('%s', '%s') failed",
-               qore_msg_path(*target_path).c_str(), qore_msg_path(*link_path).c_str());
+               qore_msg_path(**ntarget).c_str(), qore_msg_path(**nlink).c_str());
          }
          return QoreValue();
       }
-      rc = symlinkat(target_path->getBuffer(), pin.dirfd, pin.leaf.c_str());
+      rc = symlinkat(ntarget->getBuffer(), pin.dirfd, pin.leaf.c_str());
    } else
 #endif
-   rc = symlink(target_path->getBuffer(), link_path->getBuffer());
+   rc = symlink(ntarget->getBuffer(), nlink->getBuffer());
    if (rc)
       xsink->raiseErrnoException("SYMLINK-ERROR", errno, "symlink('%s', '%s') failed",
-         qore_msg_path(*target_path).c_str(), qore_msg_path(*link_path).c_str());
+         qore_msg_path(**ntarget).c_str(), qore_msg_path(**nlink).c_str());
 
    return QoreValue();
 #else
@@ -2181,11 +2243,12 @@ string realpath = realpath(path);
     @since %Qore 0.8.12
  */
 string realpath(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path, "REALPATH-ERROR", xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "REALPATH-ERROR", xsink)) {
       return QoreValue();
    }
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-   if (smh && !smh->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink)) {
+   if (smh && !smh->checkFilesystemAccess(npath->c_str(), QSEC_READ, xsink)) {
       return QoreValue();
    }
 
@@ -2195,7 +2258,7 @@ string realpath(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
    // policy exists (qore#7518)
    if (smh) {
       QoreSandboxPinnedPath pin;
-      int rc = q_sandbox_pin_path(*smh.get(), path->c_str(), QSEC_READ, false, pin, xsink);
+      int rc = q_sandbox_pin_path(*smh.get(), npath->c_str(), QSEC_READ, false, pin, xsink);
       if (!rc && !pin.alias) {
          struct stat sbuf;
          rc = fstatat(pin.dirfd, pin.leaf.c_str(), &sbuf, AT_SYMLINK_NOFOLLOW) ? -2 : 0;
@@ -2206,28 +2269,28 @@ string realpath(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
          }
          return QoreValue();
       }
-      SimpleRefHolder<QoreStringNode> rv(new QoreStringNode(pin.canon.c_str(), path->getEncoding()));
+      SimpleRefHolder<QoreStringNode> rv(new QoreStringNode(pin.canon.c_str(), QCS_DEFAULT));
       // the form for the caller: no current directory for code restricted from external information (qore#7662)
-      return qore_canonical_path_for_caller(path->c_str(), **rv, xsink) ? QoreValue() : rv.release();
+      return qore_canonical_path_for_caller(npath->c_str(), **rv, xsink) ? QoreValue() : rv.release();
    }
 #endif
-   SimpleRefHolder<QoreStringNode> rv(new QoreStringNode(path->getEncoding()));
+   SimpleRefHolder<QoreStringNode> rv(new QoreStringNode(QCS_DEFAULT));
    {
       // an error that names the path made absolute (without realpath(3)) names it relative to the current directory
       // for code restricted from external information (qore#7662)
       std::string base;
-      if (!q_absolute_path(path->c_str()) && qore_caller_no_host_dirs()) {
+      if (!q_absolute_path(npath->c_str()) && qore_caller_no_host_dirs()) {
          QoreString cwd;
          if (!q_getcwd(cwd)) {
             base = cwd.c_str();
          }
       }
       QoreHostDirBaseMessageScopeHelper msg_scope(std::move(base));
-      if (q_realpath(*path, **rv, xsink)) {
+      if (q_realpath(**npath, **rv, xsink)) {
          return QoreValue();
       }
    }
    // the form for the caller: no current directory for code restricted from external information (qore#7662)
-   return qore_canonical_path_for_caller(path->c_str(), **rv, xsink) ? QoreValue() : rv.release();
+   return qore_canonical_path_for_caller(npath->c_str(), **rv, xsink) ? QoreValue() : rv.release();
 }
 ///@}

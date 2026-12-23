@@ -739,7 +739,7 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         hash<ExceptionInfo> ex = assertValid("HTTPCLIENT-CONNECT-ERROR", "HTTP2-CONNECT-ERROR: proxy CONNECT failed "
             "with HTTP 403: Café", sub () { mgr.request("https://127.0.0.1:1", "GET", "/"); },
             "HttpClientConnectionManager(h2, proxy)");
-        assertEq("connection closed: HTTP2-CONNECT-ERROR: proxy CONNECT failed with HTTP 403: Café", ex.desc);
+        assertEq("HTTP2-CONNECT-ERROR: proxy CONNECT failed with HTTP 403: Café", ex.desc);
         assertEq("HTTP2-CONNECT-ERROR", ex.arg.err);
         assertTrue(ex.arg.desc.isEncodingValid(), sprintf("the description %y is valid", binary(ex.arg.desc)));
         assertEq("proxy CONNECT failed with HTTP 403: Café", ex.arg.desc);

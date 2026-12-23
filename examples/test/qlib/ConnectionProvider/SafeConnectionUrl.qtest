@@ -79,6 +79,18 @@ class SafeUrlLenientConn inherits SafeUrlGenConn {
     }
 }
 
+#! a connection whose parseUrl() gives a path with a NUL character for each "~0~" of the URL, which no URL has
+class SafeUrlNulPathConn inherits SafeUrlGenConn {
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+    }
+
+    private hash<auto> parseUrl(string url) {
+        hash<auto> h = parse_url(url);
+        h.path = replace(h.path, "~0~", chr(0));
+        return h;
+    }
+}
+
 #! a connection with a URL syntax of its own, as the JDBC connections of module-jni: its parseUrl() and its
 #! getSafeUrl(hash) give their own masked forms, without the base implementation (qore#9317)
 class SafeUrlOwnSyntaxConn inherits SafeUrlGenConn {
@@ -147,6 +159,16 @@ class SafeUrlLatin1Conn inherits SafeUrlGenConn {
 
     private string getSafeUrl(hash<auto> urlh) {
         return convert_encoding(AbstractConnection::getSafeUrl(urlh), "ISO-8859-1");
+    }
+}
+
+#! a connection whose getSafeUrl(hash) gives the base implementation a parsed URL whose protocol is not valid text
+class SafeUrlInvalidProtocolConn inherits SafeUrlGenConn {
+    constructor(string name, string url) : SafeUrlGenConn(name, url) {
+    }
+
+    private string getSafeUrl(hash<auto> urlh) {
+        return AbstractConnection::getSafeUrl(urlh + {"protocol": "ge" + binary_to_string(<ff>) + "n"});
     }
 }
 
@@ -615,6 +637,503 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             "gen://h/p?u=a:ZQX@c",
             "gen://h/a?x=1:ZQX@y",
         );
+
+        #! names that the shared rule calls sensitive: every short one, and others (qore#9317, F1 of the review of
+        #! the redesign: a name with brackets was checked only as a whole)
+        const BracketNames = (
+            "pwd", "pass", "auth", "key", "sig", "code", "state", "jwt", "pw", "otp", "pin", "sid", "dsn", "cred",
+            "hmac", "session", "secret", "token", "apikey", "api_key", "passwd", "password", "signature",
+            "X-Amz-Signature", "access_token", "client_secret", "qorus-token",
+        );
+
+        #! the bracket and dot suffixes of the names; a percent-encoded name makes the section ambiguous as a whole
+        const BracketSuffixes = ("[a]", "[]", "[a][b]", "%5Ba%5D", ".a");
+
+        #! the schemes of the rows of bracket names and nested URLs: two HTTP schemes and four others
+        const RowSchemes = ("http", "https", "gen", "ftp", "imap", "sftp");
+
+        #! names with brackets or dots none of whose parts the shared rule calls sensitive: given as they are
+        const BracketLookAlikes = ("passage[a]", "keyboard[a]", "pages[]", "items[0][id]", "sort[name]",
+            "filter[status]", "a[b]", "passage%5Ba%5D", "v1.2", "file.txt", "a.b", "page.size");
+
+        #! values with a URL with a password, once and twice percent-encoded (F2 of the review of the redesign)
+        const NestedUrlValues = ("https%3A%2F%2Fu%3AZQX%40h%2F", "https%253A%252F%252Fu%253AZQX%2540h%252F",
+            "http%3A%2F%2Fu%3AZQX%40h%3A8080%2Fp%3Fq%3D1", "%2F%2Fu%3AZQX%40h");
+
+        #! sensitive names without a value, percent-encoded, and look-alikes (F3 of the review of the redesign)
+        #! the query of a token exchange request (RFC 8693)
+        const GrantType = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&audience=api";
+
+        #! 34 words joined with encoded spaces: more parts than are checked one by one, in a value
+        const LongWords = "w0%20w1%20w2%20w3%20w4%20w5%20w6%20w7%20w8%20w9%20w10%20w11%20w12%20w13%20w14%20w15%20w16%20"
+            + "w17%20w18%20w19%20w20%20w21%20w22%20w23%20w24%20w25%20w26%20w27%20w28%20w29%20w30%20w31%20w32%20w33";
+
+        const ValuelessRows = (
+            <SafeUrlRow>{"url": "gen://h/p?a&pass%77ord&ZQX", "safe": "gen://h/p?a&pass%77ord&<masked>",
+                "uh": {"host": "h", "path": "/p?a&pass%77ord&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&pass%2577ord&ZQX", "safe": "gen://h/p?a&pass%2577ord&<masked>",
+                "uh": {"host": "h", "path": "/p?a&pass%2577ord&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&%70wd&ZQX&b=1", "safe": "gen://h/p?a&%70wd&<masked>",
+                "uh": {"host": "h", "path": "/p?a&%70wd&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&pwd%5Ba%5D&ZQX", "safe": "gen://h/p?a&pwd%5Ba%5D&<masked>",
+                "uh": {"host": "h", "path": "/p?a&pwd%5Ba%5D&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&pass%77ord", "safe": "gen://h/p?a&pass%77ord",
+                "uh": {"host": "h", "path": "/p?a&pass%77ord"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&pass%77ord&ZQX#ZQX", "safe": "gen://h/p?a&pass%77ord&<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p?a&pass%77ord&<masked>#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;a;pass%77ord;ZQX", "safe": "gen://h/p;a;pass%77ord;<masked>",
+                "uh": {"host": "h", "path": "/p;a;pass%77ord;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p#a&pass%77ord&ZQX", "safe": "gen://h/p#a&pass%77ord&<masked>",
+                "uh": {"host": "h", "path": "/p#a&pass%77ord&<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?a&pass%77ord&ZQX", "safe": "https://h/p?a&pass%77ord&<masked>",
+                "uh": {"host": "h", "path": "/p?a&pass%77ord&<masked>"}},
+            # a sensitive name without a value before another parameter in a decoded value
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fpassword%26ZQX&b=1", "safe": "gen://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fpwd%5Ba%5D%3BZQX", "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=x%2526token%2526ZQX", "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            # names with brackets in other sections and in the path
+            <SafeUrlRow>{"url": "gen://h/v1/pwd[a]=ZQX/x", "safe": "gen://h/v1/<masked>",
+                "uh": {"host": "h", "path": "/v1/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p#key[a]=ZQX&b=1", "safe": "gen://h/p#key[a]=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p#key[a]=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://u;sig[a]=ZQX@h/p", "safe": "gen://u;sig[a]=<masked>@<masked>/<masked>",
+                "uh": {"username": "u;sig[a]=<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2F%2Fh2%2Fq%3Fcode%5Ba%5D%3DZQX", "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            # a decoded name with brackets and a NUL character, which cannot be a hash key
+            <SafeUrlRow>{"url": "gen://h/p?next=%3Fpwd%5Ba%5D%00%3DZQX", "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            # names with dots, which qs, Spring, ASP.NET and other frameworks read as a parameter with keys
+            <SafeUrlRow>{"url": "gen://h/p?state.x=ZQX", "safe": "gen://h/p?state.x=<masked>",
+                "uh": {"host": "h", "path": "/p?state.x=<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?sig.v1=ZQX&b=1", "safe": "https://h/p?sig.v1=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?sig.v1=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;code.a=ZQX;b=1", "safe": "gen://h/p;code.a=<masked>;<masked>",
+                "uh": {"host": "h", "path": "/p;code.a=<masked>;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x&pwd.a&ZQX", "safe": "gen://h/p?x&pwd.a&<masked>",
+                "uh": {"host": "h", "path": "/p?x&pwd.a&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?u=x%26pwd.a%3DZQX", "safe": "gen://h/p?u=<masked>",
+                "uh": {"host": "h", "path": "/p?u=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p#key.a=ZQX&b=1", "safe": "gen://h/p#key.a=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p#key.a=<masked>&<masked>"}},
+            # each part is judged alone: a sensitive part masks a name that would be shown as a whole
+            <SafeUrlRow>{"url": "gen://h/p?session.timeout=30&error.code=4&sort.key=name",
+                "safe": "gen://h/p?session.timeout=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?session.timeout=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=1&error.code=4", "safe": "gen://h/p?a=1&error.code=<masked>",
+                "uh": {"host": "h", "path": "/p?a=1&error.code=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a=1&sort.key=name", "safe": "gen://h/p?a=1&sort.key=<masked>",
+                "uh": {"host": "h", "path": "/p?a=1&sort.key=<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?filter[state]=open", "safe": "https://h/p?filter[state]=<masked>",
+                "uh": {"host": "h", "path": "/p?filter[state]=<masked>"}},
+            # a sensitive name without a value before a "#" or a "?" in a decoded value
+            <SafeUrlRow>{"url": "gen://h/p?u=pwd%23ZQX", "safe": "gen://h/p?u=<masked>",
+                "uh": {"host": "h", "path": "/p?u=<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?u=%2Fcb%3Fpwd%3FZQX&b=1", "safe": "https://h/p?u=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?u=<masked>&<masked>"}},
+            # a sensitive name in a query in a value of a query in a value (two and three levels of nesting)
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fu%3Dpassword%253DZQX",
+                "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?next=%2Fcb%3Fu%3Dpassword%253DZQX&b=1",
+                "safe": "https://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fu%3D%252Fcb2%253Fv%253Dpassword%25253DZQX",
+                "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;next=%2Fcb%3Fu%3Dtoken%253DZQX",
+                "safe": "gen://h/p;next=<masked>",
+                "uh": {"host": "h", "path": "/p;next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p#next=%2Fcb%3Fu%3Dpwd%253DZQX",
+                "safe": "gen://h/p#next=<masked>",
+                "uh": {"host": "h", "path": "/p#next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fu%3Dpassword%2526ZQX",
+                "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            # names that are not plain text without a value (as with a '+', a ':' or an '@')
+            <SafeUrlRow>{"url": "gen://h/p?a&secret+x&ZQX",
+                "safe": "gen://h/p?a&secret+x&<masked>",
+                "uh": {"host": "h", "path": "/p?a&secret+x&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&token:x&ZQX",
+                "safe": "gen://h/p?a&token:x&<masked>",
+                "uh": {"host": "h", "path": "/p?a&token:x&<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?a&password@x&ZQX",
+                "safe": "https://h/p?a&password@x&<masked>",
+                "uh": {"host": "h", "path": "/p?a&password@x&<masked>"}},
+            # names whose parts are sensitive only joined, as PHP joins them with '_' ("sess[id]" as "sess_id")
+            <SafeUrlRow>{"url": "gen://h/p?sess[id]=ZQX&q=2", "safe": "gen://h/p?sess[id]=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?sess[id]=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x[sess][id]=ZQX", "safe": "gen://h/p?x[sess][id]=<masked>",
+                "uh": {"host": "h", "path": "/p?x[sess][id]=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?sess]id=ZQX", "safe": "gen://h/p?sess]id=<masked>",
+                "uh": {"host": "h", "path": "/p?sess]id=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?sess[]id=ZQX", "safe": "gen://h/p?sess[]id=<masked>",
+                "uh": {"host": "h", "path": "/p?sess[]id=<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?db[url]=ZQX", "safe": "https://h/p?db[url]=<masked>",
+                "uh": {"host": "h", "path": "/p?db[url]=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?seed[phrase]=ZQX", "safe": "gen://h/p?seed[phrase]=<masked>",
+                "uh": {"host": "h", "path": "/p?seed[phrase]=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?conn[str]=ZQX", "safe": "gen://h/p?conn[str]=<masked>",
+                "uh": {"host": "h", "path": "/p?conn[str]=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?wallet[seed]=ZQX", "safe": "gen://h/p?wallet[seed]=<masked>",
+                "uh": {"host": "h", "path": "/p?wallet[seed]=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?sess[id=ZQX", "safe": "gen://h/p?sess[id=<masked>",
+                "uh": {"host": "h", "path": "/p?sess[id=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=x%26sess%5Bid%5D%3DZQX", "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&sess[id]&ZQX", "safe": "gen://h/p?a&sess[id]&<masked>",
+                "uh": {"host": "h", "path": "/p?a&sess[id]&<masked>"}},
+            # a sensitive name without a value at the end of a decoded value: the text after the value can be its value
+            <SafeUrlRow>{"url": "gen://h/p?next=x%26pwd&ZQX", "safe": "gen://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fpassword&ZQX", "safe": "gen://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;next=x%3Bpwd;ZQX", "safe": "gen://h/p;next=<masked>;<masked>",
+                "uh": {"host": "h", "path": "/p;next=<masked>;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=x%26pwd#ZQX", "safe": "gen://h/p?next=<masked>#<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>#<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?next=x%26pwd&ZQX", "safe": "https://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?u=%2Freset%2Fpassword&b=ZQX", "safe": "gen://h/p?u=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?u=<masked>&<masked>"}},
+            # names joined with a '+' (a space) or a NUL character, in every position
+            <SafeUrlRow>{"url": "gen://h/p?pwd+a&ZQX", "safe": "gen://h/p?pwd+a&<masked>",
+                "uh": {"host": "h", "path": "/p?pwd+a&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&pwd+a&ZQX", "safe": "gen://h/p?a&pwd+a&<masked>",
+                "uh": {"host": "h", "path": "/p?a&pwd+a&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?pwd+a#ZQX", "safe": "gen://h/p?pwd+a#<masked>",
+                "uh": {"host": "h", "path": "/p?pwd+a#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p#pwd+a=ZQX", "safe": "gen://h/p#<masked>",
+                "uh": {"host": "h", "path": "/p#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=https%3A%2F%2Fh%2Fp%3Fpwd%2Ba%3DZQX", "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=https%253A%252F%252Fh%252Fp%253Fpwd%252Ba%253DZQX",
+                "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%3Fstate%00%3DZQX", "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=x%26key%00x&ZQX", "safe": "gen://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            # a sensitive name without a value at the end of a decoded parameter without a value, of decoded path
+            # segments before a query, a fragment or ";" parameters, or of a path in a value: the text after it can be
+            # read as its value (qore#9317, review F1, F2)
+            <SafeUrlRow>{"url": "gen://h/p?x%26state&ZQX", "safe": "gen://h/p?x%26state&<masked>",
+                "uh": {"host": "h", "path": "/p?x%26state&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%26code&ZQX", "safe": "gen://h/p?x%26code&<masked>",
+                "uh": {"host": "h", "path": "/p?x%26code&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?%2Fcb%3Fstate&ZQX", "safe": "gen://h/p?%2Fcb%3Fstate&<masked>",
+                "uh": {"host": "h", "path": "/p?%2Fcb%3Fstate&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%3Fstate&ZQX", "safe": "gen://h/p?x%3Fstate&<masked>",
+                "uh": {"host": "h", "path": "/p?x%3Fstate&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%2526state&ZQX", "safe": "gen://h/p?x%2526state&<masked>",
+                "uh": {"host": "h", "path": "/p?x%2526state&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p#x%26state&ZQX", "safe": "gen://h/p#x%26state&<masked>",
+                "uh": {"host": "h", "path": "/p#x%26state&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p;x%3Bstate;ZQX", "safe": "gen://h/p;x%3Bstate;<masked>",
+                "uh": {"host": "h", "path": "/p;x%3Bstate;<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%26state#ZQX", "safe": "gen://h/p?x%26state#<masked>",
+                "uh": {"host": "h", "path": "/p?x%26state#<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?x%26state&ZQX", "safe": "https://h/p?x%26state&<masked>",
+                "uh": {"host": "h", "path": "/p?x%26state&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/cb%3Fpwd?ZQX", "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/cb%3Fpassword?ZQX", "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/cb%3Fpwd#ZQX", "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/cb%26pwd?ZQX", "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/x%3Bpwd;ZQX", "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "https://h/cb%3Fpwd?ZQX", "safe": "https://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?u=/reset/password&b=ZQX", "safe": "gen://h/p?u=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?u=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?u=/reset/password&b=ZQX", "safe": "https://h/p?u=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?u=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=x/pwd&ZQX", "safe": "gen://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/login?redirect=%2Foauth%2Fauth&lang=en",
+                "safe": "gen://h/login?redirect=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/login?redirect=<masked>&<masked>"}},
+            # a host or a user name whose decoded text ends in a sensitive name after a separator of parameters,
+            # before a port, a path, a query, a fragment or ";" parameters (qore#9317, review N1)
+            <SafeUrlRow>{"url": "gen://h%3Fpwd?ZQX",
+                "safe": "gen://<masked>?<masked>",
+                "uh": {"host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h%3Fpwd#ZQX",
+                "safe": "gen://<masked>#<masked>",
+                "uh": {"host": "<masked>", "path": "#<masked>"}},
+            <SafeUrlRow>{"url": "https://h%3Fpwd?ZQX",
+                "safe": "https://<masked>?<masked>",
+                "uh": {"host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "https://h%3Fpwd#ZQX",
+                "safe": "https://<masked>#<masked>",
+                "uh": {"host": "<masked>", "path": "#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h%26pwd?ZQX",
+                "safe": "gen://<masked>?<masked>",
+                "uh": {"host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h%3Fpwd;a=ZQX",
+                "safe": "gen://<masked>",
+                "uh": {"host": "<masked>"}},
+            <SafeUrlRow>{"url": "gen://h%3Fx%26state?ZQX",
+                "safe": "gen://<masked>?<masked>",
+                "uh": {"host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h%253Fpwd?ZQX",
+                "safe": "gen://<masked>?<masked>",
+                "uh": {"host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h%3Fpwd/ZQX",
+                "safe": "gen://<masked>/<masked>",
+                "uh": {"host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h%3Fpwd:1/ZQX",
+                "safe": "gen://<masked>/<masked>",
+                "uh": {"host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%3Fpwd;a=ZQX@h/p",
+                "safe": "gen://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            # nothing follows it: shown
+            <SafeUrlRow>{"url": "gen://h%3Fpwd",
+                "safe": "gen://h%3Fpwd",
+                "uh": {"host": "h%3Fpwd"}},
+            <SafeUrlRow>{"url": "gen://h/cb%3Fpwd",
+                "safe": "gen://h/cb%3Fpwd",
+                "uh": {"host": "h", "path": "/cb%3Fpwd"}},
+            # path segments as text with a '&' or a '=' before the name, as they are once decoded (review N3)
+            <SafeUrlRow>{"url": "gen://h/cb&pwd?ZQX",
+                "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/cb=pwd?ZQX",
+                "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/a&pwd&ZQX/x",
+                "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            # a name at the end of path segments after a '/' is not taken as a parameter: REST paths are shown
+            # (review N2)
+            <SafeUrlRow>{"url": "https://h/api/v1/users/john%40example.com/tokens?page=2",
+                "safe": "https://h/api/v1/users/john%40example.com/tokens?page=2",
+                "uh": {"host": "h", "path": "/api/v1/users/john%40example.com/tokens?page=2"}},
+            <SafeUrlRow>{"url": "https://h/files/My%20Documents/password-policy.pdf?download=1",
+                "safe": "https://h/files/My%20Documents/password-policy.pdf?download=1",
+                "uh": {"host": "h", "path": "/files/My%20Documents/password-policy.pdf?download=1"}},
+            <SafeUrlRow>{"url": "https://h/docs/password%20reset?lang=en",
+                "safe": "https://h/docs/password%20reset?lang=en",
+                "uh": {"host": "h", "path": "/docs/password%20reset?lang=en"}},
+            <SafeUrlRow>{"url": "https://h/search/reset%20password?page=2",
+                "safe": "https://h/search/reset%20password?page=2",
+                "uh": {"host": "h", "path": "/search/reset%20password?page=2"}},
+            <SafeUrlRow>{"url": "https://h/wiki/Code%20review?action=edit",
+                "safe": "https://h/wiki/Code%20review?action=edit",
+                "uh": {"host": "h", "path": "/wiki/Code%20review?action=edit"}},
+            <SafeUrlRow>{"url": "https://h/repos/o/r/contents/src%2Fauth?ref=main",
+                "safe": "https://h/repos/o/r/contents/src%2Fauth?ref=main",
+                "uh": {"host": "h", "path": "/repos/o/r/contents/src%2Fauth?ref=main"}},
+            <SafeUrlRow>{"url": "https://h/api/v4/projects/group%2Fkeys?simple=true",
+                "safe": "https://h/api/v4/projects/group%2Fkeys?simple=true",
+                "uh": {"host": "h", "path": "/api/v4/projects/group%2Fkeys?simple=true"}},
+            <SafeUrlRow>{"url": "https://h/api/v1/sessions?page=2",
+                "safe": "https://h/api/v1/sessions?page=2",
+                "uh": {"host": "h", "path": "/api/v1/sessions?page=2"}},
+            <SafeUrlRow>{"url": "https://h/users/john%40example.com/sessions?page=2",
+                "safe": "https://h/users/john%40example.com/sessions?page=2",
+                "uh": {"host": "h", "path": "/users/john%40example.com/sessions?page=2"}},
+            # a plain value with a path that ends in a sensitive name masks the rest, also where it is no secret
+            # (review F2, documented)
+            <SafeUrlRow>{"url": "https://h/p?next=/api/token&lang=en",
+                "safe": "https://h/p?next=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "https://h/p?return_to=https://app.example.com/oauth/authorize&lang=en",
+                "safe": "https://h/p?return_to=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?return_to=<masked>&<masked>"}},
+            # a user name whose decoded text ends in a sensitive name after a separator of parameters: the host
+            # always follows it (review 1)
+            <SafeUrlRow>{"url": "gen://u%3Bpassword@h:5432/db?ZQX",
+                "safe": "gen://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%3Fpwd@h?ZQX",
+                "safe": "gen://<masked>@<masked>?<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%26pwd@h?ZQX",
+                "safe": "gen://<masked>@<masked>?<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%3Dpwd@h?ZQX",
+                "safe": "gen://<masked>@<masked>?<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%23pwd@h#ZQX",
+                "safe": "gen://<masked>@<masked>#<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "#<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%3Fapi_key@h/ZQX",
+                "safe": "gen://<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%253Fpwd@h?ZQX",
+                "safe": "gen://<masked>@<masked>?<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "https://u%3Fpwd@h?ZQX",
+                "safe": "https://<masked>@<masked>?<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "?<masked>"}},
+            <SafeUrlRow>{"url": "gen://u%3Bpwd:pp@h;a=ZQX/p",
+                "safe": "gen://<masked>:<masked>@<masked>/<masked>",
+                "uh": {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}},
+            # no separator of parameters before the name: shown
+            <SafeUrlRow>{"url": "gen://u%2Fpwd@h/p",
+                "safe": "gen://u%2Fpwd@h/p",
+                "uh": {"username": "u%2Fpwd", "host": "h", "path": "/p"}},
+            <SafeUrlRow>{"url": "gen://user%20name@h/p",
+                "safe": "gen://user%20name@h/p",
+                "uh": {"username": "user%20name", "host": "h", "path": "/p"}},
+            # a whole value is a word, not a name: shown (review 2, 3)
+            <SafeUrlRow>{"url": "https://h/p?q=reset%20password&page=2",
+                "safe": "https://h/p?q=reset%20password&page=2",
+                "uh": {"host": "h", "path": "/p?q=reset%20password&page=2"}},
+            <SafeUrlRow>{"url": "https://h/p?q=secret%20santa&x=1",
+                "safe": "https://h/p?q=secret%20santa&x=1",
+                "uh": {"host": "h", "path": "/p?q=secret%20santa&x=1"}},
+            <SafeUrlRow>{"url": "https://h/p?q=how%20to%20rotate%20api%20tokens&lang=en",
+                "safe": "https://h/p?q=how%20to%20rotate%20api%20tokens&lang=en",
+                "uh": {"host": "h", "path": "/p?q=how%20to%20rotate%20api%20tokens&lang=en"}},
+            <SafeUrlRow>{"url": "https://h/auth?response_type=id_token%20token&redirect_uri=https%3A%2F%2Fapp%2Fcb",
+                "safe": "https://h/auth?response_type=id_token%20token&redirect_uri=https%3A%2F%2Fapp%2Fcb",
+                "uh": {"host": "h",
+                    "path": "/auth?response_type=id_token%20token&redirect_uri=https%3A%2F%2Fapp%2Fcb"}},
+            <SafeUrlRow>{"url": "https://h/token?" + GrantType,
+                "safe": "https://h/token?" + GrantType,
+                "uh": {"host": "h", "path": "/token?" + GrantType}},
+            <SafeUrlRow>{"url": "https://h/p?a=pass%77ord&b=1",
+                "safe": "https://h/p?a=pass%77ord&b=1",
+                "uh": {"host": "h", "path": "/p?a=pass%77ord&b=1"}},
+            <SafeUrlRow>{"url": "https://h/p?a=password&b=1",
+                "safe": "https://h/p?a=password&b=1",
+                "uh": {"host": "h", "path": "/p?a=password&b=1"}},
+            <SafeUrlRow>{"url": "https://h/p?q=" + LongWords + "&page=2",
+                "safe": "https://h/p?q=" + LongWords + "&page=2",
+                "uh": {"host": "h", "path": "/p?q=" + LongWords + "&page=2"}},
+            # a sensitive name after a decoded '=' before a decoded separator, in a value, path segments and a host
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fu%3Dpwd%26ZQX",
+                "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?u=x%3Dpwd%26y&ZQX",
+                "safe": "gen://h/p?u=<masked>&<masked>",
+                "uh": {"host": "h", "path": "/p?u=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fu%3Dpwd%23ZQX",
+                "safe": "gen://h/p?next=<masked>",
+                "uh": {"host": "h", "path": "/p?next=<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/cb%3Fu%3Dpwd%26x?ZQX",
+                "safe": "gen://h/<masked>",
+                "uh": {"host": "h", "path": "/<masked>"}},
+            <SafeUrlRow>{"url": "gen://h%3Fu%3Dpwd%26x/ZQX",
+                "safe": "gen://<masked>/<masked>",
+                "uh": {"host": "<masked>", "path": "/<masked>"}},
+            # a decoded name at the end whose first part or first two parts joined are sensitive (review of 00f71303e7)
+            <SafeUrlRow>{"url": "gen://h/p?x%26code.a&t",
+                "safe": "gen://h/p?x%26code.a&<masked>",
+                "uh": {"host": "h", "path": "/p?x%26code.a&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%26state[a]&t",
+                "safe": "gen://h/p?x%26state[a]&<masked>",
+                "uh": {"host": "h", "path": "/p?x%26state[a]&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%26code.a.b&ZQX",
+                "safe": "gen://h/p?x%26code.a.b&<masked>",
+                "uh": {"host": "h", "path": "/p?x%26code.a.b&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%26sess.id&ZQX",
+                "safe": "gen://h/p?x%26sess.id&<masked>",
+                "uh": {"host": "h", "path": "/p?x%26sess.id&<masked>"}},
+            # a decoded name at the end after a decoded "=", which separates a name in a value as in
+            # hasSensitiveParamName() ("u=password=p"); the shared rule does not call the whole text ("x=state",
+            # "x=code") sensitive (review of 0be56dc191)
+            <SafeUrlRow>{"url": "gen://h/p?x%3Dstate&ZQX",
+                "safe": "gen://h/p?x%3Dstate&<masked>",
+                "uh": {"host": "h", "path": "/p?x%3Dstate&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%3Dcode&ZQX",
+                "safe": "gen://h/p?x%3Dcode&<masked>",
+                "uh": {"host": "h", "path": "/p?x%3Dcode&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&x%3Dstate#ZQX",
+                "safe": "gen://h/p?a&x%3Dstate#<masked>",
+                "uh": {"host": "h", "path": "/p?a&x%3Dstate#<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?x%253Dstate&ZQX",
+                "safe": "gen://h/p?x%253Dstate&<masked>",
+                "uh": {"host": "h", "path": "/p?x%253Dstate&<masked>"}},
+            # a name of more parts than are checked one by one is taken as sensitive (review N4)
+            <SafeUrlRow>{"url": "gen://h/p?a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a=v&b=ZQX",
+                "safe": "gen://h/p?a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a=<masked>&<masked>",
+                "uh": {"host": "h",
+                    "path": "/p?a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a=<masked>&<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a=v&b=1",
+                "safe": "gen://h/p?a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a=v&b=1",
+                "uh": {"host": "h",
+                    "path": "/p?a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a=v&b=1"}},
+            # nothing follows it, or no sensitive name: shown
+            <SafeUrlRow>{"url": "gen://h/p?x%26state", "safe": "gen://h/p?x%26state",
+                "uh": {"host": "h", "path": "/p?x%26state"}},
+            <SafeUrlRow>{"url": "gen://h/docs/a%20b?x=1", "safe": "gen://h/docs/a%20b?x=1",
+                "uh": {"host": "h", "path": "/docs/a%20b?x=1"}},
+            <SafeUrlRow>{"url": "gen://h/p?u=/reset/view&b=1", "safe": "gen://h/p?u=/reset/view&b=1",
+                "uh": {"host": "h", "path": "/p?u=/reset/view&b=1"}},
+            <SafeUrlRow>{"url": "gen://h/p?u=password/x&b=1", "safe": "gen://h/p?u=password/x&b=1",
+                "uh": {"host": "h", "path": "/p?u=password/x&b=1"}},
+            <SafeUrlRow>{"url": "gen://h/p?conn[ection][str]=x", "safe": "gen://h/p?conn[ection][str]=x",
+                "uh": {"host": "h", "path": "/p?conn[ection][str]=x"}},
+            # a sensitive name at the end of a path or of user information is not followed by its value: shown
+            <SafeUrlRow>{"url": "gen://h/docs/password%20reset", "safe": "gen://h/docs/password%20reset",
+                "uh": {"host": "h", "path": "/docs/password%20reset"}},
+            <SafeUrlRow>{"url": "https://user@example.com%2Ftoken:ZQX@h/api",
+                "safe": "https://user@example.com%2Ftoken:<masked>@h/api",
+                "uh": {"username": "user@example.com%2Ftoken", "host": "h", "path": "/api"}},
+            # look-alikes of the nesting: no sensitive name, given as they are
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fu%3Dpage%253D2",
+                "safe": "gen://h/p?next=%2Fcb%3Fu%3Dpage%253D2",
+                "uh": {"host": "h", "path": "/p?next=%2Fcb%3Fu%3Dpage%253D2"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fu%3D%252Fcb2%253Fv%253Dpage%25253D2",
+                "safe": "gen://h/p?next=%2Fcb%3Fu%3D%252Fcb2%253Fv%253Dpage%25253D2",
+                "uh": {"host": "h", "path": "/p?next=%2Fcb%3Fu%3D%252Fcb2%253Fv%253Dpage%25253D2"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fu%3Dx%253Dy%2526z",
+                "safe": "gen://h/p?next=%2Fcb%3Fu%3Dx%253Dy%2526z",
+                "uh": {"host": "h", "path": "/p?next=%2Fcb%3Fu%3Dx%253Dy%2526z"}},
+            # look-alikes: not sensitive, given as they are
+            <SafeUrlRow>{"url": "gen://h/p?u=page%23x", "safe": "gen://h/p?u=page%23x",
+                "uh": {"host": "h", "path": "/p?u=page%23x"}},
+            <SafeUrlRow>{"url": "gen://h/p?u=%2Fcb%3Fpage%3Fx", "safe": "gen://h/p?u=%2Fcb%3Fpage%3Fx",
+                "uh": {"host": "h", "path": "/p?u=%2Fcb%3Fpage%3Fx"}},
+            # a URL in a value: only the last segment of its path is a name without a value before its '?' or '#'
+            <SafeUrlRow>{"url": "https://h/p?next=https%3A%2F%2Fauth.example.com%2Fcb%3Fx%3D1",
+                "safe": "https://h/p?next=https%3A%2F%2Fauth.example.com%2Fcb%3Fx%3D1",
+                "uh": {"host": "h", "path": "/p?next=https%3A%2F%2Fauth.example.com%2Fcb%3Fx%3D1"}},
+            <SafeUrlRow>{"url": "https://h/p?next=https%3A%2F%2Fkey.example.com%2Fcb%3Fx%3D1",
+                "safe": "https://h/p?next=https%3A%2F%2Fkey.example.com%2Fcb%3Fx%3D1",
+                "uh": {"host": "h", "path": "/p?next=https%3A%2F%2Fkey.example.com%2Fcb%3Fx%3D1"}},
+            <SafeUrlRow>{"url": "https://h/p?next=https%3A%2F%2Fpass.example.com%2Fcb%23x",
+                "safe": "https://h/p?next=https%3A%2F%2Fpass.example.com%2Fcb%23x",
+                "uh": {"host": "h", "path": "/p?next=https%3A%2F%2Fpass.example.com%2Fcb%23x"}},
+            <SafeUrlRow>{"url": "gen://h/p?v=1.2&f=file.txt&a.b=c", "safe": "gen://h/p?v=1.2&f=file.txt&a.b=c",
+                "uh": {"host": "h", "path": "/p?v=1.2&f=file.txt&a.b=c"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&pass%61ge&x", "safe": "gen://h/p?a&pass%61ge&x",
+                "uh": {"host": "h", "path": "/p?a&pass%61ge&x"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&pass%2561ge&x", "safe": "gen://h/p?a&pass%2561ge&x",
+                "uh": {"host": "h", "path": "/p?a&pass%2561ge&x"}},
+            # still encoded after the most decodings: the section is masked as a whole
+            <SafeUrlRow>{"url": "gen://h/p?a&pass%25252577ord&ZQX", "safe": "gen://h/p?<masked>",
+                "uh": {"host": "h", "path": "/p?<masked>"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fcb%3Fpage%26x", "safe": "gen://h/p?next=%2Fcb%3Fpage%26x",
+                "uh": {"host": "h", "path": "/p?next=%2Fcb%3Fpage%26x"}},
+            <SafeUrlRow>{"url": "gen://h/p?next=%2Fauth%2Flogin", "safe": "gen://h/p?next=%2Fauth%2Flogin",
+                "uh": {"host": "h", "path": "/p?next=%2Fauth%2Flogin"}},
+            <SafeUrlRow>{"url": "gen://h/p?debug&page=2", "safe": "gen://h/p?debug&page=2",
+                "uh": {"host": "h", "path": "/p?debug&page=2"}},
+            <SafeUrlRow>{"url": "gen://h/p?a&%41&x", "safe": "gen://h/p?a&%41&x",
+                "uh": {"host": "h", "path": "/p?a&%41&x"}},
+        );
+
+        #! the user name, the host, the port and the segments of the path are shown: they are not taken as secrets
+        #! (the policy of @ref connectionprovider_safe_urls)
+        const ShownParts = (
+            <SafeUrlRow>{"url": "https://T0K3N@h/p", "safe": "https://T0K3N@h/p",
+                "uh": {"username": "T0K3N", "host": "h", "path": "/p"}},
+            <SafeUrlRow>{"url": "https://h/hooks/T0K3N", "safe": "https://h/hooks/T0K3N",
+                "uh": {"host": "h", "path": "/hooks/T0K3N"}},
+            <SafeUrlRow>{"url": "gen://T0K3N:ZQX@h:1/T0K3N?a=T0K3N", "safe": "gen://T0K3N:<masked>@h:1/T0K3N?a=T0K3N",
+                "uh": {"username": "T0K3N", "host": "h", "port": 1, "path": "/T0K3N?a=T0K3N"}},
+        );
     }
 
     constructor() : QUnit::Test("SafeConnectionUrl", "1.0") {
@@ -622,6 +1141,11 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
         addTestCase("look-alike names", \lookAlikeTest());
         addTestCase("refused URLs", \refusedTest());
         addTestCase("connection types", \connectionTypeTest());
+        addTestCase("bracket names", \bracketNameTest());
+        addTestCase("nested URLs", \nestedUrlTest());
+        addTestCase("valueless names", \valuelessNameTest());
+        addTestCase("shown parts", \shownPartsTest());
+        addTestCase("generated shapes", \generatedShapesTest());
         addTestCase("encodings", \encodingTest());
         addTestCase("overrides", \overrideTest());
         addTestCase("own URL syntax", \ownSyntaxTest());
@@ -704,6 +1228,289 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
                 assertEq(safe, info.url, url + " " + c.getType() + " info");
                 assertFalse(sprintf("%y", info.url_hash) =~ /ZQX/, url + " " + c.getType() + " URL hash");
             }
+        }
+    }
+
+    #! checks a URL with each connection type of its scheme: the generic one, and for HTTP schemes HttpConnection
+    #! and RestConnection
+    checkSchemeConns(string scheme, string url, string safe, hash<auto> uh, string label) {
+        checkConn(new SafeUrlGenConn("c", url), url, safe, uh, label);
+        if (scheme == "http" || scheme == "https") {
+            foreach AbstractConnection c in (new HttpConnection("c", "c", url, {"monitor": False}),
+                    new RestConnection("c", "c", url, {"monitor": False})) {
+                string clabel = label + " " + c.getType();
+                assertEq(safe, c.getSafeUrl(), clabel + " safe URL");
+                hash<ConnectionInfo> info = c.getInfo();
+                assertEq(safe, info.url, clabel + " info URL");
+                assertEq(uh, info.url_hash - "protocol", clabel + " URL hash");
+                assertFalse(sprintf("%y", info) =~ /ZQX/, clabel + " info");
+            }
+        }
+        assertFalse(safe =~ /ZQX/, label + " expected form has no secret");
+    }
+
+    #! a name with brackets is sensitive if a part of it is (qore#9317, F1)
+    bracketNameTest() {
+        foreach string name in (BracketNames) {
+            # the names are sensitive by the shared rule as they are
+            assertTrue(log_is_sensitive_query_param(name), name + " rule");
+            foreach string sfx in (BracketSuffixes) {
+                string pname = name + sfx;
+                bool enc = sfx.find("%") >= 0;
+                foreach string scheme in (RowSchemes) {
+                    string prefix = scheme + "://h/p";
+                    # a query with the parameter first and after another one
+                    string url = sprintf("%s?%s=ZQX&q=2", prefix, pname);
+                    string path = enc ? "/p?<masked>" : sprintf("/p?%s=<masked>&<masked>", pname);
+                    checkSchemeConns(scheme, url, scheme + "://h" + path, {"host": "h", "path": path}, url);
+                    url = sprintf("%s?x=1&%s=ZQX", prefix, pname);
+                    path = enc ? "/p?<masked>" : sprintf("/p?x=1&%s=<masked>", pname);
+                    checkSchemeConns(scheme, url, scheme + "://h" + path, {"host": "h", "path": path}, url);
+                    # ";" parameters of the path
+                    url = sprintf("%s;%s=ZQX;q=2", prefix, pname);
+                    path = enc ? "/p;<masked>" : sprintf("/p;%s=<masked>;<masked>", pname);
+                    checkSchemeConns(scheme, url, scheme + "://h" + path, {"host": "h", "path": path}, url);
+                }
+            }
+            # the name as the key of a parameter with brackets
+            foreach string scheme in (RowSchemes) {
+                string url = sprintf("%s://h/p?user[%s]=ZQX&q=2", scheme, name);
+                string path = sprintf("/p?user[%s]=<masked>&<masked>", name);
+                checkSchemeConns(scheme, url, scheme + "://h" + path, {"host": "h", "path": path}, url);
+                # and as the key of a parameter with a dot
+                url = sprintf("%s://h/p?user.%s=ZQX&q=2", scheme, name);
+                path = sprintf("/p?user.%s=<masked>&<masked>", name);
+                checkSchemeConns(scheme, url, scheme + "://h" + path, {"host": "h", "path": path}, url);
+            }
+        }
+        foreach string name in (BracketLookAlikes) {
+            # no part of the name is sensitive by the shared rule
+            *list<auto> parts = regex_extract(decode_url(name), "([^\\[\\].]+)", RE_Global);
+            assertGt(0, parts.size(), name);
+            foreach string part in (parts) {
+                assertFalse(log_is_sensitive_query_param(part), name + " part " + part);
+            }
+            foreach string scheme in (RowSchemes) {
+                string url = sprintf("%s://h/p?%s=x&q=2", scheme, name);
+                # a percent-encoded name makes the query ambiguous, whatever it is
+                string path = name.find("%") >= 0 ? "/p?<masked>" : sprintf("/p?%s=x&q=2", name);
+                checkSchemeConns(scheme, url, scheme + "://h" + path, {"host": "h", "path": path}, url);
+            }
+        }
+    }
+
+    #! a value with a URL with a password is masked, the same for every scheme (qore#9317, F2)
+    nestedUrlTest() {
+        foreach string v in (NestedUrlValues) {
+            foreach string scheme in (RowSchemes) {
+                string prefix = scheme + "://h/p";
+                foreach list<string> form in (
+                        ("?url=%s", "?url=<masked>"),
+                        ("?a=1&url=%s&b=2", "?a=1&url=<masked>&<masked>"),
+                        (";url=%s", ";url=<masked>"),
+                        (";a=1;url=%s;b=2", ";a=1;url=<masked>;<masked>"),
+                        ("#url=%s", "#url=<masked>"),
+                        ("?a=1#url=%s", "?a=1#url=<masked>"),
+                    ) {
+                    string url = prefix + sprintf(form[0], v);
+                    string path = "/p" + form[1];
+                    checkSchemeConns(scheme, url, scheme + "://h" + path, {"host": "h", "path": path}, url);
+                }
+                # with the user information and the port of the URL
+                string url = sprintf("%s://u:ZQX@h:8443/p?url=%s", scheme, v);
+                checkSchemeConns(scheme, url, scheme + "://u:<masked>@h:8443/p?url=<masked>",
+                    {"username": "u", "host": "h", "port": 8443, "path": "/p?url=<masked>"}, url);
+            }
+        }
+    }
+
+    #! a parameter without a value whose name is sensitive once decoded masks what follows it (qore#9317, F3)
+    valuelessNameTest() {
+        foreach hash<SafeUrlRow> row in (ValuelessRows) {
+            checkSchemeConns((row.url =~ x/^([^:]+)/)[0], row.url, row.safe, row.uh, row.url);
+        }
+        # a parsed URL with a protocol that is not valid text, given by a getSafeUrl(hash) of a subclass: nothing of
+        # it is shown and no error is raised
+        SafeUrlInvalidProtocolConn ipc("c", "gen://u:ZQX@h/p?token=ZQX");
+        assertTrue(ipc.getSafeUrl().isEncodingValid(), "invalid protocol: valid text");
+        assertFalse(ipc.getSafeUrl() =~ /ZQX/, "invalid protocol: no secret");
+
+        # the checks of names by the shared rule are bounded for a URL: once they are used up, a name is taken as
+        # sensitive and the rest of the URL is masked (review 4)
+        string many = "gen://h/p?" + join("", (map sprintf("n%d=1&", $1), xrange(1100))) + "z=ZQX";
+        SafeUrlGenConn mc("c", many);
+        assertFalse(mc.getSafeUrl() =~ /ZQX/, "budget: no secret");
+        assertTrue(mc.getSafeUrl() =~ /n1=1&n2=1&/, "budget: the first names are shown");
+        # each name is one check: the 1024th name is checked, and the one after it is taken as sensitive
+        assertTrue(mc.getSafeUrl() =~ /&n1023=1&n1024=<masked>&<masked>$/, "budget: the rest is masked");
+
+        # names with indices and keys repeat their parts: each text is checked once for a URL, so the checks of
+        # such a query are not used up and it is shown as it is (review L2)
+        foreach string url in (
+                "https://h/cart?" + join("&", (map sprintf("items[%d][sku]=A&items[%d][qty]=1&items[%d][price]=2", $1,
+                    $1, $1), xrange(60))),
+                "https://h/cart?" + join("&", (map sprintf("items[%d].sku=A&items[%d].qty=1", $1, $1), xrange(100))),
+                "https://h/list?" + join("&", (map sprintf("filter[f%d][op]=eq", $1), xrange(171))),
+            ) {
+            SafeUrlGenConn rc("c", url);
+            assertEq(url, rc.getSafeUrl(), url.substr(0, 40) + "... shown");
+        }
+        # 100 names of four parts with three recurring ones: the whole name, its first part and that part joined with
+        # the next are checked for each name, and the recurring parts and pairs once
+        {
+            string url = "gen://h/p?" + join("&", (map sprintf("x%d.a.b.c=1", $1), xrange(100)));
+            string safe;
+            int checks;
+            SafeConnectionUrlTest::workUrl(url, \safe, \checks);
+            assertEq(url, safe, "recurring parts shown");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertEq(100 * 3 + 5, checks, "recurring parts checked once");
+            }
+        }
+
+        # a parsed path with a NUL character, given by a parseUrl() of a subclass: the section is masked as a whole,
+        # without an error
+        foreach list<string> row in (
+                ("gen://h/p?pwd~0~a&ZQX", "gen://h/p?<masked>"),
+                ("gen://h/p;a~0~b;c", "gen://h/p;<masked>"),
+                ("gen://h/p?a=1&b~0~c", "gen://h/p?<masked>"),
+                ("gen://h/p?a=1#x~0~y&ZQX", "gen://h/p?a=1#<masked>"),
+            ) {
+            SafeUrlNulPathConn nc("c", row[0]);
+            assertEq(row[1], nc.getSafeUrl(), row[0] + " NUL safe URL");
+            hash<ConnectionInfo> info = nc.getInfo();
+            assertEq(row[1], info.url, row[0] + " NUL info URL");
+            assertFalse(sprintf("%y", info) =~ /ZQX|\x00/, row[0] + " NUL info");
+        }
+
+        # a raw byte of invalid UTF-8, which parse_url() accepts: the constructor refuses such a URL, and in
+        # deserialized data nothing of it is shown but its separators and its protocol, without an error
+        string bad = binary_to_string(<ff>);
+        SafeUrlGenConn v("c", "gen://u:p@h:1/p?a=1");
+        foreach string scheme in (RowSchemes) {
+            foreach list<auto> form in (
+                    ("://h/p?a=b%sc&pwd=ZQX", {"host": "<masked>", "path": "/<masked>"}),
+                    ("://h/p?pwd%s=ZQX", {"host": "<masked>", "path": "/<masked>"}),
+                    ("://h/p;a=b%sc;pwd=ZQX", {"host": "<masked>", "path": "/<masked>"}),
+                    ("://h/p#a=b%sc&pwd=ZQX", {"host": "<masked>", "path": "/<masked>"}),
+                    ("://h/p?a=1#a=b%sc", {"host": "<masked>", "path": "/<masked>"}),
+                    ("://h/p/x%s/y?pwd=ZQX", {"host": "<masked>", "path": "/<masked>"}),
+                    ("://h%s/p?pwd=ZQX", {"host": "<masked>", "path": "/<masked>"}),
+                    ("://u%s:ZQX@h:1/p", {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}),
+                    ("://u:ZQX@h%s:1/p?pwd=ZQX", {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}),
+                    # only in the password
+                    ("://u:ZQ%sX@h:1/p?a=1", {"username": "<masked>", "host": "<masked>", "path": "/<masked>"}),
+                ) {
+                string url = scheme + sprintf(form[0], bad);
+                # the label has the byte as text
+                string label = scheme + sprintf(form[0], "<ff>");
+                assertFalse(url.isEncodingValid(), label);
+                assertThrows("INVALID-ENCODING", sub () { new SafeUrlGenConn("c", url); }, NOTHING, label);
+                hash<SerializationInfo> d = Serializable::serializeToData(v);
+                d._index{d._data._index}._class_data."ConnectionProvider::AbstractConnection".url = url;
+                SafeUrlGenConn rc = Serializable::deserialize(d);
+                assertEq("<masked>", rc.getSafeUrl(), label + " safe URL");
+                hash<ConnectionInfo> info = rc.getInfo();
+                assertEq("<masked>", info.url, label + " info URL");
+                assertEq({"protocol": scheme} + form[1], info.url_hash, label + " URL hash");
+                assertEq("<masked>", rc.getInfoAsData().url, label + " info as data URL");
+                assertTrue(sprintf("%y", info - "url_hash").isEncodingValid(), label + " info");
+            }
+        }
+    }
+
+    #! every sensitive name in every shape of the reviews of qore#9317 fu2 is masked: the secret is never shown
+    generatedShapesTest() {
+        list<string> names = BracketNames + (map $1 + "+a", BracketNames) + (map $1 + "[a]", BracketNames)
+            + (map "x." + $1, BracketNames)
+            + ("sess[id]", "x[sess][id]", "sess]id", "sess[]id", "db[url]", "seed[phrase]", "conn[str]",
+                "wallet[seed]");
+        # the shapes: the part of the URL after "<scheme>://h/p" for a name
+        list<code> shapes = (
+            string sub (string n) { return "?" + n + "=ZQX&q=2"; },
+            string sub (string n) { return "?x=1&" + n + "=ZQX"; },
+            string sub (string n) { return ";" + n + "=ZQX;q=2"; },
+            string sub (string n) { return "#x=1&" + n + "=ZQX"; },
+            string sub (string n) { return "?a&" + n + "&ZQX"; },
+            string sub (string n) { return "?" + n + "&ZQX"; },
+            string sub (string n) { return "?" + n + "#ZQX"; },
+            string sub (string n) { return "#a&" + n + "&ZQX"; },
+            string sub (string n) { return "?next=" + encode_url("x&" + n + "=ZQX", True); },
+            string sub (string n) { return "?next=" + encode_url("x&" + n, True) + "&ZQX"; },
+            string sub (string n) { return "?next=" + encode_url("/cb?" + n, True) + "&ZQX"; },
+            string sub (string n) { return ";next=" + encode_url("x;" + n, True) + ";ZQX"; },
+            string sub (string n) { return "?next=" + encode_url("x&" + n, True) + "#ZQX"; },
+            string sub (string n) { return "?next=" + encode_url("https://h/p?" + n + "=ZQX", True); },
+            string sub (string n) {
+                return "?next=" + encode_url(encode_url("https://h/p?" + n + "=ZQX", True), True);
+            },
+            string sub (string n) { return "?next=" + encode_url("/cb?u=" + encode_url(n + "=ZQX", True), True); },
+            string sub (string n) { return "?next=" + encode_url("/cb?u=" + encode_url(n, True), True) + "&ZQX"; },
+            # a parameter without a value whose decoded text ends in the name, before another parameter
+            string sub (string n) { return "?x" + encode_url("&" + n, True) + "&ZQX"; },
+            string sub (string n) { return "?x" + encode_url(encode_url("&" + n, True), True) + "&ZQX"; },
+            string sub (string n) { return "?x" + encode_url("&" + n, True) + "#ZQX"; },
+            string sub (string n) { return "#x" + encode_url("&" + n, True) + "&ZQX"; },
+            string sub (string n) { return ";x" + encode_url(";" + n, True) + ";ZQX"; },
+            string sub (string n) { return "?" + encode_url("/cb?" + n, True) + "&ZQX"; },
+            # path segments whose decoded text ends in the name, before a query, a fragment or ";" parameters
+            string sub (string n) { return "/cb" + encode_url("?" + n, True) + "?ZQX"; },
+            string sub (string n) { return "/cb" + encode_url("?" + n, True) + "#ZQX"; },
+            string sub (string n) { return "/cb" + encode_url("&" + n, True) + "?ZQX"; },
+            string sub (string n) { return "/x" + encode_url(";" + n, True) + ";ZQX"; },
+            string sub (string n) { return "/cb%3F" + n + "?ZQX"; },
+            # a value with a path that ends in the name, before another parameter
+            string sub (string n) { return "?u=/reset/" + n + "&b=ZQX"; },
+            string sub (string n) { return "?next=x/" + n + "&ZQX"; },
+            string sub (string n) { return ";u=/reset/" + n + ";b=ZQX"; },
+        );
+        # the shapes of the text after "<scheme>://": a host or a user name whose decoded text ends in the name,
+        # before a port, a path, a query, a fragment or ";" parameters
+        list<code> host_shapes = (
+            string sub (string n) { return "h" + encode_url("?" + n, True) + "?ZQX"; },
+            string sub (string n) { return "h" + encode_url("?" + n, True) + "#ZQX"; },
+            string sub (string n) { return "h" + encode_url("&" + n, True) + "?ZQX"; },
+            string sub (string n) { return "h" + encode_url("?" + n, True) + ";a=ZQX"; },
+            string sub (string n) { return "h" + encode_url("?" + n, True) + "/ZQX"; },
+            string sub (string n) { return "h" + encode_url("?" + n, True) + ":1?ZQX"; },
+            string sub (string n) { return "h" + encode_url("?x&" + n, True) + "?ZQX"; },
+            string sub (string n) { return "h" + encode_url(encode_url("?" + n, True), True) + "?ZQX"; },
+            string sub (string n) { return "u" + encode_url("?" + n, True) + ";a=ZQX@h/p"; },
+            string sub (string n) { return "u" + encode_url("?" + n, True) + "@h?ZQX"; },
+            string sub (string n) { return "u" + encode_url("?" + n, True) + "@h/ZQX"; },
+            string sub (string n) { return "u" + encode_url("&" + n, True) + "@h#ZQX"; },
+            string sub (string n) { return "u" + encode_url(";" + n, True) + "@h:5432/db?ZQX"; },
+            string sub (string n) { return "u" + encode_url(";" + n, True) + ":pp@h;a=ZQX/p"; },
+            string sub (string n) { return "u" + encode_url(encode_url("?" + n, True), True) + "@h?ZQX"; },
+        );
+        int count = 0;
+        foreach string scheme in (("gen", "https")) {
+            foreach string n in (names) {
+                foreach code shape in (shapes + host_shapes) {
+                    string url = scheme + "://" + ($# < shapes.size() ? "h/p" : "") + shape(n);
+                    list<AbstractConnection> conns = (new SafeUrlGenConn("c", url),);
+                    if (scheme == "https") {
+                        push conns, new HttpConnection("c", "c", url, {"monitor": False});
+                    }
+                    foreach AbstractConnection c in (conns) {
+                        hash<ConnectionInfo> info = c.getInfo();
+                        string shown = sprintf("%s %s %y", c.getSafeUrl(), info.url, info.url_hash);
+                        # the secret, also percent-encoded once or more ("%5A%51%58")
+                        if (shown =~ /ZQX|5A%(25)*51%(25)*58/i) {
+                            assertEq("", shown, url);
+                        }
+                        ++count;
+                    }
+                }
+            }
+        }
+        assertEq(names.size() * (shapes.size() + host_shapes.size()) * 3, count);
+    }
+
+    #! the user name, the host, the port and the path segments are shown (the documented policy)
+    shownPartsTest() {
+        foreach hash<SafeUrlRow> row in (ShownParts) {
+            checkSchemeConns((row.url =~ x/^([^:]+)/)[0], row.url, row.safe, row.uh, row.url);
         }
     }
 
@@ -815,6 +1622,18 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
         assertEq("gen://u:<masked>@h/p?token=<masked>&<masked>", rc.getSafeUrl());
         assertEq({"protocol": "gen", "username": "u", "host": "h", "path": "/p?token=<masked>&<masked>"},
             rc.getInfo().url_hash);
+
+        # serialized data without a URL is deserialized, and nothing of a URL is shown (as the subclass case of
+        # qore/functions/user-functional-domains/sqlutil-caller-database.qtest has it)
+        SafeUrlGenConn nc = Serializable::deserialize(<SerializationInfo>{
+            "_index": {"0": <ObjectSerializationInfo>{"_class": "SafeUrlGenConn", "_class_data": {
+                "ConnectionProvider::AbstractConnection": {"name": "y"},
+            }}},
+            "_data": {"_index": "0"},
+        });
+        assertEq("<masked>", nc.safe_url);
+        assertEq("<masked>", nc.getSafeUrl());
+        assertEq({}, nc.getInfo().url_hash);
 
         SafeUrlOwnSyntaxConn oc("c", "jdbc:sqlserver://h:1433/x?a=1;password=ZQX");
         SafeUrlOwnSyntaxConn roc = Serializable::deserialize(Serializable::serialize(oc));
@@ -1376,16 +2195,19 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
     #! returns the work that creating a connection and getting its information and its safe URL take for a URL
     /** The work is counted in a debug build only (see AbstractConnection::dbgTakeSafeUrlWork()); 0 otherwise
     */
-    static int workUrl(string url, reference<string> safe) {
+    static int workUrl(string url, reference<string> safe, reference<int> checks) {
 %ifdef QoreDebug
         AbstractConnection::dbgTakeSafeUrlWork();
+        AbstractConnection::dbgTakeSafeUrlNameChecks();
 %endif
         SafeUrlGenConn c("c", url);
         c.getInfo();
         safe = c.getSafeUrl();
         int work = 0;
+        checks = 0;
 %ifdef QoreDebug
         work = AbstractConnection::dbgTakeSafeUrlWork();
+        checks = AbstractConnection::dbgTakeSafeUrlNameChecks();
 %endif
         return work;
     }
@@ -1440,10 +2262,31 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             "frag-enc": string sub (int n) { return "gen://h/p#" + strmul("a=%2F%3F&", n / 9); },
             "params-semis": string sub (int n) { return "gen://h/p" + strmul(";", n); },
             "distinct-names": string sub (int n) {
-                return "gen://h/p?" + (foldl $1 + $2, (map sprintf("n%d=v&", $1), xrange(n / 10))) + "z=1";
+                return "gen://h/p?" + join("", (map sprintf("n%d=v&", $1), xrange(n / 10))) + "z=1";
             },
             "double-encoded": string sub (int n) { return "gen://h/p?a=" + strmul("%2541", n / 5) + "&b=1"; },
             "password-at": string sub (int n) { return "gen://u:p@h" + strmul(";a=b", n / 4) + "@x/p"; },
+            "bracket-names": string sub (int n) {
+                return "gen://h/p?" + join("", (map sprintf("a%d[b%d]=1&", $1, $1), xrange(n / 14))) + "d=2";
+            },
+            "bracket-parts": string sub (int n) { return "gen://h/p?a" + strmul("[b]", n / 3) + "=1&c=2"; },
+            "valueless-enc": string sub (int n) {
+                return "gen://h/p?" + join("", (map sprintf("p%%41%d&", $1), xrange(n / 10))) + "x";
+            },
+            "dot-names": string sub (int n) { return "gen://h/p?a" + strmul(".b", n / 2) + "=1"; },
+            # a name of many parts at the end of decoded path segments and of a parameter without a value
+            "path-long-name": string sub (int n) { return "gen://h/x%3F" + strmul("a%20", n / 4) + "?b=1"; },
+            "valueless-long-name": string sub (int n) { return "gen://h/p?x%26" + strmul("a%20", n / 4) + "&b=1"; },
+            # names of 32 parts, at most what is checked part by part, as names and as parameters without a value
+            "names-32-parts": string sub (int n) {
+                return "gen://h/p?" + join("", (map sprintf("x%d%s=1&", $1, strmul(".a", 31)), xrange(n / 70)))
+                    + "z=1";
+            },
+            "valueless-32-parts": string sub (int n) {
+                string parts = join("", (map sprintf("%%20a%d", $1), xrange(31)));
+                return "gen://h/p?" + join("", (map sprintf("x%%26n%d%s&", $1, parts), xrange(n / 150))) + "z=1";
+            },
+            "decoded-valueless": string sub (int n) { return "gen://h/p?a=" + strmul("x%26y%3B", n / 8) + "&b=1"; },
         };
         bool count_work = Option::HAVE_LIBRARY_DEBUGGING;
         foreach hash<auto> i in (gens.pairIterator()) {
@@ -1452,15 +2295,22 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             assertGt(100000, large.size(), i.key);
             string safe;
             date start = now_us();
-            int ws = SafeConnectionUrlTest::workUrl(small, \safe);
-            int wl = SafeConnectionUrlTest::workUrl(large, \safe);
+            int cs;
+            int cl;
+            int ws = SafeConnectionUrlTest::workUrl(small, \safe, \cs);
+            int wl = SafeConnectionUrlTest::workUrl(large, \safe, \cl);
             date elapsed = now_us() - start;
             # the result has no secret value in any case
             assertFalse(safe =~ /token=x|password=x|secret=y/, i.key);
             # a coarse limit only, against a hang: the work counted below is the bound
             assertLt(60s, elapsed, i.key + ": time");
             if (count_work) {
-                printf("linear %s: %d chars %d units, %d chars %d units\n", i.key, small.size(), ws, large.size(), wl);
+                printf("linear %s: %d chars %d units %d checks, %d chars %d units %d checks\n", i.key, small.size(), ws,
+                    cs, large.size(), wl, cl);
+                # the checks of names by the shared rule, which cost much more than a pass over a byte, are bounded
+                # for a URL whatever its length
+                assertLe(1024, cs, i.key + ": checks of the shared rule (small)");
+                assertLe(1024, cl, i.key + ": checks of the shared rule (large)");
                 assertGt(0, ws, i.key + ": work counted");
                 # a bounded number of passes over each byte
                 assertLe(64 * small.size(), ws, i.key + ": work per byte (small)");

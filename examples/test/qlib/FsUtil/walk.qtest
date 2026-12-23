@@ -12,6 +12,8 @@ class WalkTest inherits QUnit::Test {
         addTestCase("visit order and empty directories", \order());
         addTestCase("directory links, aliases and cycles", \links());
         addTestCase("filesystem entry bytes", \byteNames());
+        addTestCase("non-default root encoding with UTF-8 children", \nonDefaultRootWithUtf8Children());
+        addTestCase("FsUtil path-deriving helpers with non-default roots and UTF-8 entries", \nonDefaultFsUtilHelpers());
         addTestCase("errors and callbacks", \testErrors());
         addTestCase("restricted caller", \restricted());
         set_return_value(main());
@@ -72,7 +74,8 @@ class WalkTest inherits QUnit::Test {
 
     byteNames() {
         TmpDir tmp();
-        string nested = binary_to_string(binary(tmp.path) + <2f636166e9>, "ISO-8859-1");
+        string def_enc = get_default_encoding();
+        string nested = binary_to_string(binary(tmp.path) + <2f636166e9>, def_enc);
         if (mkdir(nested)) {
             int e = errno();
             # Some filesystems accept only UTF-8 entry names.
@@ -80,13 +83,99 @@ class WalkTest inherits QUnit::Test {
             nested = join_paths(tmp.path, "café");
             assertEq(0, mkdir(nested));
         }
-        string leaf = join_paths(nested, "child");
+        string leaf = binary_to_string(binary(nested) + binary(DirSep + "child"), def_enc);
         assertEq(0, mkdir(leaf));
         list<binary> paths;
         walk(tmp.path, sub (string path, list<string> dirs, list<string> files) {
             push paths, binary(path);
         });
         assertEq((binary(tmp.path), binary(nested), binary(leaf)), paths);
+    }
+
+    nonDefaultRootWithUtf8Children() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td();
+        foreach string root_name in ("café", "ascii") {
+            string root = td.path + "/" + root_name;
+            mkdir_ex(root + "/été", 0755, True);
+            mkdir_ex(root + "/東京", 0755, True);
+            foreach string enc in ("UTF-8", "ISO-8859-1") {
+                list<string> visited = ();
+                hash<string, list<string>> seen_dirs = {};
+                walk(convert_encoding(root, enc), sub (string path, list<string> dirs, list<string> files) {
+                    assertEq("UTF-8", path.encoding());
+                    assertTrue(is_dir(path), sprintf("is_dir(%y) must be True", path));
+                    foreach string d in (dirs) {
+                        assertEq("UTF-8", d.encoding());
+                        assertTrue(is_dir(join_paths(path, d)), sprintf("is_dir(join_paths(%y, %y)) must be True", path, d));
+                    }
+                    push visited, path;
+                    seen_dirs{path} = sort(dirs);
+                });
+                assertEq(sort((root, root + "/été", root + "/東京")), sort(visited));
+                assertEq(sort(("été", "東京")), seen_dirs{root});
+                assertEq((), seen_dirs{root + "/été"});
+                assertEq((), seen_dirs{root + "/東京"});
+            }
+        }
+    }
+
+    nonDefaultFsUtilHelpers() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td();
+        string src_root = td.path + "/café-src";
+        string jp_dir = src_root + "/東京";
+        mkdir_ex(jp_dir, 0755, True);
+        string jp_file = jp_dir + "/データ.txt";
+        {
+            File f();
+            f.open2(jp_file, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write("hello-tokyo");
+            f.close();
+        }
+        string l1_src = convert_encoding(src_root, "ISO-8859-1");
+
+        # copy_tree with ISO-8859-1 source and destination containing UTF-8 Japanese entries
+        string dst_tree = td.path + "/café-tree";
+        string copied_tree = copy_tree(l1_src, convert_encoding(dst_tree, "ISO-8859-1"));
+        assertEq("UTF-8", copied_tree.encoding());
+        assertTrue(is_file(dst_tree + "/東京/データ.txt"));
+        assertEq("hello-tokyo", ReadOnlyFile::readTextFile(dst_tree + "/東京/データ.txt"));
+
+        # copy_dir_structure with ISO-8859-1 source and destination containing UTF-8 Japanese dir
+        string dst_struct = td.path + "/café-struct";
+        string copied_struct = copy_dir_structure(l1_src, convert_encoding(dst_struct, "ISO-8859-1"));
+        assertEq("UTF-8", copied_struct.encoding());
+        assertTrue(is_dir(dst_struct + "/東京"));
+        assertFalse(is_file(dst_struct + "/東京/データ.txt"));
+
+        # copy_file and move_path into an ISO-8859-1 destination directory with a UTF-8 Japanese basename
+        string dst_dir = td.path + "/café-dst";
+        mkdir_ex(dst_dir, 0755, True);
+        string l1_dst_dir = convert_encoding(dst_dir, "ISO-8859-1");
+        string copied_file = copy_file(jp_file, l1_dst_dir);
+        assertEq("UTF-8", copied_file.encoding());
+        assertTrue(is_file(dst_dir + "/データ.txt"));
+
+        string move_dst_dir = td.path + "/café-move";
+        mkdir_ex(move_dst_dir, 0755, True);
+        string moved_file = move_path(copied_file, convert_encoding(move_dst_dir, "ISO-8859-1"));
+        assertEq("UTF-8", moved_file.encoding());
+        assertTrue(is_file(move_dst_dir + "/データ.txt"));
+        assertFalse(is_file(copied_file));
+
+        # make_tmp_dir and make_tmp_file with ISO-8859-1 base dir and UTF-8 Japanese prefix/suffix
+        string tmp_sub = make_tmp_dir("東京-", "-é", l1_dst_dir);
+        assertEq("UTF-8", tmp_sub.encoding());
+        assertTrue(is_dir(tmp_sub));
+        hash<TmpFileHash> tmp_f = make_tmp_file("東京-", "-é.txt", l1_dst_dir);
+        tmp_f.file.close();
+        assertEq("UTF-8", tmp_f.path.encoding());
+        assertTrue(is_file(tmp_f.path));
     }
 
     testErrors() {

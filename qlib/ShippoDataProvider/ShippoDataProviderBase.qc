@@ -113,7 +113,7 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Sets the logger for the data provider
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Makes a GET request to the Shippo API

@@ -96,6 +96,52 @@ DLLLOCAL int qore_registered_changes_check(const QoreValue* old_values, const Qo
         std::string* desc, ExceptionSink* xsink);
 struct QoreRegisteredObjectList;
 
+//! the IDs of the classes whose members trusted code vouched for when it shared an object (qore#8992); see
+//! qore_object_private::WG_VOUCHED
+typedef std::vector<qore_classid_t> qore_vouched_class_ids_t;
+
+//! The publication generation (qore#8992): raised by a change that a check of a published value that runs, or a
+//! mark that such a check left (qore_object_private::pub_checked), could miss; starts at 1
+/** A check that may mark the objects that it accepts reads it before it reads anything, raises
+    qore_publication_open_gen to it, and marks the objects with that value.  A change that such a check could miss (a
+    write of a member of a shared object, under the object's write lock: qore_object_private::noteSharedChange(); a
+    weak reference taken to a list or a hash: qore_publication_note_weak_holder()) raises it by one if a check started
+    at the current generation (qore_publication_note_change()), which makes every mark of that generation invalid; it
+    is raised at most once for each generation at which a check started.
+*/
+DLLLOCAL extern std::atomic<uint64_t> qore_publication_generation;
+//! The highest publication generation at which a check of a published value that may mark objects started (qore#8992)
+/** 0 before the first such check; never higher than qore_publication_generation.  See qore_publication_note_change().
+*/
+DLLLOCAL extern std::atomic<uint64_t> qore_publication_open_gen;
+//! The highest publication generation that a mark records (qore#8992): a mark keeps 31 bits of it, so that marking
+//! stops for good once the generation is higher (the checks then walk every object: fails closed, never wraps); as
+//! the generation is raised at most once for each check that may mark, that takes more than 2^31 such checks
+static constexpr uint64_t QORE_PUB_GEN_MAX = (uint64_t(1) << 31) - 1;
+
+//! Raises the publication generation if a check that may mark objects started at the current one (qore#8992)
+/** Called after a change that such a check could miss was made (with the write lock of the object changed held, or
+    after a fence that follows the change).  qore_publication_open_gen is read before the generation: if it is lower,
+    a check that starts at the current generation raises it after this read, and so reads what was changed after the
+    change (it takes the object's lock, or reads after its own fence); a check that started at a lower generation
+    marks nothing that is valid.  If both are equal, the generation is raised once (a compare-and-swap: a change that
+    another thread made meanwhile raised it already).
+*/
+static inline void qore_publication_note_change() {
+    uint64_t open = qore_publication_open_gen.load(std::memory_order_seq_cst);
+    uint64_t gen = qore_publication_generation.load(std::memory_order_seq_cst);
+    if (open == gen) {
+        qore_publication_generation.compare_exchange_strong(gen, gen + 1, std::memory_order_seq_cst);
+    }
+}
+
+//! Returns true if the mark of a check of a published value is valid for a check of the given kind (qore#8992): it
+//! records the current publication generation, and the check of code that a sandbox governs for such a check
+static inline bool qore_publication_mark_valid(uint32_t mark, bool governed) {
+    uint64_t gen = qore_publication_generation.load(std::memory_order_seq_cst);
+    return gen <= QORE_PUB_GEN_MAX && (mark >> 1) == static_cast<uint32_t>(gen) && (!governed || (mark & 1));
+}
+
 //! the results of qore_object_private::getMemberValuesForCheck() that are not 0 (qore#7882)
 enum : int {
     QRMV_SELF_LOCKED = -1,
@@ -703,6 +749,15 @@ public:
     //! records no provenance then (see qore_capture_sandbox_provenance()), or the object is a copy of such an object
     //! (qore#9328): it is not the host's own (see qore_object_is_sandbox_governed()); immutable after the construction
     bool created_unmanaged_sandboxed = false;
+    //! the mark of the last check of a published value that the object passed (qore#8992): the publication generation
+    //! at which the check started, shifted left by one, with bit 0 set for the check of code that a sandbox governs;
+    //! 0 if none
+    /** Valid only while the generation is unchanged (qore_publication_mark_valid()): any change that such a check could
+        miss in what the object reaches (a write of a member of a shared object, a weak reference taken to a list or a
+        hash) raises the generation, so that every mark is invalid at once; a later check walks the object again.  In
+        the padding after the flags above, so that the object does not grow
+    */
+    std::atomic<uint32_t> pub_checked{0};
     //! The sandboxes that governed the code that created the object in a detached call (the context that its creation
     //! would have recorded without it), or for a copy that \c created_detached marks: those of the copying code if a
     //! sandbox governs it, else those of the source; referenced, or nullptr (qore#8574)
@@ -813,6 +868,21 @@ public:
         a bit of WG_MEMBER_WRITE: member writes do not test it
     */
     static constexpr uint8_t WG_LOGGER_PUBLISHED = 32;
+    //! write_gate: trusted code vouched for the members that classes of the object declare (qore#8992)
+    /** Set by shareChecked() with \a checked when the code that shares the object runs in a class of the object's
+        hierarchy and no sandbox governs it (the class context of the caller of SandboxManager::shareObject(); for the
+        C++ API, qore_share_object(), the builtin class whose method calls it): that class is added to the classes
+        recorded for the object in the table of the vouched objects (see getVouchedClassIds()), which only such objects
+        enter, and the bit is set.  The check of a published value of code that no sandbox governs then does not read
+        the members that these classes declare (also their \c private:internal and transient ones; the private data of
+        builtin classes is still read) when it reaches the object below the value's root, and reads every other member:
+        one that a subclass declares, or one that a base class declares, which the vouching code may have set from a
+        value that its caller gave (a logger), is checked, unless that class vouched too.  A write of such a member by
+        code that runs in another class drops the vouch of the declaring class (dropVouchesForWrite()); the bit stays,
+        and the table then records the classes that still vouch.  The check of governed code ignores it.  Not a
+        member-write bit.
+    */
+    static constexpr uint8_t WG_VOUCHED = 64;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
     //! the whole process is tested where its members are written (setValueIntern(), the lvalue paths)
     static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
@@ -822,11 +892,16 @@ public:
     // share the byte: each is a bit of its own, so that setting or clearing one never changes another (the sum of
     // the bits equals their union only if no two of them overlap)
     static_assert(WG_SHARED + WG_WATCHED + WG_PROCESS_CONSTANT + WG_REGISTERED + WG_REGISTERED_PENDING
-        + WG_LOGGER_PUBLISHED == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING
-        | WG_LOGGER_PUBLISHED), "the write_gate bits must not overlap");
+        + WG_LOGGER_PUBLISHED + WG_VOUCHED
+        == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING | WG_LOGGER_PUBLISHED
+            | WG_VOUCHED),
+        "the write_gate bits must not overlap");
+    static_assert((WG_VOUCHED & (WG_MEMBER_WRITE | WG_SHARE_BITS)) == 0,
+        "the vouch bit is no member-write or share bit");
     static_assert((WG_MEMBER_WRITE & (WG_PROCESS_CONSTANT | WG_LOGGER_PUBLISHED)) == 0
         && (WG_SHARE_BITS & ~WG_MEMBER_WRITE) == 0,
         "every share bit takes a member write off its fast path; a process constant is tested where it is written");
+
 
     QoreObject* obj;
 
@@ -861,6 +936,75 @@ public:
     //! Marks the object as shared by every Program of the process; see write_gate
     DLLLOCAL void setShared() {
         write_gate.fetch_or(WG_SHARED, std::memory_order_release);
+    }
+
+    //! Records that the object passed the whole check of a published value of the given kind that started when the
+    //! publication generation was \a gen (qore#8992); see pub_checked
+    /** A mark of the check of code that a sandbox governs at the same generation is not lowered to that of code that
+        none governs; a mark of an older generation is replaced (it is no longer valid anyway)
+    */
+    DLLLOCAL void setPublicationChecked(bool governed, uint64_t gen) {
+        if (gen > QORE_PUB_GEN_MAX) {
+            return;
+        }
+        uint32_t mark = (static_cast<uint32_t>(gen) << 1) | (governed ? 1 : 0);
+        uint32_t cur = pub_checked.load(std::memory_order_relaxed);
+        while (cur != mark && !(cur == (mark | 1))) {
+            if (pub_checked.compare_exchange_weak(cur, mark, std::memory_order_seq_cst, std::memory_order_relaxed)) {
+                break;
+            }
+        }
+    }
+
+    //! Returns true if the object passed the whole check of a published value of the given kind, and no change that
+    //! a check could miss was made since (qore#8992); see pub_checked
+    DLLLOCAL bool isPublicationChecked(bool governed) const {
+        uint32_t mark = pub_checked.load(std::memory_order_seq_cst);
+        if (!mark) [[likely]] {
+            return false;
+        }
+        return qore_publication_mark_valid(mark, governed);
+    }
+
+    //! Called with the object's write lock held after a change of its members was accepted (qore#8992): if the object
+    //! is shared, a check of a published value that runs now, or one that the object passed, is made invalid, and a
+    //! vouch for the member by another class than the writer's is dropped
+    /** @param mem the member written, or nullptr if not known (a merge, a deletion of several members)
+        @param get_ctx gives the class context of the code that writes the member (nullptr for none); called only for
+        an object that trusted code vouched for
+    */
+    template <typename F>
+    DLLLOCAL void noteSharedChange(const char* mem, F get_ctx) {
+        uint8_t g = write_gate.load(std::memory_order_seq_cst);
+        if (!(g & WG_SHARED)) [[likely]] {
+            return;
+        }
+        noteSharedChangeIntern(g & WG_VOUCHED ? get_ctx() : nullptr, g, mem);
+    }
+
+    //! The slow path of noteSharedChange()
+    DLLLOCAL void noteSharedChangeIntern(const qore_class_private* writer_ctx, uint8_t g, const char* mem);
+
+    //! Drops the vouch of each class that declares the member \a mem (of every class if nullptr) but the writer's
+    //! (qore#8992); see WG_VOUCHED
+    DLLLOCAL void dropVouchesForWrite(const qore_class_private* writer_ctx, const char* mem);
+
+    //! Records that trusted code vouched for the members that the class with the given ID declares (qore#8992); see
+    //! WG_VOUCHED
+    /** Each class of the object whose code vouches for it is recorded (an object of a class that inherits two classes
+        that share it in their constructors is vouched for by both); if the class cannot be recorded (no memory), the
+        object is not vouched for by it, and its members are checked (fails closed)
+    */
+    DLLLOCAL void setVouchedBy(qore_classid_t cid);
+
+    //! Gives the IDs of the classes whose members trusted code vouched for (qore#8992); see WG_VOUCHED
+    /** @return false if no class vouched for the object (\a cids is not changed then)
+    */
+    DLLLOCAL bool getVouchedClassIds(qore_vouched_class_ids_t& cids) const {
+        if (!(write_gate.load(std::memory_order_acquire) & WG_VOUCHED)) [[likely]] {
+            return false;
+        }
+        return getVouchedClassIdsIntern(cids);
     }
 
     //! Returns true if the object is marked as shared by every Program of the process; see write_gate
@@ -1305,8 +1449,16 @@ public:
 
     //! Marks the object as shared if the calling code may share objects, or raises SHARED-OBJECT-ERROR and returns -1
     /** see qore_caller_may_share_objects() and SandboxManager::shareObject()
+
+        @param xsink for the exception
+        @param checked true if the calling (trusted) code vouches for the members that its class declares: if
+        \a vouching_cls is a class of the object's hierarchy, the object is recorded as vouched for by that class for
+        the publications of code that no sandbox governs (WG_VOUCHED, never a publication-checked bit); false for code
+        that shares the object only so that a check that follows can walk it (qore#8992)
+        @param vouching_cls the class of the code that shares the object (the class context of its caller), or
+        nullptr if it runs in no class, which vouches for no member
     */
-    DLLLOCAL int shareChecked(ExceptionSink* xsink);
+    DLLLOCAL int shareChecked(ExceptionSink* xsink, bool checked, const qore_class_private* vouching_cls);
 
     DLLLOCAL qore_object_private(QoreObject* n_obj, const QoreClass *oc, QoreProgram* p, QoreHashNode* n_data,
             const QoreTypeInfo* n_instantiated_type = nullptr);
@@ -2031,17 +2183,25 @@ public:
         @param names if not nullptr, the name of each member is added, in the order of \a values (the mark trace,
         qore#7882)
 
+        @param skip_cids if not nullptr, the IDs of the classes whose members are not given: the members that these
+        classes declare (normal and \c private:internal), which trusted code vouched for (WG_VOUCHED, qore#8992); the
+        private data is given
+
         @return 0 for OK, or a negative value if the members cannot be read now (the values given so far are in
         \a values): QRMV_SELF_LOCKED: the current thread holds the object's write lock or recursive section;
         QRMV_BUSY: the lock is not free (\a try_lock); QRMV_NO_MEMORY: an allocation failed
     */
     DLLLOCAL int getMemberValuesForCheck(std::vector<QoreValue>& values,
             std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data = nullptr,
-            bool try_lock = false, std::vector<std::string>* names = nullptr) const;
+            bool try_lock = false, std::vector<std::string>* names = nullptr,
+            const qore_vouched_class_ids_t* skip_cids = nullptr, bool* shared_at_read = nullptr) const;
 
     DLLLOCAL QoreSandboxContext* getSandboxOwner() const {
         return sandbox_owner.load(std::memory_order_acquire);
     }
+
+    //! Gives the IDs of the classes that setVouchedBy() recorded for an object with WG_VOUCHED (qore#8992)
+    DLLLOCAL bool getVouchedClassIdsIntern(qore_vouched_class_ids_t& cids) const;
 
     //! Returns true if the object was created in a detached call (see created_detached)
     DLLLOCAL bool createdDetached() const {
@@ -2238,6 +2398,15 @@ public:
         before releasing any indexed owners, so cycles cannot retain partial objects.
     */
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
+
+    //! Releases the members of an object deleted in a valid recursive set and rechecks the set's other members
+    /** Called by a deletion with the object's lock held, which it releases; takes the object out of its set and
+        invalidates the set, keeping the other members, releases the object's members and rechecks the members kept
+        (see RSetOrphans).  A function of its own, so that the deletion of an object outside a valid set runs the
+        instructions that it ran before (qore#9077).
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void cleanupInValidSet(QoreSafeVarRWWriteLocker& sl,
+            ExceptionSink* xsink, KeyList* pd, QoreHashNode* td, QoreInternalDataSet* tid);
 
     //! Consume the failed construction's reference, including the usual cycle check.
     /** The object is deleted by doDeleteIntern() without its destructor, which would use members that the failed
@@ -2473,6 +2642,10 @@ public:
     /** @param real if the dereference is "real" (i.e. cannot be part of a recursive cycle) or not
     */
     DLLLOCAL void customDeref(ExceptionSink* xsink, bool real);
+
+    //! Slow path of customDeref() once tryFastDeref() declines (qore#9629); split out of line so the lock-free
+    //! fast path has no stack frame, canary, callee-saved spills, or retry-list guard overhead
+    DLLLOCAL QORE_INTERN_NOINLINE void customDerefSlow(ExceptionSink* xsink, bool real, int fast);
 
     //! Runs the destructor and releases the object's data; see RObject::deleteOrDefer()
     DLLLOCAL virtual void deleteNow(ExceptionSink* xsink) {

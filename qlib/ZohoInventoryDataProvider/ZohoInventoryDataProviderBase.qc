@@ -178,7 +178,7 @@ public class ZohoInventoryDataProviderBase inherits DataProvider::AbstractDataPr
 
     #! Sets the logger for the data provider
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Removes the organization_id from a request hash and returns it

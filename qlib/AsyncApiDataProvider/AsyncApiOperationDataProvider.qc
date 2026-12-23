@@ -110,6 +110,15 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         self.op = op;
     }
 
+    #! Stops any active receive subscription when the provider is destroyed
+    destructor() {
+        try {
+            stopEvents();
+        } catch () {
+            # ignore teardown errors
+        }
+    }
+
     #! Returns the data provider name
     string getName() {
         return operation_id;
@@ -182,13 +191,22 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
     }
 
     #! Starts observing inbound messages for receive operations
+    /** If a subscription is already registered but the transport is disconnected (for example after connection loss),
+        reconnects the transport while keeping the existing subscription handle.
+    */
     observersReady() {
-        if (op.action != "receive" || subscription) {
+        if (op.action != "receive") {
             return;
         }
         if (!transport) {
             throw "TRANSPORT-ERROR", sprintf("No transport configured; cannot observe receive operation %y",
                 operation_id);
+        }
+        if (subscription) {
+            if (!isActive()) {
+                transport.connect();
+            }
+            return;
         }
         subscription = transport.subscribe(channel_name, \handleIncomingMessage(), {
             "operation": operation_id,
@@ -202,6 +220,14 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
             transport.unsubscribe(subscription);
         }
         subscription = NOTHING;
+    }
+
+    #! Returns True while the receive operation has an active subscription on a connected transport
+    bool isActive() {
+        if (op.action != "receive" || !subscription) {
+            return False;
+        }
+        return transport ? transport.isConnected() : False;
     }
 
     # process-wide registry getter (qore#8245)

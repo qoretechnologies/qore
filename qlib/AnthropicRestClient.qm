@@ -41,7 +41,7 @@
 %requires QoreLlmTypes
 
 module AnthropicRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Anthropic Claude REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -128,6 +128,25 @@ stream.close();
 
     @section AnthropicRestClientRelnotes Release Notes
 
+    @subsection AnthropicRestClientv1_5 AnthropicRestClient v1.5
+    - the thinking and tool choice rules of @ref AnthropicRestClient::AnthropicLlmProvider "AnthropicLlmProvider"
+      compare model versions, so that a later model of a family follows the family's latest verified model: Claude
+      Opus 5.6 and Claude Sonnet 5.6 cannot turn thinking off and reject a forced tool choice, as do later versions of
+      Claude Opus and Sonnet 5.5 and of Claude Fable and Mythos (see
+      @ref AnthropicRestClient::AnthropicLlmProvider::reasoningAlwaysOn() "reasoningAlwaysOn()" and
+      @ref AnthropicRestClient::AnthropicLlmProvider::rejectsForcedToolChoice() "rejectsForcedToolChoice()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9662">issue 9662</a>)
+    - new @ref AnthropicRestClient::AnthropicLlmProvider::parseClaudeModelId() "parseClaudeModelId()" and
+      @ref AnthropicRestClient::AnthropicLlmProvider::getReasoningOffFields() "getReasoningOffFields()"
+    - a response with the stop reason \c "schema_enforcement_failed", which Claude models later than 5.5 give when the
+      output never matched the JSON schema of the request, raises \c LLM-ERROR in every completion and chat call: a
+      stream reported it as a normal end, and a completion returned its partial content
+    - a structured output schema is sent without the keywords that are not part of JSON Schema, which Claude models later
+      than 5.5 refuse (see also
+      @ref AnthropicRestClient::AnthropicLlmProvider::standardSchemaKeywords() "standardSchemaKeywords()"), and a
+      completion and a collected stream with a schema return the last text block of the response, which holds the JSON
+      output
+
     @subsection AnthropicRestClientv1_4 AnthropicRestClient v1.4
     - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
       call (see @ref sandbox_lending_policy), and the host's logger only in a \c Logger::RestrictedLogger; requires RestClient 2.16
@@ -164,6 +183,20 @@ stream.close();
 
 #! the AnthropicRestClient namespace contains all the objects in the AnthropicRestClient module
 public namespace AnthropicRestClient {
+#! The family and version of a Claude model ID
+/** See @ref AnthropicRestClient::AnthropicLlmProvider::parseClaudeModelId()
+
+    @since AnthropicRestClient 1.5
+*/
+public hashdecl ClaudeModelVersion {
+    #! the model family: \c opus, \c sonnet, \c haiku, \c fable or \c mythos
+    string family;
+    #! the major version
+    int major;
+    #! the minor version; \c 0 when the ID gives none
+    int minor;
+}
+
 #! Common base class for AnthropicRestClient functionality
 public class AnthropicRestClientBase {
     public {
@@ -689,14 +722,19 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                     AnthropicLlmProvider::requestErrorDetail(ex)), ex;
         }
 
+        AnthropicLlmProvider::checkSchemaEnforcement("completion", resp.body.stop_reason, resp.body);
+
         string content = "";
         list<auto> content_blocks = resp.body.content ?? ();
         foreach hash<auto> block in (content_blocks) {
             if (block.type == "text") {
+                # the last text block holds a JSON output: an earlier one can hold unfinished JSON or other text
+                # (https://platform.claude.com/docs/en/build-with-claude/structured-outputs/later-models)
                 content = block.text;
-                break;
             } else if (block.type == "tool_use") {
-                content = make_json(block.input);
+                if (!content.val()) {
+                    content = make_json(block.input);
+                }
                 break;
             }
         }
@@ -739,7 +777,10 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     }
 
     #! Returns the response of a chat request
+    /** @throw LLM-ERROR the output never matched the request's JSON schema; see checkSchemaEnforcement()
+    */
     private static hash<QoreLlmUtils::ChatResponse> parseChatResponse(hash<auto> resp) {
+        AnthropicLlmProvider::checkSchemaEnforcement("chat", resp.body.stop_reason, resp.body);
         *string text_content;
         *list<hash<QoreLlmUtils::ChatToolCall>> parsed_tool_calls;
         *list<auto> reasoning_blocks;
@@ -843,6 +884,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         on_exit reader.cancel();
 
         int timeout_ms = getRequestTimeoutMs(opts);
+        hash<auto> stream_message;
         while (True) {
             *hash<SseMessageInfo> evt = callCancellable(*hash<SseMessageInfo> sub () {
                 return reader.readEvent(timeout_ms);
@@ -858,15 +900,21 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 deliverStreamEvent(callback, <QoreLlmUtils::ChatStreamEvent>{"done": True}, opts);
                 return;
             }
-            if (handleStreamEvent(evt, callback, opts)) {
+            if (handleStreamEvent(evt, \stream_message, callback, opts)) {
                 return;
             }
         }
     }
 
     #! Handles an event of a Messages API stream; returns True after the final event (message_stop)
-    private bool handleStreamEvent(hash<auto> evt, code<nothing(hash<QoreLlmUtils::ChatStreamEvent>)> callback,
-            *hash<QoreLlmUtils::LlmRequestOptions> opts) {
+    /** @param evt the SSE event
+        @param stream_message the ID, model and usage of the message of the stream, kept from \c message_start for the
+        events after it; each stream has its own
+        @param callback receives the event
+        @param opts the options of the request
+    */
+    private bool handleStreamEvent(hash<auto> evt, reference<hash<auto>> stream_message,
+            code<nothing(hash<QoreLlmUtils::ChatStreamEvent>)> callback, *hash<QoreLlmUtils::LlmRequestOptions> opts) {
         if (!evt.data.val()) {
             return False;
         }
@@ -894,6 +942,20 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         if (event_data.type == "ping") {
             # keep-alive with no content
             return False;
+        }
+        switch (event_data.type) {
+            case "message_start":
+                stream_message = {
+                    "id": event_data.message.id,
+                    "model": event_data.message.model,
+                    "usage": event_data.message.usage ?? {},
+                };
+                break;
+            case "message_delta":
+                # the counts of message_delta are cumulative; the input and cache tokens are only in message_start
+                AnthropicLlmProvider::checkSchemaEnforcement("streaming chat", event_data.delta.stop_reason,
+                    stream_message + {"usage": (stream_message.usage ?? {}) + (event_data.usage ?? {})});
+                break;
         }
         bool done = event_data.type == "message_stop";
         hash<QoreLlmUtils::ChatStreamEvent> event =
@@ -978,6 +1040,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         }
         # True once message_stop has been delivered
         bool stopped = False;
+        hash<auto> stream_message;
         int timeout_ms;
         QoreLlmUtils::LlmAsyncSseRequest req(self, op, opts,
             code<nothing()> sub (QoreLlmUtils::LlmAsyncSseRequest r, int attempt) {
@@ -989,7 +1052,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 return sub () { obs.stopEvents(); };
             },
             bool sub (hash<auto> evt) {
-                stopped = handleStreamEvent(evt, callback, opts);
+                stopped = handleStreamEvent(evt, \stream_message, callback, opts);
                 return stopped;
             },
             sub () {
@@ -1076,6 +1139,11 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 break;
             }
             case "content_block_delta": {
+                # the last text block holds the structured output: an earlier one can hold unfinished JSON
+                if (state.structured_output && raw.delta.type == "text_delta" && state.text_index !== raw."index") {
+                    state.text_index = raw."index";
+                    state.content = "";
+                }
                 string key = raw."index".toString();
                 if (!state.anthropic_reasoning{key}) {
                     break;
@@ -1197,6 +1265,38 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         };
     }
 
+    #! Raises an exception if the output never matched the JSON schema of the request
+    /** Claude models later than 5.5 answer a request with structured output or strict tools whose output cannot be
+        made to match its schema with HTTP 200 and the stop reason \c "schema_enforcement_failed".  Its content can be
+        empty or cut short, and a tool call that did not match is left out while earlier ones stay, so Anthropic's
+        documentation says to discard the response, not to run its tool calls and to leave it out of the conversation:
+        https://platform.claude.com/docs/en/build-with-claude/structured-outputs/output-that-never-matches
+
+        So it is an error, as on Amazon Bedrock (HTTP 400), and not a response that looks complete.  The request is
+        not sent again here: every attempt is billed, and the documentation leaves that to the caller.
+
+        @param request the kind of request for the exception description
+        @param stop_reason the stop reason of the response or of the \c message_delta event
+        @param response the response body, or the ID, model and usage of the message of a stream; only these are kept
+        in the exception argument, as the response is billed
+
+        @throw LLM-ERROR the stop reason is \c "schema_enforcement_failed"
+    */
+    private static checkSchemaEnforcement(string request, auto stop_reason, hash<auto> response) {
+        if (stop_reason != "schema_enforcement_failed") {
+            return;
+        }
+        throw "LLM-ERROR", sprintf("Anthropic %s response was discarded: the output did not match the JSON schema of "
+            "the request (stop reason \"schema_enforcement_failed\"); the request is valid and can be sent again",
+            request), {
+                "_qore_llm_response": {
+                    "id": response.id,
+                    "model": response.model,
+                    "usage": response.usage ?? {},
+                },
+            };
+    }
+
     #! Maps a Messages API stop reason to the shared stop-reason vocabulary
     private static string mapStopReason(*string stop_reason) {
         switch (stop_reason) {
@@ -1288,6 +1388,40 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         }
     }
 
+    #! Returns the family and version of a Claude model ID
+    /** Parses an ID of the form \c claude-<family>-<major>[-<minor>][-<snapshot date>], where the family is \c opus,
+        \c sonnet, \c haiku, \c fable or \c mythos, the minor version has one or two digits (\c 0 when it is not
+        given) and the snapshot date has eight digits; the case of the ID does not matter.
+
+        The thinking and tool choice rules of this class (@ref reasoningAlwaysOn(), @ref rejectsForcedToolChoice())
+        compare these versions, so that a later model of a family follows the rules of the family's latest verified
+        model without a change of this module.
+
+        @param model the model ID
+
+        @return the family and version, or @ref nothing for an ID of another form (for example
+        \c claude-mythos-preview, \c claude-3-7-sonnet-20250219 or a model of another vendor)
+
+        @par Example
+        @code{.py}
+*hash<ClaudeModelVersion> v = AnthropicLlmProvider::parseClaudeModelId("claude-opus-5-6"); # opus, 5, 6
+        @endcode
+
+        @since AnthropicRestClient 1.5
+    */
+    public static *hash<ClaudeModelVersion> parseClaudeModelId(string model) {
+        *list<*string> m
+            = (model.lwr() =~ x/^claude-(opus|sonnet|haiku|fable|mythos)-([0-9]{1,2})(?:-([0-9]{1,2}))?(?:-[0-9]{8})?$/);
+        if (!m) {
+            return;
+        }
+        return <ClaudeModelVersion>{
+            "family": m[0],
+            "major": m[1].toInt(),
+            "minor": m[2] ? m[2].toInt() : 0,
+        };
+    }
+
     #! Returns whether a Claude model cannot turn thinking off
     /** These models spend reasoning tokens even with the least thinking that they allow, and the reasoning tokens
         come out of the \c max_tokens of the call.
@@ -1303,17 +1437,25 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
           difficult problems"
         - the same pages: Claude Sonnet 5.5 rejects \c "disabled" as well; \c {"type": "between_tools"} only turns
           off its thinking before its first answer, and it still thinks after tool results
+        - https://platform.claude.com/docs/en/models/opus-5-6/migration-guide: "Thinking is on for every Claude Opus
+          5.6 request"; it rejects \c "disabled" and \c "between_tools" with HTTP 400
+        - https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide: "Claude Sonnet 5.6 accepts only
+          adaptive thinking"; it rejects \c "disabled" and \c "between_tools" with HTTP 400, unlike Claude Sonnet 5.5
         - Claude Opus 5, Claude Sonnet 5, Claude Haiku 5.5 and the Claude 4 models accept \c "disabled"; Claude Opus 5
           and Claude Haiku 5.5 only at the effort \c high or below, which includes their default effort
 
+        A later version of a family follows its family's latest verified model (see @ref parseClaudeModelId()):
+        Claude Fable and Mythos 5 and later, Claude Opus 5.5 and later and Claude Sonnet 5.5 and later.  Claude Haiku
+        models later than 5.5 have not been verified.
+
         @param model the model ID; a snapshot date suffix is ignored
 
-        @return @ref True for Claude Fable and Mythos (5, 5.1 and 5.2), Mythos Preview, Claude Opus 5.5 and Claude
-        Sonnet 5.5; @ref False for other models, including models that have not been verified
+        @return @ref True for Claude Fable and Mythos 5 and later, Mythos Preview, Claude Opus 5.5 and later and Claude
+        Sonnet 5.5 and later; @ref False for other models, including models that have not been verified
 
         @par Example
         @code{.py}
-bool always_on = AnthropicLlmProvider::reasoningAlwaysOn("claude-opus-5-5"); # True
+bool always_on = AnthropicLlmProvider::reasoningAlwaysOn("claude-opus-5-6"); # True
         @endcode
 
         @since AnthropicRestClient 1.0
@@ -1332,33 +1474,96 @@ bool always_on = AnthropicLlmProvider::reasoningAlwaysOn("claude-opus-5-5"); # T
         - measured on Bedrock on 2026-10-13: Claude Opus 5.5 and Claude Sonnet 5.5 answer a forced tool choice with
           HTTP 400 ("tool_choice: type "tool" and "any" are not supported for this model"), and Claude Opus 5 answers
           it with the tool call; Claude Fable 5.1 and Claude Mythos 5.1 were not available to measure
+        - https://platform.claude.com/docs/en/models/opus-5-6/migration-guide and
+          https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide: Claude Opus 5.6 and Claude Sonnet 5.6
+          take only \c "auto" and \c "none"
+
+        A later version of a family follows its family's latest verified model (see @ref parseClaudeModelId()).
 
         @param model the model ID; a snapshot date suffix is ignored
 
-        @return @ref True for Claude Opus 5.5, Claude Sonnet 5.5, and Claude Fable and Mythos (5.1 and 5.2)
+        @return @ref True for Claude Opus 5.5 and later, Claude Sonnet 5.5 and later, and Claude Fable and Mythos 5.1
+        and later
 
         @par Example
         @code{.py}
-bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"); # True
+bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-6"); # True
         @endcode
 
         @since AnthropicRestClient 1.0
     */
     public static bool rejectsForcedToolChoice(string model) {
-        return model.lwr() =~ /^claude-(opus-5-5|sonnet-5-5|(fable|mythos)-5-[12])(-[0-9]{8})?$/;
+        *hash<ClaudeModelVersion> v = parseClaudeModelId(model);
+        if (!v) {
+            return False;
+        }
+        switch (v.family) {
+            case "opus":
+            case "sonnet":
+                return versionAtLeast(v, 5, 5);
+            case "fable":
+            case "mythos":
+                return versionAtLeast(v, 5, 1);
+        }
+        return False;
+    }
+
+    #! Returns the request fields that turn thinking off for a Claude model, or select its least thinking
+    /** @param model the model ID; a snapshot date suffix is ignored
+
+        @return for the models whose thinking is always on (but Claude Sonnet 5.5): \c thinking \c {"type":
+        "adaptive"} with \c output_config \c {"effort": "low"}; for Claude Sonnet 5.5: \c thinking \c {"type":
+        "between_tools"}; for the models that accept it: \c thinking \c {"type": "disabled"}; @ref nothing for
+        the models whose thinking controls have not been verified
+
+        @see reasoningAlwaysOn() for the evidence
+
+        @since AnthropicRestClient 1.5
+    */
+    public static *hash<auto> getReasoningOffFields(string model) {
+        if (thinkingIsAlwaysOn(model)) {
+            # "disabled" is rejected with HTTP 400 at every effort
+            return {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}};
+        }
+        if (thinksBetweenTools(model)) {
+            return {"thinking": {"type": "between_tools"}};
+        }
+        if (acceptsThinkingDisabled(model)) {
+            return {"thinking": {"type": "disabled"}};
+        }
+    }
+
+    #! Returns whether a Claude model version is at least the given version
+    private static bool versionAtLeast(hash<ClaudeModelVersion> v, int major, int minor) {
+        return v.major > major || (v.major == major && v.minor >= minor);
     }
 
     #! True for the Claude models whose thinking is always on, whatever the request says
     private static bool thinkingIsAlwaysOn(string model) {
-        string id = model.lwr();
-        return id =~ /^claude-(fable|mythos)-5(-[12])?(-[0-9]{8})?$/
-            || id =~ /^claude-mythos-preview(-[0-9]{8})?$/
-            || id =~ /^claude-opus-5-5(-[0-9]{8})?$/;
+        if (model.lwr() =~ /^claude-mythos-preview(-[0-9]{8})?$/) {
+            return True;
+        }
+        *hash<ClaudeModelVersion> v = parseClaudeModelId(model);
+        if (!v) {
+            return False;
+        }
+        switch (v.family) {
+            case "fable":
+            case "mythos":
+                return versionAtLeast(v, 5, 0);
+            case "opus":
+                return versionAtLeast(v, 5, 5);
+            case "sonnet":
+                # Claude Sonnet 5.5 turns its thinking off before its first answer (thinksBetweenTools())
+                return versionAtLeast(v, 5, 6);
+        }
+        return False;
     }
 
-    #! True for the Claude models that turn off their thinking only before their first answer
+    #! True for the Claude models that turn off their thinking only before their first answer: Claude Sonnet 5.5
     private static bool thinksBetweenTools(string model) {
-        return model.lwr() =~ /^claude-sonnet-5-5(-[0-9]{8})?$/;
+        *hash<ClaudeModelVersion> v = parseClaudeModelId(model);
+        return v.family == "sonnet" && v.major == 5 && v.minor == 5;
     }
 
     #! True for the Claude models that accept \c thinking \c {"type": "disabled"}
@@ -1366,7 +1571,8 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
         types that each model rejects: Claude Opus 5 and Claude Haiku 5.5 accept \c "disabled" at the effort \c high
         or below, and Claude Sonnet 5, Claude Opus 4.8, 4.7, 4.6 and 4.5, Claude Sonnet 4.6 and 4.5 and Claude Haiku
         4.5 accept it; measured on Bedrock on 2026-10-13, Claude Opus 5 answers with no thinking with
-        \c "disabled", and thinks with no \c thinking parameter.  Earlier Claude models have not been verified.
+        \c "disabled", and thinks with no \c thinking parameter.  Earlier Claude models have not been verified, and
+        neither have later Claude Haiku models.
     */
     private static bool acceptsThinkingDisabled(string model) {
         return model.lwr() =~ /^claude-(opus-5|sonnet-5|haiku-5-5|opus-4-[5-8]|sonnet-4-[56]|haiku-4-5)(-[0-9]{8})?$/;
@@ -1406,23 +1612,18 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
     */
     private hash<auto> addReasoningControls(hash<auto> body,
             *hash<QoreLlmUtils::LlmRequestOptions> opts) {
-        string model = body.model ?? "";
+        *hash<auto> off = getReasoningOffFields(body.model ?? "");
         # disable_reasoning is mapped for every model, as before; a budget of zero only for the verified models
-        if (getRequestDisableReasoning(opts) || (getRequestReasoningOff(opts) && (thinkingIsAlwaysOn(model)
-                || thinksBetweenTools(model) || acceptsThinkingDisabled(model)))) {
-            if (thinkingIsAlwaysOn(model)) {
-                # "disabled" is rejected with HTTP 400 at every effort
-                body.thinking = {"type": "adaptive"};
+        if (getRequestDisableReasoning(opts) || (off && getRequestReasoningOff(opts))) {
+            # a model whose thinking controls have not been verified gets "disabled"
+            body.thinking = off.thinking ?? {"type": "disabled"};
+            if (off.output_config) {
                 hash<auto!> output_config;
                 if (body.output_config.typeCode() == NT_HASH) {
                     output_config += body.output_config;
                 }
-                output_config.effort = "low";
+                output_config += off.output_config;
                 body.output_config = output_config;
-            } else if (thinksBetweenTools(model)) {
-                body.thinking = {"type": "between_tools"};
-            } else {
-                body.thinking = {"type": "disabled"};
             }
             return body;
         }
@@ -1767,6 +1968,9 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
         - \c maxItems and \c uniqueItems, and a \c minItems above 1 (lowered to 1);
         - \c minProperties and \c maxProperties.
 
+        Keywords that are not part of JSON Schema are not sent either: those that restrict no value are removed
+        (@ref standardSchemaKeywords()), and any other (for example Pydantic's \c ge) is stated in the \c description.
+
         An object with \c additionalProperties other than \c false (a map), or with \c patternProperties,
         cannot be expressed: forcing it closed would forbid every key the schema allows.
 
@@ -1776,8 +1980,24 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
     */
     public static *hash<auto> structuredOutputSchema(hash<auto> schema) {
         bool ok = True;
-        hash<auto> rv = reduceSchemaNode(schema, \ok);
+        hash<auto> rv = reduceSchemaNode(standardSchemaKeywords(schema), \ok);
         return ok ? rv : NOTHING;
+    }
+
+    private {
+        #! The keywords of JSON Schema (drafts 7 and 2020-12), as a set
+        /** Claude models later than 5.5 refuse a schema with most other keywords
+        */
+        const JsonSchemaKeywords = map {$1: True}, (
+            "$schema", "$id", "$ref", "$defs", "$anchor", "$comment", "$dynamicRef", "$dynamicAnchor", "$vocabulary",
+            "definitions", "type", "enum", "const", "properties", "required", "additionalProperties", "patternProperties",
+            "propertyNames", "unevaluatedProperties", "unevaluatedItems", "dependentRequired", "dependentSchemas",
+            "dependencies", "items", "prefixItems", "additionalItems", "contains", "minContains", "maxContains", "minimum",
+            "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength", "maxLength", "pattern", "format",
+            "contentEncoding", "contentMediaType", "contentSchema", "minItems", "maxItems", "uniqueItems", "minProperties",
+            "maxProperties", "anyOf", "allOf", "oneOf", "not", "if", "then", "else", "title", "description", "default",
+            "examples", "deprecated", "readOnly", "writeOnly",
+        );
     }
 
     private static auto reduceSchemaNode(auto node, reference<bool> ok) {
@@ -1822,6 +2042,7 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
                 case "properties":
                 case "$defs":
                 case "definitions":
+                case "dependentSchemas":
                     # a map of names to schemas
                     if (i.value.typeCode() == NT_HASH) {
                         rv{i.key} = map {$1.key: reduceSchemaNode($1.value, \ok)}, i.value.pairIterator();
@@ -1831,17 +2052,130 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
                 case "enum":
                 case "const":
                 case "required":
+                case "dependentRequired":
                 case "default":
                 case "examples":
                     # values, not schemas
                     rv{i.key} = i.value;
                     continue;
+                default:
+                    if (!JsonSchemaKeywords{i.key}) {
+                        dropped += sprintf("%s %y", i.key, i.value);
+                        continue;
+                    }
+                    break;
             }
             rv{i.key} = reduceSchemaNode(i.value, \ok);
         }
         if (dropped) {
             string note = sprintf("(%s)", dropped.join(", "));
             rv.description = rv.description.val() ? (rv.description + " " + note) : note;
+        }
+        return rv;
+    }
+
+    #! Returns a schema without the keywords that are not part of JSON Schema
+    /** Claude models later than 5.5 refuse a structured output schema with such a keyword (HTTP 400; see
+        https://platform.claude.com/docs/en/build-with-claude/structured-outputs/later-models).  No constraint of the
+        schema is lost:
+        - \c name (the name of the synthetic tool of @ref complete()), \c example and the \c "x-" extensions are
+          annotations and are removed;
+        - the OpenAPI keyword \c nullable becomes a \c "null" type, or a \c "null" alternative of \c anyOf where a list of
+          types cannot express it.
+
+        A property with such a name is not a keyword and is kept.
+
+        @param schema the JSON schema
+
+        @return the schema with JSON Schema keywords only
+
+        @since AnthropicRestClient 1.5
+    */
+    public static hash<auto> standardSchemaKeywords(hash<auto> schema) {
+        return standardSchemaNode(schema);
+    }
+
+    private static auto standardSchemaNode(auto node) {
+        switch (node.typeCode()) {
+            case NT_LIST:
+                return map standardSchemaNode($1), node;
+            case NT_HASH:
+                break;
+            default:
+                return node;
+        }
+        hash<auto!> rv = {};
+        foreach hash<auto> i in (node.pairIterator()) {
+            if (i.key =~ /^x-/) {
+                continue;
+            }
+            switch (i.key) {
+                case "name":
+                case "example":
+                case "nullable":
+                    continue;
+                case "properties":
+                case "patternProperties":
+                case "$defs":
+                case "definitions":
+                case "dependentSchemas":
+                    # a map of names to schemas
+                    if (i.value.typeCode() == NT_HASH) {
+                        rv{i.key} = map {$1.key: standardSchemaNode($1.value)}, i.value.pairIterator();
+                        continue;
+                    }
+                    break;
+                case "enum":
+                case "const":
+                case "required":
+                case "dependentRequired":
+                case "default":
+                case "examples":
+                    # values, not schemas
+                    rv{i.key} = i.value;
+                    continue;
+            }
+            rv{i.key} = standardSchemaNode(i.value);
+        }
+        return node.nullable === True ? nullableSchemaNode(rv) : rv;
+    }
+
+    #! Returns a schema node that also accepts \c null
+    private static hash<auto> nullableSchemaNode(hash<auto> node) {
+        if (node.type == "null") {
+            return node;
+        }
+        # these restrict the value whatever its type is, or cannot be used beside a list of types
+        bool restricted = exists node."enum" || exists node."const" || exists node.allOf || exists node."$ref"
+            || exists node.properties;
+        if (node.type.typeCode() == NT_LIST && !restricted && !exists node.anyOf) {
+            return inlist("null", node.type) ? node : node + {"type": node.type + "null"};
+        }
+        if (node.type.typeCode() == NT_STRING && !restricted && !exists node.anyOf) {
+            return node + {"type": (node.type, "null")};
+        }
+        if (node.anyOf.typeCode() == NT_LIST && !restricted && !exists node.type) {
+            foreach auto branch in (node.anyOf) {
+                if (branch == {"type": "null"}) {
+                    return node;
+                }
+            }
+            return node + {"anyOf": node.anyOf + {"type": "null"}};
+        }
+        if (!node) {
+            # a schema with no restriction accepts null already
+            return node;
+        }
+        hash<auto!> inner = node - ("description", "$defs", "definitions");
+        hash<auto!> rv = {"anyOf": (inner, {"type": "null"})};
+        if (exists node.description) {
+            rv.description = node.description;
+        }
+        if (exists node."$defs") {
+            rv."$defs" = node."$defs";
+        }
+        if (exists node.definitions) {
+            rv.definitions = node.definitions;
         }
         return rv;
     }

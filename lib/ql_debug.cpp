@@ -1452,6 +1452,8 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("retirement scans", static_cast<int64>(info.retirement_scans), xsink);
 #ifdef DEBUG
     h->setKeyValue("reads after free", static_cast<int64>(qore_dbg_derived_reads_after_free()), xsink);
+    h->setKeyValue("full thread scans", static_cast<int64>(info.full_thread_scans), xsink);
+    h->setKeyValue("witness cache hits", static_cast<int64>(info.witness_cache_hits), xsink);
 #endif
     return h.release();
 }
@@ -34942,8 +34944,64 @@ static QoreValue f_dbg_socket_hold_h2_writes(const QoreListNode* params, Runtime
     if (*xsink || !sock) {
         return QoreValue();
     }
-    qore_socket_object_private(sock).dbgHoldH2Writes(get_param_value(params, 1).getAsBool(), xsink);
+    qore_socket_object_private(sock).dbgHoldH2Writes(get_param_value(params, 1).getAsBool(), xsink,
+        get_param_value(params, 2).getAsBool());
     return QoreValue();
+}
+
+//! lets the held writes of the HTTP/2 session of a socket (dbg_socket_hold_h2_writes()) write the given number of
+//! bytes, as when its client reads a little (qore#9520)
+/** The bytes are written on the calling thread before it returns (as dbg_socket_hold_h2_writes() with serialize
+    does), and the session holds its writes again, so that a test makes the connection's writes progress one step at a
+    time.  DEBUG builds only.
+
+    @param sock the socket of the connection
+    @param bytes the bytes that may be written
+*/
+static QoreValue f_dbg_socket_allow_h2_writes(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    if (!obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_socket_allow_h2_writes() requires a Socket argument");
+        return QoreValue();
+    }
+    int64_t bytes = get_param_value(params, 1).getAsBigInt();
+    if (bytes <= 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_socket_allow_h2_writes(): invalid byte count %lld",
+            (long long)bytes);
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSocketObject> sock(
+        reinterpret_cast<QoreSocketObject*>(
+            const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET, xsink)),
+        xsink);
+    if (*xsink || !sock) {
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgAllowH2Writes(bytes, xsink);
+    return QoreValue();
+}
+
+//! sets the offset of the clock of the send-rate and stall bounds of HTTP/2 connections from the monotonic clock, so
+//! that a test lets their time pass without waiting (qore#9520)
+/** A check of the bounds sees the new time when it runs next; see dbg_http2_wait_bound_checks().  DEBUG builds only.
+*/
+static QoreValue f_dbg_http2_send_rate_clock_offset(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_set_http2_send_rate_clock_offset(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
+//! returns the number of checks of the bounds of HTTP/2 connections done in the process so far (qore#9520)
+static QoreValue f_dbg_http2_bound_checks(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_http2_bound_checks();
+}
+
+//! waits until the checks of the bounds of HTTP/2 connections done in the process reach the given count (see
+//! dbg_http2_bound_checks()); False if the wait timed out (qore#9520)
+static QoreValue f_dbg_http2_wait_bound_checks(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_http2_bound_checks(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt());
 }
 
 //! Debug-only: stops one I/O thread of the global async I/O controller and waits until it has stopped
@@ -35821,6 +35879,28 @@ static QoreValue f_dbg_async_io_wait_sync_releases(const QoreListNode* params, R
     return qore_dbg_wait_sync_releases(timeout_ms, xsink);
 }
 
+//! Debug-only: waits until the references that the async I/O threads have dropped so far are released
+/** Other than dbg_async_io_wait_sync_releases(), which waits for the synchronous operations of the calling thread, this
+    waits for the references of every operation that an I/O thread has ended, whichever thread submitted it, also of
+    those that no synchronous call waits for (the operations of an HTTP client's connection, for example); for what it
+    does not wait for, see AsyncIoControllerPriv::dbgWaitReleases() (qore#9679)
+
+    @return the number of sets of references that were not released when the call was made
+
+    @throw ASYNC-IO-RELEASE-TIMEOUT the references are not released in time (default: 30 seconds)
+*/
+static QoreValue f_dbg_async_io_wait_releases(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64 timeout_ms = params && params->size() ? get_param_value(params, 0).getAsBigInt() : 30000;
+    return AsyncIoControllerPriv::dbgWaitReleases(timeout_ms, xsink);
+}
+
+//! Debug-only: waits until a thread waits in dbg_async_io_wait_releases() for references that are not released yet;
+//! returns false on the timeout
+static QoreValue f_dbg_async_io_wait_release_waiter(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return AsyncIoControllerPriv::dbgWaitReleaseWaiter(get_param_value(params, 0).getAsBigInt());
+}
+
 //! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
 //! getAndClearDataReadyStreams() after a step of a poll operation (qore#8132)
 static QoreValue f_dbg_async_io_data_ready_streams_dropped(const QoreListNode* params, RuntimeConfig& rc,
@@ -36229,6 +36309,58 @@ static QoreValue f_dbg_quic_shift_clock(const QoreListNode* params, RuntimeConfi
         return QoreValue();
     }
     return qore_quic_test_shift_clock(ms);
+}
+
+//! Debug-only: drops the packets that a server QUIC session receives from now on, as when its client's packets are lost
+//! (qore#9520)
+/** The data that the session sends then stays unacknowledged, so that a test can let time pass on the QUIC test clock
+    (dbg_quic_advance_clock()) while a response's data waits for its client's acknowledgement.  One session at a time.
+
+    @param session_id the ID of the server QUIC session
+    @param drop True to drop its packets, False to process them again (only if it is the session whose packets are
+    dropped)
+
+    @return the number of packets dropped so far in the process
+*/
+static QoreValue f_dbg_quic_drop_session_input(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t session_id = get_param_value(params, 0).getAsBigInt();
+    if (session_id <= 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_drop_session_input(): invalid session ID %lld",
+            (long long)session_id);
+        return QoreValue();
+    }
+    if (get_param_value(params, 1).getAsBool()) {
+        qore_dbg_quic_drop_input_session.store(session_id, std::memory_order_release);
+    } else {
+        int64_t expected = session_id;
+        qore_dbg_quic_drop_input_session.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+    }
+    return qore_dbg_quic_dropped_input.load(std::memory_order_acquire);
+}
+
+//! Debug-only: pauses the checks of the bounds of the response bodies of a server QUIC session (True), as when no event
+//! wakes its connection, or runs them again (False) (qore#9520)
+/** A test then lets time pass on the QUIC test clock (dbg_quic_shift_clock()) between two steps of a response with no
+    check between them, as between the write of a response's data and its client's acknowledgement one RTT later.  One
+    session at a time.
+
+    @param session_id the ID of the server QUIC session
+    @param pause True to pause its checks, False to run them again (only if it is the session whose checks are paused)
+*/
+static QoreValue f_dbg_quic_pause_bound_checks(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t session_id = get_param_value(params, 0).getAsBigInt();
+    if (session_id <= 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_pause_bound_checks(): invalid session ID %lld",
+            (long long)session_id);
+        return QoreValue();
+    }
+    if (get_param_value(params, 1).getAsBool()) {
+        qore_dbg_quic_pause_checks_session.store(session_id, std::memory_order_release);
+    } else {
+        int64_t expected = session_id;
+        qore_dbg_quic_pause_checks_session.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+    }
+    return QoreValue();
 }
 
 //! Debug-only: the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a
@@ -53623,6 +53755,144 @@ static QoreValue f_dbg_rset_scan_locked(const QoreListNode* params, RuntimeConfi
     return dbg_rset_scan_intern(params, false, xsink);
 }
 
+//! Tests qore_dgc_drain_retry_list() under DGC allocation failure without intermediate arg-list derefs (qore#9652)
+static QoreValue f_dbg_dgc_test_drain_alloc_failure(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* a = get_param_value(params, 0).get<QoreObject>();
+    QoreObject* b = get_param_value(params, 1).get<QoreObject>();
+    bool use_null_xsink = get_param_value(params, 2).getAsBool();
+    int64 fail_n = get_param_value(params, 3).getAsBigInt();
+    if (a) {
+        qore_dbg_dgc_enqueue_retry(qore_object_private::get(*a));
+    }
+    if (b) {
+        qore_dbg_dgc_enqueue_retry(qore_object_private::get(*b));
+    }
+    bool bad_alloc_escaped = false;
+    qore_dbg_fail_dgc_allocation(fail_n);
+    try {
+        qore_dgc_drain_retry_list(use_null_xsink ? nullptr : xsink);
+    } catch (const std::bad_alloc&) {
+        bad_alloc_escaped = true;
+    }
+    qore_dbg_fail_dgc_allocation(0);
+    int64 remaining_after_oom = static_cast<int64>(qore_dbg_dgc_retry_count());
+    qore_dgc_drain_retry_list(use_null_xsink ? nullptr : xsink);
+    int64 remaining_after_recovery = static_cast<int64>(qore_dbg_dgc_retry_count());
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    rv->setKeyValue("remaining_after_oom", remaining_after_oom, xsink);
+    rv->setKeyValue("remaining_after_recovery", remaining_after_recovery, xsink);
+    return rv.release();
+}
+
+//! Pops the sole external reference to l[0] and derefs it via customDeref() while retry_obj is queued on the DGC
+//! retry list, returning whether tDeref() freed l[0] before qore_dgc_drain_retry_list() ran (qore#9652)
+static QoreValue f_dbg_dgc_test_drain_order(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreListNode* l = get_param_value(params, 0).get<QoreListNode>();
+    QoreObject* retry_obj = get_param_value(params, 1).get<QoreObject>();
+    if (!l || l->empty() || !retry_obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "expected non-empty list and retry object");
+        return QoreValue();
+    }
+    QoreValue v = l->pop();
+    if (v.getType() != NT_OBJECT) {
+        v.discard(xsink);
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "list element is not an object");
+        return QoreValue();
+    }
+    QoreObject* target = v.get<QoreObject>();
+    qore_dbg_dgc_enqueue_retry(qore_object_private::get(*retry_obj));
+    qore_dbg_dgc_watch_drain_order(qore_object_private::get(*target));
+    target->deref(xsink);
+    bool drain_ran = false;
+    bool deleted_before_drain = false;
+    qore_dbg_dgc_drain_order_result(drain_ran, deleted_before_drain);
+    int64 remaining = static_cast<int64>(qore_dbg_dgc_retry_count());
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("drain_ran", drain_ran, xsink);
+    rv->setKeyValue("deleted_before_drain", deleted_before_drain, xsink);
+    rv->setKeyValue("remaining", remaining, xsink);
+    return rv.release();
+}
+
+//! Pops a watched container node from holder and releases it with deref(nullptr) while DGC allocation failure is
+//! armed, exercising qore_dgc_node_dereferenced()'s OOM retry-list fallback (kills M3; qore#9652)
+static QoreValue f_dbg_dgc_test_node_deref_oom(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreListNode* holder = get_param_value(params, 0).get<QoreListNode>();
+    int64 fail_n = get_param_value(params, 1).getAsBigInt();
+    if (!holder || holder->empty()) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "expected non-empty holder list");
+        return QoreValue();
+    }
+    QoreValue v = holder->pop();
+    if (!v.hasNode()) {
+        v.discard(xsink);
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "holder element must be a reference-counted node");
+        return QoreValue();
+    }
+    AbstractQoreNode* node = v.getInternalNode();
+    bool bad_alloc_escaped = false;
+    qore_dbg_fail_dgc_allocation(fail_n);
+    try {
+        node->deref(nullptr);
+    } catch (const std::bad_alloc&) {
+        bad_alloc_escaped = true;
+    }
+    qore_dbg_fail_dgc_allocation(0);
+    int64 retry_after_oom = static_cast<int64>(qore_dbg_dgc_retry_count());
+    qore_dgc_drain_retry_list(xsink);
+    int64 retry_after_drain = static_cast<int64>(qore_dbg_dgc_retry_count());
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    rv->setKeyValue("retry_after_oom", retry_after_oom, xsink);
+    rv->setKeyValue("retry_after_drain", retry_after_drain, xsink);
+    return rv.release();
+}
+
+//! Exercises RSetHelper::recheckOrphans() with xsink == nullptr under DGC allocation failure (qore#9652)
+static QoreValue f_dbg_dgc_test_recheck_orphans_oom(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* orphan = get_param_value(params, 0).get<QoreObject>();
+    int64 fail_n = get_param_value(params, 1).getAsBigInt();
+    if (!orphan) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "expected orphan object");
+        return QoreValue();
+    }
+    bool bad_alloc_escaped = false;
+    int64 retry_after_oom = 0;
+    int64 retry_after_drain = 0;
+    qore_dbg_dgc_test_recheck_orphans_oom(qore_object_private::get(*orphan), fail_n, bad_alloc_escaped,
+        retry_after_oom, retry_after_drain, xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    rv->setKeyValue("retry_after_oom", retry_after_oom, xsink);
+    rv->setKeyValue("retry_after_drain", retry_after_drain, xsink);
+    return rv.release();
+}
+
+//! Exercises RSetHelper::releaseHeld() with non-null or null xsink under DGC allocation failure (qore#9652, qore#9728)
+static QoreValue f_dbg_dgc_test_release_held(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    QoreValue node_val = get_param_value(params, 1);
+    int64 fail_n = get_param_value(params, 2).getAsBigInt();
+    bool use_null_xsink = get_param_value(params, 3).getAsBool();
+    if (!obj || !node_val.hasNode()) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "expected object and node");
+        return QoreValue();
+    }
+    bool bad_alloc_escaped = false;
+    int64 retry_after_oom = 0;
+    int64 retry_after_drain = 0;
+    qore_dbg_dgc_test_release_held(qore_object_private::get(*obj), node_val.getInternalNode(), fail_n,
+        use_null_xsink, bad_alloc_escaped, retry_after_oom, retry_after_drain, xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("bad_alloc_escaped", bad_alloc_escaped, xsink);
+    rv->setKeyValue("retry_after_oom", retry_after_oom, xsink);
+    rv->setKeyValue("retry_after_drain", retry_after_drain, xsink);
+    return rv.release();
+}
+
 namespace {
 //! the armed hold of dbg_hold_constant_store(); one at a time
 struct ConstantStoreHold {
@@ -55749,6 +56019,7 @@ QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats = qore_dbg_stream_credit_
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
+std::atomic<int64_t> qore_dbg_quic_stall_timeout_ms{0};
 std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error{false};
 std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_only{false};
 std::atomic<int> qore_dbg_h2_client_tls_write_waits_read{0};
@@ -55775,6 +56046,26 @@ static QoreValue f_dbg_http2_client_tls_write_waits_read(const QoreListNode* par
 static QoreValue f_dbg_quic_small_client_stream_window(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_quic_small_client_stream_window.exchange(HARD_QORE_VALUE_BOOL(params, 0));
+}
+
+//! Debug-only: sets the stall timeout of the bounds that QUIC server sessions set from now on (qore#9520)
+/** A listener of an HttpServer always sets the bounds of its sessions with HttpServer::StreamStallTimeout (30
+    minutes), which the QUIC test clock cannot reach without ending the connections for their idle timeout: a test of
+    the stall bound of a response body sets a short one here before its client connects.  The setting applies to the
+    whole process, so a test sets it back to 0 when it is done.
+
+    @param ms the stall timeout in milliseconds, from 1 ms to 1 hour; 0 uses the one that the bounds give again
+
+    @return the previous setting
+*/
+static QoreValue f_dbg_quic_stall_timeout(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t ms = HARD_QORE_VALUE_INT(params, 0);
+    if (ms < 0 || ms > 3600000) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_stall_timeout(): invalid timeout %lld ms",
+            (long long)ms);
+        return QoreValue();
+    }
+    return qore_dbg_quic_stall_timeout_ms.exchange(ms);
 }
 
 //! makes the next cancel of a QUIC stream in the process reset only its sending side, with H3_NO_ERROR
@@ -55920,6 +56211,28 @@ void qore_dbg_quic_notify_idle_waiters() {
         ++dbg_quic_idle_gen;
     }
     dbg_quic_idle_cv.notify_all();
+}
+
+std::atomic<int> qore_dbg_quic_written_waiters{0};
+
+namespace {
+//! the lock and condition of the threads waiting in dbg_quic_wait_stream_written(), with the count of the wakes, so
+//! that a waiter that checks its predicate before it waits misses no wake (qore#9650)
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::mutex> dbg_quic_written_m_storage;
+std::mutex& dbg_quic_written_m = dbg_quic_written_m_storage.value;
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<std::condition_variable> dbg_quic_written_cv_storage;
+std::condition_variable& dbg_quic_written_cv = dbg_quic_written_cv_storage.value;
+uint64_t dbg_quic_written_gen = 0;
+}
+
+void qore_dbg_quic_notify_written_waiters() {
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_written_m);
+        ++dbg_quic_written_gen;
+    }
+    dbg_quic_written_cv.notify_all();
 }
 
 namespace {
@@ -56143,6 +56456,76 @@ static QoreValue f_dbg_quic_wait_send_ready(const QoreListNode* params, RuntimeC
         bool woken = dbg_quic_idle_cv.wait_until(lk, until, [gen] { return dbg_quic_idle_gen != gen; });
         if (!woken && std::chrono::steady_clock::now() >= deadline) {
             return false;
+        }
+    }
+}
+
+//! Debug-only: waits until ngtcp2 has written more than the given bytes of the content of the handler-pushed response
+//! body of an HTTP/3 stream (qore#9650)
+/** The stall bound of such a body counts its time from the last data written (QuicStreamingBodyData::written), and
+    its I/O thread writes the data that a client's credit allows after the client's read: a test that moves the QUIC
+    test clock waits here first, so that the time of a write is not left to the scheduling of the threads.
+
+    @param session_id the QUIC session ID
+    @param stream_id the stream ID
+    @param more_than the bytes to wait past; with -1, the current count is returned at once
+    @param timeout_ms the maximum time to wait in milliseconds
+
+    @return the bytes written: more than \a more_than unless the wait timed out, or -1 if the stream has no
+    handler-pushed body (any longer)
+
+    @throw QUIC-ERROR there is no such QUIC session
+*/
+static QoreValue f_dbg_quic_wait_stream_written(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64_t session_id = get_param_value(params, 0).getAsBigInt();
+    int64_t stream_id = get_param_value(params, 1).getAsBigInt();
+    int64_t more_than = get_param_value(params, 2).getAsBigInt();
+    int64_t timeout_ms = get_param_value(params, 3).getAsBigInt();
+    if (session_id <= 0 || stream_id < 0 || more_than < -1 || timeout_ms < 0 || timeout_ms > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_wait_stream_written(): invalid session ID %lld, "
+            "stream ID %lld, byte count %lld or timeout %lld", (long long)session_id, (long long)stream_id,
+            (long long)more_than, (long long)timeout_ms);
+        return QoreValue();
+    }
+    SocketSyncPoll::assertNotOnIoThread("Qore", "dbg_quic_wait_stream_written", xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    std::shared_ptr<QuicSession> session;
+    {
+        std::lock_guard<std::mutex> lk(dbg_quic_sessions_m);
+        auto i = dbg_quic_sessions.find(session_id);
+        if (i != dbg_quic_sessions.end()) {
+            session = i->second.lock();
+        }
+    }
+    if (!session) {
+        xsink->raiseException("QUIC-ERROR", "dbg_quic_wait_stream_written(): no QUIC session with id %lld",
+            (long long)session_id);
+        return QoreValue();
+    }
+    qore_dbg_quic_written_waiters.fetch_add(1, std::memory_order_acq_rel);
+    ON_BLOCK_EXIT([] { qore_dbg_quic_written_waiters.fetch_sub(1, std::memory_order_acq_rel); });
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (true) {
+        uint64_t gen;
+        {
+            std::lock_guard<std::mutex> lk(dbg_quic_written_m);
+            gen = dbg_quic_written_gen;
+        }
+        // read without the waiters' lock: it takes the session's lock, under which the session wakes the waiters
+        int64_t written = session->dbgStreamBodyWritten(stream_id);
+        if (written < 0 || written > more_than) {
+            return written;
+        }
+        bool woken;
+        {
+            std::unique_lock<std::mutex> lk(dbg_quic_written_m);
+            woken = dbg_quic_written_cv.wait_until(lk, deadline, [gen] { return dbg_quic_written_gen != gen; });
+        }
+        if (!woken) {
+            return session->dbgStreamBodyWritten(stream_id);
         }
     }
 }
@@ -57640,7 +58023,11 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "acquire-start": a request is about to acquire a connection
     from its client's connection manager, before the manager's state is checked (qore#7741); \c "conn-mgr": a request
     of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a request that
-    makes one; qore#9509); \c "stream-end-close": an
+    makes one; qore#9509); \c "reset-conn-mgr-before-detach": HTTPClient::resetConnMgr() is about to call
+    detachConnMgr() (with the client's lock held and before taking conn_mgr_lock; qore#9663); \c "poll-checked": a
+    poll operation of an HTTPClient found its client connected and is about to run the code of its phase, and
+    \c "poll-redirect": it is about to follow a redirect, with a reference to its client (both with the operation's lock
+    held, so its other methods wait; qore#9663); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
@@ -57865,6 +58252,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput);
     } else if (!strcmp(name->c_str(), "conn-mgr")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgr);
+    } else if (!strcmp(name->c_str(), "reset-conn-mgr-before-detach")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ResetConnMgrBeforeDetach);
+    } else if (!strcmp(name->c_str(), "poll-checked")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PollChecked);
+    } else if (!strcmp(name->c_str(), "poll-redirect")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PollRedirect);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -63457,6 +63850,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_wait_releases", f_dbg_async_io_wait_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_wait_releases", f_dbg_async_io_wait_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_async_io_wait_release_waiter", f_dbg_async_io_wait_release_waiter, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,
@@ -63526,6 +63925,14 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_shift_clock", f_dbg_quic_shift_clock,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_quic_drop_session_input", f_dbg_quic_drop_session_input,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "drop");
+    qns.addBuiltinVariant("dbg_quic_pause_bound_checks", f_dbg_quic_pause_bound_checks,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "pause");
     qns.addBuiltinVariant("dbg_h3_client_closed_sends", f_dbg_h3_client_closed_sends,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_quic_wait_clock_parking", f_dbg_quic_wait_clock_parking,
@@ -64201,6 +64608,19 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo, 5, listTypeInfo, QORE_PARAM_NO_ARG, "l", bigIntTypeInfo, QORE_PARAM_NO_ARG, "i",
         boolTypeInfo, QORE_PARAM_NO_ARG, "exclusive", objectTypeInfo, QORE_PARAM_NO_ARG, "lock_obj",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "locked");
+    qns.addBuiltinVariant("dbg_dgc_test_drain_alloc_failure", f_dbg_dgc_test_drain_alloc_failure, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "a", objectTypeInfo, QORE_PARAM_NO_ARG,
+        "b", boolTypeInfo, QORE_PARAM_NO_ARG, "use_null_xsink", bigIntTypeInfo, QORE_PARAM_NO_ARG, "fail_n");
+    qns.addBuiltinVariant("dbg_dgc_test_drain_order", f_dbg_dgc_test_drain_order, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 2, listTypeInfo, QORE_PARAM_NO_ARG, "holder", objectTypeInfo, QORE_PARAM_NO_ARG, "retry_obj");
+    qns.addBuiltinVariant("dbg_dgc_test_node_deref_oom", f_dbg_dgc_test_node_deref_oom, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 2, autoListTypeInfo, QORE_PARAM_NO_ARG, "holder", bigIntTypeInfo, QORE_PARAM_NO_ARG, "fail_n");
+    qns.addBuiltinVariant("dbg_dgc_test_recheck_orphans_oom", f_dbg_dgc_test_recheck_orphans_oom, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "orphan", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "fail_n");
+    qns.addBuiltinVariant("dbg_dgc_test_release_held", f_dbg_dgc_test_release_held, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 4, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", autoTypeInfo, QORE_PARAM_NO_ARG, "node",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "fail_n", boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "use_null_xsink");
     qns.addBuiltinVariant("dbg_hold_constant_store", f_dbg_hold_constant_store,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
@@ -64328,6 +64748,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_small_client_stream_window", f_dbg_quic_small_client_stream_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_stall_timeout", f_dbg_quic_stall_timeout, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_quic_next_cancel_resets_send_no_error", f_dbg_quic_next_cancel_resets_send_no_error,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_quic_next_cancel_resets_send_only", f_dbg_quic_next_cancel_resets_send_only,
@@ -64388,6 +64810,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_wait_send_ready", f_dbg_quic_wait_send_ready, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", timeoutTypeInfo, QORE_PARAM_NO_ARG,
         "timeout_ms");
+    qns.addBuiltinVariant("dbg_quic_wait_stream_written", f_dbg_quic_wait_stream_written, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "session_id", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "stream_id", bigIntTypeInfo, QORE_PARAM_NO_ARG, "more_than", timeoutTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_wait_all_idle", f_dbg_quic_wait_all_idle, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_quic_set_client_peer_response_timeout", f_dbg_quic_set_client_peer_response_timeout,
@@ -64421,8 +64847,19 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_h2_fail_rst_submits", f_dbg_h2_fail_rst_submits, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_socket_hold_h2_writes", f_dbg_socket_hold_h2_writes, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", boolTypeInfo,
-        QORE_PARAM_NO_ARG, "hold");
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 3, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "hold", boolTypeInfo, QoreValue(false), "serialize");
+    qns.addBuiltinVariant("dbg_socket_allow_h2_writes", f_dbg_socket_allow_h2_writes, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "bytes");
+    qns.addBuiltinVariant("dbg_http2_send_rate_clock_offset", f_dbg_http2_send_rate_clock_offset,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "offset");
+    qns.addBuiltinVariant("dbg_http2_bound_checks", f_dbg_http2_bound_checks,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_http2_wait_bound_checks", f_dbg_http2_wait_bound_checks,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "count",
+        timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_http2_hold_stream_data", f_dbg_http2_hold_stream_data, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stream_id");
     qns.addBuiltinVariant("dbg_http2_release_stream_data", f_dbg_http2_release_stream_data, QCF_NO_FLAGS,

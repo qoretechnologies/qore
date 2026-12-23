@@ -1625,11 +1625,12 @@ nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) 
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addFilesystemAllowedPath()", xsink)) {
         return QoreValue();
     }
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
     // a path cut at a NUL character would name a shorter path, so the rule would cover more than given
-    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
-    sm->filesystem().addAllowedPath(path->c_str(), access_modes, xsink);
+    sm->filesystem().addAllowedPath(npath->c_str(), access_modes, xsink);
 }
 
 //! Adds a denied filesystem path (takes precedence over allowed paths)
@@ -1649,11 +1650,12 @@ nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) 
 */
 nothing SandboxManager::addFilesystemDeniedPath(string path) [flags=NAMED_ARGS] {
     // only adds restrictions: allowed for any caller (see qore_sandbox_manager_check_change())
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
     // a path cut at a NUL character would name a shorter path, so the rule would cover more than given
-    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
-    sm->filesystem().addDeniedPath(path->c_str(), xsink);
+    sm->filesystem().addDeniedPath(npath->c_str(), xsink);
 }
 
 //! Sets a sandbox root directory (chroot-like restriction)
@@ -1687,10 +1689,11 @@ nothing SandboxManager::setFilesystemSandboxRoot(string path) [flags=NAMED_ARGS]
         return QoreValue();
     }
     // a path cut at a NUL character would name a shorter path, so the rule would cover more than given
-    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
-    sm->filesystem().setSandboxRoot(path->c_str(), xsink);
+    sm->filesystem().setSandboxRoot(npath->c_str(), xsink);
 }
 
 //! Clears the sandbox root directory
@@ -2500,13 +2503,14 @@ string data = SandboxManager::callWithFilesystemRoot("/srv/data", QSEC_READ,
 */
 static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes, code call,
         *softlist<auto> call_args) [flags=NAMED_ARGS] {
+    TempEncodingHelper nroot(root, QCS_DEFAULT, xsink);
     // a path cut at a NUL character would name a shorter path, so the confinement would cover more than given
-    if (q_check_path(*root, "SANDBOX-PATH-ERROR", xsink)) {
+    if (*xsink || q_check_path(**nroot, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
-    if (!q_absolute_path(root->c_str())) {
+    if (!q_absolute_path(nroot->c_str())) {
         xsink->raiseException("SANDBOX-PATH-ERROR", "the root directory of a confined call must be an absolute path; "
-            "got '%s'", qore_msg_path(*root).c_str());
+            "got '%s'", qore_msg_path(**nroot).c_str());
         return QoreValue();
     }
     // a manager that restricts only the file system: everything else is left to the sandboxes that govern the code
@@ -2516,12 +2520,12 @@ static auto SandboxManager::callWithFilesystemRoot(string root, int access_modes
     // trusted code inside a confinement keeps raw datasources (qore#8320)
     confinement->setRawDatasourcePolicy(true);
     confinement->filesystem().setDefaultPolicy(false);
-    if (confinement->filesystem().addAllowedPath(root->c_str(), access_modes, xsink)) {
+    if (confinement->filesystem().addAllowedPath(nroot->c_str(), access_modes, xsink)) {
         return QoreValue();
     }
     if (qore_push_fs_confinement(*confinement)) {
         xsink->raiseException("SANDBOX-CONFINEMENT-ERROR", "cannot confine the call to '%s': no thread data",
-            qore_msg_path(*root).c_str());
+            qore_msg_path(**nroot).c_str());
         return QoreValue();
     }
     ON_BLOCK_EXIT(qore_pop_fs_confinement);
@@ -2627,7 +2631,8 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
             "modes " QLLD, access_modes);
         return QoreValue();
     }
-    if (q_check_path(*path, "SANDBOX-PATH-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "SANDBOX-PATH-ERROR", xsink)) {
         return QoreValue();
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
@@ -2636,7 +2641,7 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
         return true;
     }
     ExceptionSink xsink2;
-    if (smh->checkFilesystemAccess(path->c_str(), (int)access_modes, &xsink2)) {
+    if (smh->checkFilesystemAccess(npath->c_str(), (int)access_modes, &xsink2)) {
         return true;
     }
     // only a denial is the answer; any other error (the path cannot be resolved) is raised as for the operation
@@ -3971,15 +3976,26 @@ static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
     @param class_paths the classes whose objects are frozen, as class names or namespace paths (ex:
     \c "DataProvider::AbstractDataField") resolved in the calling code's %Program; with an empty list the value is
     registered and no object is frozen
+    @param strict if @ref True, the publication is refused if the value reaches an object that the publication does
+    not freeze (one of an unselected class, and, for code that a sandbox governs, one of a selected class that its
+    sandbox did not create detached) and that is neither frozen (marked as shared) nor a constant of the process,
+    checked before anything is marked as shared: every caller that gets the value would share such an object, and
+    restricted code could change it for all of them.  What an object below the root holds is checked unless the
+    object passed such a check before, as checkPublishedObjects() checks it; the reach is walked again once the shared
+    marks are set (a value changed meanwhile that reaches an object that is not frozen is refused, and the objects of
+    the selected classes then stay shared), and the objects that the value reaches are then recorded as checked (see
+    checkPublishedObjects()).  A registry that publishes values should publish them strictly (see
+    @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits")
 
     @throw UNKNOWN-CLASS a class path cannot be resolved
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
     isolation domain governs it, or the value holds an object or callback that records a sandbox or runs the code of a
     sandboxed %Program (the description names the cause and its remedy; see @ref sandbox_published_objects), or one
-    that cannot be checked, or the check
-    was stopped by a limit or a cancellation
+    that cannot be checked, or the check was stopped by a limit or a cancellation, or with \a strict, the value
+    reaches an object that the publication does not freeze and that is not frozen
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the publication, which can be made
-    again
+    again; with \a strict, a lock that stops the walk of the reach after the shared marks were set raises
+    \c SANDBOX-REGISTRATION-ERROR instead, as the objects of the selected classes then stay shared
 
     @par Example:
     @code{.py}
@@ -3996,17 +4012,18 @@ static publish(string name, AbstractDataType type) {
     - checkPublication()
     - checkProcessWideRegistrationOf()
     - shareObject()
+    - checkPublishedObjects()
     - Qore::Thread::LazySharedValue::setPublicationClasses()
     - @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits"
 
     @since %Qore 3.0
 */
-static nothing SandboxManager::freezePublishedObjects(auto value, list<string> class_paths) {
+static nothing SandboxManager::freezePublishedObjects(auto value, list<string> class_paths, bool strict = False) {
     std::vector<qore_classid_t> cids;
     if (qore_resolve_publication_classes(class_paths, cids, xsink)) {
         return QoreValue();
     }
-    qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, nullptr, xsink);
+    qore_freeze_published_objects_intern(value, cids.data(), cids.size(), false, false, nullptr, strict, xsink);
     return QoreValue();
 }
 
@@ -4083,6 +4100,89 @@ static publish(string name, AbstractDataType type) {
 */
 static nothing SandboxManager::checkPublication(auto value) {
     qore_check_publication_intern(value, xsink);
+    return QoreValue();
+}
+
+//! Checks that every object that a published value reaches is frozen
+/** For a process-wide registry that freezes the value that it publishes itself (with shareObject(), or with a
+    \c freeze() method of its classes) rather than with freezePublishedObjects(): every caller of the registry gets the
+    value, so an object that the value reaches and that is not frozen would be shared by all of them, and restricted
+    code could change it for the others (qore#8992).  Called after the value was frozen, and before it is stored, it
+    refuses the value if the value reaches an object that is neither frozen (marked as shared, see shareObject()) nor
+    a constant of the process, so that the registry stores nothing; the remedy is to share the object first, or not to
+    hold it.
+
+    The value is walked as a publication of the calling code walks it before its first mark (see
+    freezePublishedObjects()), with the same refusals and limits: the objects that it holds, through lists, hashes,
+    the members of objects at every access level, what closures captured and the private data that the visitors of
+    builtin classes read; the contents of a @ref Qore::Thread::Queue "Queue" (channel data) and, for code that no
+    sandbox governs, the object that a callback of the host is bound to are not part of the published graph, as in a
+    publication.
+
+    An object below the root of the value that passed such a check before (one that this method, or a strict
+    freezePublishedObjects(), accepted with the whole value that held it) is a leaf of the walk: it was frozen then,
+    and so was everything that it held.  Any later change of a member of a shared object, by any code, and a weak
+    reference taken to a list or a hash make the records of every check invalid, so that the next check walks the
+    object again; a check that read a value that can change otherwise (a variable that a closure or a reference
+    designates, a list or hash that a weak reference designates, an object that was not shared then, or the values of
+    the private data of a builtin class) records nothing.  An object that trusted code shared with shareObject() (with
+    its default \c checked argument) from the code of a class of the object is read by the check of code that no sandbox
+    governs without the members that this class declares, which that code vouches for, and with every other member
+    (one that a subclass or a base class declares); the check of code that a sandbox governs walks all of its members
+    until such a check accepted it.  An object that is frozen but never passed a check is walked, its members at every
+    access level, also its private ones: freezing an object (a publication, the \c freeze() method of a data provider
+    type or field, or shareObject() with \c checked @ref False) checks nothing that it holds.  The root itself is
+    always walked.  The objects are recorded as checked only
+    once the whole check has passed, so a refused check records nothing, and a check made again (after the remedy, or
+    a retry of the registration) walks the value again; a check of restricted code (code that a sandbox restricts, or
+    that acts for such code) records nothing.  A check of code that a sandbox governs records a check that
+    the check of code that none governs accepts too, but not the reverse, as the check of governed code reads more
+    (the contents of a @ref Qore::Thread::Queue "Queue", the private data of a builtin class without a rule).
+    Nothing is marked as shared, and no lock is waited for: a lock that another thread holds refuses the value with
+    \c SANDBOX-REGISTRATION-BUSY, and the check can be made again; no method, gate (\c memberGate()) or iterator of
+    the value is called.
+
+    Unlike checkPublication(), which checks a value before it is published, this method checks a value that was
+    frozen, and makes no admission of the calling code: the registry decides who may register (see
+    checkProcessWideRegistrationOf()).
+
+    @param value the value to check; a list or hash for several values
+
+    @throw SANDBOX-REGISTRATION-ERROR the value reaches an object that is neither frozen nor a constant of the process,
+    or an object or callback that records a sandbox or runs the code of a sandboxed %Program, or one that cannot be
+    checked, or the check was stopped by a limit or a cancellation
+    @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the check, which can be made again
+
+    @par Example:
+    @code{.py}
+static register(string name, MySchema schema) {
+    # shared only to be checked: a refused schema leaves no object that later checks stop at
+    SandboxManager::shareObject(schema, False);
+    # refused if the schema holds an object that is not frozen: every caller gets the schema
+    SandboxManager::checkPublishedObjects(schema);
+    AutoLock al(lck);
+    schemas{name} = schema;
+}
+
+# an entry that is frozen only to be checked is walked: an object that it holds and that is not frozen (even in a
+# private member) refuses it; once it passed, it is a leaf of the check of every value that holds it
+static registerEntry(string name, MyEntry entry) {
+    SandboxManager::shareObject(entry, False);
+    SandboxManager::checkPublishedObjects({"entry": entry, "info": entry.getInfo()});
+    AutoLock al(lck);
+    entries{name} = entry;
+}
+    @endcode
+
+    @see
+    - freezePublishedObjects()
+    - shareObject()
+    - @ref sandbox_published_objects_3_0_limits "Published Objects: 3.0 State and Limits"
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::checkPublishedObjects(auto value) {
+    qore_check_published_objects_intern(value, xsink);
     return QoreValue();
 }
 
@@ -4353,7 +4453,29 @@ static bool SandboxManager::createsSharedObjects() [flags=RET_VALUE_ONLY] {
     copy of a shared object is not shared unless its class marks it; an object that \c Serializable::deserialize() creates
     runs no constructor, so it is not marked by one.
 
+    As only trusted code shares an object, it vouches with \a checked (the default) for what it knows of the object:
+    the members that its own class declares, if the code runs in a class of the object (a constructor or another
+    method of the class, also a static one).  The publication check of code that no sandbox governs then does not read
+    those members (its normal, \c private:internal and transient members) when it reaches the object below the root
+    of the value that it checks (see checkPublishedObjects()), and reads every other member: one that a subclass
+    declares (a subclass sets it after the constructor of the base class shared the object), and one that a base
+    class declares, which the code may have set from a value that its caller gave (such as a logger); the private data
+    of builtin classes is read by its rule.  Code that runs in no class of the object (a function, or a method of
+    another class) vouches for nothing; each class whose code vouches for an object is recorded.  The check of code
+    that a sandbox governs walks every member.  Code that shares an object only so that a check that follows can walk
+    it (a registry that freezes a value before it checks it) passes @ref False (qore#8992).  The vouch covers the
+    members for the life of the object, also the values that its own code writes into them later or that a copy or a
+    deserialization sets: a class vouches only when its own code decides what these members hold, and shares with
+    \c checked @ref False otherwise.  A write of such a member by code that runs in another class, or in none (a
+    public member of a shared object), drops the vouch of the class that declares it, so that the check reads the
+    member from then on.
+
     @param obj the object to mark as shared
+    @param checked @ref True (the default) if the calling code vouches for the members that its own class declares, so
+    that the publication check of code that no sandbox governs does not read them; @ref False to mark it only as
+    shared.  Code that a sandbox governs (also a tenant with no restrictions, and its detached calls), and restricted
+    code that may share the object (in an update scope of a shared object), vouch for nothing: the argument is ignored
+    then (qore#8992)
 
     @throw SHARED-OBJECT-ERROR the calling code cannot share objects (see canShareObjects())
 
@@ -4379,8 +4501,11 @@ class SharedSchema {
 
     @since %Qore 3.0
 */
-static nothing SandboxManager::shareObject(object obj) {
-    qore_object_private::get(*const_cast<QoreObject*>(obj))->shareChecked(xsink);
+static nothing SandboxManager::shareObject(object obj, bool checked = True) {
+    // the class of the code that calls the builtin vouches (qore#8992)
+    const qore_class_private* vouching_cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+        : runtime_get_class();
+    qore_object_private::get(*const_cast<QoreObject*>(obj))->shareChecked(xsink, checked, vouching_cls);
 }
 
 //! Returns @ref True if the object is marked as shared by every %Program of the process

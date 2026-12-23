@@ -34,7 +34,7 @@
 module EdifactUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module for working with UN/EDIFACT messages";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -622,6 +622,12 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
     @endverbatim
 */
 /** @page edifactutil_relnotes Release Notes
+
+    @section edifactutil_v1_1 Version 1.1
+    - the schema registry refuses a schema that reaches an object that is not frozen, and stores nothing: every
+      caller of the registry would share such an object (see
+      @ref Qore::SandboxManager::checkPublishedObjects() "SandboxManager::checkPublishedObjects()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
 
     @section edifactutil_v1_0 Version 1.0
     - initial release

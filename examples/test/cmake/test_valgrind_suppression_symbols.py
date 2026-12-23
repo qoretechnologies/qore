@@ -17,11 +17,14 @@ QORE_SUPPRESSIONS = ROOT / "qore.supp"
 # The library frames in this file belong to LLVM, to ICU (system ICU and V8/libnode's bundled ICU, qore#9171), to
 # Cyrus SASL (libsasl2 and its GS2 plugin, qore#8556), to the allocator that valgrind replaces (malloc, calloc and
 # operator new, _Znwm), and to glibc (__pthread_once_slow of libc and _dl_init of the dynamic linker, in the entries of
-# the libraries that __libc_freeres() unloads, qore#8693). Match LLVM's and ICU's namespaces, not mentions of LLVM in
-# argument types: optimizeModule takes an llvm::Module but is a file-local function in libqore.
+# the libraries that __libc_freeres() unloads, qore#8693; the functions that allocate the stack and the thread-local
+# storage of a thread, in the entry of the threads of the CUDA driver, qore#9638). Match LLVM's and ICU's namespaces,
+# not mentions of LLVM in argument types: optimizeModule takes an llvm::Module but is a file-local function in
+# libqore.
 LLVM_FUNCTION = re.compile(r"^_ZN[rVKRO]*4llvm")
 ICU_FUNCTION = re.compile(r"^_ZN[rVKRO]*(?:3icu(?=[0-9])|[0-9]+icu_[0-9]+(?=[0-9*])|\?icu\*(?=[0-9]))")
-FOREIGN_FUNCTION = re.compile(r"^(?:malloc|calloc|_Znwm|__pthread_once_slow|_dl_init|sasl_client_[a-z_]+"
+FOREIGN_FUNCTION = re.compile(r"^(?:malloc|calloc|_Znwm|__pthread_once_slow|_dl_init|allocate_dtv|_dl_allocate_tls"
+                              r"|allocate_stack|pthread_create\*|sasl_client_[a-z_]+"
                               r"|gs2_client_[a-z_]+)$")
 
 
@@ -272,12 +275,19 @@ class QoreFramesTest(unittest.TestCase):
             fun:__pthread_once_slow
             fun:_dl_init
             fun:_dl_init_qore
+            fun:allocate_dtv
+            fun:_dl_allocate_tls
+            fun:allocate_stack
+            fun:pthread_create*
+            fun:pthread_create_qore
+            fun:qore_allocate_stack
             fun:qore_calloc
             fun:_Znwm_helper
             fun:*alloc
         }"""
         self.assertEqual(list(qore_frames(source)),
-                         [("freeres-fixture", "_dl_init_qore"), ("freeres-fixture", "qore_calloc"),
+                         [("freeres-fixture", "_dl_init_qore"), ("freeres-fixture", "pthread_create_qore"),
+                          ("freeres-fixture", "qore_allocate_stack"), ("freeres-fixture", "qore_calloc"),
                           ("freeres-fixture", "_Znwm_helper"), ("freeres-fixture", "*alloc")])
 
     def test_checked_in_freeres_entries_have_no_libqore_frames(self):

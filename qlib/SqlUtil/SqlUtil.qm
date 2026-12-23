@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.20.0";
+    version = "3.21.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -277,7 +277,12 @@ module SqlUtil {
       (@ref SqlUtil::Tables::get() "Tables::get()", @ref SqlUtil::Tables::getIfExists() "Tables::getIfExists()",
       @ref SqlUtil::Tables::populate() "Tables::populate()"), a table of the schema alignment of a database object
       (@ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"), and the target tables that
-      the cache gets for them
+      the cache gets for them.  The exemption applies only to the code of the %Program that created the table:
+      other code that holds the table object, such as other restricted code that the object is given to, or
+      restricted code that the host's code created it for, gets no other table from it.  A table object of the
+      @ref SqlUtil::Table "Table" constructor with a table name is not such a table, as the module creates them for
+      such code on the connections of the tables that it holds as well; such code that holds the datasource gets a
+      table with a table cache from @ref SqlUtil::Tables::get() "Tables::get()"
 
     A table, database, mapper, bulk operation or schema object gives its connection
     (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()") to the code that holds it, and runs the SQL
@@ -303,104 +308,6 @@ module SqlUtil {
     such code gets no connection from them either.  What any code does with a connection is decided by its own policy:
     SQL text by the sandbox's policy of SQL text (see @ref sqlutil_sandbox_sql_text and
     @ref sqlutil_sandbox_raw_sql_policy).  A class that such code declares gets nothing more (see
-    @ref sqlutil_sandbox_subclasses).
-
-    Code that only a trusted (governed) sandbox governs (one that allows uncontrolled APIs, which a host attaches to
-    trusted code to interrupt it and limit its resources), and code that other @ref parse_options "parse options"
-    restrict, such as \c PO_NO_THREAD_CONTROL or \c PO_NO_PROCESS_CONTROL, resolves names as other code does; code
-    that any sandbox governs still does not get the application's table resolver.
-
-    @section sqlutil_sandbox_table_names Table Names and Table Objects in Restricted Code and Code Without Database Access
-
-    A table in a sub-select (\c in_select, also in the \c "in_select"
-    @ref DataProvider::DataProviderExpression "data provider expression"), a join, a set operation, a member of a
-    recursive query or the source of an insert-select or a create-as-select is written in SQL that runs on the
-    connection of the table that generates it.  Code that has no access of its own to the application's data:
-    - code that is restricted or acts for restricted code: code that a restricting sandbox governs
-      (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), also trusted code that such code
-      calls and the methods of a table or data provider that the host lent it
-    - code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox
-    - code of a tenant (a sandbox with an @ref sandbox_isolation_domains "isolation domain"), also when its sandbox
-      allows uncontrolled APIs, and code that mixes the code of several tenants (since %SqlUtil 3.12.0; see
-      @ref sqlutil_sandbox_connection_owner): the rules below that name restricted code apply to it as well
-
-    The application can give such code a table through a @ref dbdataproviderintro "DbDataProvider", whose connection
-    the code has no access to; a name or a table object of its own would give it any other table of that
-    connection.  For such code:
-    - a table name gives the table itself, for a name that the database resolves to the table
-      (@ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()"); for restricted code, a table
-      of a connection that its sandbox created (not one that the host created and lent it) or, for its own code (not
-      trusted code that acts for it), of the connection of a table that it owns (see
-      @ref SqlUtil::sqlutil_caller_owns_object_connection() "sqlutil_caller_owns_object_connection()"), resolved
-      without the application's table resolver, which such code
-      does not get either (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()"); any other
-      name raises \c TABLE-ACCESS-DENIED
-      (@ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()")
-    - a table object is used if it is the table itself, a table object of the table's connection that the code was
-      given (one that was not created for such code, by its sandbox or by other code that served it, of a class that
-      restricted code did not declare), or, for restricted code, a table object of a connection that its sandbox
-      created or of the connection of a table that it owns (one that its sandbox created or of a class that restricted
-      code did not declare); any other table
-      object raises \c TABLE-ACCESS-DENIED
-      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"); the same
-      rules apply to the table that a partition exchange moves the data of a partition into
-      (@ref SqlUtil::AbstractTable::exchangePartition() "AbstractTable::exchangePartition()")
-    - @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" gives a new table object that is created
-      for such code, never one of the cache; @ref SqlUtil::TableCache::get() "TableCache::get()" returns nothing for
-      it and @ref SqlUtil::TableCache::put() "TableCache::put()" returns the table given without caching it; and a
-      description of the foreign constraints of a table with a table cache
-      (@ref SqlUtil::AbstractTable::getForeignConstraints() "AbstractTable::getForeignConstraints()") adds to the
-      cache a table object of another table only as a table name would give it; otherwise it raises
-      \c TABLE-ACCESS-DENIED.  This does not apply to a table that the code created with a datasource that it gave,
-      with which it reaches every table of the connection by its name: a template table
-      (the @ref SqlUtil::Table "Table" constructor with a description,
-      @ref SqlUtil::AbstractDatabase::makeTable() "AbstractDatabase::makeTable()"), a table of
-      @ref SqlUtil::Tables "Tables" from a method that takes a datasource
-      (@ref SqlUtil::Tables::get() "Tables::get()", @ref SqlUtil::Tables::getIfExists() "Tables::getIfExists()",
-      @ref SqlUtil::Tables::populate() "Tables::populate()"), a table of the schema alignment of a database object
-      (@ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"), and the target tables that
-      the cache gets for them: so such code that the host lends a datasource or a database object uses them as
-      other code does.  This applies only to the code of the %Program that created the table: other code that holds
-      the table object, such as other restricted code that the object is given to, or restricted code that the
-      host's code created it for, gets no other table from it.  A table object of the @ref SqlUtil::Table "Table"
-      constructor with a table name is not such a table, as the module creates them for such code on the connections
-      of the tables that it holds as well; such code that holds the datasource gets a table with a table cache from
-      @ref SqlUtil::Tables::get() "Tables::get()"
-
-    Under the Option C lending policy (since @ref sqlutilv3_18_0 "SqlUtil v3.18.0"; see @ref sandbox_lent_ownership),
-    lending a table, database, mapper, bulk operation or schema object authorizes the borrower to its datasource,
-    statements, description objects and SQL text methods, subject to the sandbox's SQL policy
-    (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()").  Code restricted from
-    database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that did not create the object still gets
-    \c PERMISSION-DENIED from @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()"
-    (@ref SqlUtil::sqlutil_check_database_restricted_access() "sqlutil_check_database_restricted_access()"), whether
-    the sandbox's policy for a raw datasource is on or not: the connection runs any SQL, with every table of the
-    connection.  An object that the library creates on the connection of another object for the calling code (a
-    table of a database object, a template table of it or a table of its schema alignment, a target table that the
-    table cache of a table gets, a table of a detached partition, the database object of a reversed schema object)
-    belongs to the owner of that object from its creation, before it is put in a table cache or reaches a callback of
-    the calling code, and a mapper, iterator or bulk operation of a table gives the table's connection to the table's
-    owner (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()"),
-    so that such code gets no connection from them either.  The same rule applies to the methods that run SQL that
-    the caller gives on the connection (@ref SqlUtil::AbstractTable::tryExec() "AbstractTable::tryExec()",
-    @ref SqlUtil::AbstractTable::tryExecArgs() "tryExecArgs()" and
-    @ref SqlUtil::AbstractTable::tryExecRaw() "tryExecRaw()", and those of
-    @ref SqlUtil::AbstractDatabase "AbstractDatabase") and to those that return a statement of the connection, which
-    @ref Qore::SQL::AbstractSQLStatement::prepare() "AbstractSQLStatement::prepare()" gives any SQL
-    (@ref SqlUtil::AbstractTable::getStatement() "AbstractTable::getStatement()",
-    @ref SqlUtil::AbstractTable::getStatementNoExec() "getStatementNoExec()",
-    @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" and their variants, and
-    @ref TableMapper::AbstractSqlStatementOutboundMapper::getStatement()
-    "AbstractSqlStatementOutboundMapper::getStatement()"),
-    also through the @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" wrappers: such code that was
-    only lent the object uses the connection through the object's other methods, which the policy of its sandbox
-    governs.  A host that means to lend such code the connection gives it the datasource object itself.  Code that
-    needs to know only whether an object uses a given datasource calls
-    @ref SqlUtil::AbstractSqlUtilBase::usesDatasource() "usesDatasource()".  Such code that was lent a table does
-    not move it to another connection either (@ref SqlUtil::AbstractTable::setDatasource() "setDatasource()"), and
-    the \c "tablecode" option of a lent table, which the library calls with the table's connection, is refused for
-    it (\c PERMISSION-DENIED), as is a table name for restricted code; a table that a lent table resolves from a name
-    for such code belongs to the lent table's owner.  A class that such code declares gets nothing more (see
     @ref sqlutil_sandbox_subclasses).
 
     Code that only a trusted (governed) sandbox governs (one that allows uncontrolled APIs, which a host attaches to
@@ -909,6 +816,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_21_0 SqlUtil v3.21.0
+    - removed a second, outdated copy of the section @ref sqlutil_sandbox_table_names, which described restrictions
+      on table names, \c setDatasource() and \c tablecode that the code no longer has, keeping its statement that
+      the exemption of tables created with a datasource applies only to the code of the %Program that created them
+      (documentation only)
 
     @section sqlutilv3_20_0 SqlUtil v3.20.0
     - on a database such as PostgreSQL that does not describe a key's index as an ordinary index of the table,

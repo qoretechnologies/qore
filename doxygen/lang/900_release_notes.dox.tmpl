@@ -95,6 +95,12 @@
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
     only; see @ref error_message_paths (<a href="https://github.com/qoretechnologies/qore/issues/9181">issue 9181</a>).
 
+    @par File APIs Convert Path Strings to the Default Encoding
+    Path-taking filesystem APIs (@ref Qore::ReadOnlyFile "ReadOnlyFile", @ref Qore::File "File",
+    @ref Qore::FileInputStream "FileInputStream", @ref Qore::FileOutputStream "FileOutputStream", @ref Qore::Dir "Dir",
+    and @ref filesystem_functions "filesystem functions") now convert paths to the @ref default_encoding "default encoding"
+    before sandbox checks and syscalls; callers using a non-default tag for raw bytes may open a different file (<a href="https://github.com/qoretechnologies/qore/issues/9474">issue 9474</a>).
+
     @par SQLStatement Executions Start a Server Transaction
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
     transaction with the driver, so with PostgreSQL a rollback undoes the statement and later operations instead of
@@ -594,10 +600,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/7611">issue 7611</a>).
 
     @par HTTP/2 and HTTP/3 Responses End for a Client That Takes Too Little Data
-    An HTTP/2 or HTTP/3 response is ended for a client that takes less than 1 KiB/s while the server waits, streamed or
-    buffered, until the client has taken it, so that a very slow client cannot hold it; see
-    @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate", which \c 0 disables
-    (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>).
+    An HTTP/2 or HTTP/3 response (buffered, streamed, or pushed directly, including SSE, WebSocket, and Connect) ends
+    for a client taking less than 1 KiB/s while the server waits; see
+    @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate"
+    (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>, <a href="https://github.com/qoretechnologies/qore/issues/9520">issue 9520</a>).
 
     @par Server-Sent Events Clients Below the Minimum Send Rate Are Dropped
     An SSE stream on any HTTP version, also HTTP/1.x, now drops a client that takes less than the listener's
@@ -2656,6 +2662,11 @@
     value process-wide without waiting for a lock and freeze the objects of the given classes for restricted code;
     @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" checks a value as they do, marking nothing (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/6945">issue 6945</a>, <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>).
 
+    @par Checks of Published Objects
+    The strict form of @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()"
+    and @ref Qore::SandboxManager::checkPublishedObjects() "SandboxManager::checkPublishedObjects()" refuse a published
+    value that reaches an object that is not frozen (@ref sandbox_published_objects; <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
+
     @par Configurable Exception Report Limit
     @ref exception_report_limit "QORE_EXCEPTION_REPORT_LIMIT" controls how many chained exceptions appear in an
     unhandled text report, including the errors from a syntax check (issue #2311).
@@ -3447,6 +3458,9 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref swaggerintro "Swagger" 2.12 accepts arrays of numbers, booleans, dates and nested arrays and applies
+      scalar format checks to their items, rejecting invalid strings that earlier versions accepted
+      (see @ref swagger_2_12)
     - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
       file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
@@ -3558,12 +3572,15 @@
         cannot be split unambiguously (as a query with a \c ";") is masked whole, also in an ordinary URL (see
         @ref connectionprovider_safe_urls;
         <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
-      - see @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
+      - see @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
+        @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
         @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
-        @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3,
-        @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
+        @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - the process-wide type cache refuses a type, or the information of its entry, that reaches an object that is
+        not frozen, as every caller of the cache would share it (see @ref dataprovider_v3_28;
+        <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
       - actions whose caller supplies SQL text declare
         @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql"
         (including \c DbDataProvider \c select-sql and \c exec-sql) so sandbox-governed callers are not offered them
@@ -3636,9 +3653,14 @@
       - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
         \c uniqueHash() (see @ref dataprovider_v3_24;
         <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
-      - see @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
-        @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
-        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all changes
+      - security fix: @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction()
+        "DataProviderActionCatalog::getDataProviderForAction()" refuses a non-data-provider \c action.cls with
+        \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
+        <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
+      - see @ref dataprovider_v3_29, @ref dataprovider_v3_28, @ref dataprovider_v3_27, @ref dataprovider_v3_26,
+        @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
+        @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18,
+        @ref dataprovider_v3_17, @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
@@ -3703,8 +3725,8 @@
       - see @ref elasticsearchdataprovider_v1_3 for all changes
 
     - @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider" module
-      - see @ref empathicbuildingdataprovider_v1_4, @ref empathicbuildingdataprovider_v1_3 and
-        @ref empathicbuildingdataprovider_v1_2 for all changes
+      - see @ref empathicbuildingdataprovider_v1_5, @ref empathicbuildingdataprovider_v1_4,
+        @ref empathicbuildingdataprovider_v1_3 and @ref empathicbuildingdataprovider_v1_2 for all changes
 
     - @ref filedataproviderintro "FileDataProvider" module
       - the get request takes the \c encoding_errors field for text (see @ref encoding_errors)
@@ -3948,7 +3970,11 @@
         @ref Logger::log_is_sensitive_key() "log_is_sensitive_key()" for large HTTP bodies with right-to-left key
         scanning and prefiltered regex passes (see @ref logger_v1_5;
         <a href="https://github.com/qoretechnologies/qore/issues/9637">issue 9637</a>)
-      - see @ref logger_v1_1, @ref logger_v1_2, @ref logger_v1_3, @ref logger_v1_4 and @ref logger_v1_5 for all changes
+      - an object can give its logger to an object that sandboxed code or a tenant may have created or declared only
+        in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" with
+        @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" (see @ref logger_v1_6;
+        <a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
+      - see @ref logger_v1_1, @ref logger_v1_2, @ref logger_v1_3, @ref logger_v1_4, @ref logger_v1_5 and @ref logger_v1_6 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -4007,7 +4033,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/7035">issue 7035</a>)
       - a file upload refuses a filename or content type that would add a \c multipart/form-data part header
         (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
-      - see @ref openaidataprovider_v1_8 for all changes
+      - see @ref openaidataprovider_v1_9 and @ref openaidataprovider_v1_8 for all changes
 
     - @ref openairestclientintro "OpenAiRestClient" module
       - native OpenAI reasoning requests use the Responses API
@@ -4124,9 +4150,9 @@
       - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
         information of a failed request, as a server can send a URL with credentials there
         (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
-      - REST connection clients redact redacted header options and signed-request headers in diagnostics and scrub
-        echoed credential-derived values from failed-response errors and logs (see @ref restclientv2_12;
-        <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>,
+      - REST connection clients redact redacted header options, and all REST clients the signature header of a
+        signed request, in diagnostics, and echoed credential-derived values are scrubbed from errors and logs (see
+        @ref restclientv2_12; <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
       - REST, DataStream, and OAuth2 clients also scrub token request secrets and client passwords, in values of any
         encoding, such as UTF-16 bodies, and with JSON escapes decoded, and the scrub no longer throws (see
@@ -4185,8 +4211,15 @@
         object of a class that declares \c uniqueHash() cannot take the cached type of another (see
         @ref swagger_2_8 and @ref restschemavalidator_2_7;
         <a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
-      - see @ref restschemavalidator_2_7, @ref restschemavalidator_2_6, @ref restschemavalidator_2_5,
-        @ref swagger_2_8, @ref swagger_2_7 and @ref swagger_2_6 for all changes
+      - a shared schema object shares the regular expression of its pattern with it (see
+        @ref restschemavalidator_2_8; <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
+      - external reference resolution in @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" checks
+        file-access permission before environment-variable substitution and base-path resolution so refusals report
+        only the unsubstituted reference (see @ref swagger_2_10 and @ref openapi3_1_5;
+        <a href="https://github.com/qoretechnologies/qore/issues/9580">issue 9580</a>)
+      - see @ref restschemavalidator_2_8, @ref restschemavalidator_2_7, @ref restschemavalidator_2_6,
+        @ref restschemavalidator_2_5, @ref swagger_2_10, @ref swagger_2_9, @ref swagger_2_8, @ref swagger_2_7 and
+        @ref swagger_2_6 for all changes
 
     - @ref salesforcerestclientintro "SalesforceRestClient" module
       - the org identity is available to other APIs, such as the Pub/Sub API
@@ -4239,7 +4272,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
       - a host can close a client and know when its last event callback has returned (see
         @ref serversenteventclient_close; <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-      - see @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
+      - see @ref serversenteventclient_v1_5, @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
         @ref serversenteventclient_v1_1 for all changes
 
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module
@@ -4248,6 +4281,12 @@
       - the \c heartbeat_msg option, which was refused as unknown, sets the heartbeat message: comment lines that end
         with an empty line, checked when the handler is created
       - see @ref serversenteventhandler_v1_2_0 for all changes
+
+    - @ref servicenowrestclientintro "ServiceNowRestClient" module
+      - the new @ref ServiceNowRestClient::ServiceNowRestClientIo "ServiceNowRestClientIo" (HTTP/1.1, HTTP/2 and
+        HTTP/3), which the data providers of the connections use for their API calls, and the connections for their
+        polling pings
+      - see @ref ServiceNowrestclientv1_4 and @ref ServiceNowrestclientv1_3 for all changes
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
       - see @ref servicenowrestdataprovider_v2_1 for all changes
@@ -4307,7 +4346,7 @@
         description objects and creates no object of a subclass that it declares (see @ref sqlutil_sandbox_sql_text
         and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
+      - see @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
         @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for
         all changes
 
@@ -4961,6 +5000,10 @@
       arguments (such as \c list<hash<Foo>> for \c softlist<int>, or \c list<int> for \c softlist<list<int>>) during
       parse-time or runtime @ref overloading "overload resolution", preventing \c RUNTIME-TYPE-ERROR and debug
       assertion failures (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>)
+    - deleting an object or a closure-bound variable of a cycle (@ref delete "delete", Program teardown, a failed
+      deserialization, a closure's last release) rechecks the rest of the cycle, so that the
+      @ref garbage_collection "garbage collector" collects it also when the deleted object reached it only through a
+      shared list or hash (<a href="https://github.com/qoretechnologies/qore/issues/9077">issue 9077</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false

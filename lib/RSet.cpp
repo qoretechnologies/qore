@@ -47,6 +47,8 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <new>
+#include <optional>
 #include <condition_variable>
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2129,9 +2131,14 @@ RObject* RSet::findPinnedMember(RObject* exclude) {
     return nullptr;
 }
 
-void RObject::removeInvalidateRSet() {
+bool RObject::removeInvalidateRSetIfNotValid() {
     QoreAutoVarRWWriteLocker al(rml);
-    removeInvalidateRSetIntern();
+    return removeInvalidateRSetInternIfNotValid();
+}
+
+void RObject::removeInvalidateRSet(RSetOrphans& keep) {
+    QoreAutoVarRWWriteLocker al(rml);
+    removeInvalidateRSetIntern(keep);
 }
 
 void RObject::removeInvalidateRSetIntern() {
@@ -2144,6 +2151,135 @@ void RObject::removeInvalidateRSetIntern() {
         // published last with release ordering, so that a dereference that reads a null set with acquire
         // ordering never sees the rcount that went with the set just released
         rset.store(nullptr, std::memory_order_release);
+    }
+}
+
+void RObject::removeInvalidateRSetIntern(RSetOrphans& keep) {
+    assert(rml.checkRSectionExclusive());
+    assert(keep.empty());
+    RSet* rs = rset.load(std::memory_order_relaxed);
+    if (rs) {
+        // invalidating the rset hands the weak references to the other members to the caller, which rechecks them
+        // (see RSetOrphans), unless another thread invalidated it first
+        rs->invalidateDerefKeep(keep, this);
+        rcount = 0;
+        // as in removeInvalidateRSetIntern()
+        rset.store(nullptr, std::memory_order_release);
+    }
+}
+
+void RSet::invalidateDerefKeep(RSetOrphans& keep, RObject* except) {
+    bool del = false;
+    {
+        QoreAutoRWWriteLocker al(rwl);
+        if (valid) {
+            invalidateInternKeep(&keep, except);
+            valid = false;
+        }
+        assert(acnt > 0);
+        del = !--acnt;
+    }
+    if (del) {
+        delete this;
+    }
+}
+
+void RSet::invalidateInternKeep(RSetOrphans* keep, RObject* except) {
+    // without memory for a set larger than the inline buffer, the set's weak references are released as when no
+    // recheck is made
+    if (keep->reserve(size())) {
+        keep->old = this;
+        invalidateInternImpl<true>(keep, except);
+    } else {
+        invalidateIntern();
+    }
+}
+
+bool RSetOrphans::reserve(size_t n) noexcept {
+    assert(!count && members == inline_members);
+    if (n <= InlineMembers) {
+        return true;
+    }
+    RObject** m = new (std::nothrow) RObject*[n];
+    if (!m) {
+        return false;
+    }
+    members = m;
+    return true;
+}
+
+RSetOrphans::~RSetOrphans() {
+    for (size_t i = 0; i < count; ++i) {
+        members[i]->tDeref();
+    }
+    if (members != inline_members) {
+        delete[] members;
+    }
+}
+
+namespace {
+//! Releases the weak references to the members that RSetOrphans::recheck() rechecks, whatever a recheck does
+class RSetOrphanRefs {
+public:
+    RSetOrphanRefs(RObject** members, size_t count) : members(members), count(count) {
+    }
+
+    ~RSetOrphanRefs() {
+        for (size_t i = 0; i < count; ++i) {
+            members[i]->tDeref();
+        }
+    }
+
+    RSetOrphanRefs(const RSetOrphanRefs&) = delete;
+    RSetOrphanRefs& operator=(const RSetOrphanRefs&) = delete;
+
+    RObject** const members;
+    const size_t count;
+};
+}
+
+void RSetOrphans::recheckIntern(ExceptionSink* xsink) {
+    assert(count);
+    // the members are taken first, so that nothing is released twice
+    RSetOrphanRefs refs(members, count);
+    count = 0;
+    const RSet* rs = old;
+    old = nullptr;
+    for (size_t i = 0; i < refs.count; ++i) {
+        refs.members[i]->recheckInvalidatedSet(rs, xsink);
+    }
+}
+
+void RObject::recheckInvalidatedSet(const RSet* old_rs, ExceptionSink* xsink) {
+    // a member that has been rescanned since has a set of its own (or none), and one with real references is
+    // rescanned by the release of the last of them; a set freed and allocated again at the same address only costs a
+    // recheck that decides nothing
+    if (rset.load(std::memory_order_acquire) != old_rs || rrefs.load(std::memory_order_acquire)) {
+        return;
+    }
+    {
+        // the count of recursive references is read in the rsection, as a dereference reads it
+        QoreSafeRSectionReadLocker sl(rml);
+        if (!sl.acquireRSection()) {
+            return;
+        }
+        // a member with references from outside the set is rechecked by the release of the last of them, which
+        // finds the set invalid and rescans
+        if (rset.load(std::memory_order_relaxed) != old_rs || rrefs.load(std::memory_order_acquire)
+                || references.load(std::memory_order_acquire) > rcount) {
+            return;
+        }
+    }
+    // a temporary reference is released like any other reference, which finds the set invalid, rescans and collects
+    // what is garbage; it is only taken if the object still has references, which dereferences can release with no
+    // lock (tryFastDeref()), so the test and the increment are one compare-and-swap, as in
+    // RSetHelper::recheckOrphans()
+    int r = references.load(std::memory_order_relaxed);
+    while (r > 0) {
+        if (references.compare_exchange_weak(r, r + 1, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+            releaseCycleReference(xsink);
+            return;
+        }
     }
 }
 
@@ -2195,7 +2331,19 @@ RObject* erase_node_watch(std::unordered_map<const AbstractQoreNode*, NodeWatch>
 // ClosureVarValue::deref(), non-final watchable-container release (qore_dgc_node_dereferenced()), or qore_cleanup()
 // once memory is available again.
 RObject* dgc_retry_head = nullptr;
+// Allocation-free intrusive list of pre-allocated held-node batches deferred by RSetHelper::releaseHeld() when
+// xsink == nullptr and allocating a local ExceptionSink fails under OOM (protected by node_watch_lock; qore#9728).
+DgcDeferredNodeBatch* dgc_deferred_nodes_head = nullptr;
 thread_local bool draining_dgc_retry = false;
+
+void qore_dgc_enqueue_deferred_nodes(DgcDeferredNodeBatch* batch) noexcept {
+    assert(batch);
+    std::lock_guard<std::mutex> al(node_watch_lock);
+    batch->next = dgc_deferred_nodes_head;
+    dgc_deferred_nodes_head = batch;
+    qore_dgc_retry_count.fetch_add(1, std::memory_order_release);
+    qore_dgc_node_watch_count.fetch_add(1, std::memory_order_release);
+}
 
 void qore_dgc_enqueue_retry_locked(RObject* obj) noexcept {
     assert(obj);
@@ -2316,12 +2464,97 @@ void qore_dgc_node_weak_deref(AbstractQoreNode* n) {
 std::atomic<unsigned> qore_dgc_node_watch_count{0};
 std::atomic<size_t> qore_dgc_retry_count{0};
 
+#ifdef DEBUG
+namespace {
+thread_local const RObject* dbg_drain_watch_target = nullptr;
+thread_local bool dbg_drain_watch_active = false;
+thread_local bool dbg_drain_target_deleted = false;
+thread_local bool dbg_drain_ran = false;
+thread_local bool dbg_drain_saw_deleted = false;
+}
+
+void qore_dbg_dgc_enqueue_retry(RObject* obj) noexcept {
+    qore_dgc_enqueue_retry(obj);
+}
+
+size_t qore_dbg_dgc_retry_count() noexcept {
+    return qore_dgc_retry_count.load(std::memory_order_acquire);
+}
+
+void qore_dbg_dgc_watch_drain_order(const RObject* target) noexcept {
+    dbg_drain_watch_target = target;
+    dbg_drain_watch_active = (target != nullptr);
+    dbg_drain_target_deleted = false;
+    dbg_drain_ran = false;
+    dbg_drain_saw_deleted = false;
+}
+
+void qore_dbg_dgc_drain_order_result(bool& drain_ran, bool& deleted_before_drain) noexcept {
+    drain_ran = dbg_drain_ran;
+    deleted_before_drain = dbg_drain_saw_deleted;
+    dbg_drain_watch_target = nullptr;
+    dbg_drain_watch_active = false;
+}
+
+void qore_dbg_dgc_note_tderef_delete(const RObject* obj) noexcept {
+    if (dbg_drain_watch_active && obj == dbg_drain_watch_target) {
+        dbg_drain_target_deleted = true;
+        dbg_drain_watch_target = nullptr;
+    }
+}
+#endif
+
 void qore_dgc_drain_retry_list(ExceptionSink* xsink) {
     if (!qore_dgc_retry_count.load(std::memory_order_acquire) || draining_dgc_retry) {
         return;
     }
+#ifdef DEBUG
+    if (dbg_drain_watch_active && !dbg_drain_ran) {
+        dbg_drain_ran = true;
+        dbg_drain_saw_deleted = dbg_drain_target_deleted;
+    }
+#endif
     draining_dgc_retry = true;
     ON_BLOCK_EXIT([&]() { draining_dgc_retry = false; });
+
+    // Only allocate a fallback ExceptionSink when the caller passed nullptr (e.g. qore_cleanup()),
+    // and do so once before popping any retry entry.  If allocation fails, leave every entry
+    // queued for a subsequent drain rather than popping an entry and leaking its references
+    // (qore#9652).
+    std::optional<ExceptionSink> tmp_sink;
+    ExceptionSink* sink = xsink;
+    if (!sink) {
+        try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            tmp_sink.emplace();
+        } catch (const std::bad_alloc&) {
+            return;
+        }
+        sink = &*tmp_sink;
+    }
+
+    // Drain any deferred held-node batches queued when releaseHeld() could not allocate a local ExceptionSink
+    // under OOM (qore#9728)
+    while (true) {
+        DgcDeferredNodeBatch* batch = nullptr;
+        {
+            std::lock_guard<std::mutex> al(node_watch_lock);
+            if (!dgc_deferred_nodes_head) {
+                break;
+            }
+            batch = dgc_deferred_nodes_head;
+            dgc_deferred_nodes_head = batch->next;
+            batch->next = nullptr;
+            qore_dgc_retry_count.fetch_sub(1, std::memory_order_release);
+            qore_dgc_node_watch_count.fetch_sub(1, std::memory_order_release);
+        }
+        std::unique_ptr<DgcDeferredNodeBatch> holder(batch);
+        for (AbstractQoreNode* n : holder->nodes) {
+            n->deref(sink);
+        }
+    }
 
     size_t budget = qore_dgc_retry_count.load(std::memory_order_acquire);
     while (budget--) {
@@ -2338,6 +2571,8 @@ void qore_dgc_drain_retry_list(ExceptionSink* xsink) {
             qore_dgc_retry_count.fetch_sub(1, std::memory_order_release);
             qore_dgc_node_watch_count.fetch_sub(1, std::memory_order_release);
         }
+        // Always release the retry-list weak reference (tRef) even if anything below throws (qore#9652)
+        ON_BLOCK_EXIT_OBJ(*o, &RObject::tDeref);
         bool valid = false;
         int r = o->references.load(std::memory_order_relaxed);
         while (r > 0) {
@@ -2348,10 +2583,8 @@ void qore_dgc_drain_retry_list(ExceptionSink* xsink) {
             }
         }
         if (valid) {
-            ExceptionSink tmp;
-            o->releaseCycleReference(xsink ? xsink : &tmp);
+            o->releaseCycleReference(sink);
         }
-        o->tDeref();
     }
 }
 
@@ -2381,6 +2614,24 @@ void qore_dgc_node_dereferenced(AbstractQoreNode* n, ExceptionSink* xsink) {
         }
         rep = erase_node_watch(i);
     }
+    // Always release the watch's weak reference (tRef) even if fallback ExceptionSink allocation fails (qore#9652)
+    ON_BLOCK_EXIT_OBJ(*rep, &RObject::tDeref);
+
+    std::optional<ExceptionSink> tmp_sink;
+    ExceptionSink* sink = xsink;
+    if (!sink) {
+        try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            tmp_sink.emplace();
+        } catch (const std::bad_alloc&) {
+            // Re-queue rep on the allocation-free intrusive retry list so the next drain rechecks it (qore#9652)
+            qore_dgc_enqueue_retry(rep);
+            return;
+        }
+        sink = &*tmp_sink;
+    }
 
     // a temporary reference to the member is released like any other reference, which rechecks its set; it is
     // only taken if the member still has references, and dereferences can release them with no lock
@@ -2397,10 +2648,8 @@ void qore_dgc_node_dereferenced(AbstractQoreNode* n, ExceptionSink* xsink) {
         }
     }
     if (valid) {
-        ExceptionSink tmp;
-        rep->releaseCycleReference(xsink ? xsink : &tmp);
+        rep->releaseCycleReference(sink);
     }
-    rep->tDeref();
 }
 
 RSet::~RSet() {
@@ -2760,6 +3009,12 @@ bool RSetHelper::checkNode(AbstractQoreNode* n) {
     // push_back first (amortized geometric growth) and roll back on held.insert() throw so a bad_alloc never leaves
     // an unheld entry in held across an OOM rollback and retry (qore#9057)
     if (hold_edges && !held.count(n)) {
+        if (!xsink && !held_nodes_batch) {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            held_nodes_batch = std::make_unique<DgcDeferredNodeBatch>();
+        }
 #ifdef DEBUG
         qore_dbg_dgc_alloc_fail_point();
 #endif
@@ -3869,8 +4124,26 @@ void RSetHelper::recheckOrphans() {
     }
     std::vector<RObject*> ovec;
     ovec.swap(recheck_objects);
-    ExceptionSink tmp;
+    std::optional<ExceptionSink> tmp_sink;
+    ExceptionSink* sink = xsink;
+    if (!sink) {
+        try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            tmp_sink.emplace();
+        } catch (const std::bad_alloc&) {
+            // Re-queue every orphan onto the allocation-free retry list and release our tRefs (qore#9652)
+            for (RObject* o : ovec) {
+                qore_dgc_enqueue_retry(o);
+                o->tDeref();
+            }
+            return;
+        }
+        sink = &*tmp_sink;
+    }
     for (RObject* o : ovec) {
+        ON_BLOCK_EXIT_OBJ(*o, &RObject::tDeref);
         // a temporary reference to the object is released like any other reference, which rechecks its set, and
         // collects it if it is garbage; it is only taken if the object still has references, and dereferences can
         // release them with no lock (RObject::tryFastDeref()), so the test and the increment are one
@@ -3885,9 +4158,8 @@ void RSetHelper::recheckOrphans() {
             }
         }
         if (valid) {
-            o->releaseCycleReference(xsink ? xsink : &tmp);
+            o->releaseCycleReference(sink);
         }
-        o->tDeref();
     }
 }
 
@@ -3902,14 +4174,93 @@ void RSetHelper::releaseHeld() {
     nvec.swap(held_nodes);
     std::vector<RObject*> ovec;
     ovec.swap(held_objects);
-    ExceptionSink tmp;
+    // A scan can be entered with xsink == nullptr (e.g. QoreClosureBase::finishConstruction() calling
+    // ClosureVarValue::deref(nullptr) on captured variables; qore#9728).  Allocate a local ExceptionSink so held
+    // nodes never run Qore destructors without a sink.  If allocating the local sink fails under OOM, defer
+    // releasing nvec onto the allocation-free retry list using the pre-allocated held_nodes_batch so ~RSetHelper()
+    // never lets std::bad_alloc escape, nothing leaks, and no destructor runs without a sink (qore#9652, qore#9728).
+    std::optional<ExceptionSink> tmp_sink;
+    ExceptionSink* sink = xsink;
+    if (!sink && !nvec.empty()) {
+        try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            tmp_sink.emplace();
+        } catch (const std::bad_alloc&) {
+            assert(held_nodes_batch);
+            held_nodes_batch->nodes.swap(nvec);
+            qore_dgc_enqueue_deferred_nodes(held_nodes_batch.release());
+            for (RObject* o : ovec) {
+                o->tDeref();
+            }
+            return;
+        }
+        sink = &*tmp_sink;
+    }
     for (AbstractQoreNode* n : nvec) {
-        n->deref(xsink ? xsink : &tmp);
+        n->deref(sink);
     }
     for (RObject* o : ovec) {
         o->tDeref();
     }
 }
+
+#ifdef DEBUG
+void qore_dbg_dgc_test_recheck_orphans_oom(RObject* orphan, int64 fail_n, bool& bad_alloc_escaped,
+        int64& retry_after_oom, int64& retry_after_drain, ExceptionSink* xsink) {
+    bad_alloc_escaped = false;
+    {
+        RSetHelper rsh(RSetHelper::DbgEmptyTag{}, nullptr);
+        if (orphan) {
+            orphan->tRef();
+            rsh.recheck_objects.push_back(orphan);
+        }
+        qore_dbg_fail_dgc_allocation(fail_n);
+        try {
+            rsh.recheckOrphans();
+        } catch (const std::bad_alloc&) {
+            bad_alloc_escaped = true;
+        }
+        qore_dbg_fail_dgc_allocation(0);
+    }
+    retry_after_oom = static_cast<int64>(qore_dbg_dgc_retry_count());
+    qore_dgc_drain_retry_list(xsink);
+    retry_after_drain = static_cast<int64>(qore_dbg_dgc_retry_count());
+}
+
+void qore_dbg_dgc_test_release_held(RObject* obj, AbstractQoreNode* node, int64 fail_n,
+        bool use_null_xsink, bool& bad_alloc_escaped, int64& retry_after_oom, int64& retry_after_drain,
+        ExceptionSink* xsink) {
+    bad_alloc_escaped = false;
+    {
+        RSetHelper rsh(RSetHelper::DbgEmptyTag{}, use_null_xsink ? nullptr : xsink);
+        if (obj) {
+            obj->tRef();
+            rsh.held.insert(obj);
+            rsh.held_objects.push_back(obj);
+        }
+        if (node) {
+            if (use_null_xsink && !rsh.held_nodes_batch) {
+                rsh.held_nodes_batch = std::make_unique<DgcDeferredNodeBatch>();
+            }
+            node->ref();
+            rsh.held.insert(node);
+            rsh.held_nodes.push_back(node);
+        }
+        qore_dbg_fail_dgc_allocation(fail_n);
+        try {
+            rsh.releaseHeld();
+        } catch (const std::bad_alloc&) {
+            bad_alloc_escaped = true;
+        }
+        qore_dbg_fail_dgc_allocation(0);
+    }
+    retry_after_oom = static_cast<int64>(qore_dbg_dgc_retry_count());
+    qore_dgc_drain_retry_list(xsink);
+    retry_after_drain = static_cast<int64>(qore_dbg_dgc_retry_count());
+}
+#endif
 
 void RSetHelper::commit() {
     // with the rsection of every object entered still held

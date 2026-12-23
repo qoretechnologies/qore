@@ -1,0 +1,639 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires QoreLlmTypes
+%requires QoreRagTypes
+%requires QoreMediaUtils
+%requires QoreSpeechUtils
+
+%exec-class PublishedProviderFactoriesStrictTest
+
+#! Strict publication for the LLM, RAG, media and speech provider factory registries (qore#9651)
+/** Every caller of these process-wide registries receives the registered factory object itself.  Strict publication
+    (SandboxManager::freezePublishedObjects(factory, PublishedClasses, True)) refuses a factory that reaches any
+    object that is not frozen (from host or governed/sandboxed callers), stores nothing, and leaves neither the
+    factory nor the unfreezable object frozen.  Once a factory is published (including with an already-shared held
+    object), sandboxed callers cannot mutate its members, mutate its held object, or delete or copy it.
+*/
+
+#! a mutable helper object NOT in PublishedClasses
+class HeldBox {
+    public {
+        auto v;
+    }
+
+    constructor(auto v = 1) {
+        self.v = v;
+    }
+}
+
+class StrictLlmFactory inherits QoreLlmUtils::AbstractLlmProviderFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-llm";
+    }
+
+    QoreLlmUtils::AbstractLlmProvider create(hash<QoreLlmUtils::LlmBackendConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+class StrictEmbedderFactory inherits QoreRagUtils::AbstractEmbedderFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getType() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-embedder";
+    }
+
+    QoreRagUtils::AbstractEmbedder create(hash<QoreRagUtils::EmbedderConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+class StrictRerankerFactory inherits QoreRagUtils::AbstractRerankerFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getType() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-reranker";
+    }
+
+    QoreRagUtils::AbstractReranker create(hash<QoreRagUtils::RerankerConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+class StrictVectorStoreFactory inherits QoreRagUtils::AbstractVectorStoreFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getType() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-vector-store";
+    }
+
+    QoreRagUtils::AbstractVectorStore create(hash<QoreRagUtils::VectorStoreConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+class StrictChunkerFactory inherits QoreRagUtils::AbstractChunkerFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getStrategy() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-chunker";
+    }
+
+    QoreRagUtils::AbstractChunker create(hash<QoreRagUtils::ChunkerConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+class StrictImageFactory inherits QoreMediaUtils::AbstractImageGeneratorFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-image";
+    }
+
+    QoreMediaUtils::AbstractImageGenerator create(hash<QoreMediaUtils::ImageGeneratorConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+class StrictVideoFactory inherits QoreMediaUtils::AbstractVideoGeneratorFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-video";
+    }
+
+    QoreMediaUtils::AbstractVideoGenerator create(hash<QoreMediaUtils::VideoGeneratorConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+class StrictTranscriberFactory inherits QoreSpeechUtils::AbstractTranscriberFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-transcriber";
+    }
+
+    QoreSpeechUtils::AbstractTranscriber create(hash<QoreSpeechUtils::TranscriberConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+class StrictSynthesizerFactory inherits QoreSpeechUtils::AbstractSpeechSynthesizerFactory {
+    public {
+        string tag = "initial";
+        auto held;
+    }
+    private {
+        string key;
+    }
+
+    constructor(string key, auto held) {
+        self.key = key;
+        self.held = held;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "strict-synthesizer";
+    }
+
+    QoreSpeechUtils::AbstractSpeechSynthesizer create(hash<QoreSpeechUtils::SynthesizerConfig> config) {
+        throw "TEST-FACTORY", "not for use";
+    }
+}
+
+const Kinds = (
+    "llm",
+    "embedder",
+    "reranker",
+    "vector-store",
+    "chunker",
+    "image",
+    "video",
+    "transcriber",
+    "synthesizer",
+);
+
+our int seq;
+
+string sub new_key(string kind) {
+    return sprintf("q9651-%s-%d-%d", kind, getpid(), ++seq);
+}
+
+object sub make_factory(string kind, string key, auto held) {
+    switch (kind) {
+        case "llm": return new StrictLlmFactory(key, held);
+        case "embedder": return new StrictEmbedderFactory(key, held);
+        case "reranker": return new StrictRerankerFactory(key, held);
+        case "vector-store": return new StrictVectorStoreFactory(key, held);
+        case "chunker": return new StrictChunkerFactory(key, held);
+        case "image": return new StrictImageFactory(key, held);
+        case "video": return new StrictVideoFactory(key, held);
+        case "transcriber": return new StrictTranscriberFactory(key, held);
+        case "synthesizer": return new StrictSynthesizerFactory(key, held);
+    }
+    throw "UNKNOWN-KIND", kind;
+}
+
+object sub make_held_box(auto v = 1) {
+    return new HeldBox(v);
+}
+
+sub register_factory(string kind, object f) {
+    switch (kind) {
+        case "llm": QoreLlmUtils::LlmProviderRegistry::registerFactory(f); return;
+        case "embedder": QoreRagUtils::RagProviderRegistry::registerEmbedderFactory(f); return;
+        case "reranker": QoreRagUtils::RagProviderRegistry::registerRerankerFactory(f); return;
+        case "vector-store": QoreRagUtils::RagProviderRegistry::registerVectorStoreFactory(f); return;
+        case "chunker": QoreRagUtils::RagProviderRegistry::registerChunkerFactory(f); return;
+        case "image": QoreMediaUtils::MediaProviderRegistry::registerImageGeneratorFactory(f); return;
+        case "video": QoreMediaUtils::MediaProviderRegistry::registerVideoGeneratorFactory(f); return;
+        case "transcriber": QoreSpeechUtils::SpeechProviderRegistry::registerTranscriberFactory(f); return;
+        case "synthesizer": QoreSpeechUtils::SpeechProviderRegistry::registerSynthesizerFactory(f); return;
+    }
+    throw "UNKNOWN-KIND", kind;
+}
+
+*object sub get_factory(string kind, string key) {
+    switch (kind) {
+        case "llm": return QoreLlmUtils::LlmProviderRegistry::getFactory(key);
+        case "embedder": return QoreRagUtils::RagProviderRegistry::getEmbedderFactory(key);
+        case "reranker": return QoreRagUtils::RagProviderRegistry::getRerankerFactory(key);
+        case "vector-store": return QoreRagUtils::RagProviderRegistry::getVectorStoreFactory(key);
+        case "chunker": return QoreRagUtils::RagProviderRegistry::getChunkerFactory(key);
+        case "image": return QoreMediaUtils::MediaProviderRegistry::getImageGeneratorFactory(key);
+        case "video": return QoreMediaUtils::MediaProviderRegistry::getVideoGeneratorFactory(key);
+        case "transcriber": return QoreSpeechUtils::SpeechProviderRegistry::getTranscriberFactory(key);
+        case "synthesizer": return QoreSpeechUtils::SpeechProviderRegistry::getSynthesizerFactory(key);
+    }
+    throw "UNKNOWN-KIND", kind;
+}
+
+sub deregister_factory(string kind, string key) {
+    switch (kind) {
+        case "llm": QoreLlmUtils::LlmProviderRegistry::deregisterFactory(key); return;
+        case "embedder": QoreRagUtils::RagProviderRegistry::deregisterEmbedderFactory(key); return;
+        case "reranker": QoreRagUtils::RagProviderRegistry::deregisterRerankerFactory(key); return;
+        case "vector-store": QoreRagUtils::RagProviderRegistry::deregisterVectorStoreFactory(key); return;
+        case "chunker": QoreRagUtils::RagProviderRegistry::deregisterChunkerFactory(key); return;
+        case "image": QoreMediaUtils::MediaProviderRegistry::deregisterImageGeneratorFactory(key); return;
+        case "video": QoreMediaUtils::MediaProviderRegistry::deregisterVideoGeneratorFactory(key); return;
+        case "transcriber": QoreSpeechUtils::SpeechProviderRegistry::deregisterTranscriberFactory(key); return;
+        case "synthesizer": QoreSpeechUtils::SpeechProviderRegistry::deregisterSynthesizerFactory(key); return;
+    }
+    throw "UNKNOWN-KIND", kind;
+}
+
+class PublishedProviderFactoriesStrictTest inherits QUnit::Test {
+    public {
+        const TenantSource = "%modern
+%requires QoreLlmTypes
+%requires QoreRagTypes
+%requires QoreMediaUtils
+%requires QoreSpeechUtils
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err + ': ' + ex.desc;
+    }
+}
+
+sub register_it(string kind, object f) {
+    switch (kind) {
+        case 'llm': QoreLlmUtils::LlmProviderRegistry::registerFactory(f); return;
+        case 'embedder': QoreRagUtils::RagProviderRegistry::registerEmbedderFactory(f); return;
+        case 'reranker': QoreRagUtils::RagProviderRegistry::registerRerankerFactory(f); return;
+        case 'vector-store': QoreRagUtils::RagProviderRegistry::registerVectorStoreFactory(f); return;
+        case 'chunker': QoreRagUtils::RagProviderRegistry::registerChunkerFactory(f); return;
+        case 'image': QoreMediaUtils::MediaProviderRegistry::registerImageGeneratorFactory(f); return;
+        case 'video': QoreMediaUtils::MediaProviderRegistry::registerVideoGeneratorFactory(f); return;
+        case 'transcriber': QoreSpeechUtils::SpeechProviderRegistry::registerTranscriberFactory(f); return;
+        case 'synthesizer': QoreSpeechUtils::SpeechProviderRegistry::registerSynthesizerFactory(f); return;
+    }
+    throw 'UNKNOWN-KIND', kind;
+}
+
+string sub register_detached_unfrozen(string kind, string key) {
+    return run(string sub () {
+        object f = SandboxManager::callDetached(object sub () {
+            return make_factory(kind, key, make_held_box(7));
+        });
+        register_it(kind, f);
+        return 'registered';
+    });
+}
+
+string sub register_detached_shared(string kind, string key, object shared_box) {
+    return run(string sub () {
+        object f = SandboxManager::callDetached(object sub () {
+            return make_factory(kind, key, shared_box);
+        });
+        register_it(kind, f);
+        return 'registered';
+    });
+}
+
+string sub register_direct(string kind, string key, auto held) {
+    return run(string sub () {
+        register_it(kind, make_factory(kind, key, held));
+        return 'registered';
+    });
+}
+
+string sub mutate_factory_tag(object f) {
+    return run(string sub () {
+        f.tag = 'mutated';
+        return 'mutated';
+    });
+}
+
+string sub mutate_held_box(object f) {
+    return run(string sub () {
+        f.held.v = 999;
+        return 'mutated';
+    });
+}
+
+string sub delete_factory(object f) {
+    return run(string sub () {
+        delete f;
+        return 'deleted';
+    });
+}
+
+string sub copy_factory(object f) {
+    return run(string sub () {
+        object c = f.copy();
+        return 'copied';
+    });
+}
+";
+    }
+
+    constructor() : QUnit::Test("PublishedProviderFactoriesStrictTest", "1.0", \ARGV) {
+        addTestCase("host caller: unfreezable held object is refused and nothing is stored or frozen",
+            \hostUnfreezableRefusedTest());
+        addTestCase("sandboxed callers: unfreezable held object is refused for governed and restricted callers",
+            \sandboxedUnfreezableRefusedTest());
+        addTestCase("published factory with shared held object or plain data is admitted and immutable after registration",
+            \publishedImmutabilityTest());
+        addTestCase("out-of-library factory holding an unfrozen Mutex gets strict refusal without misleading module remedy",
+            \outOfLibraryStrictRefusalMessageTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager makeManager(bool trusted) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        return sm;
+    }
+
+    private static Program makeTenant(bool trusted) {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("make_factory");
+        p.importFunction("make_held_box");
+        p.setSandboxManager(makeManager(trusted));
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    hostUnfreezableRefusedTest() {
+        foreach string kind in (Kinds) {
+            # direct member holding an unshared object
+            {
+                string key = new_key(kind);
+                HeldBox box(42);
+                object f = make_factory(kind, key, box);
+                assertThrows("SANDBOX-REGISTRATION-ERROR", "HeldBox", \register_factory(), (kind, f),
+                    kind + ": direct unfreezable held object");
+                assertNothing(get_factory(kind, key), kind + ": nothing stored");
+                assertFalse(SandboxManager::isSharedObject(f), kind + ": refused factory not marked shared");
+                assertFalse(SandboxManager::isSharedObject(box), kind + ": refused held box not marked shared");
+            }
+            # nested inside a hash and list
+            {
+                string key = new_key(kind);
+                HeldBox box(43);
+                object f = make_factory(kind, key, {"nested": (1, box)});
+                assertThrows("SANDBOX-REGISTRATION-ERROR", "HeldBox", \register_factory(), (kind, f),
+                    kind + ": nested unfreezable held object");
+                assertNothing(get_factory(kind, key), kind + ": nested nothing stored");
+                assertFalse(SandboxManager::isSharedObject(f), kind + ": nested refused factory not marked shared");
+                assertFalse(SandboxManager::isSharedObject(box), kind + ": nested refused held box not marked shared");
+            }
+        }
+    }
+
+    sandboxedUnfreezableRefusedTest() {
+        Program governed = makeTenant(True);
+        Program restricted = makeTenant(False);
+        foreach string kind in (Kinds) {
+            # governed caller creating a detached factory holding a non-frozen HeldBox
+            string gkey = new_key(kind);
+            string gres = governed.callFunction("register_detached_unfrozen", kind, gkey);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*HeldBox", gres,
+                kind + ": governed detached unfreezable refused");
+            assertNothing(get_factory(kind, gkey), kind + ": governed nothing stored");
+
+            # restricted caller attempting to register a factory with an unfreezable held object
+            string rkey = new_key(kind);
+            string rres = restricted.callFunction("register_direct", kind, rkey, new HeldBox(7));
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: ", rres,
+                kind + ": restricted unfreezable refused");
+            assertNothing(get_factory(kind, rkey), kind + ": restricted nothing stored");
+        }
+    }
+
+    publishedImmutabilityTest() {
+        Program governed = makeTenant(True);
+        Program restricted = makeTenant(False);
+        foreach string kind in (Kinds) {
+            # host registration with already-shared HeldBox succeeds
+            {
+                string key = new_key(kind);
+                HeldBox box(10);
+                SandboxManager::shareObject(box);
+                object f = make_factory(kind, key, box);
+                register_factory(kind, f);
+                on_exit deregister_factory(kind, key);
+
+                assertEq(f, get_factory(kind, key), kind + ": host stored");
+                assertTrue(SandboxManager::isSharedObject(f), kind + ": host factory shared");
+                assertTrue(SandboxManager::isSharedObject(box), kind + ": host held box shared");
+
+                # restricted sandboxed callers cannot change the published factory or its held object
+                assertRegex("^error: SHARED-OBJECT-ERROR: ",
+                    restricted.callFunction("mutate_factory_tag", f), kind + ": restricted mutate tag");
+                assertRegex("^error: SHARED-OBJECT-ERROR: ",
+                    restricted.callFunction("mutate_held_box", f), kind + ": restricted mutate held box");
+                assertRegex("^error: SHARED-OBJECT-ERROR: ",
+                    restricted.callFunction("delete_factory", f), kind + ": restricted delete factory");
+                assertRegex("^error: SHARED-OBJECT-ERROR: ",
+                    restricted.callFunction("copy_factory", f), kind + ": restricted copy factory");
+                assertEq("initial", f.tag, kind + ": tag unchanged");
+                assertEq(10, box.v, kind + ": held box unchanged");
+            }
+            # governed registration of detached factory with shared HeldBox succeeds and is immutable
+            {
+                string key = new_key(kind);
+                HeldBox box(20);
+                SandboxManager::shareObject(box);
+                on_exit deregister_factory(kind, key);
+                assertEq("\"registered\"", governed.callFunction("register_detached_shared", kind, key, box),
+                    kind + ": governed detached with shared box registered");
+                *object f = get_factory(kind, key);
+                assertTrue(exists f, kind + ": governed stored");
+                assertTrue(SandboxManager::isSharedObject(f), kind + ": governed factory shared");
+                assertRegex("^error: SHARED-OBJECT-ERROR: ",
+                    restricted.callFunction("mutate_factory_tag", f), kind + ": governed factory tag immutable");
+                assertRegex("^error: SHARED-OBJECT-ERROR: ",
+                    restricted.callFunction("mutate_held_box", f), kind + ": governed held box immutable");
+                assertEq("initial", f.tag, kind + ": governed tag unchanged");
+                assertEq(20, box.v, kind + ": governed held box unchanged");
+            }
+            # host registration with plain data succeeds
+            {
+                string key = new_key(kind);
+                object f = make_factory(kind, key, {"a": (1, "two", 3.0)});
+                register_factory(kind, f);
+                on_exit deregister_factory(kind, key);
+                assertEq(f, get_factory(kind, key), kind + ": plain data stored");
+                assertTrue(SandboxManager::isSharedObject(f), kind + ": plain data factory shared");
+            }
+        }
+    }
+
+    #! S2: an out-of-library module loaded by unrestricted host code whose factory holds an unfrozen Mutex must
+    #! receive the strict "not frozen" refusal unchanged, without SandboxPublication::explainRefusal() appending
+    #! the misleading "install in a directory of library code" remedy (qore#9651)
+    outOfLibraryStrictRefusalMessageTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = sprintf("Q9651ExtStrict%d", getpid());
+        string key = new_key("llm");
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires QoreLlmTypes
+module %s {
+    version = \"1.0\"; desc = \"qore#9651 strict refusal message fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+    init = sub () { QoreLlmUtils::LlmProviderRegistry::registerFactory(new %s::F()); };
+}
+public namespace %s {
+public class F inherits QoreLlmUtils::AbstractLlmProviderFactory {
+    private {
+        Mutex m();
+    }
+    string getMode() {
+        return %y;
+    }
+    string getDisplayName() {
+        return \"ext-strict\";
+    }
+    QoreLlmUtils::AbstractLlmProvider create(hash<QoreLlmUtils::LlmBackendConfig> config) {
+        throw \"FIXTURE\", \"not for use\";
+    }
+}
+}
+", mod, mod, mod, key));
+        f.close();
+
+        string err_code = "";
+        string err_desc = "";
+        try {
+            load_module(path);
+        } catch (hash<ExceptionInfo> ex) {
+            err_code = ex.err;
+            err_desc = ex.desc;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", err_code, "strict refusal raised SANDBOX-REGISTRATION-ERROR");
+        assertRegex("Mutex.*that is not frozen", err_desc, "strict refusal names the unfrozen Mutex");
+        assertEq(-1, err_desc.find("factory's class is declared by module"),
+            "strict refusal does not append out-of-library class explanation: " + err_desc);
+        assertEq(-1, err_desc.find("install the module in a directory of library code"),
+            "strict refusal does not append misleading library-directory remedy: " + err_desc);
+        assertNothing(get_factory("llm", key), "nothing registered after strict refusal");
+    }
+}

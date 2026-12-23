@@ -23,6 +23,37 @@ highlighting, validate it against a field schema, get completions for an editor,
 round-trip an expression back to text. No provider context required; field metadata is
 passed explicitly.
 
+`DataProvider::serializeDpqlExpression()` writes text that `parseDpqlExpression()` reads back as the same
+expression, with these rules for the places where the tokenizer reads the text by what precedes it:
+
+- A comparison operator written as a word (`contains`, `like`, `containsAny`, ...) takes its second operand in
+  call syntax (`contains(@x, -1)`, `containsAny(@x, (a,b))`) when that operand starts with `(` or `-`: after a
+  word a `(` is not a list literal and a `-` is a subtraction, but after the `(` or `,` of a call neither is.
+- An operand right after `between`, its `and`, or a prefix operator's name (`map`, `take`, ...) that starts with `-` or
+  a list literal is written in parentheses, for the same reason: `@x between (-1) and (-2)`, `take (-1), @x`,
+  `map (()), @x`.  An operand that starts with a group is not (`map (@x || @y) && @z, @l`).  All of them use
+  `DpqlSerializer::serializeArgAfterWord()`, which decides it from the expression, as a group and a list literal start
+  with the same text.  The bounds of `between` are additive expressions, so a comparison there is a group.
+- `(` starts a list literal only if the group has a `,` or `=` of its own: one inside an accessor
+  (`@x[0,1]`) or a regular expression does not count, and a group that starts with a prefix operator and its operand
+  is not a list (`(take (-1), @x) == 1`).
+  An accessor is looked for only after a field or template reference, and a regular expression only if whitespace
+  follows its operator, as the serializer writes it, so `([1,2])` and `(dir=~/a,log=~/b)` are literals.
+- `!` binds looser than the comparison operators, whose operands are additive expressions: `!` or a comparison as an
+  operand of a comparison or an arithmetic operator is written in parentheses (`(!@a) == 1`, `(@y >= 1) >= @x`).
+  `DpqlOperatorPrecedence` and `DpqlSerializer::getArgumentContext()` hold these rules for the serializer and for the
+  description of an expression.
+- `in` with a list among its values is written as a call (`in(@x, (1,2), 3)`), as the parser reads the elements of a
+  list between the parentheses of `in` as values of their own.
+- An accessor is written with brackets only if its items are positions or ranges, and `slice` with one position is a
+  call (`slice(@l, 1)`): `@l[1]` is `index`, the value at the position, not a list with it.
+- `-` and `/` are operators after a value; the last character before them tells it: a letter of any script, a digit,
+  `_`, a quote, a closing bracket, or the `>` of a binary value.
+- A group with nothing between its parentheses, `()`, is the empty list literal; it is the only text DPQL has for
+  an empty list.
+- SQL `NULL` and `NOTHING` are both written as `null`, which is read back as `NOTHING`: DPQL has one null literal,
+  so a `NULL` operand does not come back as `NULL` with any operator, `==` included.
+
 **Session API** — wraps the static API with persistent state (provider, field schema,
 expressions). A single `handleAction()` entry point dispatches named actions
 (`dpql-parse`, `dpql-get-completions`, etc.) and returns structured response hashes.

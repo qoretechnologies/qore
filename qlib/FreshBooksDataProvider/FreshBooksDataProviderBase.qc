@@ -154,7 +154,7 @@ public class FreshBooksDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Sets the logger for the data provider
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Returns the accounting API path for the given or configured account

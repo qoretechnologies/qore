@@ -1784,6 +1784,13 @@ httpclient.disconnect();
     @endcode
 
     This method also sets the persistent connection count to zero
+
+    The poll operations of this client that have not ended (see @ref startPollConnect(), @ref startPollSendRecv() and
+    @ref startPollSendAndStream()) end: their next \c continuePoll() call throws \c SOCKET-NOT-OPEN, also if a response or
+    an error was received but not processed yet.  A disconnect does not change an operation that has ended.  The same
+    applies to @ref setProxyURL() and @ref clearProxyURL(), but not to @ref setURL().  The client can be used again.
+    Once the client is deleted, \c continuePoll() throws \c OBJECT-ALREADY-DELETED (or \c SOCKET-NOT-OPEN during the
+    deletion), also for an operation that has ended, whose \c goalReached() and \c getOutput() keep their values.
 */
 nothing HTTPClient::disconnect() {
     client->disconnect();
@@ -4303,8 +4310,8 @@ nothing HTTPClient::setDefaultPath(*string path) [flags=NAMED_ARGS] {
     @endcode
  */
 string HTTPClient::getDefaultPath() [flags=CONSTANT] {
-   const char* dp = client->getDefaultPath();
-   return dp ? new QoreStringNode(dp) : nullptr;
+   // a copy taken under the client's lock: the path can change meanwhile (qore#9516)
+   return qore_httpclient_get_default_path(*client);
 }
 
 //! Returns the current connection path set in the URL
@@ -4318,8 +4325,8 @@ string HTTPClient::getDefaultPath() [flags=CONSTANT] {
     @see setConnectionPath()
 */
 *string HTTPClient::getConnectionPath() [flags=CONSTANT] {
-   const char* p = client->getConnectionPath();
-   return p ? new QoreStringNode(p) : nullptr;
+   // a copy taken under the client's lock: the path can change meanwhile (qore#9516)
+   return qore_httpclient_get_connection_path(*client);
 }
 
 //! Overrides any connection path set in the URL

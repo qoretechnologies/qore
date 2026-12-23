@@ -107,9 +107,17 @@ walk goes on past it as while it existed, so the host's call of a method of a Pr
 created (which runs with the deleted Program as its call context) does not restrict what the call captures (qore#9373).
 Every other caller of `qore_program_restricted_state()` still counts that state as restricted. The trust is recorded by
 `releaseSandboxManagers()` (`qore_program_private::released_sandbox_trust`) from the own, creator's and creator's policy
-managers before they leave their slots, under `sm_lock` and before `any_sandbox_manager` is cleared, so a lookup that
-finds them gone finds it; a manager that did not trust the code makes it restricted for good. The kept managers of a
-Program are released with its own manager when the Program is cleared, or when it is destroyed without being cleared. The Program constructor
+managers and `restricted_marked` before they leave their slots, under `sm_lock` and before `any_sandbox_manager` is
+cleared, so a lookup that finds them gone finds it; a manager that did not trust the code or a `restricted_marked`
+Program makes it restricted for good. For any sandboxed Program with governing managers, the stack walk still needs the
+managers themselves after `clear()` (qore#9396). A Program object created before its creator gained a sandbox or
+restricting code relies on that call context for the rule. Clearing a creator with governing managers therefore
+transfers its own manager and keeps references to both creator managers under `sm_lock`, publishing
+`has_context_sandbox` before clearing `any_sandbox_manager`. Only stack walks see these references, with the same
+policy selection and additive rules as before, so deletion leaves the exact restriction and policy state the Program
+had while alive. They last until the Program is destroyed (or a later full release), independently of the shorter
+lifetime of the references kept for module teardown.
+The Program constructor
 throws `std::bad_alloc` if the creator's sandbox cannot be resolved (no Program is created); the parse entry points
 raise an out-of-memory exception and do not parse.
 

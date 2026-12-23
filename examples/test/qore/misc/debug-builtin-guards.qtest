@@ -385,7 +385,7 @@ class DebugBuiltinSources {
         foreach hash<auto> i in (files.pairIterator()) {
             hash<SourceFileInfo> f = i.value;
             foreach hash<RegexMatchInfo> m in (regex_extract_detailed(f.text, call, RE_Global) ?? ()) {
-                int ls = f.text.rfind("\n", m.offset - 1) + 1;
+                int ls = DebugBuiltinFile::rfindBefore(f.text, "\n", m.offset) + 1;
                 string pre = f.text.substr(ls, m.offset - ls);
                 # SkipLiterals already excludes comments. A leading * can dereference an output pointer.
                 # Exclude preprocessor lines and declarations or definitions where the name follows a type.
@@ -933,9 +933,9 @@ class DebugBuiltinFile {
         int ss = stmtStart(pos);
         if (code.substr(ss, pos - ss) =~ /\n/) {
             # the assignment is on the line that the statement's text starts on after any directives or comments
-            int ls = code.rfind("\n", pos - 1) + 1;
+            int ls = DebugBuiltinFile::rfindBefore(code, "\n", pos) + 1;
             while (ls > ss && code.substr(ls, pos - ls) !~ /=/) {
-                ls = code.rfind("\n", ls - 2) + 1;
+                ls = DebugBuiltinFile::rfindBefore(code, "\n", ls - 1) + 1;
             }
             ss = max(ss, ls);
         }
@@ -953,7 +953,7 @@ class DebugBuiltinFile {
         foreach hash<RegexMatchInfo> m in (regex_extract_detailed(code, "(?<![\\w$])" + var + "\\b", RE_Global) ?? ()) {
             int p = m.offset;
             # a declaration or an assignment is not a read
-            int ss = max(stmtStart(p), code.rfind("\n", p - 1) + 1);
+            int ss = max(stmtStart(p), DebugBuiltinFile::rfindBefore(code, "\n", p) + 1);
             if (code.substr(ss, p - ss) =~ /^[\s\w:<>*,]*$/ && code.substr(p + m.length, 10) =~ /^\s*(=(?!=)|;)/) {
                 continue;
             }
@@ -1306,7 +1306,17 @@ class DebugBuiltinFile {
 
     #! the start of the statement that the offset is in
     private int stmtStart(int pos) {
-        return max(code.rfind(";", pos - 1), code.rfind("{", pos - 1), code.rfind("}", pos - 1)) + 1;
+        return max(DebugBuiltinFile::rfindBefore(code, ";", pos), DebugBuiltinFile::rfindBefore(code, "{", pos),
+            DebugBuiltinFile::rfindBefore(code, "}", pos)) + 1;
+    }
+
+    #! the offset of the last occurrence of a character before an offset, -1 if there is none
+    /** <string>::rfind() takes a negative offset as one from the end of the string, so a search before offset 0 would
+        find the last occurrence in the whole text: a loop that goes back line by line would start again at the end of a
+        text that starts with a newline, and never end (qore#9691)
+    */
+    static int rfindBefore(string text, string c, int end) {
+        return end > 0 ? text.rfind(c, end - 1) : -1;
     }
 
     #! the blocks that enclose the offset, outermost first: [open, close]
@@ -1822,6 +1832,9 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             # this test has the forms that it finds in the sources of its samples
             "examples/test/qore/misc/debug-builtin-guards.qtest": True,
         };
+
+        #! the time limit for the scan of a sample of a few lines; it takes some milliseconds
+        const ScanLimit = 30s;
     }
 
     constructor() : QUnit::Test("DebugBuiltinGuards", "1.0") {
@@ -1833,6 +1846,7 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             \emptyNameSetAndSingleByteScan());
         addTestCase("Literal prefilter preserves non-dbg, mixed ml_dbg, UTF-8 and boundary semantics",
             \prefilterRegression());
+        addTestCase("A use at the start of a text is scanned in limited time", \startOfText());
         addTestCase("No test calls a debug-only builtin without a guard", \repoTests());
         set_return_value(main());
     }
@@ -2768,6 +2782,45 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         assertEq(1, unguarded.size(), "unguarded call after multi-byte UTF-8 content is detected");
         assertEq("dbg_x", unguarded[0].name);
         assertEq(4, unguarded[0].line);
+    }
+
+    #! Scans a text in a thread, so that a scan that does not end fails the test, and does not hang it
+    private list<string> scanLimited(string text) {
+        Queue result();
+        int tid = background sub () {
+            try {
+                DebugBuiltinFile f("t.qtest", text, "\\b(dbg_x)\\b");
+                result.push(map sprintf("%s:%d", $1.name, $1.line), f.unguarded());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push((ex.err + ": " + ex.desc,));
+            }
+        }();
+        try {
+            return result.get(ScanLimit) ?? ();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            cancel_thread(tid, "the scan did not end");
+            return ("the scan did not end",);
+        }
+    }
+
+    startOfText() {
+        # nothing but newlines before the first use: there is no text to search before it
+        string call = "call_function(\"dbg_x\");\n";
+        assertEq(("dbg_x:1",), scanLimited(call), "a name on the first line");
+        assertEq(("dbg_x:2",), scanLimited("\n" + call), "a name after an empty first line");
+        assertEq(("dbg_x:3",), scanLimited("\n\n" + call), "a name after two empty lines");
+        assertEq(("dbg_x:2", "dbg_x:3"), scanLimited("\n" + call + call), "two names after an empty first line");
+        assertEq(("dbg_x:1",), scanLimited("dbg_x();\nint i = 1;\n"), "a direct call at offset 0");
+        assertEq(("dbg_x:2",), scanLimited("\ndbg_x();\nint i = 1;\n"), "a direct call after an empty first line");
+
+        # the same text as source code in a string (the form of ir/BgCompileMortalTypes.qtest)
+        string source = "const Source = \"\ncall_function(\\\"dbg_x\\\");\n\";\n";
+        assertEq(("dbg_x:2",), scanLimited(source + "run(Source);\n"), "source code that starts with a newline");
+        assertEq((), scanLimited(source + "if (Option::HAVE_LIBRARY_DEBUGGING) {\n    run(Source);\n}\n"),
+            "source code that starts with a newline, read only under a guard");
     }
 
     prefilterRegression() {

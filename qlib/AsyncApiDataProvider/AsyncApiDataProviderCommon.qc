@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore AsyncApiDataProvider module definition
 
-/** AsyncApiDataProviderCommon.qc Copyright 2025 Qore Technologies, s.r.o.
+/** AsyncApiDataProviderCommon.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -47,7 +47,7 @@ public class AsyncApiDataProviderCommon inherits DataProvider::AbstractDataProvi
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (transport) {
-            transport.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(transport, logger);
         }
     }
 

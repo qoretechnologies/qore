@@ -49,6 +49,8 @@ string sub relay(code c, object value, hash<ExceptionInfo> ex) {
     constructor() : QUnit::Test("SandboxPublicationTest", "1.0", \ARGV) {
         addTestCase("a class of no module is not explained", \noModuleTest());
         addTestCase("a busy publication is not explained", \busyTest());
+        addTestCase("strict not-frozen refusals are not explained; post-mark race refusals keep the module explanation",
+            \strictPublicationRefusalTest());
         addTestCase("the class of a module outside of library code is explained", \outOfLibraryTest());
         addTestCase("a caller that a sandbox governs is not explained, one that only parse options restrict is",
             \restrictedCallerTest());
@@ -64,6 +66,49 @@ string sub relay(code c, object value, hash<ExceptionInfo> ex) {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         assertEq("returned", explain(newModuleObject(dir, "Q8245SpBusy"), ex));
+    }
+
+    strictPublicationRefusalTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = "Q9651SpStrict";
+        object value = newModuleObject(dir, mod);
+        string path = dir + DirSep + mod + ".qm";
+
+        # rc 14: strict pre-mark refusal for a held non-frozen object is left unchanged
+        hash<ExceptionInfo> rc14 = cast<hash<ExceptionInfo>>(Refusal + {
+            "desc": "cannot publish a value with an object of class 'Mutex' that is not frozen: nothing was marked "
+                "as shared",
+        });
+        assertEq("returned", explain(value, rc14), "rc 14 not-frozen refusal is not explained");
+
+        # rc 15: strict post-mark refusal for a held non-frozen object attached during publication is left unchanged
+        hash<ExceptionInfo> rc15 = cast<hash<ExceptionInfo>>(Refusal + {
+            "desc": "cannot publish a value with an object of class 'Mutex' that is not frozen: the value was changed "
+                "while it was published, and it reaches the object",
+        });
+        assertEq("returned", explain(value, rc15), "rc 15 post-mark not-frozen refusal is not explained");
+
+        # rc 16: strict post-mark race refusal (whose inner cause can be a class declared by restricted code) keeps
+        # the module explanation and remedy
+        hash<ExceptionInfo> rc16 = cast<hash<ExceptionInfo>>(Refusal + {
+            "desc": "cannot publish a value: the check of the value after the objects of the classes that the "
+                "publication freezes were marked as shared refused it (class 'Q9651SpStrict::C' declared by "
+                "restricted code); they stay marked as shared, but the value must not be published",
+        });
+        try {
+            SandboxPublication::explainRefusal(value, "thing", rc16);
+            fail("rc 16 race refusal was not explained");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(rc16.err, ex.err, "rc 16 error code kept");
+            assertEq(rc16.arg, ex.arg, "rc 16 arg kept");
+            assertTrue(ex.desc.find(rc16.desc + "; the thing's class is declared by module") == 0,
+                "rc 16 original description comes first: " + ex.desc);
+            assertTrue(ex.desc.find(sprintf("module %y (%s)", mod, path)) >= 0,
+                "rc 16 names module and file: " + ex.desc);
+            assertRegex("install the module in a directory of library code", ex.desc,
+                "rc 16 keeps module remedy");
+        }
     }
 
     outOfLibraryTest() {

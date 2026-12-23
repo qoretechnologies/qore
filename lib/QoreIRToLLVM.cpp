@@ -1721,17 +1721,33 @@ static bool qore_ir_fast_entry_args_allow_optional_scalar_guard(bool call_gives_
     return needs_guard;
 }
 
+//! Returns the facts of the argument \a i of a call: those that the lowering proved for it, if any (see
+//! QoreIRToLLVM::getLoweredNativeOperandFacts(), qore#9522), or else the operand's facts in the IR
+static const QoreIRValueFacts* qore_ir_call_operand_facts(const QoreIRFunction* ir_func,
+        const std::vector<QoreIRValue>& operands, int arg_start, int i,
+        const std::vector<QoreIRValueFacts>* lowered_facts) {
+    if (lowered_facts && static_cast<size_t>(i) < lowered_facts->size()
+            && (*lowered_facts)[static_cast<size_t>(i)].assigned_state == QoreIRAssignedState::Assigned) {
+        return &(*lowered_facts)[static_cast<size_t>(i)];
+    }
+    return ir_func->getValueFacts(operands[arg_start + i]);
+}
+
 //! Returns true if a call can pass its operands to the fast entry of \a variant without binding them
 /** With \a native_guard_args (a JIT method call, qore#8255), an operand whose type does not fit an int, float or bool
     parameter that rejects NOTHING is accepted and set there: the call checks it for the exact type of its native
     parameter when it runs (emitFastEntryNativeTypeGuard()) and takes the runtime path, which binds it, for a value that
     does not have it; the parsed types of the arguments then do not refuse the call, as every operand is checked here
+
+    With \a lowered_facts, the facts that the lowering proved for an argument from its native representation take the
+    place of the operand's facts in the IR (QoreIRToLLVM::getLoweredNativeOperandFacts(), qore#9522)
 */
 static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction* ir_func, const std::vector<QoreIRValue>& operands,
         int arg_start, int nargs, bool allow_relaxed_binding = false,
-        std::vector<bool>* native_guard_args = nullptr) {
+        std::vector<bool>* native_guard_args = nullptr,
+        const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) {
     if (native_guard_args) {
         native_guard_args->assign(nargs > 0 ? nargs : 0, false);
     }
@@ -1803,7 +1819,7 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
             relaxed_binding = allow_relaxed_binding;
             continue;
         }
-        const QoreIRValueFacts* facts = ir_func->getValueFacts(operands[arg_start + i]);
+        const QoreIRValueFacts* facts = qore_ir_call_operand_facts(ir_func, operands, arg_start, i, lowered_facts);
         // an int, float or bool parameter that rejects NOTHING takes an operand of any other type with the check of
         // its exact type when the call runs (qore#8255)
         bool native_guardable = native_guard_args && !QoreTypeInfo::parseAcceptsReturns(param_ti, NT_NOTHING)
@@ -1859,11 +1875,16 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
     return !relaxed_parsed_types || relaxed_binding;
 }
 
+//! Returns true if a call of a closure can pass its operands to the closure's native code with the kinds given
+/** With \a lowered_facts, the facts that the lowering proved for an argument from its native representation take the
+    place of the operand's facts in the IR (QoreIRToLLVM::getLoweredNativeOperandFacts(), qore#9522)
+*/
 static bool qore_ir_native_closure_call_eligible(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction* ir_func, const std::vector<QoreIRValue>& operands,
         int arg_start, int nargs,
-        const std::vector<BatchCalleeParamKind>& param_kinds) {
+        const std::vector<BatchCalleeParamKind>& param_kinds,
+        const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) {
     // the native code of a closure takes a reference of its own to each argument; whether a parameter of the closure
     // takes its argument over is known only from its IR, which the AOT compiler does not cache for a closure: a call
     // that gives the closure an argument is made by the consume path then (issue #6262)
@@ -1874,7 +1895,7 @@ static bool qore_ir_native_closure_call_eligible(bool call_gives_args,
         }
     }
     if (!qore_ir_fast_entry_operands_need_no_binding(call_gives_args, variant, expr, ir_func,
-            operands, arg_start, nargs)) {
+            operands, arg_start, nargs, false, nullptr, lowered_facts)) {
         return false;
     }
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
@@ -1890,8 +1911,7 @@ static bool qore_ir_native_closure_call_eligible(bool call_gives_args,
             return false;
         }
         BatchCalleeParamKind kind = param_kinds[static_cast<size_t>(i)];
-        const QoreIRValueFacts* facts = ir_func->getValueFacts(
-            operands[arg_start + i]);
+        const QoreIRValueFacts* facts = qore_ir_call_operand_facts(ir_func, operands, arg_start, i, lowered_facts);
         const LocalVar* param = sig->lv[static_cast<unsigned>(i)];
         const QoreTypeInfo* param_type = param ? param->getTypeInfo() : nullptr;
         bool rejects_nothing = QoreTypeInfo::hasType(param_type)
@@ -14097,6 +14117,55 @@ bool QoreIRToLLVM::callRefEntryCallEligible(const QoreIRInstruction* inst) const
     // the call in either case
     return aot_mode && !inst->operands.empty()
         && inst->operands.size() - 1 <= QORE_AOT_CALLREF_MAX_PARAMS && !disabled_env.get();
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::getLoweredNativeOperandFacts(const QoreIRInstruction* inst, int arg_start,
+        std::vector<QoreIRValueFacts>& facts) const {
+    facts.clear();
+    if (arg_start < 0 || static_cast<size_t>(arg_start) >= inst->operands.size()
+            || QORE_ENV_IS_SET("QORE_DISABLE_LOWERED_NATIVE_OPERAND_FACTS")) {
+        return;
+    }
+    facts.resize(inst->operands.size() - static_cast<size_t>(arg_start));
+    for (size_t i = 0; i < facts.size(); ++i) {
+        uint32_t id = inst->operands[static_cast<size_t>(arg_start) + i].id;
+        // a NaN-boxed value, a native value read from a boxed element and a value with a cleanup slot have no facts
+        // here (as for emitScalarCallRefEntryCall()):
+        // - a native element of a typed list (ListGetInt, ListGetFloat) can be an argument of a closure called where
+        //   it is created (ex: in a select or foldl operator), not of a stored closure: an argument other than a
+        //   local or a constant makes a call through a local pin its target, which ends the fusion; the read
+        //   converts an element that is NOTHING to a native zero, while boxValue() gives the generic call the element
+        //   itself (native_boxed_sources), so the exclusion keeps such a call where it binds the element; the
+        //   language refuses NOTHING as the element of a typed list (an assignment past its end, delete, remove,
+        //   cast<>() and an append raise RUNTIME-TYPE-ERROR), but this rule does not depend on that
+        // - a value with a cleanup slot (the result of a call or of an assignment that the frame releases) that
+        //   reaches the call is NaN-boxed, and an iterator's slot holds a pointer, not a scalar
+        if (nanboxed_values.count(id) || native_boxed_sources.count(id) || invoke_alloca_map.count(id)) {
+            continue;
+        }
+        auto it = values.find(id);
+        if (it == values.end() || !it->second) {
+            continue;
+        }
+        llvm::Type* type = it->second->getType();
+        QoreIRValueFacts& f = facts[i];
+        if (type == i64_type) {
+            f.type_info = bigIntTypeInfo;
+            f.representation = QoreIRValueRepresentation::NativeInt;
+        } else if (type == double_type) {
+            f.type_info = floatTypeInfo;
+            f.representation = QoreIRValueRepresentation::NativeFloat;
+        } else if (type == i1_type) {
+            f.type_info = boolTypeInfo;
+            f.representation = QoreIRValueRepresentation::NativeBool;
+        } else {
+            continue;
+        }
+        f.assigned_state = QoreIRAssignedState::Assigned;
+        f.never_nothing = true;
+        f.ownership = QoreIRValueOwnership::ReferenceFree;
+    }
 }
 
 // documented in QoreIRToLLVM.h
@@ -43030,12 +43099,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 auto callee = findBatchCallee(immediate_variant);
                 const auto* closure_call = static_cast<const QoreIRExprInstruction*>(inst);
                 int native_nargs = static_cast<int>(inst->operands.size()) - 1;
+                // the arguments that the lowering has in their native representation are proven, also where the
+                // call's operand facts are not (qore#9522)
+                std::vector<QoreIRValueFacts> lowered_facts;
+                getLoweredNativeOperandFacts(inst, 1, lowered_facts);
                 if (callee != batch_callees->end()
                         && !batchCalleeNeedsProgramEntry(callee->second)
                         && callee->second.approach_b_eligible
                         && qore_ir_native_closure_call_eligible(call_gives_args, immediate_variant,
                             closure_call->expr, current_ir_func, inst->operands,
-                            1, native_nargs, callee->second.param_kinds)) {
+                            1, native_nargs, callee->second.param_kinds, &lowered_facts)) {
                     llvm::Function* fast_fn = module.getFunction(callee->second.fast_name);
                     if (fast_fn) {
                         std::vector<llvm::Value*> raw_args;
@@ -43067,6 +43140,27 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             boxed_args.push_back(kind == BatchCalleeParamKind::Boxed
                                 ? boxValue(arg, inst->operands[1 + i].id) : nullptr);
                         }
+                        // the temporary arguments that the call consumes are released in the closure's frame, as
+                        // the AST interpreter's call releases them (issue #6063), on either path below
+                        bool has_arg_cleanups = false;
+                        llvm::Value* arg_cleanups = buildArgCleanupArray(inst, 1, llvm_func, native_nargs,
+                            has_arg_cleanups);
+                        // the fast entry gives the closure's locals slots of their own and makes no block events,
+                        // and it ignores the debugger's flow requests: while a debugger is attached (to any Program:
+                        // the same check as for a static method's fast entry, emitJitDebuggerGuardedStaticCall()),
+                        // the call is made by the generic helper, which calls the closure through the call path
+                        // while a debugger is attached to the closure's Program (qore_rt_debugger_attached() in
+                        // qore_rt_call_immediate_closure_impl()), as it is checked at each call there; a debugger
+                        // can be attached while the caller runs (qore#9522)
+                        llvm::BasicBlock* closure_fast_bb = llvm::BasicBlock::Create(ctx,
+                            "jit_closure_no_debugger_call", llvm_func);
+                        llvm::BasicBlock* closure_debugger_bb = llvm::BasicBlock::Create(ctx,
+                            "jit_closure_debugger_call", llvm_func);
+                        llvm::BasicBlock* closure_merge_bb = llvm::BasicBlock::Create(ctx,
+                            "jit_closure_debugger_call_merge", llvm_func);
+                        builder->CreateCondBr(qore_llvm_emit_no_debugger_attached(*builder, module),
+                            closure_fast_bb, closure_debugger_bb, llvm::MDBuilder(ctx).createBranchWeights(999, 1));
+                        builder->SetInsertPoint(closure_fast_bb);
                         for (unsigned i = 0; i < callee->second.num_params; ++i) {
                             if (i && !(i % 100)
                                     && qore_check_cancel(nullptr,
@@ -43145,12 +43239,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             capture_cleanups.push_back(capture_cleanup);
                         }
                         call_args.push_back(xsink_arg);
-                        // the temporary arguments that the call consumes are released in the closure's frame, as
-                        // the AST interpreter's call releases them (issue #6063)
-                        bool has_arg_cleanups = false;
-                        llvm::Value* arg_cleanups = buildArgCleanupArray(inst, 1, llvm_func, native_nargs,
-                            has_arg_cleanups);
-                        llvm::Value* result = emitNativeCall(fast_fn, call_args, immediate_variant, module,
+                        llvm::Value* fast_result = emitNativeCall(fast_fn, call_args, immediate_variant, module,
                             llvm_func, "jit_native_closure_result", has_arg_cleanups ? arg_cleanups : nullptr,
                             native_nargs);
                         auto decref = module.getOrInsertFunction("qore_rt_decref",
@@ -43164,6 +43253,74 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 cleanup);
                             builder->CreateCall(decref, {captured, xsink_arg});
                         }
+                        builder->CreateBr(closure_merge_bb);
+                        closure_fast_bb = builder->GetInsertBlock();
+
+                        // with a debugger attached: the generic helper (the call of the closure before qore#9522), with
+                        // the arguments boxed
+                        builder->SetInsertPoint(closure_debugger_bb);
+                        // the fast entry's variant is the closure's
+                        assert(immediate_closure_node);
+                        llvm::Value* debugger_args = native_nargs
+                            ? allocCallArray(llvm_func, static_cast<unsigned>(native_nargs))
+                            : llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(ctx));
+                        for (int i = 0; i < native_nargs; ++i) {
+                            if (i && !(i % 100)
+                                    && qore_check_cancel(nullptr,
+                                        "LLVM JIT closure debugger call argument boxing")) {
+                                error = "cancelled during LLVM JIT closure debugger call argument boxing";
+                                return false;
+                            }
+                            llvm::Value* boxed = boxed_args[static_cast<size_t>(i)]
+                                ? boxed_args[static_cast<size_t>(i)]
+                                : boxValue(raw_args[static_cast<size_t>(i)], raw_arg_ids[static_cast<size_t>(i)]);
+                            builder->CreateStore(boxed, builder->CreateGEP(i64_type, debugger_args,
+                                llvm::ConstantInt::get(i32_type, i)));
+                        }
+                        llvm::Value* closure_ptr = builder->CreateIntToPtr(
+                            llvm::ConstantInt::get(i64_type,
+                                reinterpret_cast<uint64_t>(immediate_closure_node)), ptr_type);
+                        llvm::Value* nargs_val = llvm::ConstantInt::get(i32_type, native_nargs);
+                        llvm::Value* debugger_result;
+                        if (has_arg_cleanups) {
+                            // the call releases the arguments given to it in the callee's frame (issue #5882)
+                            auto ft = llvm::FunctionType::get(i64_type,
+                                {ptr_type, ptr_type, ptr_type, i32_type, ptr_type}, false);
+                            debugger_result = emitMaybeInvoke(
+                                module.getOrInsertFunction("qore_rt_call_immediate_closure_consume_args", ft),
+                                module.getOrInsertFunction("qore_rt_call_immediate_closure_consume_args_throwing",
+                                    ft),
+                                {closure_ptr, debugger_args, arg_cleanups, nargs_val, xsink_arg},
+                                module, llvm_func, inst);
+                        } else {
+                            auto ft = llvm::FunctionType::get(i64_type,
+                                {ptr_type, ptr_type, i32_type, ptr_type}, false);
+                            debugger_result = emitMaybeInvoke(
+                                module.getOrInsertFunction("qore_rt_call_immediate_closure", ft),
+                                module.getOrInsertFunction("qore_rt_call_immediate_closure_throwing", ft),
+                                {closure_ptr, debugger_args, nargs_val, xsink_arg},
+                                module, llvm_func, inst);
+                        }
+                        // taken only while a debugger is attached: cold, so that the registers of the code go to the
+                        // other path
+                        if (auto* debugger_call = llvm::dyn_cast<llvm::CallBase>(debugger_result)) {
+                            debugger_call->addFnAttr(llvm::Attribute::Cold);
+                        }
+                        debugger_result = emitFallbackResultToFastReturnKind(module, callee->second,
+                            debugger_result);
+                        builder->CreateBr(closure_merge_bb);
+                        closure_debugger_bb = builder->GetInsertBlock();
+
+                        builder->SetInsertPoint(closure_merge_bb);
+                        if (debugger_result->getType() != fast_result->getType()) {
+                            error = "internal error: the result of a closure call made with a debugger attached "
+                                "does not have the type of the closure's fast entry's result";
+                            return false;
+                        }
+                        llvm::PHINode* result = builder->CreatePHI(fast_result->getType(), 2,
+                            "jit_closure_call_result");
+                        result->addIncoming(fast_result, closure_fast_bb);
+                        result->addIncoming(debugger_result, closure_debugger_bb);
                         values[inst->result.id] = result;
                         if (callee->second.return_kind == BatchCalleeReturnKind::Boxed) {
                             nanboxed_values.insert(inst->result.id);
@@ -43256,11 +43413,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         }
                     }
                 }
+                // the arguments that the lowering has in their native representation are proven, also where the
+                // call's operand facts are not, as in a loop whose locals the call can write (qore#9522)
+                std::vector<QoreIRValueFacts> lowered_facts;
+                getLoweredNativeOperandFacts(inst, 1, lowered_facts);
                 if (closure && !closure->isInMethod()
                         && captures_supported && variant
                         && qore_ir_native_closure_call_eligible(call_gives_args, variant,
                             closure_call->expr, current_ir_func, inst->operands,
-                            1, native_nargs, closure_param_kinds)) {
+                            1, native_nargs, closure_param_kinds, &lowered_facts)) {
                     QoreValue expr_val = create->expr;
                     uint64_t expr_bits;
                     std::memcpy(&expr_bits, &expr_val, sizeof(expr_bits));

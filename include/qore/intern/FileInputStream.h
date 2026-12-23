@@ -49,11 +49,12 @@ class FileInputStream : public InputStream {
 public:
     DLLLOCAL FileInputStream(const QoreStringNode* fileName, int64 timeout, int flags, ExceptionSink* xsink)
             : timeout(timeout) {
+        TempEncodingHelper npath(fileName, QCS_DEFAULT, xsink);
         // a path with a NUL character would be cut at the NUL character by the operating system
-        if (q_check_path(*fileName, "FILE-OPEN2-ERROR", xsink)) {
+        if (*xsink || q_check_path(**npath, "FILE-OPEN2-ERROR", xsink)) {
             return;
         }
-        f.open2(xsink, fileName->c_str(), O_RDONLY | flags);
+        f.open2(xsink, npath->c_str(), O_RDONLY | flags);
     }
 
     DLLLOCAL FileInputStream(int fd) : timeout(-1) {

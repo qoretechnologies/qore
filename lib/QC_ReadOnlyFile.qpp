@@ -272,7 +272,8 @@ ReadOnlyFile f("/tmp/my-file.txt", "iso-8859-1");
     @since %Qore 3.0 the \a encoding_errors parameter
  */
 ReadOnlyFile::constructor(string path, *string encoding, *string encoding_errors) [flags=NAMED_ARGS] {
-    if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "READONLYFILE-OPEN-ERROR", xsink)) {
         return;
     }
     qore_encoding_errors_t ee;
@@ -289,10 +290,10 @@ ReadOnlyFile::constructor(string path, *string encoding, *string encoding_errors
         return;
     }
 
-    if (qore_file_ops(f).openCheckAccess(xsink, path->c_str(), O_RDONLY, 0, qe)) {
+    if (qore_file_ops(f).openCheckAccess(xsink, npath->c_str(), O_RDONLY, 0, qe)) {
         if (!*xsink) {
             xsink->raiseErrnoException("READONLYFILE-OPEN-ERROR", errno, "cannot open '%s'",
-                qore_msg_path(*path).c_str());
+                qore_msg_path(**npath).c_str());
         }
         return;
     }
@@ -365,14 +366,15 @@ nothing ReadOnlyFile::open(string path, *string encoding) [flags=NAMED_ARGS] {
         || check_system_object_attach(self, "ReadOnlyFile::open", xsink))
         return QoreValue();
 
-    if (q_check_path(*path, "READONLYFILE-OPEN-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "READONLYFILE-OPEN-ERROR", xsink)) {
         return QoreValue();
     }
 
     const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
-    if (qore_file_ops(f).openCheckAccess(xsink, path->c_str(), O_RDONLY, 0, qe) && !*xsink) {
+    if (qore_file_ops(f).openCheckAccess(xsink, npath->c_str(), O_RDONLY, 0, qe) && !*xsink) {
         xsink->raiseErrnoException("READONLYFILE-OPEN-ERROR", errno, "cannot open '%s'",
-            qore_msg_path(*path).c_str());
+            qore_msg_path(**npath).c_str());
     }
 }
 
@@ -1473,13 +1475,14 @@ static string ReadOnlyFile::readTextFile(string path, *string encoding, int max_
     }
     const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : QCS_DEFAULT;
 
-    if (q_check_path(*path, "FILE-OPEN2-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "FILE-OPEN2-ERROR", xsink)) {
         return QoreValue();
     }
 
     QoreFile qf;
 
-    if (qf.open2(xsink, path->c_str(), O_RDONLY, 0777, qe)) {
+    if (qf.open2(xsink, npath->c_str(), O_RDONLY, 0777, qe)) {
         return QoreValue();
     }
 
@@ -1510,13 +1513,14 @@ binary data = File::readBinaryFile(path);
     - %Qore 0.9.3 added the \a max_file_len parameter
 */
 static binary ReadOnlyFile::readBinaryFile(string path, int max_file_len = -1) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-    if (q_check_path(*path, "FILE-OPEN2-ERROR", xsink)) {
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink || q_check_path(**npath, "FILE-OPEN2-ERROR", xsink)) {
         return QoreValue();
     }
 
     QoreFile qf;
 
-    if (qf.open2(xsink, path->c_str())) {
+    if (qf.open2(xsink, npath->c_str())) {
         return QoreValue();
     }
 
@@ -1547,7 +1551,8 @@ int mode = ReadOnlyFile::stat(path)[2];
     @since %Qore 0.8.13 this method was moved from the @ref Qore::File "File" class (where it is still available due to public inheritance)
  */
 static list<auto> ReadOnlyFile::stat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path, "FILE-STAT-ERROR", xsink) || check_static_stat_policy(*path, xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "FILE-STAT-ERROR", xsink) || check_static_stat_policy(**npath, xsink)) {
       return QoreValue();
    }
    struct stat sbuf;
@@ -1555,13 +1560,13 @@ static list<auto> ReadOnlyFile::stat(string path) [flags=NAMED_ARGS;dom=FILESYST
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
       // the status of the path checked, pinned against a concurrent change (qore#7518)
-      if (q_sandbox_pinned_stat(*smh.get(), path->c_str(), true, sbuf, xsink)) {
+      if (q_sandbox_pinned_stat(*smh.get(), npath->c_str(), true, sbuf, xsink)) {
          return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-STAT-ERROR", errno, "stat() command failed");
       }
       return stat_to_list(sbuf);
    }
 #endif
-   if (stat(path->c_str(), &sbuf))
+   if (stat(npath->c_str(), &sbuf))
       return xsink->raiseErrnoException("FILE-STAT-ERROR", errno, "stat() command failed");
 
    return stat_to_list(sbuf);
@@ -1591,7 +1596,8 @@ int mode = ReadOnlyFile::lstat(path)[2];
     @since %Qore 0.8.13 this method was moved from the @ref Qore::File "File" class (where it is still available due to public inheritance)
  */
 static list<auto> ReadOnlyFile::lstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path, "FILE-LSTAT-ERROR", xsink) || check_static_stat_policy(*path, xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "FILE-LSTAT-ERROR", xsink) || check_static_stat_policy(**npath, xsink)) {
       return QoreValue();
    }
    struct stat sbuf;
@@ -1599,16 +1605,16 @@ static list<auto> ReadOnlyFile::lstat(string path) [flags=NAMED_ARGS;dom=FILESYS
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
       // the status of the path checked, pinned against a concurrent change (qore#7518)
-      if (q_sandbox_pinned_stat(*smh.get(), path->c_str(), false, sbuf, xsink)) {
+      if (q_sandbox_pinned_stat(*smh.get(), npath->c_str(), false, sbuf, xsink)) {
          return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-LSTAT-ERROR", errno, "lstat() command failed");
       }
       return stat_to_list(sbuf);
    }
 #endif
 #ifdef HAVE_LSTAT
-   if (lstat(path->c_str(), &sbuf))
+   if (lstat(npath->c_str(), &sbuf))
 #else
-   if (stat(path->c_str(), &sbuf))
+   if (stat(npath->c_str(), &sbuf))
 #endif
       return xsink->raiseErrnoException("FILE-LSTAT-ERROR", errno, "lstat() command failed");
 
@@ -1638,7 +1644,8 @@ hash<StatInfo> h = ReadOnlyFile::hstat(path);
     @since %Qore 0.8.13 this method was moved from the @ref Qore::File "File" class (where it is still available due to public inheritance)
  */
 static hash<StatInfo> ReadOnlyFile::hstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path, "FILE-HSTAT-ERROR", xsink) || check_static_stat_policy(*path, xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "FILE-HSTAT-ERROR", xsink) || check_static_stat_policy(**npath, xsink)) {
       return QoreValue();
    }
    struct stat sbuf;
@@ -1646,13 +1653,13 @@ static hash<StatInfo> ReadOnlyFile::hstat(string path) [flags=NAMED_ARGS;dom=FIL
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
       // the status of the path checked, pinned against a concurrent change (qore#7518)
-      if (q_sandbox_pinned_stat(*smh.get(), path->c_str(), true, sbuf, xsink)) {
+      if (q_sandbox_pinned_stat(*smh.get(), npath->c_str(), true, sbuf, xsink)) {
          return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-HSTAT-ERROR", errno, "stat() command failed");
       }
       return stat_to_hash(sbuf);
    }
 #endif
-   if (stat(path->c_str(), &sbuf))
+   if (stat(npath->c_str(), &sbuf))
       return xsink->raiseErrnoException("FILE-HSTAT-ERROR", errno, "stat() command failed");
 
    return stat_to_hash(sbuf);
@@ -1682,7 +1689,8 @@ hash<StatInfo> h = ReadOnlyFile::hstat(path);
     @since %Qore 0.8.13 this method was moved from the @ref Qore::File "File" class (where it is still available due to public inheritance)
  */
 static hash<StatInfo> ReadOnlyFile::hlstat(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
-   if (q_check_path(*path, "FILE-HLSTAT-ERROR", xsink) || check_static_stat_policy(*path, xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "FILE-HLSTAT-ERROR", xsink) || check_static_stat_policy(**npath, xsink)) {
       return QoreValue();
    }
    struct stat sbuf;
@@ -1690,16 +1698,16 @@ static hash<StatInfo> ReadOnlyFile::hlstat(string path) [flags=NAMED_ARGS;dom=FI
    QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
    if (smh) {
       // the status of the path checked, pinned against a concurrent change (qore#7518)
-      if (q_sandbox_pinned_stat(*smh.get(), path->c_str(), false, sbuf, xsink)) {
+      if (q_sandbox_pinned_stat(*smh.get(), npath->c_str(), false, sbuf, xsink)) {
          return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-HLSTAT-ERROR", errno, "lstat() command failed");
       }
       return stat_to_hash(sbuf);
    }
 #endif
 #ifdef HAVE_LSTAT
-   if (lstat(path->c_str(), &sbuf))
+   if (lstat(npath->c_str(), &sbuf))
 #else
-   if (stat(path->c_str(), &sbuf))
+   if (stat(npath->c_str(), &sbuf))
 #endif
       return xsink->raiseErrnoException("FILE-HLSTAT-ERROR", errno, "lstat() command failed");
 
@@ -1730,7 +1738,8 @@ hash<FilesystemInfo> h = ReadOnlyFile::statvfs(path);
  */
 static hash<FilesystemInfo> ReadOnlyFile::statvfs(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #ifdef Q_HAVE_STATVFS
-   if (q_check_path(*path, "FILE-STATVFS-ERROR", xsink) || check_static_stat_policy(*path, xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "FILE-STATVFS-ERROR", xsink) || check_static_stat_policy(**npath, xsink)) {
       return QoreValue();
    }
    struct statvfs vfs;
@@ -1739,7 +1748,7 @@ static hash<FilesystemInfo> ReadOnlyFile::statvfs(string path) [flags=NAMED_ARGS
       QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
       if (smh) {
          // the file system of the path checked, pinned against a concurrent change (qore#7518)
-         if (q_sandbox_pinned_statvfs(*smh.get(), path->c_str(), vfs, xsink)) {
+         if (q_sandbox_pinned_statvfs(*smh.get(), npath->c_str(), vfs, xsink)) {
             return *xsink ? QoreValue() : xsink->raiseErrnoException("FILE-STATVFS-ERROR", errno,
                "statvfs() call failed");
          }
@@ -1747,7 +1756,7 @@ static hash<FilesystemInfo> ReadOnlyFile::statvfs(string path) [flags=NAMED_ARGS
       }
    }
 #endif
-   if (statvfs(path->c_str(), &vfs))
+   if (statvfs(npath->c_str(), &vfs))
       return xsink->raiseErrnoException("FILE-STATVFS-ERROR", errno, "statvfs() call failed");
 
    return statvfs_to_hash(vfs);

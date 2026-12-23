@@ -164,15 +164,27 @@ class PathNulTest inherits QUnit::Test {
             assertEq("path \"" + strmul("x", 64) + "...\" contains a NUL character at byte offset 100; paths cannot "
                 "contain NUL characters", ex.desc, "a long path is cut after 64 characters");
         }
+        # an ISO-8859-1 path is converted to the default encoding first (#9474), so in UTF-8 it is valid UTF-8
+        if (get_default_encoding() == "UTF-8") {
+            string latin1 = binary_to_string(<e974e9002e747874>, "ISO-8859-1");
+            try {
+                ReadOnlyFile::readTextFile(latin1);
+                assertTrue(False, "ISO-8859-1 path: an exception is raised");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FILE-OPEN2-ERROR", ex.err);
+                assertEq("path \"été\\x00.txt\" contains a NUL character at byte offset 5; paths cannot contain "
+                    "NUL characters", ex.desc, "ISO-8859-1 path is converted to UTF-8 before NUL check");
+            }
+        }
         # the bytes of a path that is not valid UTF-8 are escaped, so that the description is valid UTF-8
-        string latin1 = binary_to_string(<e974e9002e747874>, "ISO-8859-1");
+        string bad_utf8 = binary_to_string(<e974e9002e747874>, "UTF-8");
         try {
-            ReadOnlyFile::readTextFile(latin1);
-            assertTrue(False, "ISO-8859-1 path: an exception is raised");
+            ReadOnlyFile::readTextFile(bad_utf8);
+            assertTrue(False, "invalid UTF-8 path: an exception is raised");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("FILE-OPEN2-ERROR", ex.err);
             assertEq("path \"\\xe9t\\xe9\\x00.txt\" contains a NUL character at byte offset 3; paths cannot contain "
-                "NUL characters", ex.desc, "the bytes that are not ASCII are escaped");
+                "NUL characters", ex.desc, "the bytes that are not valid UTF-8 are escaped");
         }
         # a path without a NUL character is not affected
         assertEq(Content, ReadOnlyFile::readTextFile(real), "the file without the NUL character is read");

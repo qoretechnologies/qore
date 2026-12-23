@@ -110,7 +110,7 @@ public class BigCommerceDataProviderBase inherits DataProvider::AbstractDataProv
 
     #! Sets the logger for the data provider
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     # ========== V3 API Helpers ==========

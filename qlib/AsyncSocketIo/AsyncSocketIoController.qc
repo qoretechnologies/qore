@@ -835,7 +835,9 @@ class GlobalAsyncIoControllerHolder {
     private:internal static AsyncSocketIoController create() {
         AsyncSocketIoController ctrl();
         if (SandboxManager::createsSharedObjects()) {
-            SandboxManager::shareObject(ctrl);
+            # this class's code vouches for no member of the controller, which is not of this class: a check of a
+            # published value that reaches it reads all of its members (qore#8992)
+            SandboxManager::shareObject(ctrl, False);
         }
         return ctrl;
     }

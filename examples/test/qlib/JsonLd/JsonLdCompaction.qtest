@@ -24,6 +24,8 @@ class JsonLdCompactionTest inherits QUnit::Test {
         addTestCase("compact graph test", \compactGraphTest());
         addTestCase("compact index container test", \compactIndexContainerTest());
         addTestCase("compact language container test", \compactLanguageContainerTest());
+        addTestCase("compact language container among other terms test",
+            \compactLanguageContainerAmongTermsTest());
         addTestCase("compact set container test", \compactSetContainerTest());
         addTestCase("round trip expand-compact test", \roundTripTest());
         addTestCase("compact id value test", \compactIdValueTest());
@@ -251,6 +253,49 @@ class JsonLdCompactionTest inherits QUnit::Test {
         assertEq(NT_HASH, result."name".typeCode());
         assertEq("Jane", result."name"."en");
         assertEq("Jana", result."name"."de");
+    }
+
+    # the values of one property that select several terms: a term with a language container is compacted, and so is
+    # every term selected after it
+    private compactLanguageContainerAmongTermsTest() {
+        string xsd = "http://www.w3.org/2001/XMLSchema#";
+        hash<auto> ctx_def = {
+            "label_int": {"@id": "http://example.org/label", "@type": xsd + "integer"},
+            "label_lang": {"@id": "http://example.org/label", "@container": "@language"},
+            "label_str": {"@id": "http://example.org/label", "@type": xsd + "string"},
+        };
+
+        # the language term in the middle
+        auto expanded = ({
+            "@id": "http://example.org/item",
+            "http://example.org/label": (
+                {"@value": "42", "@type": xsd + "integer"},
+                {"@value": "hello", "@language": "en"},
+                {"@value": "world", "@type": xsd + "string"},
+            ),
+        },);
+        hash<auto> result = doCompact(expanded, ctx_def);
+        assertEq("http://example.org/item", result."@id");
+        assertEq("42", result.label_int);
+        assertEq({"en": "hello"}, result.label_lang);
+        assertEq("world", result.label_str);
+        assertEq(("@id", "label_int", "label_lang", "label_str"), sort(keys result));
+
+        # the language term first
+        expanded = ({
+            "@id": "http://example.org/item",
+            "http://example.org/label": (
+                {"@value": "hello", "@language": "en"},
+                {"@value": "hallo", "@language": "de"},
+                {"@value": "42", "@type": xsd + "integer"},
+                {"@value": "world", "@type": xsd + "string"},
+            ),
+        },);
+        result = doCompact(expanded, ctx_def);
+        assertEq({"en": "hello", "de": "hallo"}, result.label_lang);
+        assertEq("42", result.label_int);
+        assertEq("world", result.label_str);
+        assertEq(("@id", "label_int", "label_lang", "label_str"), sort(keys result));
     }
 
     private compactSetContainerTest() {

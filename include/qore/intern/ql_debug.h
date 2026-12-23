@@ -392,6 +392,15 @@ DLLLOCAL extern std::atomic<int> qore_dbg_quic_idle_waiters;
 */
 DLLLOCAL void qore_dbg_quic_notify_idle_waiters();
 
+//! the number of threads waiting in dbg_quic_wait_stream_written(); a QUIC session wakes them only while it is not 0
+DLLLOCAL extern std::atomic<int> qore_dbg_quic_written_waiters;
+
+//! wakes the threads waiting in dbg_quic_wait_stream_written(); called by a QUIC session when ngtcp2 has written
+//! content of a handler-pushed response body (qore#9650)
+/** Takes only the lock of the waiters, so that a session can call it with its own lock held
+*/
+DLLLOCAL void qore_dbg_quic_notify_written_waiters();
+
 class QuicSession;
 
 //! records a QUIC session, so that dbg_quic_wait_idle() can find it by its ID (issue #7354), and
@@ -453,6 +462,17 @@ DLLLOCAL void qore_dbg_note_is_http2_poll();
 //! dbg_h2_fail_rst_submits() makes fail (qore#7280)
 DLLLOCAL bool qore_dbg_h2_take_rst_submit_failure();
 
+//! Sets the offset of the clock of the send-rate and stall bounds of HTTP/2 connections from the monotonic clock in
+//! milliseconds; see Http2Session::sendRateNowMs() (qore#9520)
+DLLLOCAL void qore_dbg_set_http2_send_rate_clock_offset(int64 offset_ms);
+
+//! Returns the number of checks of the bounds of HTTP/2 connections done in the process so far (qore#9520)
+DLLLOCAL int64 qore_dbg_http2_bound_checks();
+
+//! Waits until the checks of the bounds of HTTP/2 connections done in the process reach the given count; false if the
+//! wait timed out (qore#9520)
+DLLLOCAL bool qore_dbg_wait_http2_bound_checks(int64 count, int64 timeout_ms);
+
 //! Returns the bytes of progress that dbg_quic_simulate_stream_progress() adds to the acknowledged byte count of a
 //! stream for this read of the count (0 when no progress is simulated for the stream)
 DLLLOCAL int64_t qore_dbg_quic_simulated_stream_progress(int64_t stream_id);
@@ -490,6 +510,9 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2];
 DLLLOCAL extern std::atomic<bool> qore_dbg_h2_default_connection_window;
 //! Use equally small connection and request-stream windows for new QUIC clients in receive-credit tests.
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_small_client_stream_window;
+//! the stall timeout in ms of the bounds that QUIC server sessions set from now on, 0 for the one given; see
+//! dbg_quic_stall_timeout() (qore#9520)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stall_timeout_ms;
 //! the next QuicSession::cancelStream() in the process resets only the sending side of its stream, with H3_NO_ERROR
 //! (RESET_STREAM without STOP_SENDING; issue #8105); see dbg_quic_next_cancel_resets_send_no_error()
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error;
@@ -893,6 +916,15 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a request of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a
     //! request that makes one; qore#9509)
     ConnMgr,
+    //! HTTPClient::resetConnMgr() is about to call detachConnMgr() (with the client's lock held and before taking
+    //! conn_mgr_lock; qore#9663)
+    ResetConnMgrBeforeDetach,
+    //! a poll operation of an HTTPClient found its client connected and is about to run the code of its phase (the thread
+    //! that drives the operation, with the operation's lock held; qore#9663)
+    PollChecked,
+    //! a poll operation of an HTTPClient is about to follow a redirect, with a reference to its client (the thread that
+    //! drives the operation, with the operation's lock held; qore#9663)
+    PollRedirect,
     //! the number of hold points
     Count,
 };

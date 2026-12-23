@@ -74,6 +74,12 @@ class QoreSSLPrivateKey;
 DLLLOCAL void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSLCertificate* cert,
     QoreSSLPrivateKey* key, const QoreListNode* origins, ExceptionSink* xsink);
 DLLLOCAL void qore_httpclient_set_connection_path(QoreHttpClientObject& client, const char* path, ExceptionSink* xsink);
+
+//! returns a copy of the default path of the client, or nullptr if it has none, taken under the client's lock (qore#9516)
+DLLLOCAL QoreStringNode* qore_httpclient_get_default_path(const QoreHttpClientObject& client);
+
+//! returns a copy of the connection path of the client (the default path if none is set), or nullptr if there is none, taken under the client's lock (qore#9516)
+DLLLOCAL QoreStringNode* qore_httpclient_get_connection_path(const QoreHttpClientObject& client);
 DLLLOCAL void qore_httpclient_set_secure(QoreHttpClientObject& client, bool secure, ExceptionSink* xsink);
 
 //! The case-insensitive regular expression matching the names of HTTP headers that carry credentials

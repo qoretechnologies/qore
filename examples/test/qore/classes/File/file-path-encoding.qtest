@@ -1,0 +1,614 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - filesystem path encoding conversion and sandboxed file APIs
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+
+%requires ../../../TestConnectionCount.qm
+%include ../FtpServer.qc
+
+%no-child-restrictions
+
+%exec-class FilePathEncodingTest
+
+class Latin1FtpServer inherits FtpServer {
+    constructor(int port = 0, int v = 0, *string addr) : FtpServer(port, v, addr) {
+    }
+
+    private string ftpGetCommand(Socket ns) {
+        binary buf;
+        while (True) {
+            if (quit) {
+                return "";
+            }
+            try {
+                binary b = ns.recvBinary(1, PollInterval);
+                if (!b.size()) {
+                    return "";
+                }
+                buf += b;
+                if (b[0] == 0x0a) {
+                    break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (isSocketDisconnectError(ex, "SOCKET-RECV-ERROR")) {
+                    return "";
+                }
+                if (ex.err != "SOCKET-TIMEOUT") {
+                    rethrow;
+                }
+            }
+        }
+        string str = convert_encoding(binary_to_string(buf, "ISO-8859-1"), "UTF-8");
+        trim str;
+        return str;
+    }
+}
+
+#! Tests that all path-taking file APIs convert paths to the default encoding before use and before sandbox checks (qore#9474)
+public class FilePathEncodingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("FilePathEncodingTest", "1.0", \ARGV) {
+        addTestCase("ReadOnlyFile and File APIs convert non-UTF-8 paths to default encoding", \fileAndReadOnlyFileTest());
+        addTestCase("FileInputStream and FileOutputStream convert non-UTF-8 paths", \fileStreamsTest());
+        addTestCase("Dir APIs convert non-UTF-8 paths", \dirApisTest());
+        addTestCase("ql_file functions convert non-UTF-8 paths", \qlFileFunctionsTest());
+        addTestCase("FtpClient::get and put convert explicit and implicit local paths", \ftpClientPathEncodingTest());
+        addTestCase("SSLTrustStore::fromFile and fromDirectory convert non-UTF-8 paths", \sslTrustStorePathEncodingTest());
+        addTestCase("FsUtil::create_file_no_replace and SandboxManager convert UTF-16LE and Latin-1 paths", \createFileNoReplaceAndSandboxEncodingTest());
+        addTestCase("sandbox path checks run on converted bytes", \sandboxConvertedPathTest());
+        addTestCase("Program::setTempDir converts non-UTF-8 paths before checks and storage",
+            \programSetTempDirEncodingTest());
+        addTestCase("invalid encoding and post-conversion NUL checks", \negativeEncodingAndNulTest());
+        set_return_value(main());
+    }
+
+    private string toLatin1(string utf8_path) {
+        return convert_encoding(utf8_path, "ISO-8859-1");
+    }
+
+    fileAndReadOnlyFileTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9474-ro-");
+        string utf8_file = td.path + "/café.txt";
+        string l1_file = toLatin1(utf8_file);
+        assertEq("ISO-8859-1", l1_file.encoding());
+        # Prove bytes genuinely differ between ISO-8859-1 (0xe9) and UTF-8 (0xc3 0xa9)
+        assertNeq(utf8_file.toBinary(), l1_file.toBinary());
+
+        # File::open2 creates the file at the UTF-8 path even when given ISO-8859-1
+        {
+            File f();
+            f.open2(l1_file, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write("bonjour-café");
+            f.close();
+        }
+        assertTrue(is_file(utf8_file), "File::open2 with ISO-8859-1 created UTF-8 path");
+
+        # File::open reads the same UTF-8 file via ISO-8859-1 path
+        {
+            File f();
+            assertEq(0, f.open(l1_file, O_RDONLY));
+            assertEq("bonjour-café", f.read(-1));
+            f.close();
+        }
+
+        # ReadOnlyFile::constructor
+        {
+            ReadOnlyFile ro(l1_file);
+            assertEq("bonjour-café", ro.read(-1));
+        }
+
+        # ReadOnlyFile::open
+        {
+            ReadOnlyFile ro(utf8_file);
+            ro.open(l1_file);
+            assertEq("bonjour-café", ro.read(-1));
+        }
+
+        # ReadOnlyFile::readTextFile & readBinaryFile
+        assertEq("bonjour-café", ReadOnlyFile::readTextFile(l1_file));
+        assertEq("bonjour-café".toBinary(), ReadOnlyFile::readBinaryFile(l1_file));
+
+        # ReadOnlyFile::startPollRead
+        {
+            ReadOnlyFile ro(utf8_file);
+            AbstractPollOperation op = ro.startPollRead(l1_file, True);
+            while (!op.goalReached()) {
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (info) {
+                    Socket::poll((info,), 5s);
+                }
+            }
+            assertEq("bonjour-café", op.getOutput());
+        }
+
+        # ReadOnlyFile::stat / lstat / hstat / hlstat / statvfs
+        list<auto> st = ReadOnlyFile::stat(l1_file);
+        assertEq("bonjour-café".size(), st[7]);
+        assertEq(st[7], ReadOnlyFile::lstat(l1_file)[7]);
+        assertEq(st[7], ReadOnlyFile::hstat(l1_file).size);
+        assertEq(st[7], ReadOnlyFile::hlstat(l1_file).size);
+        if (Option::HAVE_STATVFS) {
+            hash<FilesystemInfo> vfs = ReadOnlyFile::statvfs(l1_file);
+            assertGt(0, vfs.bsize);
+        }
+
+        # File::openUnnamed + File::linkUnnamed (when supported by kernel/fs)
+        {
+            string utf8_dir = td.path + "/dir-é";
+            string l1_dir = toLatin1(utf8_dir);
+            string utf8_linked = utf8_dir + "/linked-é.txt";
+            string l1_linked = toLatin1(utf8_linked);
+            mkdir_ex(l1_dir, 0755);
+            File f();
+            try {
+                f.openUnnamed(l1_dir, 0644);
+                f.write("unnamed-ok");
+                f.linkUnnamed(l1_linked);
+                f.close();
+                assertEq("unnamed-ok", ReadOnlyFile::readTextFile(utf8_linked));
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "UNNAMED-FILE-UNSUPPORTED") {
+                    rethrow;
+                }
+            }
+        }
+    }
+
+    fileStreamsTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9474-stream-");
+        string utf8_file = td.path + "/stream-é.txt";
+        string l1_file = toLatin1(utf8_file);
+
+        # FileOutputStream(string, bool)
+        {
+            FileOutputStream fos(l1_file);
+            fos.write("hello-stream".toBinary());
+            fos.close();
+        }
+        assertTrue(is_file(utf8_file));
+        assertEq("hello-stream", ReadOnlyFile::readTextFile(utf8_file));
+
+        # FileOutputStream(string, bool append, int mode)
+        {
+            FileOutputStream fos(l1_file, True, 0644);
+            fos.write("-more".toBinary());
+            fos.close();
+        }
+        assertEq("hello-stream-more", ReadOnlyFile::readTextFile(utf8_file));
+
+        # FileInputStream(string)
+        {
+            FileInputStream fis(l1_file);
+            binary got = binary();
+            while (*binary chunk = fis.read(64)) {
+                got += chunk;
+            }
+            assertEq("hello-stream-more".toBinary(), got);
+        }
+    }
+
+    dirApisTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9474-dir-");
+        string utf8_base = td.path + "/base-é";
+        string l1_base = toLatin1(utf8_base);
+        mkdir_ex(l1_base, 0755);
+
+        Dir d();
+        assertTrue(d.chdir(l1_base));
+
+        string l1_sub = toLatin1("sub-é");
+        d.mkdir(l1_sub, 0755);
+        assertTrue(is_dir(utf8_base + "/sub-é"));
+
+        Dir sub_d = d.openDir(l1_sub);
+        string l1_fname = toLatin1("note-é.txt");
+        {
+            File f = sub_d.openFile(l1_fname, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write("dir-file-ok");
+            f.close();
+        }
+        assertTrue(is_file(utf8_base + "/sub-é/note-é.txt"));
+        assertEq("dir-file-ok", ReadOnlyFile::readTextFile(utf8_base + "/sub-é/note-é.txt"));
+
+        assertTrue(sub_d.removeFile(l1_fname));
+        assertFalse(is_file(utf8_base + "/sub-é/note-é.txt"));
+
+        d.rmdir(l1_sub);
+        assertFalse(is_dir(utf8_base + "/sub-é"));
+    }
+
+    qlFileFunctionsTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9474-ql-");
+        string utf8_dir = td.path + "/ql-é";
+        string l1_dir = toLatin1(utf8_dir);
+        assertEq(0, mkdir(l1_dir, 0755));
+        assertTrue(is_dir(l1_dir));
+        assertTrue(is_dir(utf8_dir));
+
+        string utf8_f1 = utf8_dir + "/a-é.txt";
+        string l1_f1 = toLatin1(utf8_f1);
+        {
+            File f();
+            f.open2(l1_f1, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write("abc");
+            f.close();
+        }
+        assertTrue(is_file(l1_f1));
+        assertTrue(is_readable(l1_f1));
+        assertTrue(is_writable(l1_f1));
+        assertTrue(is_writeable(l1_f1));
+        assertEq(0, chmod(l1_f1, 0755));
+        assertTrue(is_executable(l1_f1));
+
+        assertEq(3, stat(l1_f1)[7]);
+        assertEq(3, lstat(l1_f1)[7]);
+        assertEq(3, hstat(l1_f1).size);
+        assertEq(3, hlstat(l1_f1).size);
+        if (Option::HAVE_STATVFS) {
+            assertGt(0, statvfs(l1_f1).bsize);
+        }
+
+        # glob
+        *list<string> matches = glob(toLatin1(utf8_dir + "/*-é.txt"));
+        assertEq(1, matches.size());
+        assertEq(utf8_f1, matches[0]);
+
+        # symlink + is_link + readlink + realpath
+        string utf8_lnk = utf8_dir + "/lnk-é";
+        string l1_lnk = toLatin1(utf8_lnk);
+        symlink(l1_f1, l1_lnk);
+        assertTrue(is_link(l1_lnk));
+        assertEq(utf8_f1, readlink(l1_lnk));
+        assertEq(realpath(utf8_f1), realpath(l1_lnk));
+
+        # rename + rename_no_replace
+        string utf8_f2 = utf8_dir + "/b-é.txt";
+        string l1_f2 = toLatin1(utf8_f2);
+        rename(l1_f1, l1_f2);
+        assertFalse(is_file(utf8_f1));
+        assertTrue(is_file(utf8_f2));
+
+        string utf8_f3 = utf8_dir + "/c-é.txt";
+        string l1_f3 = toLatin1(utf8_f3);
+        rename_no_replace(l1_f2, l1_f3);
+        assertFalse(is_file(utf8_f2));
+        assertTrue(is_file(utf8_f3));
+
+        # chdir (restore original cwd)
+        string orig_cwd = getcwd2();
+        on_exit chdir(orig_cwd);
+        assertEq(0, chdir(l1_dir));
+        assertEq(realpath(utf8_dir), realpath(getcwd2()));
+        chdir(orig_cwd);
+
+        # mkfifo + is_pipe + chown/lchown (unchanged ids) + negative device/socket checks on FIFO
+        if (Option::HAVE_UNIX_FILEMGT) {
+            string utf8_fifo = utf8_dir + "/fifo-é";
+            string l1_fifo = toLatin1(utf8_fifo);
+            assertEq(0, mkfifo(l1_fifo, 0600));
+            assertTrue(is_pipe(l1_fifo));
+            assertTrue(is_pipe(utf8_fifo));
+            assertFalse(is_dev(l1_fifo));
+            assertFalse(is_cdev(l1_fifo));
+            assertFalse(is_bdev(l1_fifo));
+            assertFalse(is_socket(l1_fifo));
+            assertEq(0, chown(l1_fifo, -1, -1));
+            assertEq(0, lchown(l1_fifo, -1, -1));
+            assertEq(0, unlink(l1_fifo));
+        }
+
+        # is_socket on a real UNIX domain socket with non-ASCII UTF-8 path accessed via ISO-8859-1
+        if (Option::HAVE_UNIX_FILEMGT) {
+            string utf8_sock = utf8_dir + "/s-é";
+            string l1_sock = toLatin1(utf8_sock);
+            if (utf8_sock.size() < 100) {
+                Socket sock();
+                sock.bindUNIX(utf8_sock);
+                assertTrue(is_socket(l1_sock));
+                assertTrue(is_socket(utf8_sock));
+                assertFalse(is_pipe(l1_sock));
+                sock.close();
+                if (is_socket(l1_sock)) {
+                    assertEq(0, unlink(l1_sock));
+                }
+            }
+        }
+
+        # unlink + rmdir
+        assertEq(0, unlink(l1_lnk));
+        assertEq(0, unlink(l1_f3));
+        assertEq(0, rmdir(l1_dir));
+        assertFalse(is_dir(utf8_dir));
+    }
+
+    ftpClientPathEncodingTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        string address = "127.0.0.1";
+        Latin1FtpServer server(0, 0, address);
+        on_exit server.shutdown();
+
+        FtpClient client();
+        client.setURL(sprintf("ftp://%s:%d/sample", address, server.getPort()));
+        client.setUserName("anonymous");
+        client.setPassword(getpid().toString());
+        client.setTimeout(5s);
+        client.connect();
+        on_exit client.disconnect();
+        client.setModePASV();
+
+        TmpDir td("qore-9474-ftp-");
+        string cwd = getcwd2();
+        chdir(td.path);
+        on_exit chdir(cwd);
+
+        string dest = "café";
+        string latin = toLatin1(dest);
+        string raw_latin_as_utf8 = binary_to_string(binary(latin), "UTF-8");
+
+        # Explicit local_path in ISO-8859-1 -> creates UTF-8 "café"
+        client.get("sample", latin);
+        assertTrue(is_file(dest), "explicit FtpClient::get created UTF-8 path");
+        assertFalse(is_file(raw_latin_as_utf8), "explicit FtpClient::get did not create raw Latin-1 bytes");
+
+        # FtpClient::put with ISO-8859-1 local_path -> reads UTF-8 "café"
+        client.put(latin, "testfile");
+
+        # Implicit local_path (bare remote name in ISO-8859-1) -> creates UTF-8 "café"
+        assertEq(0, unlink(dest));
+        client.get(latin);
+        assertTrue(is_file(dest), "implicit bare FtpClient::get created UTF-8 path");
+        assertFalse(is_file(raw_latin_as_utf8), "implicit bare FtpClient::get did not create raw Latin-1 bytes");
+
+        # Implicit local_path (remote path with directory in ISO-8859-1) -> basename-only UTF-8 "café" in cwd
+        assertEq(0, unlink(dest));
+        client.get(toLatin1("subdir/café"));
+        assertTrue(is_file(dest), "implicit subdir/café FtpClient::get created basename UTF-8 path");
+        assertFalse(is_file(raw_latin_as_utf8), "implicit subdir/café FtpClient::get did not create raw Latin-1 bytes");
+    }
+
+    sslTrustStorePathEncodingTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9474-ssl-");
+        string pem_src = get_script_dir() + "/../SSLTrustStore/other-ca.pem";
+        string pem_dir = td.path + "/café";
+        mkdir_ex(pem_dir, 0755, True);
+        string pem_file = pem_dir + "/été.pem";
+        copy_file(pem_src, pem_file);
+
+        SSLTrustStore file_store = SSLTrustStore::fromFile(toLatin1(pem_file));
+        assertTrue(file_store instanceof SSLTrustStore);
+
+        SSLTrustStore dir_store = SSLTrustStore::fromDirectory(toLatin1(pem_dir));
+        assertTrue(dir_store instanceof SSLTrustStore);
+    }
+
+    createFileNoReplaceAndSandboxEncodingTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9474-cfnr-");
+        # Unrestricted direct create_file_no_replace with UTF-16LE and ISO-8859-1 paths (review-9474fu2 repro)
+        string u8_target = td.path + "/café";
+        string u16_target = convert_encoding(u8_target, "UTF-16LE");
+        create_file_no_replace(u16_target, sub (File out) { out.write("ok-u16"); });
+        assertTrue(is_file(u8_target), "create_file_no_replace with UTF-16LE created UTF-8 file");
+        assertEq("ok-u16", ReadOnlyFile::readTextFile(u8_target));
+        assertThrows("PATH-EXISTS-ERROR", \create_file_no_replace(), (u16_target, sub (File out) { out.write("dup"); }));
+        assertEq(0, unlink(u8_target));
+
+        string l1_target = toLatin1(u8_target);
+        create_file_no_replace(l1_target, sub (File out) { out.write("ok-l1"); });
+        assertTrue(is_file(u8_target), "create_file_no_replace with ISO-8859-1 created UTF-8 file");
+        assertEq("ok-l1", ReadOnlyFile::readTextFile(u8_target));
+        assertEq(0, unlink(u8_target));
+
+        # Sandboxed caller: create_file_no_replace + SandboxManager::isFilesystemAccessAllowed with UTF-16LE and Latin-1
+        string allowed_dir = td.path + "/allow-é";
+        string denied_dir = td.path + "/deny-é";
+        mkdir_ex(allowed_dir, 0755);
+        mkdir_ex(denied_dir, 0755);
+
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(convert_encoding(allowed_dir, "UTF-16LE"),
+            QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+%requires FsUtil
+sub createNoReplace(string path, string data) {
+    create_file_no_replace(path, sub (File out) { out.write(data); });
+}
+bool sub checkAllowed(string path) {
+    return SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ | QSEC_CREATE);
+}
+", "sandbox-cfnr-enc");
+
+        string sb_ok_u8 = allowed_dir + "/file-é.txt";
+        string sb_ok_u16 = convert_encoding(sb_ok_u8, "UTF-16LE");
+        string sb_deny_u16 = convert_encoding(denied_dir + "/file-é.txt", "UTF-16LE");
+
+        assertTrue(p.callFunction("checkAllowed", sb_ok_u16));
+        assertFalse(p.callFunction("checkAllowed", sb_deny_u16));
+        p.callFunction("createNoReplace", sb_ok_u16, "sb-u16");
+        assertTrue(is_file(sb_ok_u8), "sandboxed create_file_no_replace with UTF-16LE created UTF-8 file");
+        assertEq("sb-u16", ReadOnlyFile::readTextFile(sb_ok_u8));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("createNoReplace", sb_deny_u16, "nope"));
+    }
+
+    sandboxConvertedPathTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9474-sb-");
+        string allowed_dir = td.path + "/ok-é";
+        string denied_dir = td.path + "/no-é";
+        mkdir_ex(allowed_dir, 0755);
+        mkdir_ex(denied_dir, 0755);
+        string allowed_file = allowed_dir + "/data-é.txt";
+        string denied_file = denied_dir + "/secret-é.txt";
+        {
+            File f();
+            f.open2(allowed_file, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write("allowed-data");
+            f.close();
+            f.open2(denied_file, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write("denied-data");
+            f.close();
+        }
+
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(allowed_dir, QSEC_READ);
+
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+string sub readAllowed(string path) { return ReadOnlyFile::readTextFile(path); }
+list<auto> sub statPath(string path) { return ReadOnlyFile::stat(path); }
+bool sub isFilePath(string path) { return is_file(path); }
+", "sandbox-path-enc");
+
+        string l1_allowed = toLatin1(allowed_file);
+        string l1_denied = toLatin1(denied_file);
+
+        # ISO-8859-1 path converts to UTF-8 allowed_file -> sandbox ALLOWS and reads it
+        assertEq("allowed-data", p.callFunction("readAllowed", l1_allowed));
+        assertEq(12, p.callFunction("statPath", l1_allowed)[7]);
+        assertTrue(p.callFunction("isFilePath", l1_allowed));
+
+        # ISO-8859-1 path converts to UTF-8 denied_file -> sandbox DENIES with FILESYSTEM-ACCESS-DENIED
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("readAllowed", l1_denied));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("statPath", l1_denied));
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("isFilePath", l1_denied));
+    }
+
+    programSetTempDirEncodingTest() {
+        if (get_default_encoding() != "UTF-8") {
+            testSkip("requires UTF-8 default encoding");
+        }
+        TmpDir td("qore-9661-");
+        string allowed_dir = td.path + "/tmp-café";
+        string denied_dir = td.path + "/deny-café";
+        mkdir_ex(allowed_dir, 0755);
+        mkdir_ex(denied_dir, 0755);
+
+        string l1_allowed = toLatin1(allowed_dir);
+        assertEq("ISO-8859-1", l1_allowed.encoding());
+
+        string code = "
+%modern
+%requires Util
+%requires FsUtil
+string sub getLoc() {
+    return tmp_location();
+}
+string sub makeSubdir() {
+    TmpDir t(\"qore-9661-sub-\");
+    return dirname(t.path);
+}
+";
+
+        # Unrestricted Program: setTempDir(ISO-8859-1) stores and uses the converted UTF-8 directory
+        {
+            Program p(PO_NEW_STYLE);
+            p.setTempDir(l1_allowed);
+            *string stored = p.getTempDir();
+            assertEq(allowed_dir, stored);
+            assertEq("UTF-8", stored.encoding());
+            p.parse(code, "unrestricted-temp-dir-enc");
+            assertEq(allowed_dir, p.callFunction("getLoc"));
+            assertEq(allowed_dir, p.callFunction("makeSubdir"));
+
+            # UTF-16LE path also converts to the default encoding
+            p.setTempDir(convert_encoding(allowed_dir, "UTF-16LE"));
+            assertEq(allowed_dir, p.getTempDir());
+        }
+
+        # Sandboxed Program: allowed-path check matches the converted UTF-8 temp dir
+        {
+            SandboxManager sm_allow();
+            sm_allow.setFilesystemDefaultPolicy(False);
+            sm_allow.addFilesystemAllowedPath(allowed_dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
+
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm_allow);
+            p.setTempDir(l1_allowed);
+            assertEq(allowed_dir, p.getTempDir());
+            p.parse(code, "sandbox-allow-temp-dir-enc");
+            assertEq(allowed_dir, p.callFunction("getLoc"));
+            assertEq(allowed_dir, p.callFunction("makeSubdir"));
+        }
+
+        # Sandboxed Program: policy allows only denied_dir; setTempDir(ISO-8859-1 allowed_dir) is denied on use
+        {
+            SandboxManager sm_deny();
+            sm_deny.setFilesystemDefaultPolicy(False);
+            sm_deny.addFilesystemAllowedPath(denied_dir, QSEC_ALL);
+
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm_deny);
+            p.setTempDir(l1_allowed);
+            assertEq(allowed_dir, p.getTempDir());
+            p.parse(code, "sandbox-deny-temp-dir-enc");
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), "getLoc");
+            assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), "makeSubdir");
+        }
+
+        # Negative cases: invalid encoding, post-conversion NUL, relative and missing ISO-8859-1 paths
+        {
+            Program p(PO_NEW_STYLE);
+            string bad_enc = binary_to_string(<610000d8>, "UTF-16LE");
+            assertThrows("ENCODING-CONVERSION-ERROR", \p.setTempDir(), bad_enc);
+
+            string nul_u16 = convert_encoding(allowed_dir + "\0x", "UTF-16LE");
+            assertThrows("PROGRAM-TEMP-DIR-ERROR", \p.setTempDir(), nul_u16);
+
+            assertThrows("PROGRAM-TEMP-DIR-ERROR", "rel-café", \p.setTempDir(), toLatin1("rel-café"));
+            assertThrows("PROGRAM-TEMP-DIR-ERROR", "missing-café", \p.setTempDir(),
+                toLatin1(td.path + "/missing-café"));
+        }
+    }
+
+    negativeEncodingAndNulTest() {
+        # Unpaired high surrogate in UTF-16LE cannot be converted to UTF-8
+        string bad_enc = binary_to_string(<610000d8>, "UTF-16LE");
+        assertThrows("ENCODING-CONVERSION-ERROR", \ReadOnlyFile::readTextFile(), bad_enc);
+        assertThrows("ENCODING-CONVERSION-ERROR", \ReadOnlyFile::stat(), bad_enc);
+        assertThrows("ENCODING-CONVERSION-ERROR", \is_file(), bad_enc);
+        assertThrows("ENCODING-CONVERSION-ERROR", sub () { File f(); f.open2(bad_enc); });
+        assertThrows("ENCODING-CONVERSION-ERROR", sub () { new FileInputStream(bad_enc); });
+        assertThrows("ENCODING-CONVERSION-ERROR", sub () { new FileOutputStream(bad_enc); });
+        assertThrows("ENCODING-CONVERSION-ERROR", \SSLTrustStore::fromFile(), bad_enc);
+        assertThrows("ENCODING-CONVERSION-ERROR", \SSLTrustStore::fromDirectory(), bad_enc);
+
+        # UTF-16LE string containing a NUL code point converts to UTF-8 containing a NUL byte -> rejected by q_check_path
+        string nul_u16 = binary_to_string(<610000006200>, "UTF-16LE");
+        assertThrows("FILE-OPEN2-ERROR", \ReadOnlyFile::readTextFile(), nul_u16);
+        assertThrows("FILE-STAT-ERROR", \ReadOnlyFile::stat(), nul_u16);
+        assertFalse(is_file(nul_u16));
+    }
+}

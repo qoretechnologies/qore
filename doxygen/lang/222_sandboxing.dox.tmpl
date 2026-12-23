@@ -2475,6 +2475,37 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       code, or references (or drop objects, code, or strong references), while plain-data writes remain allowed, and
       code under an isolation domain cannot change them at all (see @ref sandbox_registered_objects; implemented in
       <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+    - A registry refuses a value that reaches an object that it does not freeze and that is neither frozen already nor
+      a constant of the process (fail closed): every caller would share such an object.  A registry that publishes
+      with @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" does so strictly (its
+      \c strict argument), and one that freezes its values itself checks them with
+      @ref Qore::SandboxManager::checkPublishedObjects() "SandboxManager::checkPublishedObjects()": the \c DataProvider
+      type cache (a type and the free-form information of its entry), the HL7 v2 schema registry and cache, and the
+      EDIFACT schema registry; the remedy is to share the object first, or not to hold it.  An object below the root
+      of the value is a leaf of the check only if it passed such a check before (with the whole value that held it),
+      and no member of a shared object was changed and no weak reference to a list or hash was taken since:
+      an object that is only frozen is walked, its members at every access level, as freezing it checks nothing that
+      it holds, and a refused check records nothing, so a retry is checked again.  An object that trusted code shared
+      with @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" from the code of a class of the
+      object is read by the check of code that no sandbox governs without the members that this class declares, as
+      that code vouches for them, and with every member that a subclass or a base class declares (a logger that a
+      constructor was given, for example), while the check of code that a sandbox governs reads all of them; a
+      registry that freezes a value only to check it passes \c checked @ref False.  A check that restricted
+      code makes records nothing
+      (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
+      @code{.py}
+class Holder { public { auto v; } }
+
+Holder h();
+h.v = new Holder();          # not frozen
+# frozen only to be checked: not vouched for
+SandboxManager::shareObject(h, False);
+# refused: h is frozen, but never passed a check, so it is walked, and h.v is not frozen
+SandboxManager::checkPublishedObjects({"entry": h});
+SandboxManager::shareObject(h.v);
+# accepted; h passed: the check of a value that holds h stops at h until a member of a shared object is changed
+SandboxManager::checkPublishedObjects({"entry": h});
+      @endcode
     - The \c DataProvider action catalog registers entries through
       @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()", resolves
       deferred \c get_output_type and \c get_dynamic_options callbacks eagerly for governed callers, and runs
@@ -2485,7 +2516,14 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>.
 
     Open gaps at the time of writing (the linked issue records the current state of each):
-    - Objects of unselected classes reachable from a published value are registered, not frozen
+    - Objects that a publication does not freeze and that a value reaches are still registered, not frozen, where a
+      registry publishes without the strict check or the check of its values (a non-strict
+      @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" call, the commit of a lazily
+      shared value): the data provider factory registry and the setters of the process-wide async I/O loggers publish
+      without it; the other registries of this repository (including the LLM, RAG, media and speech provider factory
+      registries, <a href="https://github.com/qoretechnologies/qore/issues/9651">issue 9651</a>) publish strictly or
+      check their values with
+      @ref Qore::SandboxManager::checkPublishedObjects() "checkPublishedObjects()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>).
     - Code restricted by parse options without a @ref Qore::SandboxManager "SandboxManager" can still mutate frozen
       values (<a href="https://github.com/qoretechnologies/qore/issues/9015">issue 9015</a>).
@@ -3085,9 +3123,10 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     classes).
 
     The logger of a connection or client is such an object, and restricted code gets it only in a
-    @ref Qore::Logger::RestrictedLogger "Logger::RestrictedLogger", a wrapper with which it can log, read the level of the
-    logger and pass it on as the logger of the objects that it creates, but which has no method that would change the
-    logger or reach its appenders (its level methods raise \c RESTRICTED-LOGGER-ERROR); it wraps a
+    @ref Qore::Logger::RestrictedLogger "Logger::RestrictedLogger" (except through an object that code restricted only
+    by parse options planted in a host object; see the last item below), a wrapper with which it can log, read the
+    level of the logger and pass it on as the logger of the objects that it creates, but which has no method that
+    would change the logger or reach its appenders (its level methods raise \c RESTRICTED-LOGGER-ERROR); it wraps a
     @ref Qore::Logger::Logger "Logger" or any other @ref Qore::Logger::LoggerInterface "LoggerInterface", such as a
     masking logger wrapper, which it calls by the same method names:
     - the \c getLogger() methods of the connections and clients (\c RestClient, \c RestClientIo, \c RestConnection and
@@ -3115,6 +3154,24 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       code and code restricted from external information do not get them, and code restricted from terminal I/O does
       not get the ProviderIndexUtil logger; no restricted code gets them in a wrapper, as such code cannot change them
       (the host configures them, and code that a sandbox governs gets no logger)
+    - the objects to which a connection, client, data provider or handler gives its logger on (the REST schema
+      validator of a REST client, connection or \c RestHandler, the REST client of a data provider, also of
+      \c SwaggerDataProvider::setRestClient(), the transport of an \c AsyncApiDataProvider, the clients of the
+      WebSocket, server-sent event, Redis, POP3 and IMAP data providers, and the child providers of a data provider):
+      an object of a class of a sandboxed %Program or one that a sandbox governed the creation of, such as an object
+      that sandboxed code or a tenant planted in an object of the host, gets the logger of the host only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger", whatever code sets the logger; the objects of the host get
+      the logger itself, except the REST schema validator of a REST connection, which only logs and gets it in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" whatever its class (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()" and
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()", which evaluates the object once, so
+      that code that replaces the object in the holder at the same time cannot have another object get the logger).
+      This decision is made only by the sandbox or tenant of the object, not by parse options: an object of a class of
+      a %Program that is restricted only by parse options (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM",
+      @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" or @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), that is
+      neither sandboxed nor a tenant, gets the logger itself, so such code can reach the logger of the host through an
+      object that it planted in an object of the host; protect a logger of the host from such code by not letting it
+      plant objects in the objects of the host, or by sandboxing it
 
     Sandboxed code that gave such an object a logger that it created itself gets that
     logger in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" from the object as well: it keeps its own reference to
@@ -3753,7 +3810,11 @@ pgm.setTempDir(tmp);
     them are locked).  For a borrower that may read external information (such as a %Program restricted only with
     @ref PO_NO_PROCESS_CONTROL), the call decides only the debugger: the lent %Program answers the requests of
     information as itself, and the imports, the children and the methods that give the code, the data or the control of
-    a %Program described here are not refused in its call (qore#8782).  The callbacks of a debugger that a call of a
+    a %Program described here are not refused in its call (qore#8782), except for a sandboxed borrower: module code
+    that a sandboxed caller calls is refused the \c DEBUGGER domain for the builtins that it calls by name (such as
+    with @ref Qore::call_static_method() "call_static_method()"), and in a call for a sandboxed borrower that does not
+    hold it those methods raise \c PROGRAM-ERROR as below, also by module code that the lent %Program's code calls
+    (qore#9624).  The callbacks of a debugger that a call of a
     %Program that it debugs triggers are not a part of the call: they act for the debugger.  A closure or a call
     reference that the lent %Program's own code makes and gives to the borrower is the %Program's own grant, which uses
     its debugger also after the call: a %Program that allows the debugger must not give such code to

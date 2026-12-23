@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -377,6 +377,12 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_5 OpenApi3 v1.5
+    - external reference resolution checks file-access permission before environment-variable substitution and
+      base-path resolution, so a \c PERMISSION-DENIED refusal reports only the unsubstituted reference and never
+      echoes host environment values or \c def_path
+      (<a href="https://github.com/qoretechnologies/qore/issues/9580">issue 9580</a>)
 
     @section openapi3_1_4 OpenApi3 v1.4
     - the media types of the responses of an operation are those of the content of its responses
@@ -2110,6 +2116,15 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (try_import)
             content = call_function(try_import, ext_ref);
         else {
+            # the code that created the schema decides (qore#6980): its content may come from the calling code
+            # through other library code, and a schema that the host created and lent reads its own references;
+            # serialized data restores the references and the permission only if it is trusted (qore#9182).
+            # check permission before environment-variable substitution and base-path resolution so a refusal
+            # carries only the unsubstituted reference (qore#9580)
+            if (!ext_refs.filesAllowed()) {
+                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: %s",
+                    ext_ref, ext_refs.getFileRefusalReason());
+            }
             # do environment variable substitution
             # the environment of the host only for a caller that could read it itself (qore#6844)
             # (an empty value for each variable, as in the caller's own environment)
@@ -2117,13 +2132,6 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (ext_ref =~ x/\$(\w+)/g);
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
             ext_ref = ext_refs.getFilePath(ext_ref);
-            # the code that created the schema decides (qore#6980): its content may come from the calling code
-            # through other library code, and a schema that the host created and lent reads its own references
-            # serialized data restores the references and the permission only if it is trusted (qore#9182)
-            if (!ext_refs.filesAllowed()) {
-                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: %s",
-                    ext_ref, ext_refs.getFileRefusalReason());
-            }
             content = ReadOnlyFile::readTextFile(ext_ref);
         }
 
@@ -3099,7 +3107,10 @@ public class PathComponent inherits Qore::Serializable {
 
     #! creates the object
     constructor(hash<auto> oh, string pfx, OpenApi3Schema openapi3) {
-        AbstractObjectBase::markShared(self);
+        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
         self.pfx = pfx;
         name = "/";
         foreach hash<auto> h in (oh.pairIterator()) {
@@ -3119,7 +3130,10 @@ public class PathComponent inherits Qore::Serializable {
         @param oh the Path Item Object of the path being added
     */
     private constructor(string full_path, list<auto> l, int offset, hash<auto> oh) {
-        AbstractObjectBase::markShared(self);
+        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
         # the prefix is the path to this component; the path being added can continue past it
         list<auto> l0 = l;
         splice l0, offset;
@@ -3129,7 +3143,10 @@ public class PathComponent inherits Qore::Serializable {
 
     #! A copy is shared only if code that no sandbox governs makes it, as for the objects of a schema (qore#8934)
     copy() {
-        AbstractObjectBase::markShared(self);
+        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
     }
 
     #! A deserialized component is shared only if code that no sandbox governs deserializes it, as for the objects of a schema (qore#8934)
@@ -3137,7 +3154,10 @@ public class PathComponent inherits Qore::Serializable {
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
-        AbstractObjectBase::markShared(self);
+        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
     }
 
     #! Splits a URI path into its segments

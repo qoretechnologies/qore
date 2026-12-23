@@ -59,6 +59,7 @@ gate - lib/QoreObject.cpp qore_object_private::checkSharedUpdateChange
 gate - lib/QoreObject.cpp qore_object_private::checkSharedRuleIntern
 gate - lib/QoreObject.cpp qore_object_private::raiseRegisteredChangeError
 gate - lib/QoreObject.cpp qore_object_private::registeredCallerDecision
+gate - lib/QoreObject.cpp qore_object_private::shareChecked
 gate - lib/QoreProgram.cpp qore_program_private::importClass
 gate - lib/QoreProgram.cpp qore_program_private::markSandboxedParse
 gate - lib/QoreProgram.cpp qore_program_private::qore_program_private
@@ -130,6 +131,7 @@ gate - lib/thread.cpp qore_creation_records_provenance
 gate - lib/thread.cpp qore_dbg_caller_code_mark_state
 gate - lib/thread.cpp qore_get_sandbox_visibility_intern
 gate - lib/thread.cpp qore_granted_caller_is_sandboxed
+gate - lib/thread.cpp qore_lent_new_record_sandboxed
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
 gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
 gate - lib/thread.cpp qore_sandbox_call_governed_intern

@@ -27,7 +27,18 @@ public namespace DataProvider {
 #! describes a data type based on a hashdecl
 public class HashDeclDataType inherits QoreDataType {
     private {
+        #! the typed hash; shared with the type when it is frozen (see shareHeldValues())
         TypedHash hd;
+    }
+
+    #! Marks the typed hash and the Qore type that the type holds as shared; see
+    #! AbstractDataProviderType::shareHeldValues()
+    /** @since DataProvider 3.28
+    */
+    private shareHeldValues() {
+        QoreDataType::shareHeldValues();
+        # an immutable value, which every caller of a registry of the type gets with it (qore#8992)
+        SandboxManager::shareObject(hd, False);
     }
 
     #! creates the object from the TypedHash

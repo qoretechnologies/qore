@@ -539,18 +539,37 @@ public:
     //! Returns true if \a f returns true for the data of any thread that has data, whatever its status
     /** Also the signal thread (TID 0) and threads that are being deregistered or that have ended but still have their
         data are checked.  Called with the list's lock held, which keeps the data in place (it is taken out of the list
-        under the lock before it is deleted); \a f must take no lock
+        under the lock before it is deleted); \a f must take no lock.  Iterates only TID 0 and the active TID list
+        rather than scanning all MAX_QORE_THREADS slots (qore#9410).
     */
     template <typename F>
     DLLLOCAL bool anyThreadData(F f) {
         AutoLocker al(lck);
-        for (int tid = 0; tid < MAX_QORE_THREADS; ++tid) {
-            ThreadData* td = entry[tid].thread_data;
+        if (ThreadData* td = entry[0].thread_data) {
+            if (f(td)) {
+                return true;
+            }
+        }
+        for (const tid_node* w = tid_head; w; w = w->next) {
+            ThreadData* td = entry[w->tid].thread_data;
             if (td && f(td)) {
                 return true;
             }
         }
         return false;
+    }
+
+    //! Calls \a f on the data of the thread with the given TID if it has data, under the list's lock (qore#9410)
+    /** Returns false if the TID is out of range or currently has no ThreadData; \a f must take no lock
+    */
+    template <typename F>
+    DLLLOCAL bool threadDataAt(int tid, F f) {
+        if (tid < 0 || tid >= MAX_QORE_THREADS) {
+            return false;
+        }
+        AutoLocker al(lck);
+        ThreadData* td = entry[tid].thread_data;
+        return td ? f(td) : false;
     }
 
     DLLLOCAL ThreadData* getThreadData(int tid) {

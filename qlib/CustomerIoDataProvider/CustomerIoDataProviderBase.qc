@@ -193,9 +193,9 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
 
     #! Sets the logger for the data provider
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
         if (track_rest) {
-            track_rest.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(track_rest, logger);
         }
     }
 
@@ -299,7 +299,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             if (rest) {
                 *LoggerInterface logger = rest.getLogger();
                 if (logger) {
-                    track_rest.setLogger(logger);
+                    Logger::LoggerWrapper::setLoggerOf(track_rest, logger);
                 }
             }
         }
@@ -373,7 +373,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
         } + rest.getTlsOptionsForUrl(base_url));
         *LoggerInterface logger = rest.getLogger();
         if (logger) {
-            v2.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(v2, logger);
         }
         return v2;
     }

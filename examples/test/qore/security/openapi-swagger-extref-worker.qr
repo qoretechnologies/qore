@@ -1,0 +1,245 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Worker for openapi-swagger-extref-env-substitution.qtest (qore#9580): started with Q9580_* canary env vars
+# already present in the process environment so that OpenApi3 and Swagger capture them when loaded.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires OpenApi3
+%requires Swagger
+
+const ChildSource = "%modern
+%requires OpenApi3
+%requires Swagger
+
+hash<auto> sub run_err(code c) {
+    try {
+        c();
+        return {\"ok\": True};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+
+hash<auto> sub from_string(string kind, string spec, *hash<auto> opts) {
+    return run_err(sub () {
+        if (kind == \"swagger\") {
+            Swagger::SwaggerLoader::fromString(spec, True, opts);
+        } else {
+            OpenApi3::OpenApi3Loader::fromString(spec, True, opts);
+        }
+    });
+}
+
+hash<auto> sub from_file(string kind, string path) {
+    return run_err(sub () {
+        if (kind == \"swagger\") {
+            Swagger::SwaggerLoader::fromFile(path);
+        } else {
+            OpenApi3::OpenApi3Loader::fromFile(path);
+        }
+    });
+}
+
+hash<auto> sub from_url(string kind, string url) {
+    return run_err(sub () {
+        if (kind == \"swagger\") {
+            Swagger::SwaggerLoader::fromUrl(url, True);
+        } else {
+            OpenApi3::OpenApi3Loader::fromUrl(url, True);
+        }
+    });
+}
+
+object sub make_schema(string kind, string spec, *hash<auto> opts) {
+    if (kind == \"swagger\") {
+        return Swagger::SwaggerLoader::fromString(spec, True, opts);
+    }
+    return OpenApi3::OpenApi3Loader::fromString(spec, True, opts);
+}
+
+binary sub serialize_schema(string kind, string spec, *hash<auto> opts) {
+    return Serializable::serialize(make_schema(kind, spec, opts));
+}
+";
+
+string sub make_openapi3_spec(string ref) {
+    return make_json({
+        "openapi": "3.0.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {
+            "/x": {
+                "get": {
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": ref},
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    });
+}
+
+string sub make_swagger_spec(string ref) {
+    return make_json({
+        "swagger": "2.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {
+            "/x": {
+                "get": {
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "schema": {"$ref": ref},
+                        },
+                    },
+                },
+            },
+        },
+    });
+}
+
+string sub make_openapi3_disc_spec(string ref) {
+    return make_json({
+        "openapi": "3.0.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {},
+        "components": {
+            "schemas": {
+                "Pet": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "required": ("kind",),
+                    "discriminator": {
+                        "propertyName": "kind",
+                        "mapping": {"cat": ref},
+                    },
+                },
+            },
+        },
+    });
+}
+
+string sub make_empty_spec(string kind) {
+    if (kind == "swagger") {
+        return make_json({"swagger": "2.0", "info": {"title": "t", "version": "1"}, "paths": {}});
+    }
+    return make_json({"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": {}});
+}
+
+Program sub make_child(int po) {
+    Program p(po);
+    p.parse(ChildSource, "child-9580");
+    return p;
+}
+
+hash<auto> sub capture(code c) {
+    try {
+        c();
+        return {"ok": True};
+    } catch (hash<ExceptionInfo> ex) {
+        return {"ok": False, "err": ex.err, "desc": ex.desc};
+    }
+}
+
+string canary_var = "Q9580_CANARY_SECRET";
+string file_canary_var = "Q9580_FILE_CANARY_DIR";
+string ok_dir_var = "Q9580_OK_DIR";
+string ok_dir = ENV.Q9580_OK_DIR;
+string def_path_dir = ENV.Q9580_DEF_PATH_DIR;
+string http_base = ENV.Q9580_HTTP_BASE;
+
+string raw_ref = "$" + canary_var + "/ext.json";
+string full_ref = raw_ref + "#/Thing";
+string disc_raw = "$" + canary_var + "/cat.json";
+
+Program nofs = make_child(PO_NO_FILESYSTEM);
+Program nofs_noext = make_child(PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO);
+
+hash<auto!> out = {
+    # live-provider-optin: synthetic canary env var set by openapi-swagger-extref-env-substitution.qtest
+    "env_canary_present": ENV.Q9580_CANARY_SECRET.val(),
+    "env_file_canary_present": ENV.Q9580_FILE_CANARY_DIR.val(),
+    "env_ok_dir_present": ok_dir.val(),
+};
+
+# 1) PO_NO_FILESYSTEM (without PO_NO_EXTERNAL_INFO) fromString with canary env + def_path
+foreach string kind in (("openapi3", "swagger")) {
+    string spec = kind == "swagger" ? make_swagger_spec(full_ref) : make_openapi3_spec(full_ref);
+    out{"nofs_from_string_" + kind} = nofs.callFunction("from_string", kind, spec, {"def_path": def_path_dir});
+}
+
+# 2) Schema created by restricted code (filesAllowed() == False), resolved by UNRESTRICTED host
+foreach string kind in (("openapi3", "swagger")) {
+    object s = nofs.callFunction("make_schema", kind, make_empty_spec(kind), {"def_path": def_path_dir});
+    out{"host_on_restricted_" + kind} = capture(sub () { s.resolveSchemaObject("x", full_ref, {}); });
+}
+
+# 3) Untrusted (unsealed) deserialized OpenApi3 schema resolved by UNRESTRICTED host
+{
+    binary untrusted = nofs.callFunction("serialize_schema", "openapi3",
+        make_openapi3_disc_spec(disc_raw + "#/Cat"), {"def_path": def_path_dir});
+    OpenApi3::OpenApi3Schema restored = Serializable::deserialize(untrusted);
+    out.host_on_untrusted_deser_openapi3 = capture(sub () {
+        restored.getSchemaObjectAt("#/components/schemas/Pet").getDataType();
+    });
+}
+
+# 4) file:// and fromFile routes for both PO_NO_FILESYSTEM and PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO
+hash<string, Program> restricted = {
+    "nofs": nofs,
+    "nofs_noext": nofs_noext,
+};
+foreach hash<auto> rp in (restricted.pairIterator()) {
+    foreach string kind in (("openapi3", "swagger")) {
+        string fname = "spec-" + kind + ".json";
+        out{sprintf("%s_file_url_%s", rp.key, kind)} = rp.value.callFunction("from_url", kind,
+            "file://$" + file_canary_var + "/" + fname);
+        out{sprintf("%s_from_file_%s", rp.key, kind)} = rp.value.callFunction("from_file", kind,
+            "$" + file_canary_var + "/" + fname);
+    }
+}
+
+# 5) http:// route (local 127.0.0.1 listener) for both unrestricted precondition and restricted callers
+out.http_ok_openapi3 = capture(sub () {
+    OpenApi3::OpenApi3Loader::fromUrl(http_base + "/openapi3-ok.json", True);
+});
+out.http_ok_swagger = capture(sub () {
+    Swagger::SwaggerLoader::fromUrl(http_base + "/swagger-ok.json", True);
+});
+foreach hash<auto> rp in (restricted.pairIterator()) {
+    foreach string kind in (("openapi3", "swagger")) {
+        out{sprintf("%s_http_%s", rp.key, kind)} = rp.value.callFunction("from_url", kind,
+            sprintf("%s/%s-canary.json", http_base, kind));
+    }
+}
+
+# 6) Positive controls in unrestricted host (env var + def_path + file:// env URL)
+string ok_ref = "$" + ok_dir_var + "/ext.json#/Thing";
+out.pos_env_openapi3 = capture(sub () { OpenApi3::OpenApi3Loader::fromString(make_openapi3_spec(ok_ref), True); });
+out.pos_env_swagger = capture(sub () { Swagger::SwaggerLoader::fromString(make_swagger_spec(ok_ref), True); });
+out.pos_defpath_openapi3 = capture(sub () {
+    OpenApi3::OpenApi3Loader::fromString(make_openapi3_spec("ext.json#/Thing"), True, {"def_path": ok_dir});
+});
+out.pos_defpath_swagger = capture(sub () {
+    Swagger::SwaggerLoader::fromString(make_swagger_spec("ext.json#/Thing"), True, {"def_path": ok_dir});
+});
+out.pos_fileurl_openapi3 = capture(sub () {
+    OpenApi3::OpenApi3Loader::fromUrl("file://$" + ok_dir_var + "/spec-openapi3-ok.json", True);
+});
+out.pos_fileurl_swagger = capture(sub () {
+    Swagger::SwaggerLoader::fromUrl("file://$" + ok_dir_var + "/spec-swagger-ok.json", True);
+});
+
+printf("%s\n", make_json(out));

@@ -122,7 +122,7 @@ public class ConvertApiDataProviderBase inherits DataProvider::AbstractDataProvi
     */
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Returns the supported reference data types for this provider

@@ -121,8 +121,8 @@ class HttpClientConnectWaitErrorTest inherits QUnit::Test {
     #! the connect timeout ends two attempts (at 400 and 800 ms), and the request's time the third (at 1000 ms)
     private checkRetriedTimeout(*hash<ExceptionInfo> err, string label) {
         err = checkTimeout(err, label);
-        # the transport's error, as the connection reports it
-        assertRegex("; the attempt before failed with HTTPCLIENT-CONNECT-ERROR: connection closed: "
+        # the transport's error, as the connection reports it (without a "connection closed:" prefix, qore#9656)
+        assertRegex("; the attempt before failed with HTTPCLIENT-CONNECT-ERROR: "
             "HTTP1-CONNECT-TIMEOUT: connection to 127\\.0\\.0\\.1:" + port + " was not established within the "
             "connect timeout \\(400 ms\\)$", err.desc, label);
         assertEq("HTTPCLIENT-CONNECT-ERROR", err.arg.last_attempt_error.err, label + ": the earlier attempt's error");

@@ -83,8 +83,9 @@ public namespace EdifactUtil {
             EdifactDirectoryLoader loader();
             schema = loader.loadFromFlatDir(opts.dir, release, opts.loader_opts ?? {});
             if (shared) {
-                cache.writeSchema(schema);
+                # checked before it is cached or stored: a refused schema is neither (qore#8992)
                 EdifactSchemaRegistry::share(schema);
+                cache.writeSchema(schema);
                 registry{release} = schema;
             }
             return schema;
@@ -97,7 +98,10 @@ public namespace EdifactUtil {
         */
         private:internal static share(EdifactSchema schema) {
             if (SandboxManager::createsSharedObjects()) {
-                SandboxManager::shareObject(schema);
+                SandboxManager::shareObject(schema, False);
+                # every object that the schema holds must be frozen already: every caller would share it; a schema
+                # that holds another object is refused, and not stored (qore#8992)
+                SandboxManager::checkPublishedObjects(schema);
             }
         }
 

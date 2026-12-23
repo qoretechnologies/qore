@@ -24,11 +24,12 @@
 
 %modern
 
+%requires FsUtil
 %requires ProviderIndexUtil
 
 module ProviderIndexTestHelper {
-    version = "1.0";
-    desc    = "shared helper for saving and restoring the provider index directory in tests";
+    version = "1.1";
+    desc    = "shared helper for the provider index directory and the MessagePack support of index tests";
     author  = "Qore Technologies, s.r.o.";
     url     = "https://qore.org";
     license = "MIT";
@@ -39,6 +40,22 @@ public namespace ProviderIndexTestHelper {
 public nothing sub reset_provider_index_state() {
     ProviderIndexUtil::setBuildMode(True);
     ProviderIndexUtil::setBuildMode(False);
+}
+
+#! Links the binary modules of this process but msgpack into a new directory
+/** A child process with this directory and the in-tree \c qlib directory as its only module directories (with
+    \c QORE_MODULE_DIR_ONLY set) has no MessagePack support, also where the msgpack module is installed; the calling
+    test must have loaded every other binary module that the child needs.
+
+    @param dir the directory to create
+*/
+public nothing sub make_module_dir_without_msgpack(string dir) {
+    mkdir_ex(dir);
+    foreach hash<auto> m in (get_module_hash().iterator()) {
+        if (!m.user && m.name != "msgpack" && m.filename =~ /-api-[0-9]+\.[0-9]+\.qmod$/) {
+            symlink(realpath(m.filename), dir + DirSep + basename(m.filename));
+        }
+    }
 }
 
 #! Saves the current process provider index directory (@ref nothing if unset)

@@ -1,0 +1,851 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaValidator
+%requires Logger
+%requires OpenApi3
+%requires reflection
+
+%exec-class TypeCacheHeldObjectsTest
+
+#! The process-wide data provider type cache refuses a type that holds an object that is not frozen (qore#8992)
+/** Every caller of the cache gets the registered type: the cache freezes the type and the types and fields that it
+    holds, and an object that a type subclass holds in a member of its own, or that the free-form information of the
+    entry holds, would be shared by every caller, and restricted code could change it for the others.  Such a type is
+    refused, and nothing is stored.
+*/
+
+#! a mutable object that a type holds
+class Holder {
+    public {
+        auto v;
+    }
+
+    #! returns a new object holding the value that the code of this class shares: it vouches for the member that the
+    #! class declares (qore#8992)
+    static Holder shareVouched(auto v) {
+        Holder h();
+        h.v = v;
+        SandboxManager::shareObject(h);
+        return h;
+    }
+}
+
+#! a type subclass with a member of its own
+class HolderType inherits HashDataType {
+    private {
+        auto held;
+    }
+
+    constructor(auto held) {
+        self.held = held;
+    }
+}
+
+#! a type with an option that holds an object
+class HolderOptionType inherits HashDataType {
+    *hash<string, hash<DataProviderTypeOptionInfo>> getSupportedOptions() {
+        return HashDataType::getSupportedOptions() + {
+            "holder": <DataProviderTypeOptionInfo>{
+                "type": "object<Holder>",
+                "desc": "an object that the type holds",
+            },
+        };
+    }
+}
+
+#! a Type of a subclass with a member of its own
+class HolderQoreType inherits Type {
+    public {
+        Holder h;
+    }
+
+    constructor(string type_name, Holder h) : Type(type_name) {
+        self.h = h;
+    }
+}
+
+#! a time zone of a subclass with a member of its own
+class HolderTimeZone inherits TimeZone {
+    public {
+        Holder h;
+    }
+
+    constructor(int seconds_east, Holder h) : TimeZone(seconds_east) {
+        self.h = h;
+    }
+}
+
+#! a type with an option whose value is a hash, which can hold objects
+class HashOptionType inherits HashDataType {
+    *hash<string, hash<DataProviderTypeOptionInfo>> getSupportedOptions() {
+        return HashDataType::getSupportedOptions() + {
+            "map": <DataProviderTypeOptionInfo>{
+                "type": "hash",
+                "desc": "a hash that the type holds",
+            },
+        };
+    }
+}
+
+#! a type whose option setter stores an object beyond the value that it is given
+class ExtraOptionType inherits HashDataType {
+    *hash<string, hash<DataProviderTypeOptionInfo>> getSupportedOptions() {
+        return HashDataType::getSupportedOptions() + {
+            "extra": <DataProviderTypeOptionInfo>{
+                "type": "integer",
+                "desc": "an option whose setter stores an object too",
+            },
+        };
+    }
+
+    private setOptionIntern(string opt, auto value) {
+        HashDataType::setOptionIntern(opt, value);
+        if (opt == "extra") {
+            options."extra_holder" = new Holder();
+        }
+    }
+}
+
+#! a REST schema object of a subclass with a member of its own, which its constructor sets after the base class
+#! constructor shared the object
+class HolderSchemaObject inherits RestSchemaValidator::AbstractObjectBase {
+    public {
+        Holder h = new Holder();
+    }
+}
+
+our int seq;
+
+class TypeCacheHeldObjectsTest inherits QUnit::Test {
+    constructor() : Test("TypeCacheHeldObjectsTest", "1.0") {
+        addTestCase("registerType: a type that holds an object", \registerTypeTest());
+        addTestCase("registerOrReplaceType: the information of the entry", \infoTest());
+        addTestCase("the library's own types", \libraryTypesTest());
+        addTestCase("restricted code cannot delete the values of a registered type", \restrictedDeleteTest());
+        addTestCase("changes of a registered type", \changeTest());
+        addTestCase("the compiled pattern of a type is shared with it", \patternTest());
+        addTestCase("a type that a field holds of its own is shared with the field", \fieldHeldTypeTest());
+        addTestCase("the types of a live shared REST document", \liveDocumentTest());
+        addTestCase("the pattern of a shared REST schema object", \schemaPatternTest());
+        addTestCase("an immutable value of a subclass with a member of its own", \immutableSubclassTest());
+        addTestCase("an immutable value of a subclass in an option", \immutableSubclassOptionTest());
+        addTestCase("a refused option change is undone", \refusedOptionChangeTest());
+        addTestCase("a REST validator or schema object that trusted code created", \restSchemaObjectTest());
+        set_return_value(main());
+    }
+
+    registerTypeTest() {
+        {
+            string path = newPath();
+            Holder h();
+            HolderType t(h);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+                (path, t));
+            # nothing was stored, and the held object was not frozen
+            assertNothing(DataProvider::getType(path));
+            assertFalse(SandboxManager::isSharedObject(h));
+        }
+        {
+            # a type frozen before the registration is checked all the same: freezing it checked nothing that it holds
+            # (qore#8992)
+            string path = newPath();
+            Holder h();
+            HolderType t(h);
+            t.freeze();
+            assertTrue(SandboxManager::isSharedObject(t));
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+                (path, t));
+            assertNothing(DataProvider::getType(path));
+            assertFalse(SandboxManager::isSharedObject(h));
+            # a refused registration records nothing: the retry is checked, and refused, again
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+                (path, t));
+            assertNothing(DataProvider::getType(path));
+            # so is a registration under another path
+            string path2 = newPath();
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+                (path2, t));
+            assertNothing(DataProvider::getType(path2));
+            # accepted once the held object is frozen
+            SandboxManager::shareObject(h);
+            DataProvider::registerType(path, t);
+            assertEq(t, DataProvider::getType(path));
+        }
+        {
+            # a type that was shared with shareObject() before the registration is checked too
+            string path = newPath();
+            Holder h();
+            HolderType t(h);
+            SandboxManager::shareObject(t);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+                (path, t));
+            assertNothing(DataProvider::getType(path));
+        }
+        {
+            # held by the type of a field of the type: the field and its type are frozen with the type, which vouches
+            # for neither, so both are walked below the root (qore#8992)
+            string path = newPath();
+            Holder h();
+            HashDataType t();
+            t.addField(new QoreDataField("f", "a field", new HolderType(h)));
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+                (path, t));
+            assertNothing(DataProvider::getType(path));
+            # a refused registration records nothing: the retry is walked, and refused, again
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+                (path, t));
+            assertFalse(SandboxManager::isSharedObject(h));
+            SandboxManager::shareObject(h);
+            DataProvider::registerType(path, t);
+            assertEq(t, DataProvider::getType(path));
+        }
+        {
+            # nested in a hash and a list
+            string path = newPath();
+            HolderType t({"a": (1, new Holder())});
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(), (path, t));
+            assertNothing(DataProvider::getType(path));
+        }
+        {
+            # admitted once the held object is frozen
+            string path = newPath();
+            Holder h();
+            SandboxManager::shareObject(h);
+            HolderType t(h);
+            DataProvider::registerType(path, t);
+            assertEq(t, DataProvider::getType(path));
+            assertTrue(SandboxManager::isSharedObject(t));
+        }
+        {
+            # a type that holds only data
+            string path = newPath();
+            HolderType t({"a": (1, "two")});
+            DataProvider::registerType(path, t);
+            assertEq(t, DataProvider::getType(path));
+        }
+    }
+
+    infoTest() {
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        {
+            string path = newPath();
+            Holder h();
+            HashDataType t();
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'",
+                \cache.registerOrReplaceType(), (path, t, NOTHING, {"held": h}));
+            assertNothing(DataProvider::getType(path));
+            assertFalse(SandboxManager::isSharedObject(h));
+        }
+        {
+            string path = newPath();
+            Holder h();
+            SandboxManager::shareObject(h);
+            HashDataType t();
+            assertTrue(cache.registerOrReplaceType(path, t, NOTHING, {"held": h, "data": (1, 2)}));
+            assertEq(t, DataProvider::getType(path));
+        }
+        {
+            # types built at run time in the information hold immutable values of their own (a Type, the TimeZone of an
+            # option), which their publication does not freeze: they are frozen as the type is, and shared with them
+            string path = newPath();
+            QoreDataType st(new Type("string"));
+            QoreDateDataType dt({"date.output_timezone": new TimeZone(3600)});
+            HashDataType t();
+            assertTrue(cache.registerOrReplaceType(path, t, NOTHING, {"types": ({"s": st}, dt)}));
+            assertEq(t, DataProvider::getType(path));
+            assertTrue(SandboxManager::isSharedObject(st));
+            assertTrue(SandboxManager::isSharedObject(dt));
+            SandboxManager::checkPublishedObjects({"info": cache.lookupTypeEntryFromPathEx(path).getFreeFormInfo()});
+        }
+        {
+            # a field in the information: its type shares the value that it holds with it
+            string path = newPath();
+            QoreDataType ft(new Type("int"));
+            QoreDataField f("f", NOTHING, ft);
+            HashDataType t();
+            assertTrue(cache.registerOrReplaceType(path, t, NOTHING, {"field": f}));
+            assertTrue(SandboxManager::isSharedObject(f));
+            assertTrue(SandboxManager::isSharedObject(ft));
+            SandboxManager::checkPublishedObjects({"info": cache.lookupTypeEntryFromPathEx(path).getFreeFormInfo()});
+        }
+        {
+            # a field that was shared before, whose type never shared the value that it holds: the type is frozen and
+            # shares it when the information is stored
+            string path = newPath();
+            QoreDataType ft(new Type("int"));
+            QoreDataField f("f", NOTHING, ft);
+            SandboxManager::shareObject(f, False);
+            assertFalse(SandboxManager::isSharedObject(ft));
+            HashDataType t();
+            assertTrue(cache.registerOrReplaceType(path, t, NOTHING, {"field": f}));
+            assertTrue(SandboxManager::isSharedObject(ft));
+            assertTrue(SandboxManager::isSharedObject(ft.getValueType()));
+            SandboxManager::checkPublishedObjects({"info": cache.lookupTypeEntryFromPathEx(path).getFreeFormInfo()});
+        }
+    }
+
+    #! the types that the library registers pass the check
+    libraryTypesTest() {
+        DataProvider::registerKnownTypes();
+        foreach string path in (("qore/hash", "qore/string", "qore/int", "qore/number", "qore/float", "qore/date",
+                "qore/bool")) {
+            AbstractDataProviderType t = DataProvider::getTypeEx(path);
+            SandboxManager::checkPublishedObjects(t);
+            assertTrue(SandboxManager::isSharedObject(t), path);
+        }
+    }
+
+    #! the Type, TypedHash and TimeZone that a registered type holds are shared with it: restricted code that gets the
+    #! type from the cache cannot delete them for the other callers
+    restrictedDeleteTest() {
+        string date_path = newPath();
+        DataProvider::registerType(date_path, new QoreDateDataType(
+            {"date.output_timezone": new TimeZone("Europe/Prague")}));
+        string str_path = newPath();
+        DataProvider::registerType(str_path, new QoreStringDataType());
+        string hd_path = newPath();
+        DataProvider::registerType(hd_path, new HashDeclDataType(TypedHash::forName("StatInfo")));
+
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%requires DataProvider
+%requires reflection
+string sub del(code get) {
+    try {
+        object o = get();
+        delete o;
+        return 'deleted';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub del_type(string path) { return del(sub () { return DataProvider::getType(path).getValueType(); }); }
+string sub del_hd(string path) { return del(sub () { return DataProvider::getType(path).getTypedHash(); }); }
+string sub del_tz(string path, string opt) {
+    return del(sub () { return DataProvider::getType(path).getOptionValue(opt); });
+}
+", "tenant");
+        # the Qore type of a library type can be a constant of the process (SYSTEM-OBJECT-ERROR); that of a typed hash
+        # is not
+        assertEq("SHARED-OBJECT-ERROR", p.callFunction("del_type", hd_path));
+        foreach string path in ((date_path, hd_path, str_path)) {
+            assertTrue(inlist(p.callFunction("del_type", path), ("SHARED-OBJECT-ERROR", "SYSTEM-OBJECT-ERROR")), path);
+            assertTrue(SandboxManager::isSharedObject(DataProvider::getType(path).getValueType()), path);
+        }
+        assertEq("SHARED-OBJECT-ERROR", p.callFunction("del_hd", hd_path));
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getType(hd_path).getTypedHash()));
+        # a time zone that the caller created is no constant
+        assertEq("SHARED-OBJECT-ERROR", p.callFunction("del_tz", date_path, "date.output_timezone"));
+        foreach string opt in (("date.input_timezone", "date.output_timezone")) {
+            assertTrue(inlist(p.callFunction("del_tz", date_path, opt), ("SHARED-OBJECT-ERROR", "SYSTEM-OBJECT-ERROR")),
+                opt);
+            assertTrue(SandboxManager::isSharedObject(DataProvider::getType(date_path).getOptionValue(opt)), opt);
+        }
+        # the values are intact for the other callers
+        assertEq("Europe/Prague", DataProvider::getType(date_path).getOptionValue("date.output_timezone").region());
+        assertEq("StatInfo", DataProvider::getType(hd_path).getTypedHash().getName());
+    }
+
+    #! a change of a type that the cache shares shares the immutable values that it adds, and refuses an object that
+    #! is not frozen, leaving the type as it was
+    changeTest() {
+        # a time zone set on a registered date type is shared with it
+        string date_path = newPath();
+        DataProvider::registerType(date_path, new QoreDateDataType());
+        AbstractDataProviderType dt = DataProvider::getType(date_path);
+        assertTrue(SandboxManager::isSharedObject(dt));
+        dt.setOption("date.output_timezone", new TimeZone("UTC"));
+        assertTrue(SandboxManager::isSharedObject(dt.getOptionValue("date.output_timezone")));
+        dt.setOptions({"date.input_timezone": new TimeZone("Europe/Prague")});
+        assertTrue(SandboxManager::isSharedObject(dt.getOptionValue("date.input_timezone")));
+
+        # an option that holds an object that is not frozen is refused, and the options are restored
+        string opt_path = newPath();
+        DataProvider::registerType(opt_path, new HolderOptionType());
+        AbstractDataProviderType ot = DataProvider::getType(opt_path);
+        Holder h();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ot.setOption(), ("holder", h));
+        assertNothing(ot.getOptionValue("holder"));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ot.setOptions(), {"holder": h});
+        assertNothing(ot.getOptionValue("holder"));
+        assertFalse(SandboxManager::isSharedObject(h));
+        # accepted once the object is frozen
+        SandboxManager::shareObject(h);
+        ot.setOption("holder", h);
+        assertEq(h, ot.getOptionValue("holder"));
+        # an object that is frozen but never passed a check, nor was vouched for by the trusted code that shared it,
+        # is walked: what it holds that is not frozen, also a lock, refuses the option, so that no caller can change
+        # it (getOptionValue("holder").v.inner.v = 1) or lock it for the others (getOptionValue("holder").v.lock.lock())
+        # (qore#8992)
+        Holder fh();
+        Holder fh_inner();
+        Mutex fh_lock();
+        fh.v = {"lock": fh_lock, "inner": fh_inner};
+        SandboxManager::shareObject(fh, False);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class '(Holder|Mutex)'", \ot.setOption(),
+            ("holder", fh));
+        assertEq(h, ot.getOptionValue("holder"));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class '(Holder|Mutex)'", \ot.setOptions(),
+            {"holder": fh});
+        assertEq(h, ot.getOptionValue("holder"));
+        SandboxManager::shareObject(fh_inner);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Mutex'", \ot.setOption(), ("holder", fh));
+        assertEq(h, ot.getOptionValue("holder"));
+        # accepted once everything that it holds is frozen
+        SandboxManager::shareObject(fh_lock);
+        ot.setOption("holder", fh);
+        assertEq(fh, ot.getOptionValue("holder"));
+        # trusted code that shares an object vouches only for the members that its own class declares (qore#8992):
+        # code of another class vouches for none of them, so the check walks the object and refuses what it holds
+        Holder vh();
+        vh.v = {"lock": new Mutex(), "inner": new Holder()};
+        SandboxManager::shareObject(vh);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "not frozen", \ot.setOption(), ("holder", vh));
+        assertEq(fh, ot.getOptionValue("holder"));
+        # the code of the object's own class vouches for the member that the class declares: the check of code that no
+        # sandbox governs stops at it, as host code publishes what it vouches for (code that a sandbox governs walks it)
+        Holder vown = Holder::shareVouched({"lock": new Mutex(), "inner": new Holder()});
+        ot.setOption("holder", vown);
+        assertEq(vown, ot.getOptionValue("holder"));
+        ot.setOptions({"holder": fh});
+        assertEq(fh, ot.getOptionValue("holder"));
+        # a type that is not shared is not checked
+        Holder h2();
+        HolderOptionType unshared();
+        unshared.setOption("holder", h2);
+        assertFalse(SandboxManager::isSharedObject(h2));
+
+        # a field added to a registered type that reaches an object that is not frozen is refused, and not added
+        string hash_path = newPath();
+        DataProvider::registerType(hash_path, new HashDataType());
+        HashDataType ht = cast<HashDataType>(DataProvider::getType(hash_path));
+        Holder h3();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.addField(),
+            (new QoreDataField("f", "a field", new HolderType(h3)),));
+        assertNothing(ht.getField("f"));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.setFields(),
+            ({"g": new QoreDataField("g", "a field", new HolderType(h3))},));
+        assertNothing(ht.getField("g"));
+        assertFalse(SandboxManager::isSharedObject(h3));
+        # a refused field records no check: adding the same field object again is checked, and refused, again, also
+        # once the refused attempt has frozen it (qore#8992)
+        QoreDataField rf("r", "a field", new HolderType(h3));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.addField(), (rf,));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.addField(), (rf,));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.setFields(), ({"r": rf},));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.setFields(), ({"r": rf},));
+        assertNothing(ht.getField("r"));
+        assertFalse(SandboxManager::isSharedObject(h3));
+        # a field that holds only frozen objects is added
+        ht.addField(new QoreDataField("f", "a field", AbstractDataProviderType::get(StringType)));
+        assertTrue(SandboxManager::isSharedObject(ht.getField("f")));
+
+        # a list of fields with one that is refused leaves the fields as they were
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.setFieldList(),
+            ((new QoreDataField("x", "a field", AbstractDataProviderType::get(StringType)),
+            new QoreDataField("y", "a field", new HolderType(h3))),));
+        assertEq(("f",), keys ht.getFields());
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \ht.addQoreFields(), ({
+            "x": {"type": AbstractDataProviderType::get(StringType), "desc": "a field"},
+            "y": {"type": new HolderType(h3), "desc": "a field"},
+        },));
+        assertEq(("f",), keys ht.getFields());
+        assertFalse(SandboxManager::isSharedObject(h3));
+
+        # a value that a field of a registered type would hold is refused if it reaches an object that is not frozen
+        string auto_path = newPath();
+        HashDataType at();
+        at.addField(new QoreDataField("a", "a field", AbstractDataProviderType::get(AutoType)));
+        DataProvider::registerType(auto_path, at);
+        AbstractDataField af = DataProvider::getType(auto_path).getField("a");
+        assertTrue(SandboxManager::isSharedObject(af));
+        Holder h4();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \af.setAttributes(), {"x": h4});
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \af.replaceAttributes(), {"x": h4});
+        assertNothing(af.getAttributes().x);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \af.setDefaultValue(), h4);
+        assertNothing(af.getDefaultValue());
+        af.setRemoteDefaultValue("remote");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \af.setRemoteDefaultValue(), h4);
+        assertEq("remote", af.getRemoteDefaultValue());
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \af.setAllowedValues(), ((h4,),));
+        assertNothing(af.getAllowedValues());
+        AbstractDataProviderType old_type = af.getType();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \cast<QoreDataField>(af).updateFieldType(), new HolderType(h4));
+        assertEq(old_type, af.getType());
+        assertFalse(SandboxManager::isSharedObject(h4));
+        # plain data is accepted
+        af.setAttributes({"x": 1});
+        assertEq(1, af.getAttributes().x);
+
+        # the choices of the elements of a list field
+        string list_path = newPath();
+        HashDataType lt();
+        lt.addField(new QoreDataField("l", "a list field", new ListDataType(AutoType)));
+        DataProvider::registerType(list_path, lt);
+        AbstractDataField lf = DataProvider::getType(list_path).getField("l");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \lf.setElementAllowedValues(),
+            ((h4,),));
+        assertNothing(lf.getElementAllowedValues());
+        assertFalse(SandboxManager::isSharedObject(h4));
+
+        # addQoreFields() refuses a field whose name is that of another field of the same call, and adds nothing
+        HashDataType nt();
+        assertThrows("ADD-QORE-FIELDS-ERROR", "already exists", \nt.addQoreFields(), ({
+            "a": {"name": "b", "type": AbstractDataProviderType::get(StringType), "desc": "a field"},
+            "b": {"type": AbstractDataProviderType::get(StringType), "desc": "a field"},
+        },));
+        assertNothing(nt.getFields());
+    }
+
+    #! the Regex that a type compiles from its pattern constraint is shared with the type, so that a registry accepts
+    #! a type with a pattern and its pattern still applies (qore#8992)
+    fieldHeldTypeTest() {
+        # a REST schema field holds the type of its schema constraints
+        string path = newPath();
+        DataProvider::registerType(path, new HashDataType());
+        HashDataType ht = cast<HashDataType>(DataProvider::getType(path));
+        assertTrue(SandboxManager::isSharedObject(ht));
+        RestSchemaExampleDataField f({"name": "kind", "type": AbstractDataProviderType::get(StringType)}, ("ab", "xy"),
+            <DataTypeConstraintInfo>{"pattern": "^a"});
+        ht.addField(f);
+        AbstractDataField rf = ht.getField("kind");
+        assertTrue(SandboxManager::isSharedObject(rf));
+        # the shared constraints type still checks the schema examples
+        assertEq("ab", rf.getExampleValue());
+
+        # also when the field replaces another one
+        RestSchemaExampleDataField f2({"name": "kind", "type": AbstractDataProviderType::get(StringType)}, ("xy", "ac"),
+            <DataTypeConstraintInfo>{"pattern": "^a"});
+        ht.replaceField(f2);
+        assertEq("ac", ht.getField("kind").getExampleValue());
+    }
+
+    patternTest() {
+        AbstractDataProviderType pt = AbstractDataProviderType::get(StringType).copyWithConstraints(
+            <DataTypeConstraintInfo>{"pattern": "^a"});
+
+        # registered in a type
+        string reg_path = newPath();
+        HashDataType rt();
+        rt.addField(new QoreDataField("p", "a field", pt));
+        DataProvider::registerType(reg_path, rt);
+        AbstractDataProviderType rpt = DataProvider::getType(reg_path).getField("p").getType();
+        assertTrue(SandboxManager::isSharedObject(rpt));
+        rpt.checkConstraints("abc");
+        assertThrows("TYPE-VALUE-ERROR", \rpt.checkConstraints(), "xyz");
+
+        # added in a field to a registered type
+        string hash_path = newPath();
+        DataProvider::registerType(hash_path, new HashDataType());
+        HashDataType ht = cast<HashDataType>(DataProvider::getType(hash_path));
+        ht.addField(new QoreDataField("p", "a field", pt.copy()));
+        AbstractDataProviderType apt = ht.getField("p").getType();
+        assertTrue(SandboxManager::isSharedObject(apt));
+        assertThrows("TYPE-VALUE-ERROR", \apt.checkConstraints(), "xyz");
+
+        # a deserialized type has no compiled pattern: a type that is shared compiles it on first use, and shares it
+        AbstractDataProviderType dpt = Serializable::deserialize(Serializable::serialize(pt));
+        string ser_path = newPath();
+        HashDataType st();
+        st.addField(new QoreDataField("p", "a field", dpt));
+        DataProvider::registerType(ser_path, st);
+        AbstractDataProviderType spt = DataProvider::getType(ser_path).getField("p").getType();
+        assertTrue(SandboxManager::isSharedObject(spt));
+        assertThrows("TYPE-VALUE-ERROR", \spt.checkConstraints(), "xyz");
+        # the type, with the pattern that it compiled, is still accepted in a field added to a registered type
+        string add_path = newPath();
+        DataProvider::registerType(add_path, new HashDataType());
+        HashDataType at = cast<HashDataType>(DataProvider::getType(add_path));
+        at.addField(new QoreDataField("p", "a field", spt));
+        assertEq(spt, at.getField("p").getType());
+    }
+
+    #! a shared REST schema object shares the Regex that it compiles from its pattern on first use, so that a check
+    #! of a type that holds the schema object accepts it; a copy of the schema object compiles its own (qore#8992)
+    schemaPatternTest() {
+        hash<auto> spec = {
+            "openapi": "3.0.0",
+            "info": {"title": "pattern", "version": "1"},
+            "paths": {},
+            "components": {
+                "schemas": {
+                    "Outer": {
+                        "type": "object",
+                        "properties": {
+                            "inner": {"$ref": "#/components/schemas/Composed"},
+                        },
+                    },
+                    # a composition: its type holds its schema object, which holds the schema objects of Inner
+                    "Composed": {
+                        "allOf": (
+                            {"$ref": "#/components/schemas/Inner"},
+                            {"type": "object", "properties": {"u": {"type": "integer"}}},
+                        ),
+                    },
+                    "Inner": {
+                        "type": "object",
+                        "properties": {
+                            "t": {"type": "string", "pattern": "^a"},
+                        },
+                    },
+                },
+            },
+        };
+        OpenApi3Schema doc("pattern.json", spec);
+        assertTrue(SandboxManager::isSharedObject(doc));
+        HashDataType outer = cast<HashDataType>(doc.getTypeForReference("Outer"));
+        AbstractDataProviderType ct = outer.getField("inner").getType();
+        assertEq("OpenApi3HashDataType", ct.className());
+        SchemaObject so = doc.getSchemaObjectAt("#/components/schemas/Inner/properties/t");
+        assertTrue(SandboxManager::isSharedObject(so));
+
+        # the type checks the pattern of the field with its own constraints
+        assertThrows("TYPE-VALUE-ERROR", "does not match the pattern", \ct.acceptsValue(), {"t": "xyz"});
+        assertEq("abc", ct.acceptsValue({"t": "abc"}).t);
+
+        # the shared schema object compiles its pattern in its first validation of a value, and shares the Regex
+        assertThrows("SCHEMA-VALIDATION-ERROR", "string pattern", sub () {
+            auto v = "xyz";
+            so.check(True, True, "/", "POST", "t", \v);
+        });
+        {
+            auto v = "abc";
+            so.check(True, True, "/", "POST", "t", \v);
+            assertEq("abc", v);
+        }
+        # a check of the schema object and of the type walks the Regex that the pattern compiled to
+        SandboxManager::checkPublishedObjects(so);
+        SandboxManager::checkPublishedObjects(ct);
+        # the type is registered with it
+        string path = newPath();
+        DataProvider::registerType(path, ct);
+        assertEq(ct, DataProvider::getType(path));
+
+        # a copy of the shared schema object compiles its own pattern, and shares it as well
+        SchemaObject c = so.copy();
+        assertTrue(SandboxManager::isSharedObject(c));
+        assertThrows("SCHEMA-VALIDATION-ERROR", "string pattern", sub () {
+            auto v = "xyz";
+            c.check(True, True, "/", "POST", "t", \v);
+        });
+        auto v = "abc";
+        c.check(True, True, "/", "POST", "t", \v);
+        assertEq("abc", v);
+        SandboxManager::checkPublishedObjects(c);
+    }
+
+    #! a value of a subclass of an immutable class is shared with the type that holds it, but not as checked
+    /** A Regex, TimeZone, Type or TypedHash that a type holds is shared with it as an immutable value; an object of a
+        subclass can hold members of its own, so the sharing vouches for nothing, and the check of the type walks it
+        (qore#8992)
+    */
+    immutableSubclassTest() {
+        # the Type of a QoreDataType can be an object of a subclass with a member of its own
+        Holder h();
+        HolderQoreType ht("string", h);
+        QoreDataType t(ht);
+        string path = newPath();
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+            (path, t));
+        assertNothing(DataProvider::getType(path));
+        assertFalse(SandboxManager::isSharedObject(h));
+        # the Type was not recorded as checked: another check that reaches it walks it, and refuses it too
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \SandboxManager::checkPublishedObjects(),
+            {"type": ht});
+
+        # a Type of the class itself holds nothing, and the type is registered
+        QoreDataType t1(new Type("string"));
+        string path1 = newPath();
+        DataProvider::registerType(path1, t1);
+        assertEq(t1, DataProvider::getType(path1));
+
+        # a time zone option must be of the class itself: a subclass is refused before the type holds it
+        assertThrows("TYPE-OPTION-ERROR", "expects type \"object<TimeZone>\"", sub () {
+            QoreDateDataType tz_type({"date.output_timezone": new HolderTimeZone(3600, h)});
+        });
+        QoreDateDataType t2({"date.output_timezone": new TimeZone(3600)});
+        string path2 = newPath();
+        DataProvider::registerType(path2, t2);
+        assertEq(t2, DataProvider::getType(path2));
+    }
+
+    #! an immutable value of a subclass in the value of an option is shared, but not as checked (qore#8992)
+    /** The value given to an option of a shared type is checked before the type holds it: the immutable values that
+        it holds are shared first, without a vouch, as an object of a subclass of an immutable class can hold a member
+        of its own, which the check walks (a vouch would not cover it either: the code that shares the values runs in
+        no class of the value, and the member is declared by the subclass)
+    */
+    immutableSubclassOptionTest() {
+        HashOptionType t();
+        string path = newPath();
+        DataProvider::registerType(path, t);
+        assertEq(t, DataProvider::getType(path));
+
+        Holder h();
+        HolderQoreType ht("string", h);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \t.setOption(), ("map", {"t": ht}));
+        assertNothing(t.getOptionValue("map"));
+        assertFalse(SandboxManager::isSharedObject(h));
+        # the Type was shared without being recorded as checked: another check that reaches it walks it
+        assertTrue(SandboxManager::isSharedObject(ht));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \SandboxManager::checkPublishedObjects(),
+            {"type": ht});
+
+        # a Type of the class itself is shared with the type, which holds it
+        Type plain("int");
+        t.setOption("map", {"t": plain});
+        assertEq(plain, t.getOptionValue("map").t);
+        assertTrue(SandboxManager::isSharedObject(plain));
+    }
+
+    #! an option change that the check refuses after the change leaves the options as they were (qore#8992)
+    /** The value given is checked before the change; an override of the option setter can store an object beyond
+        it, which only the check after the change refuses, and then the options are restored
+    */
+    refusedOptionChangeTest() {
+        ExtraOptionType t();
+        string path = newPath();
+        DataProvider::registerType(path, t);
+        *hash<auto> before = t.getOptions();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \t.setOption(), ("extra", 1));
+        assertEq(before, t.getOptions());
+        assertNothing(t.getOptionValue("extra"));
+        assertFalse(t.getOptions().hasKey("extra_holder"));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'", \t.setOptions(), {"extra": 2});
+        assertEq(before, t.getOptions());
+        # the type's options still pass a check
+        SandboxManager::checkPublishedObjects({"type": t});
+    }
+
+    #! a REST validator or schema object that trusted code created is shared, but not as checked (qore#8992)
+    /** The base class shares the object in its constructor, before the constructor of a subclass, or the rest of its
+        own, sets the members that it holds (a validator's logger, a member of a subclass): the check of a value that
+        reaches it walks it
+    */
+    restSchemaObjectTest() {
+        # a validator holds the logger given to its constructor
+        Logger logger("q8992");
+        NullRestSchemaValidator v(logger);
+        assertTrue(SandboxManager::isSharedObject(v));
+        string path = newPath();
+        # the registration wraps the refusal of the check (DataProviderSandboxState)
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Logger'", \DataProvider::registerType(),
+            (path, new HolderType(v)));
+        assertNothing(DataProvider::getType(path));
+        assertFalse(SandboxManager::isSharedObject(logger));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "Logger", \SandboxManager::checkPublishedObjects(),
+            {"validator": v});
+
+        # a schema object of a subclass holds a member of its own
+        HolderSchemaObject so();
+        assertTrue(SandboxManager::isSharedObject(so));
+        path = newPath();
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+            (path, new HolderType(so)));
+        assertNothing(DataProvider::getType(path));
+        assertFalse(SandboxManager::isSharedObject(so.h));
+        # admitted once its member is frozen, and then a leaf of a later check
+        SandboxManager::shareObject(so.h);
+        DataProvider::registerType(path, new HolderType(so));
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getType(path)));
+        SandboxManager::checkPublishedObjects({"schema object": so});
+    }
+
+    private static string newPath() {
+        return sprintf("q8992/%d/%d", getpid(), ++seq);
+    }
+    #! the frozen types of a REST document that trusted code shared and that is still alive (qore#8992)
+    /** The schema objects of a document's types refer to the document weakly, and the document keeps a type-build
+        lock and caches that only its own code changes: the code of its validator class that shared the document
+        vouched for them, so a type of the document, or a field that refers to one, can be changed and registered while
+        it is alive (as the AWS Textract provider decorates the cached types of its document); what the caller gave the
+        document (a logger, a closure for its external references) is checked
+    */
+    liveDocumentTest() {
+        hash<auto> spec = {
+            "openapi": "3.0.0",
+            "info": {"title": "live", "version": "1"},
+            "paths": {},
+            "components": {
+                "schemas": {
+                    "Outer": {
+                        "type": "object",
+                        "properties": {
+                            "inner": {"$ref": "#/components/schemas/Composed"},
+                            "s": {"type": "string"},
+                        },
+                    },
+                    # a composition: its type holds its schema object, which refers to the document weakly
+                    "Composed": {
+                        "allOf": (
+                            {"$ref": "#/components/schemas/Inner"},
+                            {"type": "object", "properties": {"t": {"type": "string"}}},
+                        ),
+                    },
+                    "Inner": {
+                        "type": "object",
+                        "properties": {
+                            "n": {"type": "integer"},
+                        },
+                    },
+                },
+            },
+        };
+        OpenApi3Schema doc("live.json", spec);
+        assertTrue(SandboxManager::isSharedObject(doc));
+        HashDataType outer = cast<HashDataType>(doc.getTypeForReference("Outer"));
+        assertTrue(SandboxManager::isSharedObject(outer));
+        assertEq("OpenApi3HashDataType", outer.getField("inner").getType().className());
+        # a field replaced on the frozen type is checked: its type's schema object refers to the live document
+        AbstractDataField f = outer.getField("inner").copy();
+        outer.replaceField(f);
+        assertEq(f, outer.getField("inner"));
+        assertTrue(SandboxManager::isSharedObject(f));
+        # the type is registered while the document is alive
+        string path = newPath();
+        DataProvider::registerType(path, outer);
+        assertEq(outer, DataProvider::getType(path));
+        # a field that refers to a type of the document is added to a registered type
+        string hash_path = newPath();
+        DataProvider::registerType(hash_path, new HashDataType());
+        HashDataType ht = cast<HashDataType>(DataProvider::getType(hash_path));
+        ht.addField(new QoreDataField("inner", "a field", doc.getTypeForReference("Composed")));
+        assertTrue(SandboxManager::isSharedObject(ht.getField("inner")));
+
+        # the document's own class does not vouch for what its caller gave it (qore#8992): a logger, which its base
+        # class holds, and the closure that reads its external references, with the values that it captured
+        Logger logger("q8992-live");
+        OpenApi3Schema ldoc(logger, "live-logger.json", spec);
+        assertTrue(SandboxManager::isSharedObject(ldoc));
+        string lpath = newPath();
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Logger'", \DataProvider::registerType(),
+            (lpath, ldoc.getTypeForReference("Outer")));
+        assertNothing(DataProvider::getType(lpath));
+
+        Holder captured();
+        OpenApi3Schema idoc("live-import.json", spec, {
+            "try_import": string sub (string name) { captured.v = name; return ""; },
+        });
+        string ipath = newPath();
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "object of class 'Holder'", \DataProvider::registerType(),
+            (ipath, idoc.getTypeForReference("Outer")));
+        assertNothing(DataProvider::getType(ipath));
+        # admitted once what it captured is frozen
+        SandboxManager::shareObject(captured);
+        DataProvider::registerType(ipath, idoc.getTypeForReference("Outer"));
+    }
+
+}

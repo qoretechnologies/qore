@@ -374,13 +374,17 @@ int File::open(string path, softint flags = O_RDONLY, softint mode = 0666, *stri
        || check_system_object_attach(self, "File::open", xsink))
       return QoreValue();
 
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink) {
+      return QoreValue();
+   }
    // a path with a NUL character names no file; the open fails with EINVAL before the sandbox check
-   if (q_check_path(*path)) {
+   if (q_check_path(**npath)) {
       return -1;
    }
 
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
-   return qore_file_ops(f).openCheckAccess(xsink, path->getBuffer(), flags, mode, qe);
+   return qore_file_ops(f).openCheckAccess(xsink, npath->getBuffer(), flags, mode, qe);
 }
 
 //! Opens a file in a particular mode; throws an exception on failure
@@ -426,12 +430,13 @@ nothing File::open2(string path, softint flags = O_RDONLY, softint mode = 0666, 
        || check_system_object_attach(self, "File::open2", xsink))
       return QoreValue();
 
-   if (q_check_path(*path, "FILE-OPEN2-ERROR", xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "FILE-OPEN2-ERROR", xsink)) {
       return QoreValue();
    }
 
    const QoreEncoding *qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
-   f->open2(xsink, path->getBuffer(), flags, mode, qe);
+   f->open2(xsink, npath->getBuffer(), flags, mode, qe);
 }
 
 //! Creates and opens an unnamed file in a directory; throws an exception on failure
@@ -498,7 +503,8 @@ nothing File::openUnnamed(string dir, softint mode = 0666, softint flags = O_WRO
        || check_system_object_attach(self, "File::openUnnamed", xsink))
       return QoreValue();
 
-   if (q_check_path(*dir, "FILE-OPEN2-ERROR", xsink)) {
+   TempEncodingHelper ndir(dir, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**ndir, "FILE-OPEN2-ERROR", xsink)) {
       return QoreValue();
    }
 
@@ -509,7 +515,7 @@ nothing File::openUnnamed(string dir, softint mode = 0666, softint flags = O_WRO
    }
 
    const QoreEncoding* qe = encoding ? QEM.findCreate(encoding) : f->getEncoding();
-   priv->openUnnamed(dir->c_str(), (int)flags, (int)mode, qe, xsink);
+   priv->openUnnamed(ndir->c_str(), (int)flags, (int)mode, qe, xsink);
 }
 
 //! Gives the unnamed file opened with File::openUnnamed() a name, which must not exist
@@ -576,11 +582,12 @@ nothing File::linkUnnamed(string path) [flags=NAMED_ARGS] {
        || check_standard_stream_change(self, *f, "File::linkUnnamed", xsink))
       return QoreValue();
 
-   if (q_check_path(*path, "FILE-LINK-ERROR", xsink)) {
+   TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+   if (*xsink || q_check_path(**npath, "FILE-LINK-ERROR", xsink)) {
       return QoreValue();
    }
 
-   qore_qf_private::get(*f)->linkUnnamed(path->c_str(), xsink);
+   qore_qf_private::get(*f)->linkUnnamed(npath->c_str(), xsink);
 }
 
 //! Changes the permission bits of the open file

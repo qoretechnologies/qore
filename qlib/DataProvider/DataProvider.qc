@@ -1577,7 +1577,7 @@ class MyProvider {
             # left-nested rather than anything about the expression.
             if (exp.args.size() == 1) {
                 string rendered = renderExpressionArg(exp.args[0], emap, info.arg_info[0],
-                    DpqlSerializer::getArgumentContext(exp.exp, 0));
+                    DpqlSerializer::getOperandContext(exp.exp, 0, exp.args[0]));
                 # no symbol, no separator: a prefix operator that has nothing to prefix with must
                 # not announce itself with a space
                 str = info.symbol.val() ? sprintf("%s %s", info.symbol, rendered) : rendered;
@@ -2856,7 +2856,7 @@ if (action.data_provider_info) {
                     object conn = call_function("get_connection", info.name);
                     # the logger is passed on only to an object that the caller may change (issue 6842)
                     if (logger && SandboxManager::isObjectOwnedByCaller(conn)) {
-                        conn.setLogger(logger);
+                        Logger::LoggerWrapper::setLoggerOf(conn, logger);
                     }
                     return info.subtype.val() ? conn.getDataProvider(info.subtype) : conn.getDataProvider();
                 } catch (hash<ExceptionInfo> ex) {

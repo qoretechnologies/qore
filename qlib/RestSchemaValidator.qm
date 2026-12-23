@@ -64,7 +64,7 @@ module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.7";
+    version = "2.9";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,16 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_9 RestSchemaValidator v2.9
+    - @ref RestSchemaValidator::RestSchemaExampleDataField::getExampleValue() "Example values" preserve Unix
+      timestamps in seconds even in nested examples, and generated placeholder dates use UTC (qore#9665)
+
+    @subsection restschemavalidator_2_8 RestSchemaValidator v2.8
+    - a schema object that is a shared object shares the regular expression that it compiles for its \c pattern with
+      it, and a copy compiles its own, and the example data field of a schema freezes the type of its constraints with
+      it, so that restricted code cannot change or delete them for the other callers of a registry that holds the
+      schema's types (<a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
 
     @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -529,7 +539,10 @@ public namespace RestSchemaValidator {
             files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
             trusted = RestSchemaExternalReferences::callerTrusted();
             # shared like the other objects of a schema that trusted code creates (qore#6843)
-            AbstractObjectBase::markShared(self);
+            # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+            if (SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(self);
+            }
         }
 
         #! Returns references of a document that read no files and are never sealed
@@ -555,7 +568,10 @@ public namespace RestSchemaValidator {
             # a copy that restricted code makes is refused for that code's restriction
             restored = old.restored && trusted;
             # from_data is copied with the members: a copy of a restored schema reads only its own references
-            AbstractObjectBase::markShared(self);
+            # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+            if (SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(self);
+            }
         }
 
         #! Returns @ref True if the document names the given external reference itself
@@ -653,7 +669,10 @@ public namespace RestSchemaValidator {
             trusted = False;
             restored = True;
             from_data = True;
-            AbstractObjectBase::markShared(self);
+            # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+            if (SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(self);
+            }
             if (!exists fmt || !exists dh || members.refs.typeCode() != NT_LIST
                     || (exists members.def_path && !exists dp) || members.seal.typeCode() != NT_BINARY
                     || !RestSchemaExternalReferences::callerTrusted()) {
@@ -753,7 +772,9 @@ public namespace RestSchemaValidator {
         #! Marks an object of a schema as shared if code that no sandbox governs creates it (qore#6843)
         /** Such an object may be shared by every Program of the process (in a constant or a static variable of a
             module), so sandboxed code cannot change its members or delete it; see
-            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()".  The code of this class vouches
+            only for the members that this class declares: the check of a published value reads the members of the
+            subclass of the object (qore#8992)
 
             @param obj the object to mark
 
@@ -991,6 +1012,15 @@ public namespace RestSchemaValidator {
             *softnumber exclusiveMinValue;
         }
 
+        #! A copy compiles its own pattern
+        /** The pattern cache of a shared schema object holds a Regex that getPatternRegex() shared with the object
+            (qore#8992); the copy is an object of its own, so it starts with no cache and builds its own Regex on first
+            use
+        */
+        copy() {
+            remove pattern_cache;
+        }
+
         #! Returns the validation constraints of the schema for its data type
         /** @return the constraints of the schema that its data type enforces and describes, including numeric
             exclusive bounds, if any
@@ -1027,7 +1057,7 @@ public namespace RestSchemaValidator {
                         rv = rv.toInt();
                         switch (format) {
                             case "unix-time":
-                                rv = localtime(rv);
+                                rv = gmtime(rv);
                                 break;
                         }
                         break;
@@ -1051,7 +1081,7 @@ public namespace RestSchemaValidator {
                     switch (format) {
                         case "byte":
                         case "binary": return <feedface>;
-                        case "date": return 1987-05-23;
+                        case "date": return 1987-05-23T00:00:00Z;
                         case "date-time": return 1987-05-23T07:45:30Z;
                         case "uuid": return "d242e639-4ed6-4930-a375-b139c13f89da";
                         default:
@@ -1132,7 +1162,18 @@ public namespace RestSchemaValidator {
                 return pc.re;
             }
             Regex re(pattern);
-            update_shared_cache(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
+            # the Regex of a shared schema object is shared with it: a governed registry check of a value that
+            # reaches the object (a data type built from the schema) walks it, and refuses one that reaches an object
+            # that is not frozen (qore#8992); the code of the object's class may share objects in its update scope;
+            # it vouches for no member of the Regex, which is not of its class: a check reads it by its rule
+            if (SandboxManager::isSharedObject(self)) {
+                SandboxManager::updateSharedObject(self, sub () {
+                    SandboxManager::shareObject(re, False);
+                    pattern_cache = {"src": pattern, "re": re};
+                });
+            } else {
+                update_shared_cache(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
+            }
             return re;
         }
 
@@ -3331,13 +3372,33 @@ public namespace RestSchemaValidator {
             return (example, defaultVal);
         }
 
+        #! Restores Unix seconds where validation turned an integer example into a local date
+        /** Follow the checked value through objects and arrays, including those reached through a reference or
+            composition. Keep all other conversions, such as a date-time string converted to a date.
+        */
+        private static auto keepEpochSeconds(auto declared, auto checked) {
+            if (declared.typeCode() == NT_INT && checked.typeCode() == NT_DATE) {
+                return declared;
+            }
+            if (declared.typeCode() == NT_HASH && checked.typeCode() == NT_HASH) {
+                return checked + (map {$1.key: AbstractRestSchemaObject::keepEpochSeconds(declared{$1.key}, $1.value)},
+                    checked.pairIterator(), exists declared{$1.key});
+            }
+            if (declared.typeCode() == NT_LIST && checked.typeCode() == NT_LIST) {
+                return map AbstractRestSchemaObject::keepEpochSeconds(declared[$#], $1), checked;
+            }
+            return checked;
+        }
+
         #! Checks declared candidates against the schema before they are attached to a field
         private list<auto> getValidatedExampleCandidates() {
             list<auto> rv = ();
             foreach auto candidate in (getExampleCandidates()) {
                 if (exists candidate) {
                     try {
+                        auto declared = candidate;
                         check(False, True, "/", "POST", name, \candidate);
+                        candidate = AbstractRestSchemaObject::keepEpochSeconds(declared, candidate);
                         push rv, candidate;
                     } catch (hash<ExceptionInfo> ex) {
                         # Specifications can contain invalid examples, including invalid nested properties.
@@ -3541,6 +3602,8 @@ public namespace RestSchemaValidator {
     /** Schema fields initially carry placeholder types to break recursive graphs. Validation is deferred until
         an example is requested so that it sees the finished type, including any action-specific conversions.
         Candidates are immutable and copied with the field when its type or presentation changes.
+        Generated placeholder dates use UTC. A Unix timestamp example keeps its epoch seconds in every time
+        zone, including in objects and arrays. These choices do not change request or response deserialization.
 
         @par Example:
         A product identifier constrained by a pattern uses the vendor's valid example identifier; an invalid
@@ -3565,6 +3628,17 @@ public namespace RestSchemaValidator {
                 : QoreDataField(info) {
             self.candidates = candidates;
             example_constraints = AbstractDataProviderTypeMap."auto".copyWithConstraints(constraints);
+        }
+
+        #! Freezes the field, its type and the type of its schema constraints; see AbstractDataField::freeze()
+        /** The constraints type is held by the field: a type that is a shared object, such as one in the process-wide
+            type cache, shares the field and everything that it holds (qore#8992)
+
+            @throw DATA-PROVIDER-REGISTRATION-DENIED see DataProvider::AbstractDataField::freeze()
+        */
+        freeze() {
+            QoreDataField::freeze();
+            example_constraints.freeze();
         }
 
         #! Returns the first accepted schema example or a generated example
@@ -3907,12 +3981,18 @@ public namespace RestSchemaValidator {
 
         #! Creates the object without a logger
         constructor() {
-            AbstractObjectBase::markShared(self);
+            # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+            if (SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(self);
+            }
         }
 
         #! Creates the object with the given logger
         constructor(Logger::LoggerInterface logger) : LoggerWrapper(logger) {
-            AbstractObjectBase::markShared(self);
+            # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+            if (SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(self);
+            }
         }
 
         #! A copy is shared only if code that no sandbox governs makes it, as for a schema that such code creates
@@ -3930,7 +4010,10 @@ public namespace RestSchemaValidator {
             release_opaque_type_caches = False;
             type_build_id = 0;
             type_build_cached = ();
-            AbstractObjectBase::markShared(self);
+            # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+            if (SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(self);
+            }
         }
 
         #! A deserialized schema is shared only if code that no sandbox governs deserializes it, as for a schema that such code creates (qore#6843)
@@ -3945,7 +4028,10 @@ public namespace RestSchemaValidator {
             type_build_id = 0;
             type_build_cached = ();
             self += members;
-            AbstractObjectBase::markShared(self);
+            # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+            if (SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(self);
+            }
         }
 
         #! Releases the types that the schema objects of the schema cache through opaque references

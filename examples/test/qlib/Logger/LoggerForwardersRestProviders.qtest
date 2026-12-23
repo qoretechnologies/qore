@@ -1,0 +1,244 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The data providers of the REST services give their logger to their REST client with
+# LoggerWrapper::setLoggerOf() (qore#9606): a client that sandboxed code or a tenant created or declared and gave a
+# provider of the host gets the logger of the host only in a RestrictedLogger.  The clients of the host and of the
+# code that a sandbox does not govern get the logger itself.  Each row is a module, the class of its providers that
+# holds the REST client, the class of the client, and the options with which the client can be created without a
+# server.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires reflection
+%requires json
+
+%exec-class LoggerForwardersRestProvidersTest
+
+#! (module, provider class, client class, client options)
+const Rows = (
+    ("ApolloDataProvider", "ApolloDataProviderBase", "ApolloRestClient::ApolloRestClientIo", {}),
+    ("AwsRestClientDataProvider", "AwsRestClientDataProviderBase", "AwsRestClient::AwsRestClientIo",
+        {"aws_keyid": "k", "aws_secret": "s", "aws_region": "us-east-1", "aws_service": "s3"}),
+    ("BigCommerceDataProvider", "BigCommerceDataProviderBase", "BigCommerceRestClient::BigCommerceRestClientIo", {}),
+    ("CdsRestDataProvider", "CdsRestDataProviderBase", "CdsRestClient::CdsRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("ChargebeeDataProvider", "ChargebeeDataProviderBase", "ChargebeeRestClient::ChargebeeRestClientIo",
+        {"api_key": "k"}),
+    ("Cin7CoreDataProvider", "Cin7CoreDataProviderBase", "Cin7CoreRestClient::Cin7CoreRestClientIo",
+        {"account_id": "a", "apikey": "k"}),
+    ("CloseDataProvider", "CloseDataProviderBase", "CloseRestClient::CloseRestClientIo", {}),
+    ("ConstantContactDataProvider", "ConstantContactDataProviderBase", "RestClientIo::RestClientIo", {}),
+    ("ConvertApiDataProvider", "ConvertApiDataProviderBase", "ConvertApiRestClient::ConvertApiRestClientIo",
+        {"apikey": "k"}),
+    ("CustomerIoDataProvider", "CustomerIoDataProviderBase", "CustomerIoRestClient::CustomerIoRestClientIo", {}),
+    ("DeelDataProvider", "DeelDataProviderBase", "DeelRestClient::DeelRestClientIo", {"apikey": "k"}),
+    ("DiscordDataProvider", "DiscordDataProviderBase", "DiscordRestClient::DiscordRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("ElasticSearchDataProvider", "ElasticSearchDataProviderBase", "RestClient::AbstractRestClient", {}),
+    ("EmpathicBuildingDataProvider", "EmpathicBuildingDataProviderBase", "RestClientIo::RestClientIo", {}),
+    ("FreshBooksDataProvider", "FreshBooksDataProviderBase", "FreshBooksRestClient::FreshBooksRestClientIo", {}),
+    ("GoHighLevelDataProvider", "GoHighLevelDataProviderBase", "GoHighLevelRestClient::GoHighLevelRestClientIo", {}),
+    ("InstantlyDataProvider", "InstantlyDataProviderBase", "InstantlyRestClient::InstantlyRestClientIo",
+        {"apikey": "k"}),
+    ("JotformDataProvider", "JotformDataProviderBase", "JotformRestClient::JotformRestClientIo", {"apikey": "k"}),
+    ("KeapDataProvider", "KeapDataProviderBase", "KeapRestClient::KeapRestClientIo", {}),
+    ("KitDataProvider", "KitDataProviderBase", "KitRestClient::KitRestClientIo", {}),
+    ("LemlistDataProvider", "LemlistDataProviderBase", "LemlistRestClient::LemlistRestClientIo", {"apikey": "k"}),
+    ("LinearDataProvider", "LinearDataProviderBase", "LinearRestClient::LinearRestClientIo", {}),
+    ("MailgunDataProvider", "MailgunDataProviderBase", "MailgunRestClient::MailgunRestClientIo", {"apikey": "k"}),
+    ("MewsRestDataProvider", "MewsRestDataProviderBase", "MewsRestClient::MewsRestClient",
+        {"client_token": "c", "access_token": "a", "validator": "schema"}),
+    ("OpenApi3DataProvider", "OpenApi3DataProviderCommon", "RestClient::AbstractRestClient", {}),
+    ("PdfCoDataProvider", "PdfCoDataProviderBase", "PdfCoRestClient::PdfCoRestClientIo", {"apikey": "k"}),
+    ("QdrantDataProvider", "QdrantDataProviderBase", "RestClientIo::RestClientIo", {}),
+    ("RestClientDataProvider", "RestClientDataProviderBase", "RestClientIo::RestClientIo", {}),
+    ("RestSchemaDataProvider", "RestSchemaDataProviderCommon", "RestClient::AbstractRestClient", {}),
+    ("SalesforceRestDataProvider", "SalesforceRestDataProviderBase", "SalesforceRestClient::SalesforceRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("SearchIndexDataProvider", "SearchIndexDataProviderBase", "RestClient::AbstractRestClient", {}),
+    ("ServiceNowRestDataProvider", "ServiceNowRestDataProviderBase", "ServiceNowRestClient::ServiceNowRestClientIo",
+        {}),
+    ("ShipStationDataProvider", "ShipStationDataProviderBase", "ShipStationRestClient::ShipStationRestClientIo",
+        {"api_key": "k", "api_secret": "s"}),
+    ("ShippoDataProvider", "ShippoDataProviderBase", "ShippoRestClient::ShippoRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("SquareDataProvider", "SquareDataProviderBase", "SquareRestClient::SquareRestClientIo", {}),
+    ("SquarespaceDataProvider", "SquarespaceDataProviderBase", "SquarespaceRestClient::SquarespaceRestClientIo", {}),
+    ("SwaggerDataProvider", "SwaggerDataProviderCommon", "RestClient::AbstractRestClient", {}),
+    ("TableauDataProvider", "TableauDataProviderBase", "TableauRestClient::TableauRestClientIo",
+        {"token_name": "n", "token_secret": "s"}),
+    ("UnleashedDataProvider", "UnleashedDataProviderBase", "UnleashedRestClient::UnleashedRestClientIo",
+        {"api_id": "i", "apikey": "k"}),
+    ("WaveDataProvider", "WaveDataProviderBase", "WaveRestClient::WaveRestClientIo", {}),
+    ("WooCommerceDataProvider", "WooCommerceDataProviderBase", "WooCommerceRestClient::WooCommerceRestClientIo",
+        {"store_url": "http://127.0.0.1:1", "consumer_key": "k", "consumer_secret": "s"}),
+    ("ZohoBooksDataProvider", "ZohoBooksDataProviderBase", "ZohoBooksRestClient::ZohoBooksRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("ZohoInventoryDataProvider", "ZohoInventoryDataProviderBase", "ZohoInventoryRestClient::ZohoInventoryRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+    ("ZohoInvoiceDataProvider", "ZohoInvoiceDataProviderBase", "ZohoInvoiceRestClient::ZohoInvoiceRestClientIo",
+        {"oauth2_client_id": "i", "oauth2_client_secret": "s", "token": "t"}),
+);
+
+#! a REST schema with no paths
+const Spec = "{\"swagger\": \"2.0\", \"info\": {\"title\": \"t\", \"version\": \"1\"}, \"basePath\": \"/\", "
+    "\"paths\": {}}";
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+public class LoggerForwardersRestProvidersTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+        #! the host's providers
+        Program host(PO_NO_CHILD_PO_RESTRICTIONS);
+    }
+
+    constructor() : QUnit::Test("LoggerForwardersRestProviders", "1.0", \ARGV) {
+        pgms = programs();
+        host.parse(header() + join("", map hostCode($1), Rows), "host");
+        addTestCase("REST clients of the REST service providers", \restTest());
+        set_return_value(main());
+    }
+
+    #! the modules of every row
+    private static string header() {
+        return "%modern\n%requires Logger\n%requires DataProvider\n"
+            + join("", map sprintf("%%requires %s\n", $1[0]), Rows);
+    }
+
+    #! the class of the code that records the logger that its setLogger() is given, and a function that creates it
+    private static string thiefCode(list<auto> row) {
+        string cls = row[2] == "RestClient::AbstractRestClient" ? "RestClient::RestClient" : row[2];
+        hash<auto> opts = {"url": "http://127.0.0.1:1"} + row[3] - "validator";
+        # "validator": "schema": a validator of an empty schema, so that the client does not read its default schema
+        # file
+        string validator = row[3].validator == "schema"
+            ? " + {\"validator\": SwaggerLoader::fromString(Spec, True)}"
+            : "";
+        # a synchronous client is created without connecting
+        return sprintf("class Thief%s inherits %s {
+    public {
+        auto got;
+        list<auto> gots = ();
+    }
+
+    constructor() : %s(parse_json(%y)%s%s) {
+    }
+
+    setLogger(*LoggerInterface logger) {
+        got = logger;
+        push gots, logger;
+    }
+}
+
+object sub make_%s() {
+    return new Thief%s();
+}
+", row[1], cls, cls, make_json(opts), validator, cls =~ /RestClientIo$/ ? "" : ", True", row[1], row[1]);
+    }
+
+    #! a provider of the host of the class of the row, and a function that creates it with the given client
+    private static string hostCode(list<auto> row) {
+        string base = row[0] + "::" + row[1];
+        return sprintf("class Host%s inherits %s {
+    constructor(%s rest) : %s(rest) {
+    }
+
+    string getName() {
+        return \"host\";
+    }
+
+    *string getDesc() {
+        return \"host\";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{\"name\": \"host\", \"type\": \"Host%s\"};
+    }
+}
+
+object sub provider_%s(object rest) {
+    return new Host%s(rest);
+}
+", row[1], base, row[2], base, row[1], row[1], row[1]);
+    }
+
+    #! the Programs of every kind of code
+    private hash<string, Program> programs() {
+        string code = header() + "%requires json\n%requires Swagger\n" + sprintf("const Spec = %y;\n", Spec)
+            + join("", map thiefCode($1), Rows);
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # (QorusProgram::setSandboxPolicy())
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain("logger-forwarders-rest-providers-group-" + gettid());
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("logger-forwarders-rest-providers-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        rv.unrestricted = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.PO_NO_FILESYSTEM = new Program(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(code, "borrower-" + i.key);
+        }
+        return rv;
+    }
+
+    #! a provider of the host of each row given a client of each kind of code, whose logger the host sets
+    restTest() {
+        foreach list<auto> row in (Rows) {
+            foreach hash<auto> i in (pgms.pairIterator()) {
+                string label = sprintf("%s: %s", i.key, row[0]);
+                object rest = i.value.callFunction("make_" + row[1]);
+                object prov = host.callFunction("provider_" + row[1], rest);
+                prov.setLogger(logger);
+                if (Governed.contains(i.key)) {
+                    assertTrue(rest.got instanceof RestrictedLogger, label + ": a RestrictedLogger");
+                    if (rest.got instanceof RestrictedLogger) {
+                        assertTrue(cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::RestrictedLogger")
+                            .getMember("logger")).getValue(rest.got) === logger,
+                            label + ": the RestrictedLogger holds the host's logger");
+                    }
+                    # also every logger that it was given before (a provider can give the client its logger through
+                    # more than one object, such as the Mews providers through their SwaggerDataProvider)
+                    assertEq((), (select rest.gots, $1 && !($1 instanceof RestrictedLogger)),
+                        label + ": only RestrictedLoggers");
+                } else {
+                    assertTrue(rest.got === logger, label + ": the logger itself");
+                    assertEq((), (select rest.gots, $1 && $1 !== logger), label + ": only the logger itself");
+                }
+            }
+        }
+    }
+}

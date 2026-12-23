@@ -1,0 +1,600 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - concurrent HTTPClient poll operations and disconnect() across threads over loopback sockets
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Deterministic tests for HTTPClient disconnect/reset reporting across every poll phase and
+    resetConnMgr()/getConnMgr() interleaving (qore#9663):
+    - Race A: resetConnMgr() paused before detachConnMgr() while a concurrent getConnMgr() installs a new manager
+    - Race B: a later getConnMgr() installs a new manager before an earlier disconnected poll op polls
+    - deferredAcquireErrorPollOp() for both startPollSendRecv() and startPollConnect()
+    - closed_conn_error() when a pooled connection is closed by disconnect() after acquire
+    - Phase::WAITING_CONNECT and connect-mode disconnect reporting and resource cleanup
+    - Phase::WAITING_REDIRECT disconnect reporting and resource cleanup
+    - Blocking send_internal_conn_mgr() does not spuriously retry after Race B
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpClientDisconnectPollRaceTest
+
+class ControlledHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        *Counter slow_entered;
+        *Counter slow_release;
+        *Counter redir_entered;
+        int slow_count = 0;
+    }
+
+    resetSlow(*Counter entered, *Counter release) {
+        AutoLock al(m);
+        slow_entered = entered;
+        slow_release = release;
+        slow_count = 0;
+    }
+
+    resetRedir(*Counter entered) {
+        AutoLock al(m);
+        redir_entered = entered;
+    }
+
+    int getSlowCount() {
+        AutoLock al(m);
+        return slow_count;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "";
+        if (path == "slow" || path == "/slow") {
+            *Counter entered;
+            *Counter release;
+            {
+                AutoLock al(m);
+                ++slow_count;
+                entered = slow_entered;
+                release = slow_release;
+                slow_entered = NOTHING;
+            }
+            if (entered) {
+                entered.dec();
+            }
+            if (release) {
+                release.waitForZero(30s);
+            }
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeText},
+                "body": "slow",
+            };
+        }
+        if (path == "redir" || path == "/redir") {
+            *Counter entered;
+            {
+                AutoLock al(m);
+                entered = redir_entered;
+                redir_entered = NOTHING;
+            }
+            if (entered) {
+                entered.dec();
+            }
+            return <HttpResponseInfo>{
+                "code": 302,
+                "hdr": {"Location": "/fast", "Content-Type": MimeTypeText},
+                "body": "redirect",
+            };
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeText},
+            "body": "fast",
+        };
+    }
+}
+
+public class HttpClientDisconnectPollRaceTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ControlledHandler handler();
+        string url;
+    }
+
+    constructor() : Test("HttpClientDisconnectPollRaceTest", "1.0") {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("ctrl", "", NOTHING, handler);
+        server.setDefaultHandler("ctrl", handler);
+        url = "http://127.0.0.1:" + port;
+
+        addTestCase("Race B: later request clears flag before earlier disconnected poll op polls",
+            \testRaceBNewRequestClearsFlag());
+        addTestCase("WAITING_CONNECT: disconnect reports SOCKET-NOT-OPEN",
+            \testWaitingConnectDisconnect());
+        addTestCase("connect_mode: disconnect reports SOCKET-NOT-OPEN and cleans up",
+            \testConnectModeWaitingDisconnect());
+        addTestCase("Race A: resetConnMgr before detach vs concurrent getConnMgr",
+            \testRaceAResetBeforeDetachVsGetConnMgr());
+        addTestCase("deferredAcquireErrorPollOp: startPollSendRecv disconnect reports SOCKET-NOT-OPEN",
+            \testDeferredAcquireErrorSendRecv());
+        addTestCase("deferredAcquireErrorPollOp: startPollConnect disconnect reports SOCKET-NOT-OPEN",
+            \testDeferredAcquireErrorConnect());
+        addTestCase("closed_conn_error: pooled conn closed by disconnect reports SOCKET-NOT-OPEN",
+            \testClosedConnErrorSendRecv());
+        addTestCase("WAITING_REDIRECT: disconnect during redirect acquire reports SOCKET-NOT-OPEN",
+            \testWaitingRedirectDisconnect());
+        addTestCase("blocking send_internal_conn_mgr: no spurious retry after Race B",
+            \testBlockingNoSpuriousRetryRaceB());
+
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Drives a poll operation until it finishes or raises an exception
+    private drivePoll(AbstractPollOperation op) {
+        while (True) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (!info) {
+                break;
+            }
+            Socket::poll((info,), 5s);
+        }
+    }
+
+    #! Asserts driving op raises exact SOCKET-NOT-OPEN with disconnect description
+    private assertPollDisconnectError(AbstractPollOperation op, string label) {
+        bool threw = False;
+        try {
+            drivePoll(op);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("SOCKET-NOT-OPEN", ex.err, sprintf("%s: exact err (got %s: %s)", label, ex.err, ex.desc));
+            assertRegex("disconnected during poll operation", ex.desc, sprintf("%s: desc", label));
+        }
+        assertTrue(threw, sprintf("%s: expected SOCKET-NOT-OPEN", label));
+        assertFalse(op.goalReached(), sprintf("%s: goalReached must be False", label));
+    }
+
+    testRaceBNewRequestClearsFlag() {
+        Counter slow_entered(1);
+        Counter slow_release(1);
+        handler.resetSlow(slow_entered, slow_release);
+        on_exit slow_release.dec();
+
+        HTTPClient hc({"url": url, "timeout": 15s});
+        # Warm connection so startPollSendRecv submits on a ready connection
+        assertEq("fast", hc.get("/fast"));
+
+        AbstractPollOperation op1 = hc.startPollSendRecv("GET", "/slow");
+        # a connection that is not ready leaves the submit to a poll
+        while (op1.getState() == "connecting") {
+            *hash<SocketPollInfo> pi = op1.continuePoll();
+            if (op1.getState() == "connecting") {
+                Socket::poll((pi,), 15s);
+            }
+        }
+        assertEq(0, slow_entered.waitForZero(15s), "server received /slow");
+
+        # Disconnect closes op1's manager (gen 0 -> 1)
+        hc.disconnect();
+        # A new request installs a new manager
+        assertEq("fast", hc.get("/fast"));
+
+        # Polling op1 must still report SOCKET-NOT-OPEN via generation check
+        assertPollDisconnectError(op1, "Race B poll op1");
+    }
+
+    testWaitingConnectDisconnect() {
+        # Plain TCP listener accepts TCP and never sends TLS ServerHello -> HTTPS client stays in WAITING_CONNECT
+        Socket srv();
+        srv.bind("127.0.0.1:0");
+        srv.listen();
+        int port = srv.getSocketInfo().port;
+        *Socket accepted;
+        Counter accepted_c(1);
+        Counter done_c(1);
+        on_exit {
+            if (accepted) {
+                accepted.close();
+            }
+            srv.close();
+            done_c.waitForZero(15s);
+        }
+        background sub () {
+            on_exit done_c.dec();
+            try {
+                accepted = srv.accept(15s);
+            } catch () {
+            }
+            accepted_c.dec();
+        }();
+
+        HTTPClient hc({"url": "https://127.0.0.1:" + port, "ssl_verify_cert": False, "timeout": 15s});
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/");
+        assertEq(0, accepted_c.waitForZero(15s), "listener accepted TCP");
+        assertTrue(exists accepted, "accepted socket exists");
+        assertEq("connecting", op.getState(), "op is in WAITING_CONNECT");
+
+        # First poll arms WAITING_CONNECT while handshake is stalled
+        *hash<SocketPollInfo> pi = op.continuePoll();
+        assertTrue(exists pi, "stalled TLS handshake stays pending in WAITING_CONNECT");
+        assertEq("connecting", op.getState(), "still in WAITING_CONNECT");
+
+        # Disconnect while in WAITING_CONNECT
+        hc.disconnect();
+        assertPollDisconnectError(op, "WAITING_CONNECT disconnect");
+    }
+
+    testConnectModeWaitingDisconnect() {
+        Socket srv();
+        srv.bind("127.0.0.1:0");
+        srv.listen();
+        int port = srv.getSocketInfo().port;
+        *Socket accepted;
+        Counter accepted_c(1);
+        Counter done_c(1);
+        on_exit {
+            if (accepted) {
+                accepted.close();
+            }
+            srv.close();
+            done_c.waitForZero(15s);
+        }
+        background sub () {
+            on_exit done_c.dec();
+            try {
+                accepted = srv.accept(15s);
+            } catch () {
+            }
+            accepted_c.dec();
+        }();
+
+        HTTPClient hc({"url": "https://127.0.0.1:" + port, "ssl_verify_cert": False, "timeout": 15s});
+        AbstractPollOperation op = hc.startPollConnect();
+        assertEq(0, accepted_c.waitForZero(15s), "listener accepted TCP for connect_mode");
+        assertTrue(exists accepted, "accepted socket exists");
+        assertEq("connecting", op.getState(), "connect_mode op is connecting");
+
+        *hash<SocketPollInfo> pi = op.continuePoll();
+        assertTrue(exists pi, "stalled TLS connect_mode stays pending");
+
+        hc.disconnect();
+        # Also test Race B in connect_mode: a new request installs a new manager before op polls
+        hc.setURL(url);
+        assertEq("fast", hc.get("/fast"));
+        assertPollDisconnectError(op, "connect_mode disconnect");
+    }
+
+    testRaceAResetBeforeDetachVsGetConnMgr() {
+%ifdef QoreDebug
+        Counter slow_entered(1);
+        Counter slow_release(1);
+        handler.resetSlow(slow_entered, slow_release);
+
+        Counter cm_reached(1);
+        Counter cm_release(1);
+        Counter rst_reached(1);
+        Counter rst_release(1);
+        Counter op_ready(1);
+        Counter req_done(1);
+        Counter disc_done(1);
+
+        dbg_http_hold_at("conn-mgr", cm_reached, cm_release);
+        dbg_http_hold_at("reset-conn-mgr-before-detach", rst_reached, rst_release);
+        on_exit {
+            if (cm_release.getCount() > 0) {
+                cm_release.dec();
+            }
+            if (rst_release.getCount() > 0) {
+                rst_release.dec();
+            }
+            slow_release.dec();
+            dbg_http_hold_clear();
+            req_done.waitForZero(15s);
+            disc_done.waitForZero(15s);
+        }
+
+        HTTPClient hc({"url": url, "timeout": 15s});
+        *AbstractPollOperation op;
+        *hash<ExceptionInfo> req_ex;
+        *hash<ExceptionInfo> disc_ex;
+
+        # Thread B: startPollSendRecv -> passes snapshotClientUrl() (releases priv->m) -> pauses at conn-mgr
+        background sub () {
+            on_exit req_done.dec();
+            try {
+                op = hc.startPollSendRecv("GET", "/slow");
+            } catch (hash<ExceptionInfo> ex) {
+                req_ex = ex;
+            }
+            op_ready.dec();
+        }();
+        assertEq(0, cm_reached.waitForZero(15s), "Thread B reached conn-mgr hold");
+
+        # Thread A: disconnect() -> takes priv->m -> pauses in resetConnMgr() before detachConnMgr()
+        background sub () {
+            on_exit disc_done.dec();
+            try {
+                hc.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+                disc_ex = ex;
+            }
+        }();
+        assertEq(0, rst_reached.waitForZero(15s), "Thread A reached reset-conn-mgr-before-detach hold");
+
+        # Release Thread B first: takes conn_mgr_lock, records gen=0, creates fresh conn_mgr, clears flag
+        cm_release.dec();
+        assertEq(0, op_ready.waitForZero(15s), "Thread B created poll op");
+        assertNothing(req_ex, sprintf("Thread B unexpected error: %y", req_ex));
+        assertTrue(exists op, "poll op returned");
+        # Wait until /slow actually reaches the server on Thread B's fresh manager (drivePoll if still connecting)
+        while (slow_entered.getCount() > 0) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (!pi) {
+                break;
+            }
+            Socket::poll((pi,), 500ms);
+        }
+        assertEq(0, slow_entered.waitForZero(15s), "server received /slow on Thread B's new manager");
+
+        # Now release Thread A: detachConnMgr() increments gen to 1, sets flag under conn_mgr_lock, closes B's mgr
+        rst_release.dec();
+        assertEq(0, disc_done.waitForZero(15s), "Thread A disconnect completed");
+        assertNothing(disc_ex, sprintf("Thread A unexpected error: %y", disc_ex));
+
+        # Driving op must report SOCKET-NOT-OPEN (never HTTP1-ABORT)
+        assertPollDisconnectError(op, "Race A poll op");
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    testDeferredAcquireErrorSendRecv() {
+%ifdef QoreDebug
+        Counter acq_reached(1);
+        Counter acq_release(1);
+        Counter done_c(1);
+        dbg_http_hold_at("acquire-start", acq_reached, acq_release);
+        on_exit {
+            if (acq_release.getCount() > 0) {
+                acq_release.dec();
+            }
+            dbg_http_hold_clear();
+            done_c.waitForZero(15s);
+        }
+
+        HTTPClient hc({"url": url, "timeout": 15s});
+        *AbstractPollOperation op;
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit done_c.dec();
+            try {
+                op = hc.startPollSendRecv("GET", "/fast");
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+        }();
+        assertEq(0, acq_reached.waitForZero(15s), "reached acquire-start");
+
+        hc.disconnect();
+        acq_release.dec();
+        assertEq(0, done_c.waitForZero(15s), "startPollSendRecv returned");
+        assertNothing(bg_ex, sprintf("startPollSendRecv threw: %y", bg_ex));
+        assertTrue(exists op, "deferred acquire error poll op returned");
+
+        assertPollDisconnectError(op, "deferredAcquireErrorPollOp sendRecv");
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    testDeferredAcquireErrorConnect() {
+%ifdef QoreDebug
+        Counter acq_reached(1);
+        Counter acq_release(1);
+        Counter done_c(1);
+        dbg_http_hold_at("acquire-start", acq_reached, acq_release);
+        on_exit {
+            if (acq_release.getCount() > 0) {
+                acq_release.dec();
+            }
+            dbg_http_hold_clear();
+            done_c.waitForZero(15s);
+        }
+
+        HTTPClient hc({"url": url, "timeout": 15s});
+        *AbstractPollOperation op;
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit done_c.dec();
+            try {
+                op = hc.startPollConnect();
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+        }();
+        assertEq(0, acq_reached.waitForZero(15s), "reached acquire-start for connect");
+
+        hc.disconnect();
+        acq_release.dec();
+        assertEq(0, done_c.waitForZero(15s), "startPollConnect returned");
+        assertNothing(bg_ex, sprintf("startPollConnect threw: %y", bg_ex));
+        assertTrue(exists op, "deferred acquire error poll op returned");
+
+        assertPollDisconnectError(op, "deferredAcquireErrorPollOp connect");
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    testClosedConnErrorSendRecv() {
+%ifdef QoreDebug
+        HTTPClient hc({"url": url, "timeout": 15s});
+        # Warm the pool so acquire hits a pooled ready connection
+        assertEq("fast", hc.get("/fast"));
+
+        Counter acq_reached(1);
+        Counter acq_release(1);
+        Counter done_c(1);
+        dbg_http_hold_at("acquired", acq_reached, acq_release);
+        on_exit {
+            if (acq_release.getCount() > 0) {
+                acq_release.dec();
+            }
+            dbg_http_hold_clear();
+            done_c.waitForZero(15s);
+        }
+
+        *AbstractPollOperation op;
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit done_c.dec();
+            try {
+                op = hc.startPollSendRecv("GET", "/fast");
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+        }();
+        assertEq(0, acq_reached.waitForZero(15s), "reached acquired hold on pooled conn");
+
+        # disconnect() closes the pooled connection while held at acquired
+        hc.disconnect();
+        acq_release.dec();
+        assertEq(0, done_c.waitForZero(15s), "startPollSendRecv returned");
+        assertNothing(bg_ex, sprintf("startPollSendRecv threw: %y", bg_ex));
+        assertTrue(exists op, "closed_conn_error poll op returned");
+
+        assertPollDisconnectError(op, "closed_conn_error sendRecv");
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    testWaitingRedirectDisconnect() {
+%ifdef QoreDebug
+        HTTPClient hc({"url": url, "timeout": 15s});
+        assertEq("fast", hc.get("/fast"));
+
+        Counter redir_entered(1);
+        handler.resetRedir(redir_entered);
+
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/redir");
+        assertEq(0, redir_entered.waitForZero(15s), "server handled /redir");
+
+        # Arm acquire-start for the redirect hop's runRedirectTask() -> acquireRedirectConnection()
+        Counter acq_reached(1);
+        Counter acq_release(1);
+        Counter done_c(1);
+        dbg_http_hold_at("acquire-start", acq_reached, acq_release);
+        on_exit {
+            if (acq_release.getCount() > 0) {
+                acq_release.dec();
+            }
+            dbg_http_hold_clear();
+            done_c.waitForZero(15s);
+        }
+
+        *hash<ExceptionInfo> poll_ex;
+        background sub () {
+            on_exit done_c.dec();
+            try {
+                drivePoll(op);
+            } catch (hash<ExceptionInfo> ex) {
+                poll_ex = ex;
+            }
+        }();
+        assertEq(0, acq_reached.waitForZero(15s), "redirect task reached acquire-start in WAITING_REDIRECT");
+
+        # Disconnect while in WAITING_REDIRECT
+        hc.disconnect();
+        acq_release.dec();
+        assertEq(0, done_c.waitForZero(15s), "redirect poll finished");
+
+        assertTrue(exists poll_ex, "WAITING_REDIRECT disconnect must raise exception");
+        assertEq("SOCKET-NOT-OPEN", poll_ex.err,
+            sprintf("WAITING_REDIRECT exact err (got %s: %s)", poll_ex.err, poll_ex.desc));
+        assertRegex("disconnected during poll operation", poll_ex.desc, "WAITING_REDIRECT desc");
+        assertFalse(op.goalReached(), "WAITING_REDIRECT goalReached must be False");
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+
+    testBlockingNoSpuriousRetryRaceB() {
+%ifdef QoreDebug
+        handler.resetSlow(NOTHING, NOTHING);
+
+        HTTPClient hc({"url": url, "timeout": 15s});
+        assertEq("fast", hc.get("/fast"));
+
+        Counter acq_reached(1);
+        Counter acq_release(1);
+        Counter done_c(1);
+        dbg_http_hold_at("acquire-start", acq_reached, acq_release);
+        on_exit {
+            if (acq_release.getCount() > 0) {
+                acq_release.dec();
+            }
+            dbg_http_hold_clear();
+            done_c.waitForZero(15s);
+        }
+
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit done_c.dec();
+            try {
+                hc.get("/slow");
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+        }();
+        assertEq(0, acq_reached.waitForZero(15s), "blocking /slow reached acquire-start");
+
+        # Disconnect shuts down /slow's manager (gen 0 -> 1); then /fast installs a new manager
+        # BEFORE /slow resumes and reaches repeat_on_retired_mgr()
+        hc.disconnect();
+        assertEq("fast", hc.get("/fast"));
+        acq_release.dec();
+        assertEq(0, done_c.waitForZero(15s), "blocking /slow finished after disconnect + Race B");
+
+        # repeat_on_retired_mgr() must see userDisconnectedSince(0) == True and refuse to retry /slow on the new mgr
+        assertTrue(exists bg_ex, "disconnected blocking /slow must raise an exception instead of retrying");
+        assertEq("HTTPCLIENT-SHUTDOWN", bg_ex.err,
+            sprintf("blocking /slow exact err (got %s: %s)", bg_ex.err, bg_ex.desc));
+        assertEq(0, handler.getSlowCount(), "blocking /slow must never be sent on the new manager after disconnect");
+%else
+        testSkip("requires a debug build (QoreDebug)");
+%endif
+    }
+}

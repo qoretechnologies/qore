@@ -53,7 +53,10 @@ public class AbstractAsyncApiTransport {
     abstract bool isConnected();
 
     #! Connects the transport if not already connected
-    /** @throw TRANSPORT-ERROR if connection fails
+    /** Subscriptions registered via @ref subscribe() must survive a connection loss and remain active after a
+        subsequent @ref connect() call until explicitly removed with @ref unsubscribe().
+
+        @throw TRANSPORT-ERROR if connection fails
     */
     abstract connect();
 

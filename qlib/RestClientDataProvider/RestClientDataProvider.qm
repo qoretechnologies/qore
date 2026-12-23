@@ -31,6 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.5
+%requires Logger >= 1.5
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo
 %requires FileLocationHandler
@@ -46,7 +47,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6.0";
+    version = "2.7.0";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -313,6 +314,13 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_7 RestClientDataProvider v2.7
+    - a REST client that sandboxed code or a tenant created or declared, also the copy of a REST client that a generic
+      API call provider makes, gets the logger of the data provider only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection restclientdataprovider_v2_6 RestClientDataProvider v2.6
     - the module registers the generic API call child and action builders of the \c DataProvider module in its

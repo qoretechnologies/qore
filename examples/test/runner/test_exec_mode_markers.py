@@ -500,7 +500,8 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/DataProvider/DpqlActionSessionConnection.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerRestrictedListenerAddress.qtest",
                                  "examples/test/qlib/RestClient/SealedOAuth2RestrictedTrustStore.qtest",
-                                 "examples/test/qlib/ProviderIndexUtil/ProviderIndexUtilRestrictedReadNotKept.qtest"]),
+                                 "examples/test/qlib/ProviderIndexUtil/ProviderIndexUtilRestrictedReadNotKept.qtest",
+                                 "examples/test/qore/misc/dgc-deleted-member-orphans.qtest"]),
                          sorted(non_harness_children))
 
     def test_children_tests_check_nothing_in_their_own_process(self):
