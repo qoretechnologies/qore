@@ -20912,7 +20912,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_method_fast_impl_t(const 
     }
     // Push frame boundary so that get_local_vars()/set_local_var_value() can correctly
     // determine call-stack depth for debugger introspection.
-    ThreadFrameBoundaryHelper tfbh(true);
+    // This is a method call, not a closure invocation: a calling closure's captured variables do not take the place of
+    // the method's own locals (qore#9887).
+    ThreadCallFrameHelper tfbh;
 
     // Push self object onto the method call stack (for runtime_get_stack_object()).
     // Use the variant's class as the runtime class context (not method->getClass()):
@@ -28619,7 +28621,9 @@ static QORE_INTERN_ALWAYS_INLINE bool try_dispatch_method_fast_t(QoreObject* o, 
     }
     // This fast dot-eval path bypasses CodeEvaluationHelper/UserVariantExecHelper,
     // so it must establish the callee frame itself, like qore_rt_call_method_fast().
-    ThreadFrameBoundaryHelper tfbh(true);
+    // This is a method call, not a closure invocation: a calling closure's captured variables do not take the place of
+    // the method's own locals (qore#9887).
+    ThreadCallFrameHelper tfbh;
 
     // Inherited methods can be synthesized on a derived class to satisfy an
     // abstract sibling slot. Use the class where the executable variant body
@@ -31512,7 +31516,9 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_call_static_method_direct_impl
     }
     // Push frame boundary so that get_local_vars()/set_local_var_value() can correctly
     // determine call-stack depth for debugger introspection.
-    ThreadFrameBoundaryHelper tfbh(true);
+    // This is a method call, not a closure invocation: a calling closure's captured variables do not take the place of
+    // the method's own locals (qore#9887).
+    ThreadCallFrameHelper tfbh;
 
     // Instantiate parameter locals directly from NaN-boxed args
     // a parameter that took the argument and could not be instantiated fails the call (qore#8470)
