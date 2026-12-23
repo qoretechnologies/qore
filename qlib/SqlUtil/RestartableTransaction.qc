@@ -25,6 +25,9 @@
 public namespace SqlUtil {
 
 #! PostgreSQL SQLSTATEs that require a complete transaction restart
+/** \c 08007 (\c transaction_resolution_unknown) says that the outcome of the commit is unknown, so it allows a restart
+    only of a transaction that can be executed again after it was committed (see @ref is_commit_outcome_unknown()).
+*/
 const PgsqlRestartTransactionCodes = {
     "08000": True,
     "08003": True,
@@ -135,16 +138,72 @@ const OracleRestartTransactionCodes = {
     "25409": True,
 };
 
+#! Returns @ref True if the database may have committed the transaction although an exception was raised
+/** If the connection is lost after a commit was sent and before its answer arrives, the outcome of the commit is
+    unknown: the transaction can be committed or rolled back, and executing it again can write its data twice.
+
+    @param ex the caught exception; all exceptions chained to it are checked, because a later exception (ex: of a
+        rollback) can precede the one of the commit
+
+    @return @ref True if an exception in the chain has the key \c commit_outcome_unknown set in its argument, with which
+        a database driver marks this case, or is a PostgreSQL error with the SQLSTATE \c 08007
+        (\c transaction_resolution_unknown); it never raises an exception, whatever the type of the arguments
+
+    @note An exception of a driver that does not set the key cannot be recognized; see the documentation of the driver.
+
+    @par Example
+    @code{.py}
+try {
+    table.commit();
+} catch (hash<ExceptionInfo> ex) {
+    if (is_commit_outcome_unknown(ex)) {
+        # find out if the data is in the database before the transaction is executed again
+    }
+    rethrow;
+}
+    @endcode
+
+    @since SqlUtil 3.25
+*/
+public bool sub is_commit_outcome_unknown(hash<ExceptionInfo> ex) {
+    while (True) {
+        # the argument can have any type (qore#9047)
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        if (arg.commit_outcome_unknown.toBool()) {
+            return True;
+        }
+        if (ex.err =~ /^DBI:PGSQL:/ && sqlutil_get_sql_state(ex) == "08007") {
+            return True;
+        }
+        if (!ex.next) {
+            return False;
+        }
+        ex = ex.next;
+    }
+}
+
 #! Returns a diagnostic for a driver error requiring transaction restart
 /** @param driver database driver name
     @param ex one exception in a caught exception chain
+    @param restart_unknown_commit if @ref True, an exception after which the database may have committed the transaction
+        is handled as any other one; if @ref False (the default), there is no diagnostic for it (see
+        @ref is_commit_outcome_unknown())
     @return a language-independent diagnostic when the complete transaction
         may be restarted, otherwise @ref NOTHING
 
-    @since SqlUtil 3.2
+    @note An exception before \a ex in the chain is not seen here; call @ref is_commit_outcome_unknown() with the
+        exception that was caught, as @ref RestartableTransaction does.
+
+    @since
+    - SqlUtil 3.2
+    - SqlUtil 3.25 added the \a restart_unknown_commit parameter, and has no diagnostic for an unknown outcome of a
+      commit without it
 */
 public *string sub get_restart_transaction_reason(string driver,
-        hash<ExceptionInfo> ex) {
+        hash<ExceptionInfo> ex, bool restart_unknown_commit = False) {
+    if (!restart_unknown_commit && is_commit_outcome_unknown(ex)) {
+        return NOTHING;
+    }
     switch (driver) {
         case "oracle": {
             # the driver raises this error when the connection is lost in a
@@ -228,17 +287,28 @@ public *string sub get_restart_transaction_reason(string driver,
     datasource-pool failover/timeout errors.  It never retries an unrelated
     exception and never retries more than the configured maximum.
 
+    @par Commits With an Unknown Outcome
+    If the connection is lost while the answer to a commit is outstanding, the database may have committed the
+    transaction, and a restart would execute it a second time (ex: insert the same rows twice).  The policy does not
+    restart such a transaction, and the caller gets the original exception (see @ref is_commit_outcome_unknown()).
+    Create the policy with \a restart_unknown_commit = @ref True only if the transaction has the same result when it
+    is executed again after it was committed (ex: it only upserts rows with fixed keys and values).
+
     @par Example
     A restartable ingestion batch owns its transaction boundary and retries
     only a complete idempotent batch:
     @code{.py}
-RestartableTransaction policy(table.getDriverName(), 5, 2s, 1);
+# the upserts have the same result when they are executed again after a commit
+RestartableTransaction policy(table.getDriverName(), 5, 2s, 1, NOTHING, True);
 while (True) {
     try {
-        on_error table.rollback();
-        on_success table.commit();
-        table.beginTransaction();
-        map table.upsert($1), rows;
+        {
+            on_error table.rollback();
+            on_success table.commit();
+            table.beginTransaction();
+            map table.upsert($1), rows;
+        }
+        # only after the commit: otherwise the number of restarts after failed commits has no limit
         policy.reset();
         break;
     } catch (hash<ExceptionInfo> ex) {
@@ -259,6 +329,7 @@ public class RestartableTransaction {
         date retry_delay;
         int immediate_retries;
         *code<nothing(string)> log_callback;
+        bool restart_unknown_commit;
     }
 
     #! Creates a bounded restart policy
@@ -267,13 +338,19 @@ public class RestartableTransaction {
         @param retry_delay delay after the immediate retry allowance
         @param immediate_retries number of retries with no delay
         @param log optional diagnostic callback
+        @param restart_unknown_commit if @ref True, the transaction is also
+            restarted when the database may have committed it; use this only
+            for a transaction that can be executed again after it was
+            committed (see @ref is_commit_outcome_unknown())
 
         @throw RESTARTABLE-TRANSACTION-ARG-ERROR if the driver is empty or
             retry bounds are invalid
+
+        @since SqlUtil 3.25 added the \a restart_unknown_commit parameter
     */
     constructor(string driver, int max_retries = 10,
             date retry_delay = 10s, int immediate_retries = 2,
-            *code<nothing(string)> log) {
+            *code<nothing(string)> log, bool restart_unknown_commit = False) {
         if (!driver.val()) {
             throw "RESTARTABLE-TRANSACTION-ARG-ERROR",
                 "driver must not be empty";
@@ -295,15 +372,19 @@ public class RestartableTransaction {
         self.retry_delay = retry_delay;
         self.immediate_retries = immediate_retries;
         log_callback = log;
+        self.restart_unknown_commit = restart_unknown_commit;
     }
 
     #! Returns a restart diagnostic for a recoverable transaction exception
     /** @param original original exception chain
         @return a diagnostic when the caller may restart the complete
-            transaction body, otherwise @ref NOTHING
+            transaction body, otherwise @ref NOTHING; also @ref NOTHING if
+            the database may have committed the transaction, unless the policy
+            was created with \a restart_unknown_commit = @ref True
 
-        @note The complete transaction body must be idempotent.  The caller
-            must roll back failed attempts before calling this method.
+        @note The caller must roll back failed attempts before calling this
+            method, and must pass the exception that it caught with all
+            exceptions chained to it.
     */
     *string restartTransaction(hash<ExceptionInfo> original) {
         *string reason = recoverableReason(original);
@@ -342,6 +423,10 @@ public class RestartableTransaction {
     }
 
     private *string recoverableReason(hash<ExceptionInfo> original) {
+        # checked in the whole chain first: another exception of the chain can allow a restart
+        if (!restart_unknown_commit && is_commit_outcome_unknown(original)) {
+            return NOTHING;
+        }
         hash<ExceptionInfo> ex = original;
         while (True) {
             if (ex.err == "DATASOURCEPOOL-PROCESS-ERROR") {
@@ -350,7 +435,7 @@ public class RestartableTransaction {
             if (ex.err == "DATASOURCEPOOL-TIMEOUT") {
                 return "datasource pool access timeout";
             }
-            if (*string reason = get_restart_transaction_reason(driver, ex)) {
+            if (*string reason = get_restart_transaction_reason(driver, ex, True)) {
                 return reason;
             }
             if (!ex.next) {
