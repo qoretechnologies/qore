@@ -116,6 +116,7 @@ nothing sub worker() {
             answers.push(ex.err);
         }
     }
+    answers.push(\"ended\");
 }
 nothing sub start_worker() { background worker(); }
 auto sub run(string what, auto arg, *code cb) {
@@ -385,14 +386,29 @@ public class SandboxCapabilityCreationsTest inherits QUnit::Test {
     }
 
     workerTest() {
-        Queue jobs = host.getGlobalVariable("jobs");
         code hello = tenants.b.callFunction("get_hello");
-        from("a", "call", ("build", "worker"));
         # the thread belongs to the domain of the caller of the build: no code of another domain runs in it
-        assertEq("SANDBOX-ISOLATION-ERROR", host.callFunction("job", hello), "started in a build");
-        jobs.push();
-        host.callFunction("call", "host", "worker");
-        assertEq("tenant code has run", host.callFunction("job", hello), "started by the host");
-        jobs.push();
+        checkWorker("SANDBOX-ISOLATION-ERROR", hello, "started in a build", sub () {
+            from("a", "call", ("build", "worker"));
+        });
+        checkWorker("tenant code has run", hello, "started by the host", sub () {
+            host.callFunction("call", "host", "worker");
+        });
+    }
+
+    #! starts a worker, checks what the job gives in it, and ends it
+    /** The worker has ended when this returns, so that it takes no job of the next one, which reads the same queue
+        (qore#9882)
+    */
+    private checkWorker(string expected, code job, string name, code start) {
+        Queue jobs = host.getGlobalVariable("jobs");
+        Queue answers = host.getGlobalVariable("answers");
+        start();
+        {
+            # the empty entry ends the worker, also when the check fails
+            on_exit jobs.push();
+            assertEq(expected, host.callFunction("job", job), name);
+        }
+        assertEq("ended", answers.get(60s), name + ": the worker has ended");
     }
 }
