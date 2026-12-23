@@ -25,6 +25,9 @@ class Calls {
 
         #! The thread of each call, per app/action, in call order
         static hash<string, list<int>> tids = {};
+
+        #! The options callback that adds an output-type callback, per app
+        static hash<string, code> adding = {};
     }
 
     #! Returns the dynamic-options callback of an action, which describes who ran it in the action's description
@@ -144,7 +147,189 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         addTestCase("an output type set by an options callback does not change the definition of the action",
             \duplicateOptionsSetOutputTypeTest());
         addTestCase("the definition of a removed action is not a duplicate", \duplicateAfterRemovalTest());
+        addTestCase("an output-type callback that an options callback adds gives every reader the same type",
+            \addedOutputTypeTest());
+        addTestCase("an output-type callback that an options callback adds replaces the output type of the action",
+            \addedOutputTypeReplacesTest());
+        addTestCase("the failure of an output-type callback that an options callback adds", \addedOutputTypeFailTest());
+        addTestCase("an output-type callback that an options callback adds for code that a sandbox governs",
+            \addedOutputTypeGovernedTest());
         set_return_value(main());
+    }
+
+    #! the readers of the output type, trusted and not, whichever comes first, get the type that the callback builds
+    #! where no sandbox governs (qore#9018)
+    addedOutputTypeTest() {
+        # who asks first builds the options; who asks first for the output type has it built
+        foreach list<string> order in (("trusted", "acting"), ("acting", "trusted")) {
+            foreach string how in ("getter", "callback") {
+                string label = sprintf("%s first, by %s", order[0], how);
+                string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+                registerApp(app);
+                on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+                registerAction(app, getAdding(app));
+
+                Program acting = getOutputTypeReader();
+                acting.setSandboxManager(new SandboxManager());
+                hash<string, code> readers = {
+                    "trusted": auto sub () { return getOutputType(app, how); },
+                    "acting": auto sub () { return acting.callFunction("get_output_type", app, how); },
+                };
+                hash<string, auto> types = map {$1: readers{$1}()}, order;
+                assertTrue(types.trusted instanceof AbstractDataProviderType, label + ": trusted");
+                assertTrue(types.acting instanceof AbstractDataProviderType, label + ": acting");
+                assertEq("hash<auto>", types.acting.getName(), label);
+                if (how == "getter") {
+                    # the type published in the catalog
+                    assertTrue(types.trusted == types.acting, label + ": the same type");
+                    assertEq(1, Calls::count{app + "/type"}, label + ": built once");
+                }
+                assertFalse(inlist(True, Calls::sandboxed{app + "/type"}), label + ": no sandbox governs the callback");
+                if (order[0] == "acting") {
+                    assertTrue(Calls::tids{app + "/type"}[0] != gettid(), label + ": the catalog worker built it");
+                }
+
+                # a registration equal to the action's is a duplicate, before and after the type is resolved
+                registerAction(app, Calls::adding{app});
+                assertPublished(app, "options built");
+                assertEq(1, Calls::count{app + "/act"}, label + ": the options are built once");
+            }
+        }
+    }
+
+    #! the output type that the action had is not returned any more, and a registration equal to the action's is still
+    #! a duplicate, whether the type that replaces it is resolved or not (qore#9018)
+    addedOutputTypeReplacesTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        AbstractDataProviderType first_type = AbstractDataProviderType::get(StringType);
+        code get_output_type = *AbstractDataProviderType sub () { return first_type; };
+        code get_dynamic_options = getAdding(app);
+        registerAction(app, get_dynamic_options, Registered, get_output_type);
+        assertEq(first_type, DataProviderActionCatalog::getAppActionEx(app, "act").output_type, "the premise");
+
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertTrue(exists info.get_output_type);
+        assertNothing(info.output_type, "either an output type or a callback");
+        info = DataProviderActionCatalog::getAppActionEx(app, "act", False);
+        assertTrue(exists info.get_output_type);
+        assertNothing(info.output_type, "not resolved yet");
+        registerAction(app, get_dynamic_options, Registered, get_output_type);
+        assertFalse(Calls::count.hasKey(app + "/type"), "not called by a registration");
+
+        assertEq("hash<auto>", DataProviderActionCatalog::getAppActionEx(app, "act").output_type.getName());
+        registerAction(app, get_dynamic_options, Registered, get_output_type);
+        assertEq("hash<auto>", DataProviderActionCatalog::getAppActionEx(app, "act").output_type.getName());
+        assertEq(1, Calls::count{app + "/type"});
+        # another callback is another action
+        assertThrows("ACTION-ERROR", \DynamicActionOptionsTest::registerAction(), (app, get_dynamic_options,
+            Registered, *AbstractDataProviderType sub () { return first_type; }));
+    }
+
+    #! the failure is reported to every reader, as that of a callback that the action was registered with
+    addedOutputTypeFailTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            info.get_output_type = *AbstractDataProviderType sub () {
+                throw "FIXTURE-TYPE-ERROR", "no output type";
+            };
+        });
+        Program acting = getOutputTypeReader();
+        acting.setSandboxManager(new SandboxManager());
+        assertThrows("ACTION-OUTPUT-TYPE-ERROR", \acting.callFunction(), ("get_output_type", app, "getter"));
+        assertThrows("ACTION-OUTPUT-TYPE-ERROR", sub () { getOutputType(app, "getter"); });
+    }
+
+    #! an action that the host's code registers for code that a sandbox governs has its callbacks run at once, that one
+    #! as well, so that none is left that would run for another reader
+    addedOutputTypeGovernedTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Program tenant = getReader();
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        AbstractDataProviderType added_type = AbstractDataProviderType::get(IntType);
+        int calls = 0;
+        code get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
+            info.desc = "options built";
+            info.get_output_type = *AbstractDataProviderType sub () {
+                ++calls;
+                return added_type;
+            };
+        };
+        code get_output_type = *AbstractDataProviderType sub () { return AbstractDataProviderType::get(StringType); };
+        code register = sub () { registerAction(app, get_dynamic_options, Registered, get_output_type); };
+        SandboxManager::callGoverned(register, tenant);
+        assertEq(1, calls);
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, "act", False);
+        assertEq("options built", info.desc);
+        assertNothing(info.get_output_type);
+        assertNothing(info.get_dynamic_options);
+        assertEq(added_type.getName(), info.output_type.getName());
+        # the same registration again is a duplicate, for the host as well
+        registerAction(app, get_dynamic_options, Registered, get_output_type);
+        assertEq(added_type.getName(), DataProviderActionCatalog::getAppActionEx(app, "act").output_type.getName());
+
+        # a callback that fails fails the registration
+        string app2 = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app2);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2);
+        code failing = sub (reference<hash<DataProviderActionInfo>> info) {
+            info.get_output_type = *AbstractDataProviderType sub () {
+                throw "FIXTURE-TYPE-ERROR", "no output type";
+            };
+        };
+        code register2 = sub () { registerAction(app2, failing); };
+        assertThrows("FIXTURE-TYPE-ERROR", sub () { SandboxManager::callGoverned(register2, tenant); });
+        assertNothing(DataProviderActionCatalog::getAppAction(app2, "act"));
+    }
+
+    #! Returns the options callback of an application's action, which adds an output-type callback
+    private code getAdding(string app) {
+        code rv = sub (reference<hash<DataProviderActionInfo>> info) {
+            ++Calls::count{app + "/act"};
+            info.desc = "options built";
+            info.get_output_type = AbstractDataProviderType sub () {
+                string key = app + "/type";
+                ++Calls::count{key};
+                Calls::sandboxed{key} += SandboxManager::isSandboxed();
+                Calls::tids{key} += gettid();
+                return new HashDataType();
+            };
+        };
+        Calls::adding{app} = rv;
+        return rv;
+    }
+
+    #! Returns the output type of an application's action once its options are built
+    /** @param how \c "getter" for the type that getAppActionEx() returns, \c "callback" for the one that the callback
+        of the action with its options returns, if it still has one
+    */
+    private static *AbstractDataProviderType getOutputType(string app, string how) {
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        if (how == "callback" && info.get_output_type) {
+            return call_function(info.get_output_type);
+        }
+        return DataProviderActionCatalog::getAppActionEx(app, "act").output_type;
+    }
+
+    #! Returns a Program that reads the output type of an action as getOutputType() does
+    private Program getOutputTypeReader() {
+        Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        reader.parse("%requires DataProvider\n"
+            "*AbstractDataProviderType sub get_output_type(string app, string how) {\n"
+            "    hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, 'act');\n"
+            "    if (how == 'callback' && info.get_output_type) {\n"
+            "        return call_function(info.get_output_type);\n"
+            "    }\n"
+            "    return DataProviderActionCatalog::getAppActionEx(app, 'act').output_type;\n"
+            "}\n", "reader-output-type");
+        return reader;
     }
 
     trustedTest() {

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.39";
+    version = "3.40";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2337,6 +2337,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_40 DataProvider v3.40
+    - a \c get_output_type callback that the \c get_dynamic_options callback of an action adds is called for every
+      reader that needs the output type, as one that the action is registered with is, and gives the output type in
+      place of one that the action has already; readers that may not build it themselves, such as sandboxed code, got
+      no output type
+      (<a href="https://github.com/qoretechnologies/qore/issues/9018">issue 9018</a>)
 
     @section dataprovider_v3_39 DataProvider v3.39
     - @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" without smoothing keeps no exact sum of
