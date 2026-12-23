@@ -40,6 +40,9 @@ class FailedTransactionEndTest inherits QUnit::Test {
     private {
         const Drivers = ("dbitest", "dbitesttx");
         const Kinds = ("Datasource", "DatasourcePool");
+
+        #! the datasources of the running test case
+        list<AbstractDatasource> datasources = ();
     }
 
     constructor() : QUnit::Test("FailedTransactionEnd", "1.0", \ARGV) {
@@ -77,10 +80,23 @@ class FailedTransactionEndTest inherits QUnit::Test {
         Qore::DbiTest::take_committed();
     }
 
+    #! Closes the connections of the test case before the next one starts
+    /** The numbers of the driver's calls are those of the whole process, and a thread of the test case can hold the last
+        reference to a datasource for a moment after it has reported its end.
+    */
+    tearDown() {
+        on_exit datasources = ();
+        foreach AbstractDatasource ds in (datasources) {
+            delete ds;
+        }
+    }
+
     private AbstractDatasource getDs(string driver, string kind, string fault = "stop-check") {
         hash<auto> opts = {"type": driver, "user": "u", "pass": "p", "db": "d", "options": {"fault": fault}};
-        return kind == "Datasource" ? new Datasource(opts)
+        AbstractDatasource ds = kind == "Datasource" ? new Datasource(opts)
             : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 1}});
+        datasources += ds;
+        return ds;
     }
 
     #! Runs a call in a thread that is cancelled between the first and the second closure
