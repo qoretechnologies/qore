@@ -401,3 +401,39 @@ our R r = new R();
 
 # a top-level local variable whose destructor reads a class constant: qore#8590's reproduction
 Reporter f("top-level local", \Ledger::path());
+
+# Thread data is released after constant values. The first call of this destructor must still resolve
+# stderr and the module constant, and find the released entries of the script (#9826).
+enum ThreadMarker { Last = 42 }
+
+# A module reference can read the module's value or the released copy in this Program. Compare the
+# first lookup during teardown with a reference used while the Program was running.
+auto sub module_value() {
+    return StorageAbbr.k;
+}
+
+class ThreadReader {
+    private {
+        static *string Value = "static";
+    }
+
+    destructor() {
+        printf("thread data: stderr %s, top %s, class %s, module %s, enum %d, static %s\n",
+            exists stderr ? "set" : "missing", exists TopName ? "set" : "released",
+            exists Ledger::Path ? "set" : "released", StorageAbbr.k === module_value() ? "ok" : "wrong",
+            ThreadMarker::Last, exists ThreadReader::Value ? "set" : "released");
+    }
+}
+
+# Also exercise a reference bound before teardown.
+class WarmReader {
+    destructor() {
+        printf("warm reader: %s\n", exists TopName ? "set" : "released");
+    }
+}
+
+printf("module before teardown: %y\n", module_value());
+WarmReader warm();
+delete warm;
+save_thread_data("cold", new ThreadReader());
+save_thread_data("warm", new WarmReader());

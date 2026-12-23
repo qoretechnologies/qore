@@ -1148,7 +1148,7 @@ public:
     //! the objects of the Program's own classes that its cleared constants held, deleted while only the thread that
     //! deletes the Program can run code in it (see deleteOwnedConstantObjects(); #6791)
     std::vector<QoreObject*> owned_constant_objects;
-    //! the list that the teardown releases the constants with, while their values are released, else nullptr
+    //! the constants being released, through the cleanup of thread data, else nullptr
     /** Code compiled ahead of time that resolves a reference to a constant by name then finds its entry there
         (ConstantReleaseList::findReleased(); qore#8590); set and read only by the thread that deletes the Program
     */

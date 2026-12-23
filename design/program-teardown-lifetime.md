@@ -84,9 +84,12 @@ resolves a reference to a constant by name when the code first runs, where the o
 from the parse: the release list keeps the entries of the cleared lists by name until it deletes them, and the Program's
 teardown makes it the Program's `const_release_list`, which `qore_aot_resolve_constant_path_value()` searches for a
 name that the namespaces and classes no longer have; a reference that first runs then finds the same entry as the
-other modes, with the same result (`FirstReader` in `constant-teardown-destructors/teardown.q`).  An entry that
-another Program's list holds too keeps a reference of the release list while it can be found, as that Program can
-release it at any time.  The namespaces deleted with `QoreNamespace::clear()` and `purgeAll()` release their
+other modes, with the same result (`FirstReader` in `constant-teardown-destructors/teardown.q`).  The Program calls
+`releaseValues()` before clearing thread data but keeps the entries and the index until it has cleared both the
+family's data and the Program's own thread data.  A destructor run by that cleanup can still read a shared constant
+such as `stderr`, while a released constant still reads as no value (`ThreadReader` and `WarmReader`, #9826).
+An entry shared with another Program keeps a reference from the release list while it can be found, as the other
+Program can release it at any time.  The namespaces deleted with `QoreNamespace::clear()` and `purgeAll()` release their
 constants in the same way, but no Program searches their release list.
 
 A thread that deletes a Program it runs code in does not wait for itself: `deferDerefIfRunning()` keeps the
