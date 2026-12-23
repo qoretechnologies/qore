@@ -6232,6 +6232,9 @@ code Program::getCallReference(string identifier) [flags=RET_VALUE_ONLY,NAMED_AR
     @ref Qore::Program::parseRollback() "Program::parseRollback()"), or a parse of it was rolled back without
     @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE"; the code must be committed or rolled back before an expression
     can be created in the Program (since %Qore 3.0)
+    @throw SANDBOX-REGISTRATION-ERROR the calling code is governed by a sandbox and is not the Program's own, the
+    expression has a closure, and a process-wide registration accepted the Program as the handle of a sandboxed Program
+    (see @ref sandbox_process_wide_registries; since %Qore 3.0)
 
     @since %Qore 0.9.5
 

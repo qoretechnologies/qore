@@ -3214,8 +3214,19 @@ static bool qore_governed_attach_by_name(const char* what) noexcept {
 }
 
 int QoreRegisteredStore::checkHandle(const char* what, ExceptionSink* xsink) const {
-    if (!was_handle || !governed_attach || !qore_governed_attach_by_name(what)) [[likely]] {
+    if (!was_handle || !governed_attach) [[likely]] {
         return 0;
+    }
+    // the Program's own code can parse into it (with PO_ALLOW_REPARSE), and so can host code that acts for code that a
+    // sandbox governs, as an application compiles the code of its tenants (see qore_program_check_governed_text())
+    if (!qore_governed_attach_by_name(what)) {
+        if (qore_unrestricted_code_makes_call()) {
+            return 0;
+        }
+        AbstractPrivateData* pd = qore_object_private::get(*self)->privateData->peekPrivateData(CID_PROGRAM);
+        if (pd && qore_program_own_or_host_call(static_cast<QoreProgram*>(pd))) {
+            return 0;
+        }
     }
     xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s' that a process-wide "
         "registration accepted as the handle of a sandboxed Program: the calling code is governed by a sandbox, and "
@@ -3251,8 +3262,7 @@ bool qore_program_private_base::acceptAsHandle(bool mark, std::string* desc) {
     return false;
 }
 
-bool qore_program_private_base::noteGovernedStore(const char* what) {
-    const QoreProgram* caller = getProgram();
+bool qore_program_private_base::noteGovernedStore(const char* what, const QoreProgram* caller) {
     std::lock_guard<std::mutex> lk(handle_lock);
     if (registered_handle) {
         return false;
@@ -3266,12 +3276,7 @@ bool qore_program_private_base::noteGovernedStore(const char* what) {
     return true;
 }
 
-int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
-        const char* what, ExceptionSink* xsink) {
-    // the Program's own code can make the change without this Program object (ex: set_global_var_value())
-    if (getProgram() == p) {
-        return 0;
-    }
+bool qore_program_change_allowed(const QoreObject* self, const QoreProgram* p) {
     // the decision of the calling code, as for an attach by name (see QoreRegisteredStore); fails closed
     int decision;
     try {
@@ -3280,8 +3285,13 @@ int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, co
     } catch (...) {
         decision = -1;
     }
-    // code that no sandbox governs, or the code of an update scope of the object
-    if (!decision || decision == 2) [[likely]] {
+    // a call that runs in the Program is governed if the Program is sandboxed, whoever made it
+    return !decision || decision == 2 || qore_program_own_or_host_call(p);
+}
+
+int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
+        const char* what, ExceptionSink* xsink) {
+    if (qore_program_change_allowed(self, p)) [[likely]] {
         return 0;
     }
     std::string desc;
@@ -3295,7 +3305,7 @@ int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, co
         xsink->outOfMemory();
         return -1;
     }
-    if (qore_program_private::get(*p)->noteGovernedStore(what)) {
+    if (qore_program_private::get(*p)->noteGovernedStore(what, qore_program_change_caller(p))) {
         return 0;
     }
     xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s' with %s: a process-wide "
@@ -3303,6 +3313,30 @@ int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, co
         "sandbox, and code or an object that it stores there would be used by whoever reaches the Program through "
         "the registry; store plain data, or let code that no sandbox governs make the change", what,
         self ? self->getClassName() : "Program", desc.c_str());
+    return -1;
+}
+
+int qore_program_check_governed_text(QoreProgram* p, const char* what, ExceptionSink* xsink) {
+    if (qore_program_change_allowed(nullptr, p) || qore_unrestricted_code_makes_call()
+            || qore_program_private::get(*p)->noteGovernedStore(what, qore_program_change_caller(p))) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s a Program that a process-wide registration accepted "
+        "as the handle of a sandboxed Program: the calling code is governed by a sandbox, and the closure would run as "
+        "the Program's own code for whoever reaches the Program through the registry; let code that no sandbox governs "
+        "make the change", what);
+    return -1;
+}
+
+int qore_program_check_governed_debug(QoreProgram* p, const char* what, ExceptionSink* xsink) {
+    if (qore_program_change_allowed(nullptr, p)
+            || qore_program_private::get(*p)->noteGovernedStore(what, qore_program_change_caller(p))) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s a Program through the debugging API: a "
+        "process-wide registration accepted it as the handle of a sandboxed Program, the calling code is governed by a "
+        "sandbox, and the change would affect whoever reaches the Program through the registry; let code that no "
+        "sandbox governs make the change", what);
     return -1;
 }
 

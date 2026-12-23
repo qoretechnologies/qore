@@ -51,9 +51,10 @@ static int check_breakpoint_isolation(QoreBreakpoint* bkpt, ExceptionSink* xsink
 
 // Raises SANDBOX-ACCESS-ERROR and returns -1 if code that a sandbox governs or that may not read external information
 // changes the breakpoint of a Program that no sandbox governs: the breakpoint changes how that Program runs (qore#6948)
-static int check_breakpoint_change(QoreBreakpoint* bkpt, const char* what, ExceptionSink* xsink) {
+static int check_breakpoint_change(QoreBreakpoint* bkpt, const char* what, ExceptionSink* xsink,
+        bool attach = false) {
     ReferenceHolder<QoreProgram> pgm(qore_breakpoint_ops(bkpt).getReferencedProgram(), xsink);
-    return qore_program_control_check_change(*pgm, what, xsink);
+    return qore_program_control_check_change(*pgm, what, xsink, attach);
 }
 
 /** @defgroup breakpoint_policy_options Breakpoint Policy Constants
@@ -141,6 +142,9 @@ Breakpoint::destructor() {
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
  *     @ref sandbox_registered_objects)
+ * @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+ *     sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing Breakpoint::setEnabled(bool enabled) [flags=NAMED_ARGS] {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -149,7 +153,7 @@ nothing Breakpoint::setEnabled(bool enabled) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink)) {
+    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink, true)) {
         return QoreValue();
     }
    bkpt->enabled = enabled;
@@ -176,6 +180,9 @@ bool Breakpoint::getEnabled() {
     @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
         change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
         @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+        sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 nothing Breakpoint::setPolicy(softint policy) [flags=NAMED_ARGS] {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -184,7 +191,7 @@ nothing Breakpoint::setPolicy(softint policy) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink)) {
+    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink, true)) {
         return QoreValue();
     }
    switch (policy) {
@@ -220,6 +227,9 @@ int Breakpoint::getPolicy() {
  *  %Qore 3.0)
  *  @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
  *  Program that no sandbox governs through the debugging API (since %Qore 3.0; see @ref sandbox_registered_objects)
+ *  @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+ *      sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+ *      @ref sandbox_registered_objects)
  */
 nothing Breakpoint::assignProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
     // as ProgramControl::assignBreakpoint(): no breakpoint is assigned to a Program in a lent call (qore#8782)
@@ -239,7 +249,7 @@ nothing Breakpoint::assignProgram(ProgramControl[QoreProgram] program) [flags=NA
     if (qore_sandbox_check_program_isolation(*program, xsink, "accessing a Program")) {
         return QoreValue();
     }
-    if (qore_program_control_check_change(*program, "assign a breakpoint to", xsink)) {
+    if (qore_program_control_check_change(*program, "assign a breakpoint to", xsink, true)) {
         return QoreValue();
     }
    bkpt->assignProgram(*program, xsink);
@@ -293,6 +303,9 @@ ProgramControl Breakpoint::getProgram() [flags=RET_VALUE_ONLY; dom=DEBUGGER] {
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
  *     @ref sandbox_registered_objects)
+ * @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+ *     sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing Breakpoint::assignStatement(int statement_id) [flags=NAMED_ARGS] {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -301,7 +314,7 @@ nothing Breakpoint::assignStatement(int statement_id) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (check_breakpoint_change(bkpt, "assign a breakpoint to", xsink)) {
+    if (check_breakpoint_change(bkpt, "assign a breakpoint to", xsink, true)) {
         return QoreValue();
     }
    AbstractStatement *s = bkpt->resolveStatementId(statement_id, xsink);
@@ -371,6 +384,9 @@ list<int> Breakpoint::getThreadIds() {
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
  *     @ref sandbox_registered_objects)
+ * @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+ *     sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing Breakpoint::setThreadIds(softlist<softint> thread_ids) [flags=NAMED_ARGS] {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -379,7 +395,7 @@ nothing Breakpoint::setThreadIds(softlist<softint> thread_ids) [flags=NAMED_ARGS
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink)) {
+    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink, true)) {
         return QoreValue();
     }
     TidList_t tl;
@@ -401,6 +417,9 @@ nothing Breakpoint::setThreadIds(softlist<softint> thread_ids) [flags=NAMED_ARGS
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
  *     @ref sandbox_registered_objects)
+ * @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+ *     sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing Breakpoint::addThreadId(int thread_id) [flags=NAMED_ARGS] {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -409,7 +428,7 @@ nothing Breakpoint::addThreadId(int thread_id) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink)) {
+    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink, true)) {
         return QoreValue();
     }
    bkpt->addThreadId(thread_id, xsink);
@@ -421,6 +440,9 @@ nothing Breakpoint::addThreadId(int thread_id) [flags=NAMED_ARGS] {
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
  *     @ref sandbox_registered_objects)
+ * @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+ *     sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing Breakpoint::removeThreadId(int thread_id) [flags=NAMED_ARGS] {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -429,7 +451,7 @@ nothing Breakpoint::removeThreadId(int thread_id) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink)) {
+    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink, true)) {
         return QoreValue();
     }
    bkpt->removeThreadId(thread_id, xsink);
@@ -454,6 +476,9 @@ bool Breakpoint::isThreadId(softint thread_id) [flags=NAMED_ARGS] {
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
  *     @ref sandbox_registered_objects)
+ * @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+ *     sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing Breakpoint::clearThreadIds() {
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
@@ -462,7 +487,7 @@ nothing Breakpoint::clearThreadIds() {
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink)) {
+    if (check_breakpoint_change(bkpt, "change a breakpoint of", xsink, true)) {
         return QoreValue();
     }
    bkpt->clearThreadIds(xsink);

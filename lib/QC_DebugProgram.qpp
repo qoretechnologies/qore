@@ -309,6 +309,9 @@ int DebugProgram::getInterruptedCount() [flags=CONSTANT] {
  * @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
  *     change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
  *     @ref sandbox_registered_objects)
+ * @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+ *     sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+ *     @ref sandbox_registered_objects)
  */
 nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -325,7 +328,7 @@ nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAM
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (qore_program_control_check_change(*program, "attach a debugger to", xsink)) {
+    if (qore_program_control_check_change(*program, "attach a debugger to", xsink, true)) {
         return QoreValue();
     }
    dpgm->addProgram(*program, xsink);
@@ -589,6 +592,9 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
     @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
         change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
         @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+        sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<DataBreakpointTarget> target) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -605,7 +611,7 @@ int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<Da
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (qore_program_control_check_change(*program, "add a data breakpoint to", xsink)) {
+    if (qore_program_control_check_change(*program, "add a data breakpoint to", xsink, true)) {
         return QoreValue();
     }
     unsigned id = dpgm->addDataBreakpoint(*program, target, xsink);
@@ -714,6 +720,9 @@ nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, 
     @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
         change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
         @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+        sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] program, int id, bool enabled) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -730,7 +739,7 @@ nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] progr
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (qore_program_control_check_change(*program, "change a data breakpoint of", xsink)) {
+    if (qore_program_control_check_change(*program, "change a data breakpoint of", xsink, true)) {
         return QoreValue();
     }
     if (id <= 0 || id > UINT_MAX) {
@@ -789,6 +798,9 @@ list<hash<DataBreakpointInfo>> DebugProgram::getDataBreakpoints(ProgramControl[Q
     @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
         change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
         @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+        sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
 */
 bool DebugProgram::attachThread(ProgramControl[QoreProgram] program, int thread_id) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -805,7 +817,7 @@ bool DebugProgram::attachThread(ProgramControl[QoreProgram] program, int thread_
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (qore_program_control_check_change(*program, "attach a debugger to a thread of", xsink)) {
+    if (qore_program_control_check_change(*program, "attach a debugger to a thread of", xsink, true)) {
         return QoreValue();
     }
    return dpgm->attachThread(*program, thread_id);
@@ -882,6 +894,9 @@ nothing DebugProgram::onWarning(ProgramControl[QoreProgram] program, string[doc]
     @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot
         change a Program that no sandbox governs through the debugging API (since %Qore 3.0; see
         @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the %Program as the handle of a
+        sandboxed %Program, and code that a sandbox governs cannot make this change to it (since %Qore 3.0; see
+        @ref sandbox_registered_objects)
  */
 nothing DebugProgram::jumpThread(ProgramControl[QoreProgram] program, int thread_id, int statement_id) [flags=NAMED_ARGS] {
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
@@ -895,7 +910,7 @@ nothing DebugProgram::jumpThread(ProgramControl[QoreProgram] program, int thread
         return QoreValue();
     }
     // the debugging API changes no Program of the host for governed code (qore#6948)
-    if (qore_program_control_check_change(*program, "move a thread of", xsink)) {
+    if (qore_program_control_check_change(*program, "move a thread of", xsink, true)) {
         return QoreValue();
     }
     std::string reason;

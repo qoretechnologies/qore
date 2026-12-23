@@ -8321,7 +8321,24 @@ void QoreProgram::parsePending(const char* code, const char* label, ExceptionSin
     priv->parsePending(code, label, xsink, wS, wm, source, offset);
 }
 
+q_exp_t qore_program_private::createExpression(const QoreStringNode& source, const QoreStringNode& label,
+        ExceptionSink* xsink) {
+    bool has_closure = false;
+    q_exp_t rv = parseExpression(source, label, xsink, &has_closure);
+    if (!rv || !has_closure) [[likely]] {
+        return rv;
+    }
+    // checked before the expression can be evaluated, by the code that creates it (qore#9790)
+    if (qore_program_check_governed_text(pgm, "create an expression with a closure in", xsink)) {
+        deleteExpression(rv);
+        return nullptr;
+    }
+    return rv;
+}
+
 QoreValue QoreProgram::runTopLevel(ExceptionSink* xsink) {
+    // the top-level code is the Program's own code, whoever runs it, and has no frame of its own (qore#9790)
+    QoreProgramEntryRecordHelper entry(this, true);
     // the top-level code of a Program that may not control threads is not run by the expression of the background
     // operator itself (qore#7087)
     if (qore_check_background_direct_entry(this, false, xsink)) {
@@ -8412,6 +8429,11 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_program_private::callFunctionImpl(const
             && qore_enum_member_eval_refuses_user_code(xsink, "a call of a user function by name")) {
         return QoreValue();
     }
+
+    // a builtin function runs in this Program whoever calls it here: the caller is recorded for those that change the
+    // Program (qore#9790); a user function runs its own code
+    QoreProgramEntryRecordHelper entry(getProgram() != pgm && !fe->getFunction()->parseHasUserVariant() ? pgm
+        : nullptr);
 
     // Evaluate the call through the standard FunctionCallNode path with this (the target) Program
     // bound as the call's Program: this is what correctly resolves the cross-Program context and parse

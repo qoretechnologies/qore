@@ -918,7 +918,12 @@ public:
     std::mutex handle_lock;
     //! true if a process-wide registration of code that no sandbox governs accepted this sandboxed Program as a handle
     //! (qore#9790); set once, never cleared
-    /** Kept here in addition to the mark of the Program object (qore_object_private::AG_REGISTERED_HANDLE), as code
+    /** Set when the check of the registration accepts the Program, before the registration has succeeded: a
+        registration that fails after it (another value that it registers is refused) leaves the flag set, and code
+        that a sandbox governs cannot store code or an object in the Program then either.  That fails closed: a flag
+        that is cleared again could let such a store pass beside another registration of the same Program.
+
+        Kept here in addition to the mark of the Program object (qore_object_private::AG_REGISTERED_HANDLE), as code
         can change the Program through another object (a ProgramControl)
     */
     bool registered_handle = false;
@@ -941,8 +946,11 @@ public:
     //! Records a store of code or of an object by code that a sandbox governs, unless a registration accepted the
     //! Program as a handle before; returns false in that case: the store is not made
     /** Either the store is recorded before the registration, which then fails, or the store is refused
+
+        @param what the change, a string literal
+        @param caller the Program of the code that makes it, to name it in the error of the registration, or nullptr
     */
-    DLLLOCAL bool noteGovernedStore(const char* what);
+    DLLLOCAL bool noteGovernedStore(const char* what, const QoreProgram* caller);
 
     //! the references released by threads that deleted this Program while running its code: tid -> count
     /** A thread that deletes the Program while it runs the Program's code, or while it holds its parse lock (code
@@ -1239,6 +1247,8 @@ public:
         ns_const : 1,
         ns_vars : 1,
         expression_mode : 1,
+        //! true if the text of the expression that is parsed, or was parsed last, has a closure (qore#9790)
+        expression_closure : 1,
         parsing_stub_declarations : 1
         ;
 
@@ -2349,6 +2359,7 @@ public:
             ns_const(false),
             ns_vars(false),
             expression_mode(false),
+            expression_closure(false),
             parsing_stub_declarations(false),
             pgm(n_pgm) {
         printd(QPP_DBG_LVL, "qore_program_private_base::qore_program_private_base() this: %p pgm: %p po: " QLLD "/"
@@ -6339,8 +6350,10 @@ public:
     }
 #endif
 
+    //! \a has_closure: if not null, set to true if the text of the expression has a closure (qore#9790)
     DLLLOCAL q_exp_t parseExpression(const QoreString& str, const QoreString& lstr, ExceptionSink* xsink,
-            ExceptionSink* wS = nullptr, int wm = 0, const QoreString* source = nullptr, int offset = 0) {
+            bool* has_closure = nullptr, ExceptionSink* wS = nullptr, int wm = 0, const QoreString* source = nullptr,
+            int offset = 0) {
         assert(xsink);
         if (!str.strlen()) {
             xsink->raiseException("EXPRESSION-ERROR", "the expression cannot be empty");
@@ -6361,12 +6374,12 @@ public:
         if (source && !source->empty() && !src.set(source, QCS_DEFAULT, xsink))
             return nullptr;
 
-        return parseExpression(std::string_view(tstr->c_str(), tstr->size()), tlstr->c_str(), xsink, wS, wm,
+        return parseExpression(std::string_view(tstr->c_str(), tstr->size()), tlstr->c_str(), xsink, has_closure, wS, wm,
             source ? src->c_str() : nullptr, offset);
     }
 
-    DLLLOCAL q_exp_t parseExpression(std::string_view code, const char* label, ExceptionSink* xsink, ExceptionSink* wS,
-            int wm, const char* orig_src = nullptr, int offset = 0) {
+    DLLLOCAL q_exp_t parseExpression(std::string_view code, const char* label, ExceptionSink* xsink, bool* has_closure,
+            ExceptionSink* wS, int wm, const char* orig_src = nullptr, int offset = 0) {
         //printd(5, "qore_program_private::parseExpression(%s) pgm: %p po: %lld\n", label, pgm, pwo.parse_options);
 
         assert(!code.empty());
@@ -6403,6 +6416,7 @@ public:
         assert(!expression_mode);
         assert(!new_expression);
         expression_mode = true;
+        expression_closure = false;
 
         // the parse state of the Program is the expression's alone, which does not keep threads out of it: the flag
         // is set before the parse sets parsing_in_progress and cleared after it clears it, also with an exception
@@ -6446,6 +6460,10 @@ public:
         warnSink = nullptr;
 
         expression_mode = false;
+        // read while this thread owns the parse of the Program
+        if (has_closure) {
+            *has_closure = expression_closure;
+        }
         q_exp_t rv = new_expression;
         if (new_expression) {
             if (*xsink) {
@@ -8013,10 +8031,15 @@ public:
 
     DLLLOCAL void addStatement(AbstractStatement* s, const QoreNativeParseInfo& info = {});
 
+    //! Creates an expression in the Program
+    /** The text of a closure in it is code of the Program from then on, which runs as its own wherever the closure is
+        called: code that a sandbox governs, other than the Program's own, cannot create such an expression in a
+        Program that a registration accepted as a handle, and no registration accepts the Program after it did
+        (qore#9790).  Another expression declares nothing and calls only what the Program has; the code that evaluates
+        it answers for its changes (see QoreProgramEntryRecordHelper).
+    */
     DLLLOCAL q_exp_t createExpression(const QoreStringNode& source, const QoreStringNode& label,
-            ExceptionSink* xsink) {
-        return parseExpression(source, label, xsink);
-    }
+            ExceptionSink* xsink);
 
     DLLLOCAL QoreValue evalExpression(q_exp_t exp, ExceptionSink* xsink) {
         // an expression of a Program that may not control threads is not evaluated by the expression of the

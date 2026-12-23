@@ -1989,6 +1989,8 @@ public:
     };
     //! the active capability frames, innermost last
     std::vector<CapabilityFrame> capability_frames;
+    //! the innermost record of a call that entered a Program without user code of the Program, or nullptr (qore#9790)
+    const QoreProgramEntryRecordHelper* program_entry_record = nullptr;
     //! active method contexts of objects with lent state (qore_object_private::lent_state; qore#8774)
     /** Pushed when a method or object context enters an object with lent_state (\c seq > 0), or masked (\c seq == 0)
         when entering a non-lent object or a non-module Program while a lent-state method is active.  Maintained only
@@ -14722,6 +14724,59 @@ int64 qore_capability_relief(const QoreProgram* code_pgm) {
     return cr.classes & ~qore_program_private::getParseOptions(*cr.pgm).getLo();
 }
 
+void QoreProgramEntryRecordHelper::init(const QoreProgram* target, bool own_code) {
+    ThreadData* t = thread_data.get();
+    if (!t) {
+        return;
+    }
+    pgm = target;
+    caller = getProgram();
+    allowed = own_code || qore_program_change_allowed(nullptr, target);
+    frame = t->current_stack_location.load(std::memory_order_relaxed);
+    prev = t->program_entry_record;
+    t->program_entry_record = this;
+    td = t;
+}
+
+void QoreProgramEntryRecordHelper::pop() {
+    assert(td->program_entry_record == this);
+    td->program_entry_record = prev;
+}
+
+const QoreProgram* qore_program_change_caller(const QoreProgram* p) {
+    const QoreProgram* rv = getProgram();
+    ThreadData* td = thread_data.get();
+    const QoreProgramEntryRecordHelper* rec = td && rv == p ? td->program_entry_record : nullptr;
+    return rec && rec->pgm == p ? rec->caller : rv;
+}
+
+bool qore_program_own_or_host_call(const QoreProgram* p) {
+    ThreadData* td = thread_data.get();
+    if (!td || !p || td->call_site_lost) {
+        return false;
+    }
+    const QoreStackLocation* loc = td->current_stack_location.load(std::memory_order_relaxed);
+    if (loc && loc->getCallType() == CT_USER) {
+        // user code runs, no builtin: it is the code of the Program unless another Program compiled it (qore#7202)
+        return td->current_pgm == p && !qore_foreign_calling_code_program();
+    }
+    if (qore_get_builtin_call_site_program() == p) {
+        return true;
+    }
+    const QoreProgramEntryRecordHelper* rec = td->program_entry_record;
+    if (!rec || rec->pgm != p || !rec->allowed || qore_foreign_calling_code_program()) {
+        return false;
+    }
+    // the record is that of this call if only builtin calls were made since: user code in between made the call
+    // itself, and is not the code of the Program (see above)
+    for (; loc != rec->frame; loc = loc->getNext()) {
+        if (!loc || loc->getCallType() != CT_BUILTIN) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void QoreCapabilityReliefHelper::init(const QoreProgram* pgm, int64 classes, ExceptionSink* xsink) {
     ThreadData* t = thread_data.get();
     if (!t) {
@@ -16230,6 +16285,11 @@ static bool qore_immediate_caller_pgm_restricted(const QoreProgram* pgm, bool fo
         return true;
     }
     return qore_program_code_is_untrusted(pgm);
+}
+
+bool qore_unrestricted_code_makes_call() {
+    const QoreProgram* pgm = qore_get_builtin_call_site_program();
+    return pgm && !qore_immediate_caller_pgm_restricted(pgm, qore_foreign_calling_code_program());
 }
 
 //! returns true if \a pgm is the Program of library module code (a module loaded by name from a trusted directory)

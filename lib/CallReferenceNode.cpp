@@ -5240,6 +5240,9 @@ QoreValue FunctionCallReferenceNode::dispatchValue(const QoreListNode* args, Exc
 QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchValueLent(const QoreListNode* args, ExceptionSink* xsink) const {
     // the record that a reference that a Program object gave makes for the call, decided by the calling code
     // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    // a builtin function that the reference names runs in the Program whoever calls it: the caller is recorded for those
+    // that change the Program (qore#9790)
+    QoreProgramEntryRecordHelper entry(lent_program && !uf->parseHasUserVariant() ? pgm : nullptr);
     return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink]() {
         return dispatchValueImpl(args, xsink);
     });
@@ -5258,6 +5261,9 @@ QoreValue FunctionCallReferenceNode::execValueTmpArgs(QoreListNode* args, Except
 QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::execValueTmpArgsLent(QoreListNode* args, ExceptionSink* xsink) const {
     // the record that a reference that a Program object gave makes for the call, decided by the calling code
     // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    // a builtin function that the reference names runs in the Program whoever calls it: the caller is recorded for those
+    // that change the Program (qore#9790)
+    QoreProgramEntryRecordHelper entry(lent_program && !uf->parseHasUserVariant() ? pgm : nullptr);
     return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink]() {
         return execValueTmpArgsImpl(args, xsink);
     });
@@ -5276,6 +5282,9 @@ QoreValue FunctionCallReferenceNode::dispatchNamed(const QoreListNode* args, con
 QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchNamedLent(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
     // the record that a reference that a Program object gave makes for the call, decided by the calling code
     // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    // a builtin function that the reference names runs in the Program whoever calls it: the caller is recorded for those
+    // that change the Program (qore#9790)
+    QoreProgramEntryRecordHelper entry(lent_program && !uf->parseHasUserVariant() ? pgm : nullptr);
     return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink,
             [this, args, &arg_names, &policy, xsink]() {
         return dispatchNamedImpl(args, arg_names, policy, xsink);
@@ -5295,6 +5304,9 @@ QoreValue FunctionCallReferenceNode::dispatchLexicalValue(const QoreListNode* ar
 QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchLexicalValueLent(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
     // the record that a reference that a Program object gave makes for the call, decided by the calling code
     // (qore#7678), and the record of the lent Program call that the reference carries (qore#8690)
+    // a builtin function that the reference names runs in the Program whoever calls it: the caller is recorded for those
+    // that change the Program (qore#9790)
+    QoreProgramEntryRecordHelper entry(lent_program && !uf->parseHasUserVariant() ? pgm : nullptr);
     return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, xsink, [this, args, xsink, &policy]() {
         return dispatchLexicalValueImpl(args, xsink, policy);
     });

@@ -309,8 +309,10 @@ protected:
     //! handle before the pin was made (qore#9790); returns -1 if an exception was raised
     /** Such a Program is not marked as registered, as its contents are its own, but what is attached to it by name
         would run for whoever reaches the Program through the registry.  A registration that accepts the Program after
-        the pin was made finds the pin and is refused instead.  A parse or a commit is not refused: the Program's own
-        rules decide who can make it, before and after the registration.
+        the pin was made finds the pin and is refused instead.  A parse or a commit is refused too, but for one of the
+        Program's own code or of host code that acts for governed code: its text would be the Program's own code from
+        then on.  Before the registration it makes the Program a sandboxed one, whose text is that of the code that a
+        sandbox governs, and is no reason to refuse it.
     */
     DLLLOCAL int checkHandle(const char* what, ExceptionSink* xsink) const;
 
@@ -667,14 +669,22 @@ DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t
 DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed,
         const char* what, const char* class_name, ExceptionSink* xsink, bool no_wait = false) noexcept;
 
+//! Returns true if the calling code may change \a p as if no registration had accepted it as a handle (qore#9790)
+/** That is code that no sandbox governs, the code of an update scope of \a self (the Program object, or nullptr), and the
+    Program's own code (see qore_program_own_or_host_call()); fails closed
+*/
+DLLLOCAL bool qore_program_change_allowed(const QoreObject* self, const QoreProgram* p);
+
 //! Refuses a store of code or of an object in a Program that a process-wide registration accepted as a handle to code
 //! that a sandbox governs (qore#9790)
 /** The registration does not mark such a Program as registered, as its contents are its own, but a callback, a global
     variable or another value that such code stores in it would run or be used for whoever reaches the Program through
     the registry, as code attached by name would (see QoreRegisteredStore::checkHandle()).  Refused are an object, a
     closure or call reference and a reference, also in a list or a hash; plain data passes.  Not refused: a store of
-    code that no sandbox governs, and one of the Program's own code, which can store the value without this Program
-    object (with set_global_var_value(), for example).
+    code that no sandbox governs, and one that the Program's own code makes, with a method of the Program object or
+    with a function that changes the calling Program (set_global_var_value(), for example).  The code that makes the
+    call decides, not the Program that the call runs in: such a function that other code calls through the Program
+    (Program::callFunction(), Program::getCallReference()) is checked as the methods are.
 
     A store that such code makes before a registration accepts the Program is made, but no registration accepts the
     Program as a handle after it, as after an attach by name (qore_program_private::noteGovernedStore()).
@@ -691,6 +701,32 @@ DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t c
 */
 DLLLOCAL int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
         const char* what, ExceptionSink* xsink);
+
+//! As qore_program_check_governed_store(), for text that becomes code of the Program: an expression with a closure
+//! (qore#9790)
+/** Host code may add text also when it acts for code that a sandbox governs, unlike a store: an application compiles the
+    code of its tenants so, and decides itself what it compiles where (see qore_unrestricted_code_makes_call())
+
+    @param p the Program changed
+    @param what the change, phrased for a Program (ex: \c "create an expression with a closure in")
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_program_check_governed_text(QoreProgram* p, const char* what, ExceptionSink* xsink);
+
+//! As qore_program_check_governed_store(), for a change through the debugging API that lasts or that moves the code of
+//! the Program: a debugger, a breakpoint, a data breakpoint or the next statement of a thread (qore#9790)
+/** Refused whatever its arguments, after a registration; before it, the change is made, and no registration accepts the
+    Program as a handle after it
+
+    @param p the Program changed
+    @param what the change, phrased for a Program (ex: \c "attach a debugger to")
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_program_check_governed_debug(QoreProgram* p, const char* what, ExceptionSink* xsink);
 
 //! Returns true if \a pd is the private data of a Program (\a cid) that is sandboxed (qore#6948)
 DLLLOCAL bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPrivateData* pd);
