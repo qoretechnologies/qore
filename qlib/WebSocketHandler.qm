@@ -4242,8 +4242,8 @@ handler.setCloseTimeout(2s);
         # The I/O controller dispatches onStreamData() to a worker for both H2 and H3
         *code<nothing(object)> register_listener =
             server_info.register_stream_listener;
-        # an exception, a cancellation of the thread, or a stream that closed before its listener was registered: the
-        # stream processor has removed no listener then, or removed it too early
+        # an exception, or a stream that closed before its listener was registered: the stream processor has removed no
+        # listener then, or removed it too early
         on_exit if (deregister_listener && (!deferred || stream_proc.isClosed())) {
             deregister_listener();
         }

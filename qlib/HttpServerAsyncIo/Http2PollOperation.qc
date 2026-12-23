@@ -179,6 +179,12 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         notification is lost and none is stored for a stream without a listener.  A listener must therefore accept a
         call when there is nothing to read, and a stream that is closed already when it is registered.
 
+        This call runs on the thread that registers the listener, without the lock of the registrations.  If the client
+        of a WebSocket has sent a message before, the \c gotMessage() method of the WebSocket connection can therefore
+        run on that thread, before the connection's \c enableDirectSend() is called.  A message that it sends then is
+        buffered and written when direct sends are enabled: the send lock of the connection covers both, so the order
+        of the messages is kept.
+
         The listener is kept until @ref deregisterStreamListener() is called or the connection is released: the code
         that registers it removes it when the stream ends.
 

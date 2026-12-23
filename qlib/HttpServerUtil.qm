@@ -4857,7 +4857,8 @@ class HttpServerContextScope {
     context without the server's values (see
     @ref HttpServer::AbstractStreamRequest::withholdServerValues() "AbstractStreamRequest::withholdServerValues()"):
     its objects, its mask of log messages and the code of its I/O in \c "header-info" (such as
-    \c io_wake, \c send_stream_data, \c register_stream_listener and the \c ws_* code of a WebSocket connection).
+    \c io_wake, \c send_stream_data, \c register_stream_listener, \c deregister_stream_listener and the \c ws_* code
+    of a WebSocket connection).
     Every method of such a handler runs as restricted code, also a method of a trusted base class, so the trusted
     code of a base class (such as @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" and
     \c ConnectHandler) gets the values with an object of this class, which it claims with claim() when its module is
@@ -5677,11 +5678,12 @@ public class AbstractStreamRequest {
     #! server's: a value that the code of a restricted %Program never gets (qore#7303, qore#9161)
     /** The server's code (a closure or call reference at any depth: the code of the server's I/O, such as
         \c io_wake, \c send_stream_data, \c watch_response_send, \c register_stream_listener,
-        \c register_sse_close_notify, \c set_websocket_message_limit and the \c ws_* code of a WebSocket
-        connection); for other code than the handler's own (\a handler_state), also any object.  The handler's own
-        code keeps the objects of its own request in \c "header-info": the socket of its request (\c sock), the
-        reader of its body (\c body_reader), the queue of the data of its stream (\c stream_data_queue) and the
-        handle of the poll operation of its WebSocket connection (\c ws_poll_op), which act on the request alone.
+        \c deregister_stream_listener, \c register_sse_close_notify, \c set_websocket_message_limit and the
+        \c ws_* code of a WebSocket connection); for other code than the handler's own (\a handler_state), also any
+        object.  The handler's own code keeps the objects of its own request in \c "header-info": the socket of its
+        request (\c sock), the reader of its body (\c body_reader), the queue of the data of its stream
+        (\c stream_data_queue) and the handle of the poll operation of its WebSocket connection (\c ws_poll_op),
+        which act on the request alone.
 
         @param value the value of a key of the \c "header-info" or \c "peer-info" hash
         @param handler_state @ref True for the code of the handler that serves the request
