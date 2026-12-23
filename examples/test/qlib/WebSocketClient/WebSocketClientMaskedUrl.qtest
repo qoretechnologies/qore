@@ -185,10 +185,16 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
                 sub (string url) { new WebSocketClient(sub (*data msg) {}, {"url": url}); }, u);
         }
 
-        # ambiguous '@#' URL is refused by parse_url() without leaking password
+        # an ambiguous '@#' URL: the compatibility reading of the default URL parse mode takes the text up to the last
+        # '@' for the user information, as Qore 2 did, so the scheme is refused, with the password masked
+        string ambiguous = sprintf("badscheme://user:@#%s@127.0.0.1:%d/ws", Secret, port);
+        checkError("WEBSOCKET-ERROR", "schema \"badscheme\" is unknown",
+            sub (string url) { new WebSocketClient(sub (*data msg) {}, {"url": url}); }, ambiguous);
+        # the strict reading refuses it without leaking the password (qore#8827)
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
         try {
-            new WebSocketClient(sub (*data msg) {},
-                {"url": sprintf("badscheme://user:@#%s@127.0.0.1:%d/ws", Secret, port)});
+            new WebSocketClient(sub (*data msg) {}, {"url": ambiguous});
             fail("expected PARSE-URL-ERROR");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("PARSE-URL-ERROR", ex.err, ex.desc);

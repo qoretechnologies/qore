@@ -475,6 +475,21 @@ set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
 */
 const HAVE_GLOBAL_TLS_VERIFY_MODE = bool(true);
 
+//! Indicates if the URL parse modes are supported
+/** When this option is @ref True "True", URLs are read in the mode set with set_global_url_parse_mode(),
+    @ref Qore::Program::setUrlParseMode() "Program::setUrlParseMode()" or the \c QURL_MODE_* @ref parse_url_options
+    (see @ref url_parse_modes); it is also defined as a parse define, so that code can be written for %Qore releases
+    with and without the modes:
+    @code{.py}
+%ifdef HAVE_URL_PARSE_MODE
+set_global_url_parse_mode(UrlParseMode::Warn);
+%endif
+    @endcode
+
+    @since %Qore 3.0
+*/
+const HAVE_URL_PARSE_MODE = bool(true);
+
 //! Indicates if a TLS connection can still be read after a write to it failed because the peer closed or reset it
 /** With an OpenSSL version before 4, a TLS @ref Qore::Socket "Socket" stays open after such a write, as a plain
     socket does, and what the peer sent before it closed or reset the connection, such as an HTTP response sent

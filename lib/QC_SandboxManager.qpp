@@ -611,8 +611,9 @@ static QoreHashNode* qore_sandbox_immediate_caller_hash(const QoreImmediateCalle
 
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
+        // a host that can hold credentials is masked (qore_msg_host_text(); qore#8827)
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
-            qore_msg_text(host).c_str());
+            qore_msg_host_text(host).c_str());
         return;
     }
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);

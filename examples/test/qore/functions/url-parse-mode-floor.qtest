@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ./UrlParseModeFloorModule.qm
+
+%exec-class UrlParseModeFloorTest
+
+#! a URL that UrlParseMode::Compat reads (as Qore 2 read it) and UrlParseMode::Strict refuses
+const CompatOnlyUrl = "my_x://host/path";
+
+#! Tests call_with_url_parse_mode_floor(): the floor of the URL parse mode of the calling code
+class UrlParseModeFloorTest inherits QUnit::Test {
+    constructor() : QUnit::Test("UrlParseModeFloor", "1.0") {
+        addTestCase("the floor applies while the code runs", \floorTest());
+        addTestCase("a floor never loosens the mode", \neverLoosensTest());
+        addTestCase("the previous floor after an exception", \exceptionTest());
+        addTestCase("a value that is no mode", \invalidTest());
+        addTestCase("the code of another Program keeps its mode", \otherProgramTest());
+        addTestCase("the code of a user module follows the calling Program", \moduleTest());
+        addTestCase("the floor of the caller in a callback from the floor of another Program", \nestedTest());
+        addTestCase("the floors of three Programs", \threeLevelTest());
+        addTestCase("a thread started in the scope keeps its mode", \threadTest());
+        addTestCase("a Program with a mode of its own under a process-wide Strict", \programModeTest());
+        set_return_value(main());
+    }
+
+    floorTest() {
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the mode before");
+        assertEq("host", parse_url(CompatOnlyUrl).host, "Compat reads the URL");
+        auto rv = call_with_url_parse_mode_floor(UrlParseMode::Strict, auto sub () {
+            assertEq(UrlParseMode::Strict, get_url_parse_mode(), "the mode in the scope");
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (CompatOnlyUrl,));
+            return "rv";
+        });
+        assertEq("rv", rv, "the value that the code returns");
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the mode after");
+        assertEq("host", parse_url(CompatOnlyUrl).host, "Compat reads the URL again");
+        # a floor that is the mode in effect changes nothing
+        assertEq(UrlParseMode::Compat, call_with_url_parse_mode_floor(UrlParseMode::Compat,
+            \get_url_parse_mode()), "a Compat floor");
+        assertEq(UrlParseMode::Warn, call_with_url_parse_mode_floor(UrlParseMode::Warn, \get_url_parse_mode()),
+            "a Warn floor");
+    }
+
+    neverLoosensTest() {
+        list<UrlParseMode> seen = call_with_url_parse_mode_floor(UrlParseMode::Strict, list<UrlParseMode> sub () {
+            list<UrlParseMode> l = (get_url_parse_mode(),);
+            l += call_with_url_parse_mode_floor(UrlParseMode::Compat, \get_url_parse_mode());
+            l += call_with_url_parse_mode_floor(UrlParseMode::Warn, \get_url_parse_mode());
+            l += get_url_parse_mode();
+            return l;
+        });
+        assertEq((UrlParseMode::Strict, UrlParseMode::Strict, UrlParseMode::Strict, UrlParseMode::Strict), seen,
+            "a weaker floor inside a stricter one");
+        # a stricter floor inside a weaker one, and the weaker one again after it
+        seen = call_with_url_parse_mode_floor(UrlParseMode::Warn, list<UrlParseMode> sub () {
+            list<UrlParseMode> l = (get_url_parse_mode(),);
+            l += call_with_url_parse_mode_floor(UrlParseMode::Strict, \get_url_parse_mode());
+            l += get_url_parse_mode();
+            return l;
+        });
+        assertEq((UrlParseMode::Warn, UrlParseMode::Strict, UrlParseMode::Warn), seen,
+            "a stricter floor inside a weaker one");
+    }
+
+    exceptionTest() {
+        assertThrows("FLOOR-TEST", \call_with_url_parse_mode_floor(), (UrlParseMode::Strict, sub () {
+            throw "FLOOR-TEST";
+        }));
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the mode after the exception");
+    }
+
+    invalidTest() {
+        bool called = False;
+        auto v = 5;
+        try {
+            call_with_url_parse_mode_floor(v, sub () { called = True; });
+            fail("no exception for a value that is no mode");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err, ex.desc);
+        }
+        assertFalse(called, "the code is not called");
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the mode after");
+    }
+
+    otherProgramTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("UrlParseMode sub m() { return get_url_parse_mode(); }
+string sub h(string url) { return parse_url(url).host; }", "other");
+        list<auto> seen = call_with_url_parse_mode_floor(UrlParseMode::Strict, list<auto> sub () {
+            return (get_url_parse_mode(), p.callFunction("m"), p.callFunction("h", CompatOnlyUrl));
+        });
+        assertEq(UrlParseMode::Strict, seen[0], "the calling Program");
+        assertEq(UrlParseMode::Compat, seen[1], "the other Program keeps its mode");
+        assertEq("host", seen[2], "the other Program reads the URL in its mode");
+        # code of the calling Program that the other Program calls back gets the floor again
+        Program cb(PO_NEW_STYLE);
+        cb.parse("auto sub call(code c) { return c(); }", "callback");
+        UrlParseMode back = call_with_url_parse_mode_floor(UrlParseMode::Strict, UrlParseMode sub () {
+            return cb.callFunction("call", UrlParseMode sub () { return get_url_parse_mode(); });
+        });
+        assertEq(UrlParseMode::Strict, back, "a call reference of the calling Program called by another Program");
+    }
+
+    moduleTest() {
+        assertEq(UrlParseMode::Strict, call_with_url_parse_mode_floor(UrlParseMode::Strict,
+            \url_parse_mode_floor_module_mode()), "the module's code gets the floor of the calling Program");
+        assertEq(UrlParseMode::Compat, url_parse_mode_floor_module_mode(), "the module's code after the scope");
+    }
+
+    #! a Program whose function run() calls the given code under a floor of its own
+    private Program withFloor(UrlParseMode floor) {
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("list<auto> sub run(code c) {
+    return call_with_url_parse_mode_floor(UrlParseMode::%s, list<auto> sub () {
+        return (get_url_parse_mode(), c());
+    });
+}", floor == UrlParseMode::Warn ? "Warn" : (floor == UrlParseMode::Strict ? "Strict" : "Compat")), "with-floor");
+        return p;
+    }
+
+    nestedTest() {
+        # A (this Program) sets Strict, B sets its own floor Warn and calls back into A
+        Program b = withFloor(UrlParseMode::Warn);
+        list<auto> seen = call_with_url_parse_mode_floor(UrlParseMode::Strict, list<auto> sub () {
+            return b.callFunction("run", UrlParseMode sub () { return get_url_parse_mode(); });
+        });
+        assertEq((UrlParseMode::Warn, UrlParseMode::Strict), seen, "B in its floor; A called back from it");
+        # A's floor is weaker than B's: A keeps its own, B keeps its own
+        b = withFloor(UrlParseMode::Strict);
+        seen = call_with_url_parse_mode_floor(UrlParseMode::Warn, list<auto> sub () {
+            return b.callFunction("run", UrlParseMode sub () { return get_url_parse_mode(); });
+        });
+        assertEq((UrlParseMode::Strict, UrlParseMode::Warn), seen, "the floor of B does not apply to A");
+        # A Strict -> B with a floor -> A with a Compat floor of its own: still Strict
+        b = withFloor(UrlParseMode::Warn);
+        seen = call_with_url_parse_mode_floor(UrlParseMode::Strict, list<auto> sub () {
+            return b.callFunction("run", UrlParseMode sub () {
+                return call_with_url_parse_mode_floor(UrlParseMode::Compat, \get_url_parse_mode());
+            });
+        });
+        assertEq((UrlParseMode::Warn, UrlParseMode::Strict), seen, "a Compat floor of A inside B does not loosen A");
+        # A Strict -> B's scope ends -> A still Strict
+        seen = call_with_url_parse_mode_floor(UrlParseMode::Strict, list<auto> sub () {
+            list<auto> l = b.callFunction("run", UrlParseMode sub () { return get_url_parse_mode(); });
+            return l + get_url_parse_mode();
+        });
+        assertEq((UrlParseMode::Warn, UrlParseMode::Strict, UrlParseMode::Strict), seen,
+            "A after the scope of B has ended");
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the mode after");
+    }
+
+    threeLevelTest() {
+        # A sets Strict and calls B, which sets Warn and calls back into A, which calls C, which sets Compat (which
+        # changes nothing for it) and calls back into A, which calls a fourth Program without a floor
+        Program b = withFloor(UrlParseMode::Warn);
+        Program c = withFloor(UrlParseMode::Compat);
+        Program b2(PO_NEW_STYLE);
+        b2.parse("UrlParseMode sub m() { return get_url_parse_mode(); }", "b2");
+        list<auto> seen = call_with_url_parse_mode_floor(UrlParseMode::Strict, list<auto> sub () {
+            return b.callFunction("run", list<auto> sub () {
+                return (get_url_parse_mode(), c.callFunction("run", list<auto> sub () {
+                    return (get_url_parse_mode(), b2.callFunction("m"));
+                }));
+            });
+        });
+        # B: Warn; A: Strict; C: Compat; A: Strict; another Program without a floor: Compat
+        assertEq((UrlParseMode::Warn, (UrlParseMode::Strict, (UrlParseMode::Compat, (UrlParseMode::Strict,
+            UrlParseMode::Compat)))), seen, "three levels");
+        assertEq(UrlParseMode::Compat, get_url_parse_mode(), "the mode after");
+    }
+
+    threadTest() {
+        Queue q();
+        call_with_url_parse_mode_floor(UrlParseMode::Strict, sub () {
+            background q.push(get_url_parse_mode());
+        });
+        assertEq(UrlParseMode::Compat, q.get(30s), "the thread does not get the floor");
+    }
+
+    programModeTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        Program p(PO_NEW_STYLE);
+        p.setUrlParseMode(UrlParseMode::Compat);
+        p.parse("list<UrlParseMode> sub m() {
+    return (get_url_parse_mode(),
+        call_with_url_parse_mode_floor(UrlParseMode::Warn, \\get_url_parse_mode()),
+        call_with_url_parse_mode_floor(UrlParseMode::Compat, \\get_url_parse_mode()),
+        get_url_parse_mode());
+}", "mode");
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq(UrlParseMode::Strict, get_url_parse_mode(), "the process-wide mode for this Program");
+        # the mode set by trusted code for its Program stays under the process-wide Strict, and a floor raises it to
+        # the floor only
+        assertEq((UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Compat, UrlParseMode::Compat),
+            p.callFunction("m"), "a Program with the mode Compat");
+    }
+}

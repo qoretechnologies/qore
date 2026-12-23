@@ -48,7 +48,8 @@ The c-ares [API documentation](https://c-ares.org/docs/ares_getaddrinfo.html) de
 
 A `QOREADDRINFO-GETINFO-ERROR` exception for an answer of the resolver has the resolver's status in its argument
 (`arg.status`): `ENOTFOUND`, `ENODATA`, `EBADNAME`, `ENONAME` and `ESERVICE` are definite answers about the name,
-which `DataProviderRetryUtil` does not retry; the others, such as `ESERVFAIL`, `EREFUSED` and `ETIMEOUT`, can be
+which `DataProviderRetryUtil` does not retry (a host name that is not valid is refused with `EBADNAME` before it is
+looked up); the others, such as `ESERVFAIL`, `EREFUSED` and `ETIMEOUT`, can be
 temporary. c-ares can give a definite status that hides a temporary failure:
 
 - for a lookup of both address families (`AF_UNSPEC`), it gives the status of the family whose query finished last,

@@ -37,7 +37,7 @@
 %requires Util >= 3.0
 %requires Mime >= 1.7
 %requires DataProvider >= 3.14
-%requires HttpServerUtil >= 1.12
+%requires HttpServerUtil >= 1.16
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.12
 %requires HttpClientIo >= 1.6
@@ -373,6 +373,17 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       @ref ConnectionProvider::HttpProxyPingPollOperation "HttpProxyPingPollOperation" instead of only opening a TCP
       connection to the proxy
       (<a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
+    - the origins that the TLS credentials of a REST connection are bound to and the URLs checked against them are
+      read strictly in every @ref url_parse_modes "URL parse mode", and a host that can hold credentials (see
+      @ref Qore::get_masked_host() "get_masked_host()") is masked in the URL that its errors give
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - security fix: @ref RestClient::RestDiagnostics::headers() "RestDiagnostics::headers()" and
+      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" mask a host that can hold credentials in
+      the \c Host header of the request information of a failed request and of its debug log,
+      and @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" gives a URL of the request
+      information whose host can hold credentials (see @ref Qore::get_masked_url() "get_masked_url()") as
+      \c "<masked>"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @section restclientv2_21 RestClient v2.21
     - the token signer of a client or a connection applies to the settings that it was set with: after a change of the
@@ -1127,6 +1138,15 @@ public class RestDiagnostics {
         */
         const UrlHeaders = {"location": True, "content-location": True, "refresh": True, "link": True,
             "referer": True, "destination": True};
+
+        #! Keys of the request information of the HTTP client, in lower case, whose values are URLs, which are masked
+        #! outside of message bodies
+        /** a URL whose host can hold credentials (see @ref Qore::get_masked_url() "get_masked_url()") is given as
+            \c "<masked>"
+
+            @since RestClient 2.22
+        */
+        const UrlInfoKeys = {"effective-url": True, "request_url": True, "target_url": True};
     }
 
     private {
@@ -1262,14 +1282,19 @@ public class RestDiagnostics {
         @param extra lower-case names of further sensitive headers declared by a client
 
         @return headers with the values of sensitive headers (see @ref isSensitiveHeader()) replaced by
-        \c "<redacted>"
+        \c "<redacted>", and the host of the \c Host header masked if it can hold credentials (see
+        @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()"); the \c :authority header is a
+        sensitive header (its name has \c auth), whose value is replaced
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
+
+        @since RestClient 2.22 the host of the \c Host header is masked if it can hold credentials
     */
     static *hash<auto> headers(*hash<auto> headers, *hash<string, bool> extra) {
         if (!exists headers) { return headers; }
-        return map {$1.key: RestDiagnostics::isSensitiveHeader($1.key, extra) ? "<redacted>" : $1.value},
-            headers.pairIterator();
+        # the Host header of a request gives the host of the URL, which can hold credentials (qore#9640)
+        return http_mask_host_headers(map {$1.key: RestDiagnostics::isSensitiveHeader($1.key, extra) ? "<redacted>"
+            : $1.value}, headers.pairIterator());
     }
 
     #! Redacts sensitive headers and echoed request credentials wherever they appear in a diagnostic value
@@ -1288,7 +1313,12 @@ public class RestDiagnostics {
         are sensitive header names are replaced (outside of message bodies, also those matching
         @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers (of at least
         @ref MinimumEchoedSecretLength characters) are replaced in every string and binary value, whatever its
-        encoding, as are their encoded forms
+        encoding, as are their encoded forms; outside of message bodies, the host of a \c Host value (a string or a
+        list; a value that is not text or a hash is given as \c "<masked>") is masked if it can hold credentials, as by
+        @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()" (since RestClient 2.22), and a URL in a
+        \c Location header, in \c effective-url, \c redirect-<i>n</i>, \c request_url or \c target_url whose host can
+        hold credentials is given as \c "<masked>", as by @ref Qore::get_masked_url() "get_masked_url()" (since
+        RestClient 2.22)
 
         @note Values shorter than @ref MinimumEchoedSecretLength (4 characters) are not scrubbed by value to avoid
         over-redacting common short tokens; a \c key=value or \c user:pass sub-value of a header value is scrubbed
@@ -2782,6 +2812,44 @@ public class RestDiagnostics {
         return rv;
     }
 
+    # gives a URL (or each URL of a list) whole as "<masked>" if its host can hold credentials (qore#9640): the
+    # compatibility reading of a URL can take text of its user information, with a password, for the host, which the
+    # HTTP client then writes in the URLs of the request information; any other value is given as it is, for
+    # maskUrlHeader() to mask its user information and the values of its sensitive query parameters, as before.  Only
+    # a URL with an authority has a host: an absolute URL ("scheme://...") or a network-path reference ("//...", read
+    # with a scheme); any other reference (ex: "/path", "?x=1", "path/a:b@c") is given as it is
+    private static auto maskUrlHost(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING: {
+                string url;
+                if (value =~ /^[A-Za-z][-A-Za-z0-9+.]*:\/\//) {
+                    url = value;
+                } else if (value =~ /^\/\//) {
+                    url = "http:" + value;
+                } else {
+                    return value;
+                }
+                # get_masked_url() gives "<masked>" whole for a URL whose host can hold credentials, and for one that
+                # it cannot read
+                return get_masked_url(url) == "<masked>" ? "<masked>" : value;
+            }
+            case NT_LIST: return map RestDiagnostics::maskUrlHost($1), value;
+        }
+        return value;
+    }
+
+    # masks the user information of a URL of the request information (or of each URL of a list) and the values of
+    # its query parameters with sensitive names (mask_sensitive_url_query_values()); the other values of its query
+    # are given as they are
+    private static auto maskInfoUrl(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return mask_sensitive_url_query_values(http_mask_url_header_user_info("location", value));
+            case NT_LIST: return map RestDiagnostics::maskInfoUrl($1), value;
+        }
+        return value;
+    }
+
     # masks the value of a header that carries a URL (qore#8885): the user information of its URLs whole, and the
     # values of the query parameters with sensitive names, as http_mask_data() does
     private static auto maskUrlHeader(string name, auto value) {
@@ -2838,10 +2906,23 @@ public class RestDiagnostics {
                         in_body || (!in_fields && BodyKeys{lkey}), !in_body && regex(lkey, FieldHashKeyPattern));
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
-                        v = RestDiagnostics::maskUrlHeader(lkey, v);
+                        v = RestDiagnostics::maskUrlHeader(lkey, lkey == "location"
+                            ? RestDiagnostics::maskUrlHost(v)
+                            : v);
                     } else if (!in_body && lkey =~ /^redirect-[0-9]+$/) {
-                        # the Location value of a redirect followed, as the HTTP client gives it (qore#8885)
-                        v = RestDiagnostics::maskUrlHeader("location", v);
+                        # the Location value of a redirect followed, as the HTTP client gives it (qore#8885), whose host
+                        # can be one that holds credentials (qore#9640)
+                        v = RestDiagnostics::maskUrlHeader("location", RestDiagnostics::maskUrlHost(v));
+                    } else if (!in_body && UrlInfoKeys{lkey}) {
+                        # the URLs of the request information, whose host can be one that holds credentials; their user
+                        # information and the values of their sensitive query parameters are masked, the other values
+                        # of their query are given as they are (qore#9640)
+                        v = RestDiagnostics::maskInfoUrl(RestDiagnostics::maskUrlHost(v));
+                    } else if (!in_body && lkey == "host" && v.typeCode() != NT_HASH) {
+                        # the Host header of a request gives the host of the URL, which can hold credentials
+                        # (qore#9640); a value that is not text is given as "<masked>", as http_mask_host_headers()
+                        # gives it, and a hash under a "host" key (ex: a parsed URL) is not a header value
+                        v = http_mask_host_headers({lkey: v}){lkey};
                     }
                     result{key} = v;
                 }
@@ -3347,6 +3428,31 @@ public const ServiceTlsOptions = ServiceTlsTrustOptions + ServiceTlsVerifyOption
 public const ServiceTlsConnectionOptions = {
     "ssl_verify_cert": RestConnection::ConnectionScheme.options.ssl_verify_cert,
 };
+
+#! Returns the parsed origin of a URL that the TLS credentials of a REST connection are bound to, or that is checked against them
+/** The origins of TLS credentials are new in %Qore 3.0, and are read with the strict URL reading in every
+    @ref url_parse_modes "URL parse mode", as @ref Qore::HTTPClient "HTTPClient" reads them.  A URL with user
+    information after a raw \c "#" (ex: \c "https://a.example#@b.example") is refused by
+    @ref Qore::parse_url() "parse_url()" in every URL parse mode.  A URL that the URL parse mode of the caller reads
+    with another origin than the strict reading, or that only the compatibility reading accepts, is refused, as the
+    request and the client for it read the URL in that mode, so that a check of the strict reading cannot pass for a
+    request that goes to another host (qore#8827, qore#9640)
+
+    @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the URL parse mode of the caller reads the URL with another origin than
+    the strict reading
+    @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host (the message gives no form of the URL)
+*/
+hash<UrlInfo> sub rest_parse_credential_origin(string url) {
+    hash<UrlInfo> rv = HttpRedirectFollower::parseOrigin(url, QURL_MODE_STRICT);
+    hash<UrlInfo> caller = HttpRedirectFollower::parseOrigin(url);
+    if (caller.protocol != rv.protocol
+            || HttpRedirectFollower::getOriginKey(caller) != HttpRedirectFollower::getOriginKey(rv)) {
+        # the URL is not given: it can hold credentials
+        throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "ambiguous credential origin host: the URL parse mode of the "
+            "caller reads another origin than the strict URL reading";
+    }
+    return rv;
+}
 
 #! Returns whether a trust option has a value: an empty string (ex: an empty form field) is no value
 /** @param v the value of a trust option (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path)
@@ -6017,7 +6123,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (credentials.cert || credentials.key) {
             connection_tls_credentials = credentials;
             if (*string origin = opts.url ?: HTTPClient::getURL(UC_TARGET)) {
-                connection_tls_origin = HttpRedirectFollower::parseOrigin(origin);
+                connection_tls_origin = rest_parse_credential_origin(origin);
             }
             if (credentials.cert && exists opts.ssl_cert_path) {
                 push connection_tls_paths, "ssl_cert_path";
@@ -7664,7 +7770,7 @@ hash<auto> ans = rest.del("/orders/1");
                 throw "ILLEGAL-FILESYSTEM-ACCESS",
                     "copying a REST client with TLS credential paths requires filesystem access";
             }
-            hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(new_url);
+            hash<UrlInfo> target = rest_parse_credential_origin(new_url);
             *hash<RestConnectionTlsCredentials> credentials = connection_tls_credentials;
             bool original = connection_tls_origin && target.protocol == connection_tls_origin.protocol
                 && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(connection_tls_origin);
@@ -7674,7 +7780,7 @@ hash<auto> ans = rest.del("/orders/1");
                 int i = 0;
                 bool allowed = False;
                 foreach string url in (credentials.additional_origins ?? ()) {
-                    hash<UrlInfo> origin = HttpRedirectFollower::parseOrigin(url);
+                    hash<UrlInfo> origin = rest_parse_credential_origin(url);
                     if (target.protocol == origin.protocol
                             && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(origin)) {
                         credentials.additional_origins[i] = HttpRedirectFollower::getOriginUrl(connection_tls_origin);
@@ -8538,6 +8644,61 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         return rv;
     }
 
+    #! Returns the URL of a request for an error message: the origin and the user name of the URL of the client
+    #! followed by the request path, masked as a whole by get_masked_url()
+    /** The text is made from the URL of the client, not from its safe URL, and masked once, as a whole: a request path
+        given after a safe URL that is read as a URL again can show text that the mask of the whole URL hides (ex:
+        the path \c "/PW" of the URL \c "http://u:x:8080/PW"); where the safe URL of the client is not made of the
+        parts of its URL (as get_masked_url() of its text hides more than its password), it is given without the
+        request path, and \c "<masked>" is returned if the safe URL is \c "<masked>" or if the URL cannot be read
+        with a host (qore#9640)
+
+        @note this method does not throw exceptions; it is called in exception handlers, where an exception would
+        replace the one that is handled
+    */
+    private:internal string getDiagnosticRequestUrl(string path) {
+        try {
+            string safe = getSafeURL();
+            if (safe == "<masked>") {
+                return "<masked>";
+            }
+            *string url = getURL();
+            if (!url.val()) {
+                return "<masked>";
+            }
+            hash<UrlInfo> url_info = parse_url(url);
+            if (!url_info.host.val()) {
+                return "<masked>";
+            }
+            # the scheme is given only if it is one (qore#8912)
+            string scheme = sprintf("%s://", get_masked_url_scheme(url_info.protocol));
+            # parse_url() returns an IPv6 address literal without its brackets (qore#8645); a host that can hold
+            # credentials is masked, as the compatibility reading can take text of the user information for it
+            # (qore#8827)
+            string host = get_masked_host(url_info.host);
+            # a UNIX socket path is written as a "socket=" host, as in the URL
+            string hostport = host =~ /^\// ? "socket=" + encode_url(host, True) : format_url_host(host);
+            if (url_info.port && (url_info.port != 80 || url_info.protocol != "http") && (url_info.port != 443
+                || url_info.protocol != "https")) {
+                hostport += sprintf(":%d", url_info.port);
+            }
+            # where the safe URL of the client is not the URL made of these parts with its password masked (the safe
+            # URL is then get_masked_url() of the text of the URL, which hides more than its password), the safe URL
+            # is given without the request path, which can repeat what it hides (ex: "/PW2@host/x" of
+            # "//user:PW@h/PW2@host")
+            string userinfo = (url_info.username ?? "") + (exists url_info.password ? ":" + url_info.password : "");
+            if (safe != get_masked_url(scheme + (userinfo.val() ? userinfo + "@" : "") + hostport
+                + (url_info.path ?? ""))) {
+                return safe;
+            }
+            # the user name, but not the password
+            return get_masked_url(scheme + (url_info.username.val() ? url_info.username + "@" : "") + hostport
+                + maskDiagnosticPath(path));
+        } catch () {
+            return "<masked>";
+        }
+    }
+
     #! Makes a REST request and returns the result
     private hash<auto> doRequestIntern(string m, string path, auto body, *reference<hash<auto>> info,
             softbool decode_errors = True, *hash<auto> hdr, *string assume_content_type, *string shdr, *code signer,
@@ -8554,22 +8715,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         preparePath(\path);
 
         on_error {
-            hash<UrlInfo> url_info = parse_url(getSafeURL());
-            # the scheme is given only if it is one (qore#8912)
-            string url = sprintf("%s://", get_masked_url_scheme(url_info.protocol));
-            if (url_info.username.val()) {
-                url += sprintf("%s@", url_info.username);
-            }
-            if (url_info.host.val()) {
-                # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-                url += format_url_host(url_info.host);
-            }
-            if (url_info.port && (url_info.port != 80 || url_info.protocol != "http") && (url_info.port != 443
-                || url_info.protocol != "https")) {
-                url += sprintf(":%d", url_info.port);
-            }
-            url += maskDiagnosticPath(path);
-            rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, url);
+            rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, getDiagnosticRequestUrl(path));
         }
 
         return sendAndDecodeResponse(body, m, path, hdr, \info, decode_errors, assume_content_type, shdr, signer,
@@ -10336,7 +10482,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         connection of this client are not bound to (qore#9124)
     */
     private:internal checkTokenCredentialOrigin(string token_url) {
-        hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(token_url);
+        hash<UrlInfo> target = rest_parse_credential_origin(token_url);
         if (connection_tls_origin && target.protocol == connection_tls_origin.protocol
                 && HttpRedirectFollower::getOriginKey(target)
                     == HttpRedirectFollower::getOriginKey(connection_tls_origin)) {
@@ -10358,11 +10504,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (!connection_tls_credentials || !connection_tls_origin) {
             return;
         }
-        hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(token_url);
+        hash<UrlInfo> target = rest_parse_credential_origin(token_url);
         hash<RestConnectionTlsCredentials> credentials = connection_tls_credentials;
         int i = 0;
         foreach string origin_url in (credentials.additional_origins ?? ()) {
-            hash<UrlInfo> origin = HttpRedirectFollower::parseOrigin(origin_url);
+            hash<UrlInfo> origin = rest_parse_credential_origin(origin_url);
             if (target.protocol == origin.protocol
                     && HttpRedirectFollower::getOriginKey(target) == HttpRedirectFollower::getOriginKey(origin)) {
                 # the origin of the token endpoint becomes the primary origin of the credentials, as for copyWithUrl()
@@ -12943,7 +13089,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             foreach *string endpoint in (token_url, alt_url, token_url || alt_url ? getTokenUrl(True) : NOTHING,
                     getPingPath()) {
                 if (endpoint && endpoint =~ /^https?:\/\//i && !isServerGivenEndpoint(endpoint)) {
-                    string origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(endpoint));
+                    # the origins that the TLS credentials are bound to are read strictly (qore#8827)
+                    string origin = HttpRedirectFollower::getOriginUrl(rest_parse_credential_origin(endpoint));
                     if (origin !~ /[${}]/) {
                         push tls_endpoint_origins, origin;
                     }

@@ -147,12 +147,17 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     private:internal {
         #! Opens the location of the \c path option with the access of the code that created the provider
         /** A provider that was deserialized has none, and it is not used if a derived class has changed the path:
-            the code that writes opens the location then
+            the code that writes opens the location then, with @ref creator_url_mode as a floor
         */
         transient *code<OutputStreamWrapper()> opener;
 
         #! The path that @ref opener opens
         transient *string prepared_path;
+
+        #! The URL parse mode of the code that created or deserialized the provider
+        /** The location is read in at least this mode; it is not serialized, and a derived class cannot set it
+        */
+        transient UrlParseMode creator_url_mode = get_url_parse_mode();
     }
 
     #! Creates the provider from constructor options
@@ -223,13 +228,22 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         binary json_data = getJsonData();
         if (exists path) {
             # the destructor does not send complete data again, also if the receiver answers with an error
-            ProviderOutputStream::writeAll(prepared_path == path ? opener()
-                : FileLocationHandler::getOutputStreamForLocation(path), json_data, sub () { committed = True; });
+            ProviderOutputStream::writeAll(prepared_path == path ? opener() : openChangedPath(path), json_data,
+                sub () { committed = True; });
         } else if (exists output_stream) {
             output_stream.write(json_data);
             output_stream.close();
         }
         committed = True;
+    }
+
+    #! Opens a path that has no prepared opener: that of a deserialized provider or a path that a derived class set
+    /** The location is read in at least the URL parse mode of the code that created or deserialized the provider
+    */
+    private:internal OutputStreamWrapper openChangedPath(string location) {
+        return call_with_url_parse_mode_floor(creator_url_mode, OutputStreamWrapper sub () {
+            return FileLocationHandler::getOutputStreamForLocation(location);
+        });
     }
 
     #! Completes the create operations: writes the JSON array to its path or stream, if any

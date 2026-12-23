@@ -223,12 +223,19 @@ module RedisDataProvider {
       @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
       the object that gives the logger
       (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
+      connection errors of the Redis client
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - the safe URL of the Redis client (also in the descriptions of the data providers) and its debug log mask a
+      host that can hold credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @subsection redisdataprovider_v1_2 RedisDataProvider v1.2
     - a Redis client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
       @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
+
     @subsection redisdataprovider_v1_1 RedisDataProvider v1.1
     - a connection refuses an \c ssl_ca_file at a path that holds a private key or no PEM certificate when it is
       created, as @ref ConnectionProvider::HttpConnection "HttpConnection" does

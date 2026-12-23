@@ -45,7 +45,7 @@ module DataProviderML {
     # binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed() and
     # isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API";
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing ML-based data pipeline processors wrapping the ml binary module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1996,6 +1996,11 @@ list<string> generated = replies.getColumn("generated_text").toList();
     @endcode
 */
 /** @page dataproviderml_relnotes Release Notes
+
+    @section dataproviderml_v1_1 DataProviderML v1.1
+    - the tokenizer configuration of the tokenize, chunk-text and embed-text processors and the URL of the embedding
+      service are read with the @ref url_parse_modes "URL parse mode" of the code that created the processor as a
+      floor, also when other code processes the first record
 
     @section dataproviderml_v1_0 DataProviderML v1.0
     - initial release

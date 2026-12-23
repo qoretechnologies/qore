@@ -1922,6 +1922,18 @@ getHandlerNames
         checked as there, and the policies of the sandboxes that govern the caller of this method and the code that
         opens the destination apply when it is opened.
 
+        The open reads the location, and the code of modules reads every URL that it reads for it (such as the URL
+        of a proxy or of the connection of a \c conn:// location), in the stricter of the
+        @ref url_parse_modes "URL parse mode" of the caller of this method and the mode of the code that opens the
+        destination (see @ref Qore::call_with_url_parse_mode_floor() "call_with_url_parse_mode_floor()"), also when it
+        is opened again or by a destructor, and also where a location handler of this module reads it in a background
+        thread.  The code of another %Program that the open calls, such as a location handler or a connection provider
+        that it registered, reads URLs in the mode of that %Program.  A location handler of another module that writes
+        in a background thread records the mode of its caller with @ref Qore::get_url_parse_mode() "get_url_parse_mode()"
+        before it starts the thread and writes there under
+        @ref Qore::call_with_url_parse_mode_floor() "call_with_url_parse_mode_floor()" with it, as a floor does not pass
+        to a new thread.
+
         @param location the location to write
         @param local if given, it is set to whether the location is a local file; the file-system policy in force must
         then allow such a file already now, and the parse options of the code that opens the destination are not
@@ -1953,12 +1965,17 @@ getHandlerNames
         }
         int domains = info.handler.getCallerDomains(info.scheme, info.opts);
         check_creator_domain_access(domains, "the output location");
+        # the URL parse mode of the creator: the open reads the location and everything that it reads for it, such as
+        # a proxy or the target of a connection, in the stricter of this mode and the mode of the code that opens it
+        UrlParseMode creator_mode = get_url_parse_mode();
         return OutputStreamWrapper sub () {
-            *FileLocationCallerExemption exemption;
-            if (check_policy && domains) {
-                exemption = new FileLocationCallerExemption(info.handler, info.scheme, domains);
-            }
-            return info.handler.getOutputStream(info.scheme, info.location, info.opts);
+            return call_with_url_parse_mode_floor(creator_mode, OutputStreamWrapper sub () {
+                *FileLocationCallerExemption exemption;
+                if (check_policy && domains) {
+                    exemption = new FileLocationCallerExemption(info.handler, info.scheme, domains);
+                }
+                return info.handler.getOutputStream(info.scheme, info.location, info.opts);
+            });
         };
     }
 

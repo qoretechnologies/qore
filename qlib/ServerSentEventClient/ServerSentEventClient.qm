@@ -43,6 +43,7 @@
 %requires Mime
 %requires HttpUtil
 %requires HttpClientIo >= 1.14
+%requires HttpServerUtil >= 1.16
 %requires RestClient >= 2.12
 %requires RestClientIo >= 1.6
 %requires HttpClientStreamingIo
@@ -184,6 +185,9 @@ sse.observersReady();
       @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" client that sandboxed code
       created; requires Logger 1.7 and HttpClientIo 1.14
       (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
+      errors of the client, and in the \c Host header of its connection error log
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @subsection serversenteventclient_v1_9 Version 1.9
     - \c connect(), \c disconnect() and the destructor of a client no longer wait forever if the \c "start_thread" code

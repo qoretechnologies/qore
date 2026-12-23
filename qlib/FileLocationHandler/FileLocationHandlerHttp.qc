@@ -1109,7 +1109,10 @@ class HttpIoSupport {
     }
 
     #! Returns request settings for the given URL
-    /** @param url the target URL; the path is used as the request path
+    /** The origin, the path and the user information are taken from one reading of the URL (see
+        @ref Util::get_http_url_reading() "get_http_url_reading()")
+
+        @param url the target URL; the path is used as the request path
         @param info the settings to update
         @param username the username for HTTP basic authentication, if any
         @param password the password for HTTP basic authentication, if any
@@ -1123,13 +1126,14 @@ class HttpIoSupport {
         if (url !~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//) {
             url = "http://" + url;
         }
-        *list<*string> parts = (url =~ x/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?:[^@\/?#]*@)?([^\/?#]*)([^#]*)/s);
-        if (!parts || !parts[1].val()) {
+        # one reading of the URL for the origin and the user information (qore#8827)
+        *hash<HttpUrlReading> r = get_http_url_reading(url);
+        if (!r) {
             throw "LOCATION-ERROR", sprintf("HTTP location %y has no host",
                 AbstractFileLocationHandler::removeUserInfo(url));
         }
-        info.origin = parts[0].lwr() + parts[1];
-        info.path = parts[2].val() ? parts[2] : "/";
+        info.origin = r.origin;
+        info.path = r.target.val() ? r.target : "/";
         if (info.path !~ /^\//) {
             info.path = "/" + info.path;
         }

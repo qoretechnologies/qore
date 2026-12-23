@@ -1883,6 +1883,7 @@ list<hash<auto>> l = getaddrinfo("localhost");
     of the host, fails with \c "ESERVFAIL" or \c "EREFUSED" if the DNS server failed or refused the name itself,
     though a search domain gave a definite answer.  An error that is not an answer of the resolver, such as a
     resolver that could not be initialized, has no \c status.
+    A host name with a backslash is not a valid name (\c "EBADNAME"): it is refused before it is looked up.
 
     @note A localhost name (\c "localhost" or a name ending in \c ".localhost"; RFC 6761) resolves to the addresses
     that the hosts file gives it, as with the system resolver; in an address family that the hosts file does not give

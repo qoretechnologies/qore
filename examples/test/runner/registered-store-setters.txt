@@ -108,6 +108,7 @@ reads lib/QC_Program.qpp Program::getThreadCount() - returns information about t
 reads lib/QC_Program.qpp Program::getThreadList() - returns information about the Program and stores nothing in it
 reads lib/QC_Program.qpp Program::getThreadVars() - returns information about the Program and stores nothing in it
 reads lib/QC_Program.qpp Program::getTimeZone() - returns information about the Program and stores nothing in it
+reads lib/QC_Program.qpp Program::getUrlParseMode() - returns the URL parse mode of the Program and stores nothing in it
 reads lib/QC_Program.qpp Program::getUserFunctionList() - returns information about the Program and stores nothing in it
 reads lib/QC_Program.qpp Program::isDefined(string) - returns information about the Program and stores nothing in it
 plain lib/QC_Program.qpp Program::lockOptions() - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
@@ -123,6 +124,7 @@ plain lib/QC_Program.qpp Program::setScriptPath(*string) - stores only plain opt
 plain lib/QC_Program.qpp Program::setTempDir(*string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
 plain lib/QC_Program.qpp Program::setTimeZoneRegion(string) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
 plain lib/QC_Program.qpp Program::setTimeZoneUTCOffset(softint) - stores only plain option data (parse options, an execution mode, a path, a time zone), which names no code
+plain lib/QC_Program.qpp Program::setUrlParseMode(*enum<UrlParseMode>) - stores only plain option data (the URL parse mode of the Program, an integer, and its floor flag), which names no code
 removes lib/QC_Program.qpp Program::undefine(string) - removes a parse define, which is plain data, and stores nothing
 uses lib/QC_Program.qpp Program::waitForThread(int, *timeout) - runs or waits for the code and threads of the Program and stores nothing in it
 uses lib/QC_Program.qpp Program::waitForThreads(*timeout) - runs or waits for the code and threads of the Program and stores nothing in it

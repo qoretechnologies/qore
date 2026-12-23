@@ -1,0 +1,275 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class UrlAuthorityCharactersTest
+
+#! A raw backslash or ASCII control character in the user information or the host of a URL is refused with a fixed
+#! message that gives no text of the URL; the same characters after the host, in a file URL, in a string without a
+#! scheme, user information or a port, and percent-encoded are read as before
+class UrlAuthorityCharactersTest inherits QUnit::Test {
+    public {
+        const UserInfoMsg = "URL has an invalid character in user information: '\\' and control characters must be "
+            "percent-encoded (ex: \"%5C\")";
+        const HostMsg = "URL has an invalid character in the host: '\\' and control characters are not allowed";
+
+        #! the refused URLs: the URL and "U" (user information) or "H" (the host)
+        const Refused = (
+            ("http://8080\\user@good.example", "U"),
+            ("http://8080\\@good.example:443", "U"),
+            ("http://8080\\u:pw@127.0.0.2", "U"),
+            ("http://8080:\\pw@good.example:443/p", "U"),
+            ("http://evil.example\\user@127.0.0.2/p", "U"),
+            ("http://evil.example\\u:pw@good.example:443?q=1", "U"),
+            ("http://evil.example\\x\\y@127.0.0.2?q=1", "U"),
+            ("http://evil.example:8080\\user@good.example:443", "U"),
+            ("http://evil.example:8080\\@127.0.0.2", "U"),
+            ("http://evil.example:8080\\x\\y@good.example:443/p", "U"),
+            ("http://u:pw\\user@good.example?q=1", "U"),
+            ("http://u:pw\\u:pw@127.0.0.2?q=1", "U"),
+            ("http://u:pw\\x\\y@good.example", "U"),
+            ("http://u\\@good.example/p", "U"),
+            ("http://u\\u:pw@good.example:443/p", "U"),
+            ("http://u:\\pw@good.example?q=1", "U"),
+            ("http://127.0.0.1\\user@good.example:443?q=1", "U"),
+            ("http://127.0.0.1\\u:pw@good.example", "U"),
+            ("http://127.0.0.1\\x\\y@good.example:443", "U"),
+            ("http://10.0.0.1:81\\user@good.example/p", "U"),
+            ("http://10.0.0.1:81\\@good.example:443/p", "U"),
+            ("http://10.0.0.1:81\\x\\y@good.example?q=1", "U"),
+            ("http://a.example\\user@127.0.0.2?q=1", "U"),
+            ("http://a.example\\u:pw@good.example:443", "U"),
+            ("http://a.example\\x\\y@127.0.0.2", "U"),
+            ("https://8080\\user@good.example:443/p", "U"),
+            ("https://8080\\@127.0.0.2/p", "U"),
+            ("https://8080\\x\\y@good.example:443?q=1", "U"),
+            ("https://8080:\\pw@127.0.0.2?q=1", "U"),
+            ("https://evil.example\\@good.example:443", "U"),
+            ("https://evil.example\\u:pw@127.0.0.2", "U"),
+            ("https://evil.example:\\pw@good.example:443/p", "U"),
+            ("https://evil.example:8080\\user@127.0.0.2/p", "U"),
+            ("https://evil.example:8080\\u:pw@good.example:443?q=1", "U"),
+            ("https://evil.example:8080\\x\\y@127.0.0.2?q=1", "U"),
+            ("https://u:pw\\@127.0.0.2", "U"),
+            ("https://u:pw\\u:pw@good.example/p", "U"),
+            ("https://u\\user@good.example?q=1", "U"),
+            ("https://u\\@good.example:443?q=1", "U"),
+            ("https://u\\x\\y@good.example", "U"),
+            ("https://u:\\pw@good.example:443", "U"),
+            ("https://127.0.0.1\\@good.example/p", "U"),
+            ("https://127.0.0.1\\u:pw@good.example:443/p", "U"),
+            ("https://127.0.0.1:\\pw@good.example?q=1", "U"),
+            ("https://10.0.0.1:81\\user@good.example:443?q=1", "U"),
+            ("https://10.0.0.1:81\\u:pw@good.example", "U"),
+            ("https://10.0.0.1:81\\x\\y@good.example:443", "U"),
+            ("https://a.example\\@good.example:443/p", "U"),
+            ("https://a.example\\u:pw@127.0.0.2/p", "U"),
+            ("https://a.example:\\pw@good.example:443?q=1", "U"),
+            ("ws://8080\\user@127.0.0.2?q=1", "U"),
+            ("ws://8080\\u:pw@good.example:443", "U"),
+            ("ws://8080\\x\\y@127.0.0.2", "U"),
+            ("ws://evil.example\\user@good.example:443/p", "U"),
+            ("ws://evil.example\\@127.0.0.2/p", "U"),
+            ("ws://evil.example\\x\\y@good.example:443?q=1", "U"),
+            ("ws://evil.example:\\pw@127.0.0.2?q=1", "U"),
+            ("ws://evil.example:8080\\@good.example:443", "U"),
+            ("ws://evil.example:8080\\u:pw@127.0.0.2", "U"),
+            ("ws://u:pw\\user@127.0.0.2/p", "U"),
+            ("ws://u:pw\\@good.example?q=1", "U"),
+            ("ws://u:pw\\x\\y@127.0.0.2?q=1", "U"),
+            ("ws://u\\user@good.example:443", "U"),
+            ("ws://u\\@127.0.0.2", "U"),
+            ("ws://u\\x\\y@good.example:443/p", "U"),
+            ("ws://u:\\pw@127.0.0.2/p", "U"),
+            ("ws://127.0.0.1\\@good.example:443?q=1", "U"),
+            ("ws://127.0.0.1\\u:pw@127.0.0.2?q=1", "U"),
+            ("ws://127.0.0.1:\\pw@good.example:443", "U"),
+            ("ws://10.0.0.1:81\\user@127.0.0.2", "U"),
+            ("ws://10.0.0.1:81\\u:pw@good.example:443/p", "U"),
+            ("ws://10.0.0.1:81\\x\\y@127.0.0.2/p", "U"),
+            ("ws://a.example\\@127.0.0.2?q=1", "U"),
+            ("ws://a.example\\u:pw@good.example", "U"),
+            ("ws://a.example:\\pw@127.0.0.2", "U"),
+            ("wss://8080\\user@good.example/p", "U"),
+            ("wss://8080\\u:pw@127.0.0.2/p", "U"),
+            ("wss://8080\\x\\y@good.example?q=1", "U"),
+            ("wss://evil.example\\user@127.0.0.2?q=1", "U"),
+            ("wss://evil.example\\@good.example", "U"),
+            ("wss://evil.example\\x\\y@127.0.0.2", "U"),
+            ("wss://evil.example:\\pw@good.example/p", "U"),
+            ("wss://evil.example:8080\\@127.0.0.2/p", "U"),
+            ("wss://evil.example:8080\\u:pw@good.example?q=1", "U"),
+            ("wss://u:pw\\user@good.example", "U"),
+            ("wss://u:pw\\@good.example:443", "U"),
+            ("wss://u:pw\\x\\y@good.example/p", "U"),
+            ("wss://u\\user@127.0.0.2/p", "U"),
+            ("wss://u\\u:pw@good.example:443?q=1", "U"),
+            ("wss://u\\x\\y@127.0.0.2?q=1", "U"),
+            ("wss://127.0.0.1\\user@good.example:443", "U"),
+            ("wss://127.0.0.1\\@127.0.0.2", "U"),
+            ("wss://127.0.0.1\\x\\y@good.example:443/p", "U"),
+            ("wss://127.0.0.1:\\pw@127.0.0.2/p", "U"),
+            ("wss://10.0.0.1:81\\@good.example:443?q=1", "U"),
+            ("wss://10.0.0.1:81\\u:pw@127.0.0.2?q=1", "U"),
+            ("wss://a.example\\user@127.0.0.2", "U"),
+            ("wss://a.example\\@good.example/p", "U"),
+            ("wss://a.example\\x\\y@127.0.0.2/p", "U"),
+            ("wss://a.example:\\pw@good.example?q=1", "U"),
+            ("ftp://8080\\@127.0.0.2?q=1", "U"),
+            ("ftp://8080\\u:pw@good.example", "U"),
+            ("ftp://8080:\\pw@127.0.0.2", "U"),
+            ("ftp://evil.example\\user@good.example/p", "U"),
+            ("ftp://evil.example\\u:pw@127.0.0.2/p", "U"),
+            ("ftp://evil.example\\x\\y@good.example?q=1", "U"),
+            ("ftp://evil.example:8080\\user@127.0.0.2?q=1", "U"),
+            ("ftp://evil.example:8080\\@good.example", "U"),
+            ("ftp://evil.example:8080\\x\\y@127.0.0.2", "U"),
+            ("ftp://u:pw\\user@good.example:443/p", "U"),
+            ("ftp://u:pw\\u:pw@good.example?q=1", "U"),
+            ("ftp://u:pw\\x\\y@good.example:443?q=1", "U"),
+            ("ftp://u\\@good.example:443", "U"),
+            ("ftp://u\\u:pw@127.0.0.2", "U"),
+            ("ftp://u:\\pw@good.example:443/p", "U"),
+            ("ftp://127.0.0.1\\user@127.0.0.2/p", "U"),
+            ("ftp://127.0.0.1\\u:pw@good.example:443?q=1", "U"),
+            ("ftp://127.0.0.1\\x\\y@127.0.0.2?q=1", "U"),
+            ("ftp://10.0.0.1:81\\user@good.example:443", "U"),
+            ("ftp://10.0.0.1:81\\@127.0.0.2", "U"),
+            ("ftp://10.0.0.1:81\\x\\y@good.example:443/p", "U"),
+            ("ftp://a.example\\user@good.example?q=1", "U"),
+            ("ftp://a.example\\u:pw@127.0.0.2?q=1", "U"),
+            ("ftp://a.example\\x\\y@good.example", "U"),
+            ("http://u" + chr(9) + "x:pw@good.example/p", "U"),
+            ("http://good" + chr(9) + ".example/p", "H"),
+            ("http://user:pw@good" + chr(9) + ".example", "H"),
+            ("https://good.example" + chr(9) + ":443/p", "H"),
+            ("http://u" + chr(1) + "x:pw@good.example/p", "U"),
+            ("http://good" + chr(1) + ".example/p", "H"),
+            ("http://user:pw@good" + chr(1) + ".example", "H"),
+            ("https://good.example" + chr(1) + ":443/p", "H"),
+            ("http://u" + chr(127) + "x:pw@good.example/p", "U"),
+            ("http://good" + chr(127) + ".example/p", "H"),
+            ("http://user:pw@good" + chr(127) + ".example", "H"),
+            ("https://good.example" + chr(127) + ":443/p", "H"),
+            ("http://u" + chr(10) + "x:pw@good.example/p", "U"),
+            ("http://good" + chr(10) + ".example/p", "H"),
+            ("http://user:pw@good" + chr(10) + ".example", "H"),
+            ("https://good.example" + chr(10) + ":443/p", "H"),
+            ("http://u\\x:pw@good.example/p", "U"),
+            ("http://good\\.example/p", "H"),
+            ("http://user:pw@good\\.example", "H"),
+            ("https://good.example\\:443/p", "H"),
+        );
+
+        #! hosts in brackets with a raw '\' or ASCII control character, and a text in the brackets that the errors do
+        #! not give
+        const BracketRefused = (
+            ("http://[a\\.b]/", "a\\.b"),
+            ("http://[q9640bs\\065x]:8080/p", "q9640bs"),
+            ("https://u:pw@[::1\\x]/", "::1\\x"),
+            ("https://[x" + chr(13) + chr(10) + "Injected: y]/", "Injected"),
+            ("http://[x" + chr(9) + "y]/", "x" + chr(9) + "y"),
+        );
+
+        #! the URLs that are read: the URL and its reading
+        const Accepted = (
+            ("http://good.example/a\\b", {"protocol": "http", "host": "good.example", "path": "/a\\b"}),
+            ("http://good.example/p?q=a\\b", {"protocol": "http", "host": "good.example", "path": "/p?q=a\\b"}),
+            ("http://good.example/p#a\\b", {"protocol": "http", "host": "good.example", "path": "/p#a\\b"}),
+            ("file:///c:\\dir\\f", {"protocol": "file", "path": "c:\\dir\\f"}),
+            ("\\\\server\\share\\f", {"path": "\\\\server\\share\\f"}),
+            ("http://u:p%5Cw@good.example/p", {"protocol": "http", "host": "good.example", "username": "u", "password": "p%5Cw", "path": "/p"}),
+            ("file://srv\\share/f", {"protocol": "file", "host": "srv\\share", "path": "/f"}),
+            ("\\host", {"host": "\\host"}),
+        );
+    }
+
+    constructor() : QUnit::Test("UrlAuthorityCharactersTest", "1.0") {
+        addTestCase("refused URLs", \refusedTest());
+        addTestCase("URLs that are read", \acceptedTest());
+        addTestCase("clients", \clientTest());
+        addTestCase("hosts in brackets", \bracketTest());
+        set_return_value(main());
+    }
+
+    refusedTest() {
+        foreach list<string> row in (Refused) {
+            string label = sprintf("%y", row[0]);
+            *hash<ExceptionInfo> ex;
+            try {
+                parse_url(row[0]);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("PARSE-URL-ERROR", ex.err, label);
+            assertEq(row[1] == "U" ? UserInfoMsg : HostMsg, ex.desc, label);
+            assertNothing(parseURL(row[0]), label);
+        }
+    }
+
+    acceptedTest() {
+        foreach list<auto> row in (Accepted) {
+            hash<UrlInfo> h = parse_url(row[0]);
+            assertEq(row[1], h{keys row[1]}, sprintf("%y", row[0]));
+        }
+    }
+
+    clientTest() {
+        # every tenth refused URL, as the URL and as the proxy URL of the client
+        for (int i = 0; i < Refused.size(); i += 10) {
+            string u = Refused[i][0];
+            string label = sprintf("%y", u);
+            assertThrows("HTTP-CLIENT-URL-ERROR", sub () { HTTPClient hc({"url": u}); }, NOTHING, label);
+            assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+                HTTPClient hc({"url": "http://127.0.0.1:1/", "proxy": u});
+            }, NOTHING, label + " (proxy)");
+        }
+    }
+
+    #! a host in brackets with such a character is refused by the URL parser and by the HTTP clients
+    bracketTest() {
+        foreach list<string> row in (BracketRefused) {
+            string u = row[0];
+            string label = sprintf("%y", u);
+            hash<ExceptionInfo> ex = getError(sub () { parse_url(u); });
+            assertEq("PARSE-URL-ERROR", ex.err, label);
+            assertEq(-1, ex.desc.find(row[1]), label + ": the text in the brackets is not given");
+            assertNothing(parseURL(u), label);
+            ex = getError(sub () { HTTPClient hc({"url": u}); });
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label + " HTTPClient");
+            assertEq(-1, ex.desc.find(row[1]), label + " HTTPClient: the text in the brackets is not given");
+            ex = getError(sub () { HTTPClient hc({"url": "http://127.0.0.1:1/", "proxy": u}); });
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label + " HTTPClient proxy");
+            assertEq(-1, ex.desc.find(row[1]), label + " HTTPClient proxy: the text in the brackets is not given");
+            ex = getError(sub () {
+                HttpClientIo::HttpClientConnectionManager m();
+                on_exit m.closeAll();
+                m.request(u, "GET", "/", NOTHING, NOTHING, 10s);
+            });
+            assertEq("HTTPCLIENT-URL-ERROR", ex.err, label + " HttpClientConnectionManager");
+            ex = getError(sub () {
+                HttpClientIo::HttpClientConnectionManager m(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "proxy_url": u,
+                });
+            });
+            assertEq("HTTPCLIENT-OPTION-ERROR", ex.err, label + " HttpClientConnectionManager proxy");
+            assertEq(-1, ex.desc.find(row[1]), label + " HttpClientConnectionManager proxy: the text is not given");
+        }
+    }
+
+    private hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception";
+    }
+}

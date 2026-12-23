@@ -170,12 +170,17 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     private:internal {
         #! Opens the location of the \c path option with the access of the code that created the provider
         /** A provider that was deserialized has none, and it is not used if a derived class has changed the path:
-            the code that writes opens the location then
+            the code that writes opens the location then, with @ref creator_url_mode as a floor
         */
         transient *code<OutputStreamWrapper()> opener;
 
         #! The path that @ref opener opens
         transient *string prepared_path;
+
+        #! The URL parse mode of the code that created or deserialized the provider
+        /** The location is read in at least this mode; it is not serialized, and a derived class cannot set it
+        */
+        transient UrlParseMode creator_url_mode = get_url_parse_mode();
     }
 
     #! Creates the provider from typed options
@@ -266,11 +271,19 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
     commit() {
         binary data = getData();
         if (opts.path) {
-            ProviderOutputStream::writeAll(prepared_path == opts.path ? opener()
-                : FileLocationHandler::getOutputStreamForLocation(opts.path), data);
+            ProviderOutputStream::writeAll(prepared_path == opts.path ? opener() : openChangedPath(opts.path), data);
         } else if (opts.stream) {
             opts.stream.write(data);
         }
+    }
+
+    #! Opens a path that has no prepared opener: that of a deserialized provider or a path that a derived class set
+    /** The location is read in at least the URL parse mode of the code that created or deserialized the provider
+    */
+    private:internal OutputStreamWrapper openChangedPath(string location) {
+        return call_with_url_parse_mode_floor(creator_url_mode, OutputStreamWrapper sub () {
+            return FileLocationHandler::getOutputStreamForLocation(location);
+        });
     }
 
     #! Returns the YAML content as binary data

@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.15";
+    version = "1.16";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -516,6 +516,11 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_16 HttpServerUtil 1.16
+    - added @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()", which masks a host that can hold
+      credentials in the \c Host and \c :authority headers of a request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @section httputil1_15 HttpServerUtil 1.15
     - the classes of the sockets of a request that the dispatch capability of a host registers
@@ -3200,6 +3205,128 @@ string loc = http_mask_url_header_user_info("Location", hdr.location);
 */
 public string sub http_mask_url_header_user_info(string name, string value) {
     return log_mask_url_header_user_info(name, value);
+}
+
+#! Returns the headers with the host of each \c Host and \c :authority header masked if it can hold credentials
+/** The compatibility reading of a URL (see @ref url_parse_modes) can take text of its user information, with a
+    password, for the host (ex: the host \c "user:password" of <tt>http://user:password:3128/</tt>), and an HTTP
+    client sends that host in the \c Host header (or the \c :authority pseudo-header of HTTP/2 and HTTP/3) of its
+    requests, which the request information of the clients gives; the headers of a request are therefore given with
+    this function before they are logged or put in an error, in addition to
+    @ref HttpServer::http_mask_value() "http_mask_value()", which masks values by the names of their keys.
+
+    The value of a header whose name is \c Host or \c :authority in any case, or each string of its list value, is
+    given as follows:
+    - a host that cannot hold credentials (see @ref Qore::get_masked_host() "get_masked_host()"), also an IPv6
+      address with or without brackets, is given as it is, with its port, if any
+    - text in brackets and a host without a \c ":" (also one with a stray \c "]") are given with the port, if any,
+      and the host as \c "<masked>" if it can hold credentials (ex: \c "[user:password]:8080" gives
+      \c "<masked>:8080")
+    - any other value, such as one whose text after its last \c ":" is not a port (ex: \c "user:98765432", whose
+      password is all digits), is given as \c "<masked>"
+    - a value that is not text (ex: an integer or a hash) is given as \c "<masked>"; a list value is given as a new
+      list with each item masked as a value, and an item that is itself a list given as \c "<masked>"; no value
+      (\c NOTHING or \c NULL) is given as it is
+
+    The result is a new hash with the keys in the same order, without the type of the argument (ex: a hash with
+    the values typed as strings), as a masked value can have another type than the value that it replaces.
+
+    @par Example:
+    @code{.py}
+# {"Host": "<masked>", "Accept": "text/html"}
+hash<auto> hdr = http_mask_host_headers({"Host": "[user:password]", "Accept": "text/html"});
+    @endcode
+
+    @param hdrs the headers; any value that is not a hash is returned as it is
+
+    @return a new hash of the headers (\c hash<auto>) with the host of each \c Host and \c :authority value masked
+    if it can hold credentials; the other headers are given as they are
+
+    @note this function does not throw exceptions (it is used in catch blocks and cleanup code, also on a thread whose
+    cancellation is pending); it has no cancellation point for a value in UTF-8 or in a single-byte encoding: for a
+    value in another multibyte encoding (ex: UTF-16 or Shift_JIS), the count of its characters checks for a
+    cancellation, and a pending cancellation gives \c "<masked>" for the value
+
+    @see http_mask_value()
+
+    @since HttpServerUtil 1.16
+*/
+public auto sub http_mask_host_headers(auto hdrs) {
+    if (hdrs.typeCode() != NT_HASH) {
+        return hdrs;
+    }
+    # the result is a new hash<auto>, in the order of the keys of the headers: a copy of the argument would keep its
+    # type (ex: hash<string, int> or a hashdecl), which "<masked>" may not have, and this function does not throw;
+    # it is filled by a map expression, which is no cancellation point, unlike a foreach statement, that assigns each
+    # key of the hash<auto>: the result of a map expression that builds a hash would get the type of its values (ex:
+    # hash<string, string>), in which a caller could not store a value of another type
+    hash<auto> rv = {};
+    map rv{$1} = http_mask_host_header_entry($1, hdrs{$1}), keys hdrs;
+    return rv;
+}
+
+#! Returns the value of a header for http_mask_host_headers(): masked if it is a Host or :authority header
+auto sub http_mask_host_header_entry(string key, auto val) {
+    string lkey = key.lwr();
+    return (lkey == "host" || lkey == ":authority") ? http_mask_host_header_any(val) : val;
+}
+
+#! Returns a value of a Host header with its host masked if it can hold credentials (qore#9640)
+/** a list is masked item by item, in a new list<auto>; a value that is not text, nothing or a list is given as
+    \c "<masked>"
+*/
+auto sub http_mask_host_header_any(auto val) {
+    switch (val.typeCode()) {
+        case NT_STRING:
+            return http_mask_host_header_value(val);
+        case NT_NOTHING:
+        case NT_NULL:
+            return val;
+        case NT_LIST: {
+            # a map expression, which is no cancellation point, assigns each element of the list<auto> (see
+            # http_mask_host_headers()): the list that a map expression returns would get the type of its elements
+            # (ex: list<string>)
+            list<auto> rv = ();
+            map rv[$#] = $1.typeCode() == NT_LIST ? "<masked>" : http_mask_host_header_any($1), val;
+            return rv;
+        }
+    }
+    # a value that is not text is not given
+    return "<masked>";
+}
+
+#! Returns the value of a Host header with its host masked if it can hold credentials (qore#9640)
+/** see http_mask_host_headers()
+*/
+string sub http_mask_host_header_value(string val) {
+    try {
+        if (get_masked_host(val) == val) {
+            return val;
+        }
+        # the host (an address in brackets, or text without a ':' that does not start with '['), then an optional
+        # port; split with string functions, as the extraction of a regular expression is a cancellation point (see
+        # http_mask_host_headers()); length() is one for a value in a multibyte encoding other than UTF-8 (ex:
+        # UTF-16, Shift_JIS), where a pending cancellation is caught below and the value is masked
+        string host;
+        if (val =~ /^\[/) {
+            int end = val.find("]");
+            if (end < 0) {
+                return "<masked>";
+            }
+            host = val.substr(0, end + 1);
+        } else {
+            int colon = val.find(":");
+            host = colon >= 0 ? val.substr(0, colon) : val;
+        }
+        string port = val.substr(host.length());
+        if (port != "" && (port !~ /^:[0-9]{1,5}\z/ || port.substr(1).toInt() > 65535)) {
+            return "<masked>";
+        }
+        return (get_masked_host(host) == host ? host : "<masked>") + port;
+    } catch () {
+        # a value with an invalid encoding
+        return "<masked>";
+    }
 }
 
 #! Masks the user information of every URL in a string, also in free text

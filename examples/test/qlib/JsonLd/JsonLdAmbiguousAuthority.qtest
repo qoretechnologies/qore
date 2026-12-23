@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A relative reference of a JSON-LD document (a remote @context, an @import or a Link header context), resolved
+    against a URL with user information by the rules of RFC 3986, can give a URL whose text before its path gives
+    another host than its authority: "/a:b@<other>/ctx" against "http://user:<password>@<good>/doc" gives
+    "http://user:<password>@<good>/a:b@<other>/ctx".  parse_url() refuses such a URL in every URL parse mode, and the
+    document loader refuses the reference: no request is sent to <other>, and the error gives no password
+    (qore#8827, qore#9640).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires JsonLd
+%requires Util
+%requires HttpClientIo
+%exec-class JsonLdAmbiguousAuthorityTest
+
+#! Keeps the path and the Authorization header of every request, and answers with a JSON-LD context
+class CaptureContextHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<hash<auto>> requests = ();
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push requests, {"path": cx.raw_path, "authorization": hdr.authorization};
+        }
+        return {
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJsonLd},
+            "body": make_json({"@context": {"name": "http://schema.org/name"}}),
+        };
+    }
+
+    #! returns the requests kept so far and forgets them
+    list<hash<auto>> take() {
+        AutoLock al(m);
+        list<hash<auto>> rv = requests;
+        requests = ();
+        return rv;
+    }
+}
+
+#! Serves a document whose Link header names a relative context reference
+class LinkDocumentHandler inherits AbstractHttpRequestHandler {
+    private {
+        string reference;
+    }
+
+    constructor(string reference) {
+        self.reference = reference;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return {
+            "code": 200,
+            "hdr": {
+                "Content-Type": MimeTypeJson,
+                "Link": sprintf("<%s>; rel=\"http://www.w3.org/ns/json-ld#context\"", reference),
+            },
+            "body": make_json({"name": "x"}),
+        };
+    }
+}
+
+public class JsonLdAmbiguousAuthorityTest inherits QUnit::Test {
+    public {
+        #! the fake password of the base URL
+        const Secret = "FAKEPW8827J";
+    }
+
+    private {
+        #! the server that the base URL names
+        HttpServer good;
+        int good_port;
+        #! the server that the relative reference names, which must get no request
+        HttpServer other;
+        int other_port;
+        CaptureContextHandler capture();
+        #! the relative reference that names the other server
+        string reference;
+    }
+
+    constructor() : QUnit::Test("JsonLd ambiguous authority", "1.0") {
+        addTestCase("a remote context reference", \contextTest());
+        addTestCase("an @import reference", \importTest());
+        addTestCase("a Link header context reference", \linkTest());
+        addTestCase("a URL whose readings agree is loaded", \agreeTest());
+        addTestCase("a URL that only the compatibility reading accepts is not loaded", \compatOnlyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the warnings of the mode Warn are kept, not written to stderr
+        set_url_parse_warning_queue(new Queue());
+        other = new HttpServer(<HttpServerOptionInfo>{});
+        other.setDefaultHandler("capture", capture);
+        other_port = other.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        reference = sprintf("/a:b@127.0.0.1:%d/ctx", other_port);
+        good = new HttpServer(<HttpServerOptionInfo>{});
+        good.setDefaultHandler("link", new LinkDocumentHandler(reference));
+        good_port = good.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        other.stop();
+        good.stop();
+        set_global_url_parse_mode(UrlParseMode::Compat);
+    }
+
+    #! returns the base URL, with user information
+    private string baseUrl() {
+        return sprintf("http://user:%s@127.0.0.1:%d/doc", Secret, good_port);
+    }
+
+    #! runs the code in each URL parse mode: parse_url() refuses the resolved URL, the code must fail with
+    #! JSON-LD-ERROR, the other server must get no request, and the error must give no credential text
+    private checkModes(string label, code c) {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        # the resolved URL holds the password of the base URL, and the text before its path gives the other server
+        string resolved = resolveIri(baseUrl(), reference);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            string ml = mi.key + ": " + label + ": ";
+            *hash<ExceptionInfo> perr;
+            try {
+                parse_url(resolved);
+            } catch (hash<ExceptionInfo> ex) {
+                perr = ex;
+            }
+            assertEq("PARSE-URL-ERROR", perr.err, ml + "parse_url() refuses the resolved URL");
+            assertEq(-1, sprintf("%s %y", perr.desc, perr.arg).find(Secret), ml + "the parser's error gives no "
+                "password");
+            *hash<ExceptionInfo> err;
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            list<hash<auto>> reqs = capture.take();
+            assertEq(0, reqs.size(), ml + "the other server gets no request: " + replace(sprintf("%y", reqs), Secret,
+                "<pw>"));
+            if (!err) {
+                fail(ml + "the reference was loaded");
+                continue;
+            }
+            assertEq("JSON-LD-ERROR", err.err, ml + "the error");
+            assertEq(-1, sprintf("%s %y", err.desc, err.arg).find(Secret), ml + "the error gives no password");
+        }
+    }
+
+    contextTest() {
+        HttpJsonLdDocumentLoader loader();
+        checkModes("@context", sub () {
+            JsonLdContext processor(loader, new JsonLdContextCache());
+            processor.processContext(JsonLdContext::newActiveContext(baseUrl()), reference, baseUrl());
+        });
+    }
+
+    importTest() {
+        HttpJsonLdDocumentLoader loader();
+        checkModes("@import", sub () {
+            JsonLdContext processor(loader, new JsonLdContextCache());
+            processor.processContext(JsonLdContext::newActiveContext(baseUrl()), {"@import": reference}, baseUrl());
+        });
+    }
+
+    linkTest() {
+        HttpJsonLdDocumentLoader loader();
+        checkModes("Link", sub () {
+            hash<JsonLdRemoteDocument> doc = loader.loadDocument(baseUrl());
+            # the context that the Link header names is what a processor loads next
+            if (doc.contextUrl) {
+                loader.loadDocument(doc.contextUrl);
+            }
+        });
+    }
+
+    #! a reference whose readings agree is loaded with the user information of the base URL, in every mode
+    agreeTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        HttpJsonLdDocumentLoader loader();
+        string url = sprintf("http://user:%s@127.0.0.1:%d/ctx", Secret, other_port);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            hash<JsonLdRemoteDocument> doc = loader.loadDocument(url);
+            assertEq("http://schema.org/name", doc.document."@context".name, mi.key);
+            list<hash<auto>> reqs = capture.take();
+            assertEq(1, reqs.size(), mi.key);
+            assertEq("Basic " + make_base64_string("user:" + Secret), reqs[0].authorization, mi.key);
+        }
+    }
+
+    #! a URL that only the compatibility reading accepts (a raw '/' in its password) is not loaded: parse_url() reads
+    #! it in Compat and Warn, and the document loader refuses it, as the strict reading refuses it (qore#9640)
+    compatOnlyTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        HttpJsonLdDocumentLoader loader();
+        string url = sprintf("http://user:a/%s@127.0.0.1:%d/ctx", Secret, other_port);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            string ml = mi.key + ": ";
+            hash<UrlInfo> h = parse_url(url);
+            assertEq(other_port, h.port, ml + "parse_url() reads the URL");
+            *hash<ExceptionInfo> err;
+            try {
+                loader.loadDocument(url);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            list<hash<auto>> reqs = capture.take();
+            assertEq(0, reqs.size(), ml + "no request");
+            assertEq("JSON-LD-ERROR", err.err, ml + "the error");
+            assertEq(-1, sprintf("%s %y", err.desc, err.arg).find(Secret), ml + "the error gives no password");
+        }
+    }
+
+}

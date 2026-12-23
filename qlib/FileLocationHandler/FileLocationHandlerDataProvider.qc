@@ -154,6 +154,9 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
         io_counter.add();
         OutputStreamWrapper rv(pipe.getOutputStream(), io_counter);
 
+        # the location is read in the background thread as the caller reads it: a floor of the URL parse mode does not
+        # pass to a new thread
+        UrlParseMode url_mode = get_url_parse_mode();
         background sub () {
             # NOTE: done() must fire after the catch block records the error, so that waitForIo() observes the
             # error before the wait group drops to zero
@@ -161,7 +164,9 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
             try {
                 StreamReader reader(pipe.getInputStream());
                 *binary content = reader.readBinary();
-                write(location, content ?? binary(), opts);
+                call_with_url_parse_mode_floor(url_mode, sub () {
+                    write(location, content ?? binary(), opts);
+                });
             } catch (hash<ExceptionInfo> ex) {
                 rv.setIoError(ex);
             }

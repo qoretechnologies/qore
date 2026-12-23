@@ -1,0 +1,47 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a user module for LocationUrlModeFloor.qtest: a REST client whose code reads a URL whenever the client's target is
+# read, as the code of a module does in a background transfer of a location handler
+
+%modern
+
+%requires RestClientIo
+
+module LocationUrlModeFloorModule {
+    version = "1.0";
+    desc = "a REST client that reads a URL when its target is read (tests of the URL parse mode of FileLocationHandler)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LocationUrlModeFloorModule {
+#! A REST client that reads @ref probe_url each time its target is read
+public class LocationFloorRestClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the host of each reading of @ref probe_url, or the code of its error
+        Qore::Thread::Queue seen();
+    }
+
+    private:internal {
+        #! the URL that is read
+        string probe_url;
+    }
+
+    constructor(hash<auto> opts, string probe_url) : RestClientIo(opts) {
+        self.probe_url = probe_url;
+    }
+
+    #! returns the target and pushes what the code of the module reads of @ref probe_url now
+    string getUrl() {
+        string host;
+        try {
+            host = parse_url(probe_url).host ?? "";
+        } catch (hash<ExceptionInfo> ex) {
+            host = ex.err;
+        }
+        seen.push(host);
+        return RestClientIo::getUrl();
+    }
+}
+}

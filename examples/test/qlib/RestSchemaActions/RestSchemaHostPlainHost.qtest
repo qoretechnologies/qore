@@ -1,0 +1,295 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A host source must give a plain host name or an IP address: the host of a resolved address is checked as it
+    is used (Util::is_plain_url_host() and RestSchemaHostRouter::checkResolvedHost())
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires Mime
+%requires RestClientIo
+%requires RestSchemaActions
+
+%exec-class RestSchemaHostPlainHostTest
+
+class PlainHostRecorder inherits AbstractHttpRequestHandler {
+    public {
+        # each request received, as "<method> <path>"
+        Queue q();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        q.push(sprintf("%s %s", hdr.method, cx.raw_path));
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+}
+
+public class RestSchemaHostPlainHostTest inherits QUnit::Test {
+    private {
+        const Modes = {
+            "Compat": UrlParseMode::Compat,
+            "Warn": UrlParseMode::Warn,
+            "Strict": UrlParseMode::Strict,
+        };
+
+        # the declared suffix of the host source
+        const Suffix = "ok.test";
+
+        # the characters that end or change a host in a URL, as they are written in the values
+        const Delimiters = ("/", "\\", "@", "?", "#", ":", " ", "\t", "\n", "\r", "\x01", "\x7f", "%", "=", "[", "]",
+            "&", ";", ",", "!", "*", "'", "(", ")", "+", "$", "~", "|", "^", "`", "{", "}", "<", ">", "\"");
+    }
+
+    constructor() : QUnit::Test("RestSchemaHostPlainHost", "1.0", \ARGV) {
+        addTestCase("plain hosts", \plainHostTest());
+        addTestCase("ordinary resolved hosts", \goodTest());
+        addTestCase("resolved values that are not plain", \badTest());
+        addTestCase("resolved values with a path", \pathTest());
+        addTestCase("a request to a resolved host", \requestTest());
+        set_return_value(main());
+    }
+
+    private hash<RestSchemaHostSourceInfo> src(string scheme = "https", softlist<string> suffixes = Suffix) {
+        return <RestSchemaHostSourceInfo>{
+            "name": "test",
+            "action": "lookup",
+            "key_option": "key",
+            "host_field": "host",
+            "scheme": scheme,
+            "allowed_host_suffixes": suffixes,
+        };
+    }
+
+    plainHostTest() {
+        foreach string h in ("api.example.com", "API.Example.COM", "a_b.example.com", "h.example.com.", "x",
+                "xn--bcher-kva.de", "xn--80aikifvh.xn--j1amh", "127.0.0.1", "255.255.255.255",
+                "::1", "[::1]", "2001:db8::1", "[2001:DB8::1]", "fe80::1", "a-b.c",
+                strmul("a", 63) + ".b", strmul("a.", 126) + "a") {
+            assertTrue(is_plain_url_host(h), sprintf("%y", h));
+        }
+        list<string> bad = ("", ".", "..", "a..b", ".a", "-a.b", "a-.b", "a.-b", strmul("a", 64) + ".b",
+            strmul("a.", 127) + "a", "127.1", "1.2.3.999", "0x7f.1", "1.2.3.4.5", "h.0x7f", "h.0X1f", "a.123",
+            "01.2.3.4", "[a.b]", "[::1", "::1]", "::g", ":::",
+            # an IPv6 address with a zone
+            "fe80::1%eth0", "[fe80::1%25eth0]", "[fe80::1%eth0]", "fe80::1%25eth0", "fe80::1%", "fe80::1%e/th0",
+            # a name with a non-ASCII character: an internationalized name is given in its "xn--" form
+            "bücher.de", "приклад.укр", "a\u0301.de", "a\u0663.de", "\uff21.de",
+            "a\u3002b", "a\uff0eb", "a\uff61b", "a\uff0fb", "a\uff20b", "a\uff1fb", "a\uff03b",
+            "a\uff3cb", "a\uff1ab", "a\u00a0b", "a\u200bb", "a\u200cb", "a\u200db", "a\u200eb", "a\u200fb",
+            "a\ufeffb", "a\u2215b", "a\u2044b");
+        bad += map "a" + $1 + "b", Delimiters;
+        bad += map "a" + $1, Delimiters;
+        bad += map $1 + "a", Delimiters;
+        foreach string h in (bad) {
+            assertFalse(is_plain_url_host(h), sprintf("%y", h));
+        }
+        # white space and control characters at either end, and an empty label beyond the one trailing "."
+        list<string> ws = ();
+        foreach string h in ("127.0.0.1", "::1", "a.b", "[::1]", "2001:db8::1", "a.b.") {
+            foreach string c in ("\n", "\r", "\r\n", "\x00", " ", "\t", "\x0b", "\x0c", "\x01", "\x7f") {
+                ws += (h + c, c + h);
+            }
+        }
+        ws += ("[::1\n]", "[::1]\n", "\n", " ", "a..", "a.b..", "a.b...", "...", "a..b.", "127.0.0.1..", "127.0.0.1.",
+            "::1.");
+        foreach string h in (ws) {
+            assertFalse(is_plain_url_host(h), sprintf("%y", h));
+        }
+        # a string that is not valid in its encoding
+        assertFalse(is_plain_url_host(<c328>.toString("UTF-8")));
+        assertFalse(is_plain_url_host(<61ff62>.toString("UTF-8")));
+        # another encoding
+        assertTrue(is_plain_url_host(convert_encoding("api.example.com", "ISO-8859-1")));
+        assertFalse(is_plain_url_host(convert_encoding("bücher.de", "ISO-8859-1")));
+        assertFalse(is_plain_url_host(convert_encoding("a b.de", "ISO-8859-1")));
+    }
+
+    # a value for the messages of the test: a long one shortened, and one that is not valid in its encoding as bytes
+    static string show(string v) {
+        if (v.size() > 200) {
+            return sprintf("<%d bytes>", v.size());
+        }
+        try {
+            return sprintf("%y", v);
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("<bytes %s>", make_hex_string(v.toBinary()));
+        }
+    }
+
+    # values that were accepted before are accepted in the same form, in each URL parse mode
+    goodTest() {
+        hash<string, string> rows = {
+            "s1.ok.test": "https://s1.ok.test",
+            "ok.test": "https://ok.test",
+            "https://s1.ok.test": "https://s1.ok.test",
+            "HTTPS://s1.ok.test": "https://s1.ok.test",
+            "S1.OK.Test": "https://S1.OK.Test",
+            "s1.ok.test:8443": "https://s1.ok.test:8443",
+            "https://s1.ok.test:8443/v1": "https://s1.ok.test:8443/v1",
+            "https://s1.ok.test/v1/x-y_z.~/": "https://s1.ok.test/v1/x-y_z.~/",
+            "a_b.ok.test": "https://a_b.ok.test",
+            "s1.ok.test.": "https://s1.ok.test.",
+            " s1.ok.test ": "https://s1.ok.test",
+            # the answer of a vector database service: a bare host
+            "idx-1234.svc.aped-1234-a56b.ok.test": "https://idx-1234.svc.aped-1234-a56b.ok.test",
+        };
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach hash<auto> i in (rows.pairIterator()) {
+                assertEq(i.value, RestSchemaHostRouter::checkResolvedHost(src(), i.key), mi.key + " " + i.key);
+            }
+            # IP addresses, as a suffix of their own
+            assertEq("https://127.0.0.1:8443", RestSchemaHostRouter::checkResolvedHost(src("https", "127.0.0.1"),
+                "127.0.0.1:8443"), mi.key);
+            assertEq("https://[::1]:8443", RestSchemaHostRouter::checkResolvedHost(src("https", "::1"),
+                "[::1]:8443"), mi.key);
+            assertEq("https://[::1]", RestSchemaHostRouter::checkResolvedHost(src("https", "::1"), "::1"), mi.key);
+            assertEq("https://[2001:db8::1]:8443", RestSchemaHostRouter::checkResolvedHost(src("https", "2001:db8::1"),
+                "https://[2001:db8::1]:8443"), mi.key);
+            assertEq("https://xn--bcher-kva.ok.test", RestSchemaHostRouter::checkResolvedHost(src(),
+                "xn--bcher-kva.ok.test"), mi.key);
+            assertEq("http://s1.ok.test", RestSchemaHostRouter::checkResolvedHost(src("http"), "s1.ok.test"), mi.key);
+            # a declared suffix with one trailing dot is the same name
+            assertEq("https://s1.ok.test", RestSchemaHostRouter::checkResolvedHost(src("https", "ok.test."),
+                "s1.ok.test"), mi.key);
+            assertEq("https://s1.ok.test.", RestSchemaHostRouter::checkResolvedHost(src("https", ".ok.test."),
+                "s1.ok.test."), mi.key);
+        }
+    }
+
+    # the values whose host is not given as a plain host name or an IP address are refused, with no text of them
+    badTest() {
+        list<string> values = ();
+        foreach string d in (Delimiters) {
+            foreach string enc in (d, encode_url(d, True), encode_url(encode_url(d, True), True),
+                    sprintf("%%%02X", d.toBinary()[0]), sprintf("%%%02x", d.toBinary()[0])) {
+                values += (
+                    "s1" + enc + "x.ok.test",
+                    "s1" + enc + ".ok.test",
+                    # a "/" after the host is a path, and white space around the value is not part of it
+                    "s1.ok.test" + (enc == "/" ? "//" : enc) + (trim(enc) != enc ? "x" : ""),
+                    "https://s1" + enc + "x.ok.test",
+                    "https://s1" + enc + "x.ok.test/v1",
+                );
+            }
+        }
+        values += (
+            "https://s1.ok.test?x=1", "https://s1.ok.test/v1?x=1", "https://s1.ok.test#f", "https://s1.ok.test/#f",
+            "https://s1.ok.test//v1", "https://s1.ok.test/v1//x", "https://s1.ok.test/../x", "https://s1.ok.test/./x",
+            "https://s1.ok.test/v1/..", "https://s1.ok.test/v1%2Fx", "https://s1.ok.test/v1%41",
+            "https://s1.ok.test/a:b",
+            "https://s1.ok.test/a@b", "https://s1.ok.test/a\\b", "https://s1.ok.test\\x", "https://s1.ok.test:0",
+            "s1.ok.test:0", "s1.ok.test:08443", "s1.ok.test:+1", "s1.ok.test:", "https://s1.ok.test:/v1",
+            "https://[s1.ok.test]", "https://[::1].ok.test", "s1.ok%00.test",
+            "s1.ok\u3002test", "s1\uff0eok.test", "s1.ok.test\u200b", "s1\u00a0.ok.test", "https:///s1.ok.test",
+            "https://s1.ok" + "\x00" + ".test", "bücher.ok.test", "https://bücher.ok.test",
+            "s1\u3002ok.test", "s1.ok\uff0etest", "s1.ok\uff0ftest", "s1\uff20ok.test",
+            # an empty last label, an IPv6 address with an empty zone, percent-encoded text that is not valid UTF-8
+            "s1.ok.test..", "https://s1.ok.test..", "::1%", "[::1%]", "s1%aa.ok.test", "https://s1.ok.test/%aa",
+            # text that is not valid in its encoding
+            "s1" + <c328>.toString("UTF-8") + ".ok.test", "https://s1.ok.test/" + <ff>.toString("UTF-8"),
+            # a long path that is not plain
+            "https://s1.ok.test/" + strmul("a/", 5 * 1024 * 1024) + "?",
+            "https://s1.ok.test/" + strmul("a/", 5 * 1024 * 1024) + "^",
+        );
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string v in (values) {
+                string msg = mi.key + " " + show(v);
+                *string rv;
+                hash<ExceptionInfo> ex;
+                try {
+                    rv = RestSchemaHostRouter::checkResolvedHost(src(), v);
+                } catch (hash<ExceptionInfo> ex1) {
+                    ex = ex1;
+                }
+                assertEq(NOTHING, rv, msg + ": refused");
+                assertEq("REST-SCHEMA-HOST-ERROR", ex.err, msg + ": the error");
+                # only the error of a host outside the suffixes gives the host, which is then a plain host
+                if ((ex.desc ?? "") !~ /which is not any of/) {
+                    assertEq(-1, (ex.desc ?? "").find("s1"), msg + ": no text of the value in the message");
+                } else {
+                    assertTrue(is_plain_url_host((ex.desc =~ x/resolved to host "([^"]*)"/)[0] ?? ""),
+                        msg + ": a plain host in the message");
+                }
+            }
+        }
+        # the IPv4 number forms that resolvers read as an address are refused for a name
+        assertThrows("REST-SCHEMA-HOST-ERROR", \RestSchemaHostRouter::checkResolvedHost(),
+            (src("https", "1"), "127.1"));
+        # a declared suffix that is empty, only dots or only white space permits no host
+        foreach softlist<string> sfx in (".", "..", "", " ", "...", (".", ".."), ()) {
+            foreach string h in ("s1.ok.test", "ok.test", "a", "a.", "127.0.0.1", "::1", "[::1]", "xn--bcher-kva.de") {
+                assertFalse(RestSchemaHostRouter::hostMatchesSuffix(h, sfx), sprintf("%y %y", sfx, h));
+                assertThrows("REST-SCHEMA-HOST-ERROR", "which is not any of",
+                    \RestSchemaHostRouter::checkResolvedHost(), (src("https", sfx), h), sprintf("%y %y", sfx, h));
+            }
+        }
+        # an empty last label is refused also when the declared suffix has a trailing dot
+        assertThrows("REST-SCHEMA-HOST-ERROR", \RestSchemaHostRouter::checkResolvedHost(),
+            (src("https", "ok.test."), "s1.ok.test.."));
+    }
+
+    # an absolute URL with a plain path keeps it
+    pathTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string p in ("/", "/v1", "/v1/", "/v1/a-b/c_d/e.f/~g", "/a!$&'()*+,;=b", "/...", "/.x", "/x.") {
+                assertEq("https://s1.ok.test" + p, RestSchemaHostRouter::checkResolvedHost(src(),
+                    "https://s1.ok.test" + p), mi.key + " " + p);
+            }
+        }
+    }
+
+    # a plain resolved address gets one request
+    requestTest() {
+        PlainHostRecorder rec();
+        HttpServer srv(<HttpServerOptionInfo>{});
+        on_exit delete srv;
+        srv.setDefaultHandler("rec", rec);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo parent({"url": "http://api.ok.test", "connect_timeout": 5s, "timeout": 10s});
+        RestSchemaHostRouter r(parent);
+        hash<RestSchemaHostSourceInfo> s = src("http", ("ok.test", "127.0.0.1"));
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            string key = mi.key + "-plain";
+            AbstractRestClient c = r.getClient(s, key, string sub () { return sprintf("127.0.0.1:%d", port); });
+            c.restGet("/vectors");
+            assertEq("GET /vectors", rec.q.get(30s),
+                mi.key + ": the request of a plain host");
+            assertEq(0, rec.q.size(), mi.key + ": one request");
+        }
+    }
+}

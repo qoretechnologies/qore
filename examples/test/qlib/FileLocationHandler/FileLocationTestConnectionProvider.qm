@@ -436,6 +436,13 @@ public class TestStore {
             a name; this stub is driven by whatever mapping the test registers, so it has to be told
         */
         static bool write_path_is_parent = False;
+
+        #! when set, the write action reads this URL and pushes the host that it reads, or the code of its error, to
+        #! @ref write_probe_result
+        static *string write_probe_url;
+
+        #! the result of each reading of @ref write_probe_url
+        static Queue write_probe_result();
     }
 
     #! Resets all state
@@ -539,6 +546,15 @@ public class TestWriteDataProvider inherits DataProvider::AbstractDataProvider {
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         TestStore::last_action = "write-file";
         TestStore::last_request = req;
+        if (*string url = TestStore::write_probe_url) {
+            string host;
+            try {
+                host = parse_url(url).host ?? "";
+            } catch (hash<ExceptionInfo> ex) {
+                host = ex.err;
+            }
+            TestStore::write_probe_result.push(host);
+        }
 
         auto value = exists req.data ? req.data : req.file;
         data content;

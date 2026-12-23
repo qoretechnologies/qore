@@ -21,7 +21,7 @@
 %requires qore >= 2.3
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler >= 3.6
+%requires(reexport) FileLocationHandler >= 3.9
 %requires yaml
 
 %modern
@@ -239,6 +239,9 @@ while (iter.next()) {
       (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
     - After a failed write to a location, the receiver of the data gets an error, not a partial output as complete data
       (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - the \c path of a write provider that was deserialized or whose path a derived class changed is read when it is
+      written with the @ref url_parse_modes "URL parse mode" of the code that created or deserialized the provider as
+      a floor
 */
 
 public namespace YamlDocumentDataProvider {

@@ -29,7 +29,7 @@
 %requires ValueMask
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) FileLocationHandler >= 3.6
+%requires(reexport) FileLocationHandler >= 3.9
 
 %requires yaml
 
@@ -247,6 +247,8 @@ module CsvUtil {
       @ref CsvUtil::CsvWriteDataProvider::getName() "getName()" returns the path with any password masked; the derived
       class can also set \c writer to a writer of its own in its constructor
       (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - the \c path option of @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" is read at each search with the
+      @ref url_parse_modes "URL parse mode" of the code that created the provider as a floor
 
     @section csvutil_v1_15 Version 1.15
     - the @ref csvutil_bom "CSV readers" use the line iterator to skip exactly one leading UTF-8 byte order mark

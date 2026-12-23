@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -316,6 +316,31 @@ ws.send("Hello from HTTP/3!");
     connection was opened after that connection ended, for example by an explicit
     @ref WebSocketClient::WebSocketClient::connect() "connect()".
 
+    @section websocketclient_login Login of the Handshake
+
+    The handshake (the HTTP/1.1 upgrade request, or the HTTP/2 or HTTP/3 extended CONNECT) sends an HTTP basic
+    authentication login in an \c Authorization header on every connection attempt, also after a fallback to
+    HTTP/1.1 and on every reconnect:
+    - the user name and password in the user information of the URL, percent-decoded (ex:
+      <tt>wss://user:pass\@example.com/ws</tt>); a URL with a user name but no password, or with a password but no
+      user name, gives no login, and the options are not used for it; a user name or a password that cannot be
+      decoded, or a user name with a \c ":" after decoding (ex: <tt>wss://u%3Ax:pass\@example.com/ws</tt>), which
+      basic authentication cannot carry, raises \c HTTP-CLIENT-URL-ERROR when the client is created (see
+      @ref Util::decode_url_userinfo() "decode_url_userinfo()")
+    - else the \c username and \c password options, if both are given; they are sent only to the server of the
+      origin (scheme, host and port) of the URL that the client was created with, not to a server of another origin
+      that a subclass connects to later
+
+    No login is added if the handshake has an \c Authorization header with a value in any case already: from the \c headers
+    option, the \c token option or the headers given to
+    @ref WebSocketClient::WebSocketClient::connect() "connect()", which replace a field of the \c headers option of
+    the same name in any case.  The fields of a \c handshake_hook (see @ref websocketclient_handshake_hook) replace
+    it in turn.  @ref WebSocketClient::WebSocketClient::getUsername() "getUsername()" and
+    @ref WebSocketClient::WebSocketClient::getPassword() "getPassword()" return the login that is sent, and the ping
+    of a @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject" sends the same login as its
+    client.  Through a proxy, the login is sent in the request to the server: with \c wss:// inside the tunnel, never
+    in the proxy's \c CONNECT request, which has only the \c Proxy-Authorization of the proxy's login.
+
     @section websocketclient_handshake_hook Binding to the Connection of the Handshake
 
     The \c handshake_hook option of @ref WebSocketClient::WebSocketClient::constructor() "the constructor" is called
@@ -431,12 +456,27 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
+    @section wsc_v2_15 v2.15
+    - the handshake sends the basic authentication login of the URL or of the \c username and \c password options
+      on HTTP/1.1, HTTP/2 and HTTP/3 (see @ref websocketclient_login)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9832">issue 9832</a>)
+    - @ref WebSocketClient::WebSocketClient::getUsername() "WebSocketClient::getUsername()" and
+      @ref WebSocketClient::WebSocketClient::getPassword() "getPassword()" return the login that the handshake sends
+      (<a href="https://github.com/qoretechnologies/qore/issues/9832">issue 9832</a>)
+    - a \c token option is not added as a second \c Authorization header when the \c headers option has one in
+      another case, and the headers given to @ref WebSocketClient::WebSocketClient::connect() "connect()" replace a
+      field of the \c headers option of the same name in any case
+      (<a href="https://github.com/qoretechnologies/qore/issues/9832">issue 9832</a>)
+
     @section wsc_v2_14 v2.14
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
       @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()" and
       @ref Logger::LoggerWrapper::mayGiveLoggerTo() "LoggerWrapper::mayGiveLoggerTo()"), so that the checks decide by
       the object that gives the logger
       (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
+      connection timeout errors of the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @section wsc_v2_13 v2.13
     - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
@@ -458,6 +498,7 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
+
     @section wsc_v2_10 v2.10
     - a @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject" whose \c ssl_ca_file option names
       a file that holds a private key, no PEM certificate or a malformed one, or more than 8 MiB, is refused with
@@ -970,6 +1011,121 @@ sub wsc_call_raw_callback_control(code raw_callback, hash<WsMsgInfo> evt, code l
     } catch (hash<ExceptionInfo> ex) {
         log_error("exception in the raw frame callback: %s: %s: %s", get_ex_pos(ex), ex.err,
             log_get_masked_exception_desc(ex));
+    }
+}
+
+#! Returns @ref True if the header fields have a field of the given name, in any case, with a value
+/** A field without a value (@ref nothing or an empty string) counts as absent, as before WebSocketClient 2.15
+
+    @param hdr the header fields
+    @param lname the name of the field in lower case
+
+    @since WebSocketClient 2.15
+*/
+bool sub wsc_has_header(*hash<auto> hdr, string lname) {
+    foreach hash<auto> i in (hdr.pairIterator()) {
+        if (i.key.lwr() == lname && i.value.val()) {
+            return True;
+        }
+    }
+    return False;
+}
+
+#! Returns a WebSocket URL without its user information, as an \c http or \c https URL (qore#9832)
+/** @param url the URL; returned as it is if it has no user information
+
+    @since WebSocketClient 2.15
+*/
+string sub wsc_url_without_userinfo(string url) {
+    hash<UrlInfo> ui = parse_url(url);
+    if (!exists ui.username && !exists ui.password) {
+        return url;
+    }
+    string http_url = regex_subst(url, "^ws", "http", RE_Caseless);
+    # the origin and the request target of the reading that gives the user information (qore#8827)
+    hash<auto> r = ConnectionProvider::HttpClientIoPollOperation::splitUrl(http_url);
+    return r.origin + r.path;
+}
+
+#! Returns the header fields with a field set, without any other field of the same name in any case
+/** @param hdr the header fields
+    @param name the name of the field
+    @param value the value
+
+    @return the header fields with the field set; a field of the same name in another case (one without a value) is
+    removed, so that only one is sent
+
+    @since WebSocketClient 2.15
+*/
+hash<auto> sub wsc_set_header(*hash<auto> hdr, string name, string value) {
+    string lname = name.lwr();
+    return (hdr ?? {}) - (map $1, keys hdr, $1.lwr() == lname) + {name: value};
+}
+
+#! Returns the basic authentication login of a WebSocket handshake, if any (qore#9832)
+/** The user name and password in the user information of the URL are used, percent-decoded; a URL with a user
+    name but no password, or with a password but no user name, gives no login, and the options are not used for it.
+    Without a user name and password in the URL, the \c username and \c password options are used if both are
+    given and the URL has the origin of \a origin_url, the URL that the client was created with: the login of the
+    options is sent only to that server.
+
+    @param url the URL of the handshake
+    @param username the \c username option
+    @param password the \c password option
+    @param origin_url the URL that the client was created with
+
+    @return the login, or @ref nothing if the handshake has none (also for a URL with a user name without a password
+    or a password without a user name)
+
+    @since WebSocketClient 2.15
+*/
+*hash<HttpClientIo::HttpClientCredentials> sub wsc_get_basic_login(string url, auto username, auto password,
+        string origin_url) {
+    hash<UrlInfo> ui = parse_url(url);
+    # the user information of a URL is percent-decoded, as for the requests of the client (qore#9200)
+    *string url_username = decode_url_userinfo(ui.username);
+    *string url_password = decode_url_userinfo(ui.password, True);
+    if (url_username.val() || url_password.val()) {
+        # a partial login of the URL is not sent, and the options are not used for it: the client is created as
+        # before the login was sent
+        if (!url_password.val() || !url_username.val()) {
+            return;
+        }
+        return <HttpClientIo::HttpClientCredentials>{
+            "username": url_username,
+            "password": url_password,
+        };
+    }
+    if (username.typeCode() != NT_STRING || !username.val() || password.typeCode() != NT_STRING) {
+        return;
+    }
+    if (!wsc_is_client_origin(url, origin_url)) {
+        return;
+    }
+    return <HttpClientIo::HttpClientCredentials>{
+        "username": username,
+        "password": password,
+    };
+}
+
+#! Returns @ref True if a URL has the origin of the URL that the client was created with (qore#9832)
+/** @param url the URL of the handshake
+    @param origin_url the URL that the client was created with
+
+    @return @ref True if both URLs have the same scheme, host and port; a URL that cannot be compared has another
+    origin
+
+    @since WebSocketClient 2.15
+*/
+bool sub wsc_is_client_origin(string url, string origin_url) {
+    if (url == origin_url) {
+        return True;
+    }
+    try {
+        return HttpRedirectFollower::isSameOrigin(origin_url, url);
+    } catch (hash<ExceptionInfo> ex) {
+        # a URL that cannot be compared is another origin
+        return False;
     }
 }
 #! @endcond
@@ -2569,6 +2725,10 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         WscWake reconnect_wake();
         #! The state of the run of the connect that holds the action, for its handshake; protected by \c m
         *WscRunState connect_state;
+
+        #! The HTTP URL that the client was created with: the login of the options is sent only to its origin
+        #! (qore#9832)
+        string login_origin_url;
     }
 
     #! Creates the WebSocket client object from the arguments
@@ -2669,6 +2829,8 @@ WebSocketClient ws(\event(), {
         @throw WEBSOCKET-ERROR unknown scheme, missing 'url' key in option hash; invalid option value
         @throw HTTPCLIENT-OPTION-ERROR a TLS client option is invalid, when a client certificate or key is given; the
         exception names the option but not its value
+        @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be decoded, or the user name has a
+        \c ":" after decoding (see @ref websocketclient_login)
 
         @since
         - WebSocketClient 1.6 added the \c yield option
@@ -2681,6 +2843,8 @@ WebSocketClient ws(\event(), {
           \c ssl_trust_store, and client certificate and key options on every protocol and validates TLS options at
           creation
         - WebSocketClient 2.7 added the \c handshake_hook option
+        - WebSocketClient 2.15 sends the login of the URL or of the \c username and \c password options in the
+          handshake (see @ref websocketclient_login)
     */
     constructor(code cb, hash<auto> opts) {
         constructorInit(opts);
@@ -3604,32 +3768,51 @@ ws.connect();
         return rv;
     }
 
-    #! Returns any username set for the connection
-    /** @return any username set for the connection; the user name of the URL is returned percent-decoded (since
-        WebSocketClient 2.5)
+    #! Returns the user name of the login that the handshake sends, if any
+    /** @return the user name of the basic authentication login that the handshake sends (see
+        @ref websocketclient_login): the user name of the URL, percent-decoded (since WebSocketClient 2.5), else the
+        \c username option if the \c password option is also given and the URL has the origin of the URL that the
+        client was created with
+
+        @since WebSocketClient 2.15 the user name of the login that is sent
     */
     *string getUsername() {
-        *string username = http_opts.username;
-        if (!username) {
-            hash<UrlInfo> ui = parse_url(url);
-            # the user information of a URL is percent-decoded, as for the requests of the client (qore#9200)
-            username = decode_url_userinfo(ui.username);
-        }
-        return username;
+        return getHandshakeLogin().username;
     }
 
-    #! Returns any password set for the connection
-    /** @return any password set for the connection; the password of the URL is returned percent-decoded (since
-        WebSocketClient 2.5)
+    #! Returns the password of the login that the handshake sends, if any
+    /** @return the password of the basic authentication login that the handshake sends (see
+        @ref websocketclient_login): the password of the URL, percent-decoded (since WebSocketClient 2.5), else the
+        \c password option if the \c username option is also given and the URL has the origin of the URL that the
+        client was created with
+
+        @since WebSocketClient 2.15 the password of the login that is sent
     */
     *string getPassword() {
-        *string password = http_opts.password;
-        if (!password) {
-            hash<UrlInfo> ui = parse_url(url);
-            # the user information of a URL is percent-decoded, as for the requests of the client (qore#9200)
-            password = decode_url_userinfo(ui.password, True);
+        return getHandshakeLogin().password;
+    }
+
+    #! Returns the basic authentication login of the handshake, if any (qore#9832)
+    private:internal *hash<HttpClientIo::HttpClientCredentials> getHandshakeLogin() {
+        return wsc_get_basic_login(http_opts.url, http_opts.username, http_opts.password, login_origin_url);
+    }
+
+    #! Returns the header fields of a handshake: the \c headers option, the fields given, and the login (qore#9832)
+    /** The fields given replace the fields of the \c headers option of the same name in any case; an
+        \c Authorization field is added with the basic authentication login of the handshake (see
+        getHandshakeLogin()) unless the fields have one in any case.  Computed for each handshake, as a subclass can
+        change the URL before a reconnect.
+    */
+    private:internal hash<auto> getHandshakeHeaders(*hash<auto> hdr) {
+        hash<auto> rv = HttpClientIo::HttpClientConnectionManager::mergeHeaderFields(http_opts.headers, hdr) ?? {};
+        if (!wsc_has_header(rv, "authorization")) {
+            *hash<HttpClientIo::HttpClientCredentials> login = getHandshakeLogin();
+            if (login) {
+                rv = wsc_set_header(rv, "Authorization", HttpAuthenticator::getBasicAuthorization(login.username,
+                    login.password));
+            }
         }
-        return password;
+        return rv;
     }
 
     #! Returns the Accept header value
@@ -4627,6 +4810,9 @@ ws.setEventQueue();
             # replace websocket scheme with an http scheme
             splice http_opts.url, 0, uh.protocol.size(), "http" + (ph.ssl ? "s" : "");
         }
+        login_origin_url = http_opts.url;
+        # the user information of the URL is checked when the client is created, as by HTTPClient
+        getHandshakeLogin();
 
         # ensure that the timeout value is set correctly and consistently
         if (http_opts."timeout") {
@@ -4651,9 +4837,9 @@ ws.setEventQueue();
         # the headers are set in an "auto!" local: a caller's headers option may be narrowed (e.g. hash<string, int>
         # for {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> hdr = http_opts.headers;
-        # remove the "token" option and use it if the Authorization header is not set
-        if ((*string token = remove http_opts.token) && !hdr.Authorization) {
-            hdr.Authorization = sprintf("%s %s", http_opts.token_type ?? "Bearer", token);
+        # remove the "token" option and use it if no Authorization header is set, in any case
+        if ((*string token = remove http_opts.token) && !wsc_has_header(hdr, "authorization")) {
+            hdr = wsc_set_header(hdr, "Authorization", sprintf("%s %s", http_opts.token_type ?? "Bearer", token));
         }
         # unconditionally remove any "token_type" option
         remove http_opts.token_type;
@@ -7092,7 +7278,8 @@ ws.setEventQueue();
     */
     private string getHcioTargetKey() {
         hash<UrlInfo> ui = parse_url(http_opts.url);
-        return sprintf("%s:%d", ui.host, ui.port ?? (isUrlTls() ? 443 : 80));
+        # the key is given only in messages: a host that can hold credentials is masked (qore#8827)
+        return sprintf("%s:%d", get_masked_host(ui.host) ?? "", ui.port ?? (isUrlTls() ? 443 : 80));
     }
 
     #! Returns True if the current URL uses TLS (https)
@@ -7411,7 +7598,7 @@ ws.setEventQueue();
         http3_websocket = False;
 
         # Build WebSocket upgrade headers
-        hdr = (http_opts.headers ?? {}) + hdr;
+        hdr = getHandshakeHeaders(hdr);
         string key = get_random_string(16).toBase64();
         hdr += {
             "Upgrade": "websocket",
@@ -7491,7 +7678,7 @@ ws.setEventQueue();
         remove h3_frame_buf;
 
         # Build CONNECT headers
-        hdr = (http_opts.headers ?? {}) + hdr;
+        hdr = getHandshakeHeaders(hdr);
         hdr.":protocol" = "websocket";
         string key = get_random_string(16).toBase64();
         hdr."Sec-WebSocket-Key" = key;
@@ -7631,7 +7818,7 @@ ws.setEventQueue();
         ensureHcioMgr("h1");
 
         # Build WebSocket upgrade headers
-        hdr = (http_opts.headers ?? {}) + hdr;
+        hdr = getHandshakeHeaders(hdr);
         string key = get_random_string(16).toBase64();
         hdr += {
             "Upgrade": "websocket",
@@ -8706,15 +8893,36 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
         http_opts.url = src.url;
         hash<auto> headers;
         headers += src.opts.headers;
+        # the headers option is given only in the headers merged here, so that a field set below replaces a field of
+        # the option of the same name in another case (qore#9832)
+        remove http_opts.headers;
         # add token-based auth if present (mirrors WebSocketClient constructor logic)
-        if (src.opts.token && !headers.Authorization) {
-            headers.Authorization = sprintf("%s %s", src.opts.token_type ?? "Bearer", src.opts.token);
+        if (src.opts.token && !wsc_has_header(headers, "authorization")) {
+            headers = wsc_set_header(headers, "Authorization", sprintf("%s %s", src.opts.token_type ?? "Bearer",
+                src.opts.token));
+        }
+        # the basic authentication login, as the handshake of the client sends it (qore#9832)
+        if (!wsc_has_header(headers, "authorization")) {
+            *hash<HttpClientIo::HttpClientCredentials> login = wsc_get_basic_login(src.url, src.opts.username,
+                src.opts.password, src.url);
+            if (login) {
+                headers = wsc_set_header(headers, "Authorization",
+                    HttpAuthenticator::getBasicAuthorization(login.username, login.password));
+            }
+        }
+        # the ping sends the login that the handshake sends and no other: the poll operation would add a login of its
+        # own from a partial login of the URL or of the options, which the handshake does not send (qore#9832)
+        string url = src.url;
+        if (!wsc_has_header(headers, "authorization")) {
+            remove http_opts.username;
+            remove http_opts.password;
+            url = wsc_url_without_userinfo(url);
         }
         # add cookie header if present
         if (src.opts.cookie && !headers.Cookie) {
             headers.Cookie = src.opts.cookie;
         }
-        return WebSocketPingPollOperation::create(src.url, http_opts, headers, logger ?? self.logger);
+        return WebSocketPingPollOperation::create(url, http_opts, headers, logger ?? self.logger);
     }
 
     private hash<PingInfo> pingIntern(hash<PingInfo> rv) {

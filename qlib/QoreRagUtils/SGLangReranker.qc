@@ -54,6 +54,11 @@ public class SGLangReranker inherits AbstractReranker {
         Mutex init_mutex();
     }
 
+    private:internal {
+        #! The URL parse mode of the code that created the reranker: the URL is read in at least this mode
+        UrlParseMode creator_url_mode = get_url_parse_mode();
+    }
+
     #! Creates the reranker
     /** @param config reranker configuration; \c url must be set
 
@@ -119,13 +124,18 @@ public class SGLangReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!reranker) {
-                reranker = new QoreTokenizerUtils::CrossEncoderReranker(
-                    <QoreTokenizerUtils::RerankerConfig>{
-                        "mode": "sglang",
-                        "url": config.url,
-                        "model": config.model,
-                        "api_key": config.api_key,
-                        "batch_size": config.batch_size,
+                # the reranker that reads the URL is created with the mode of the code that created this one as the
+                # floor, also when other code sends the first request
+                reranker = call_with_url_parse_mode_floor(creator_url_mode,
+                    QoreTokenizerUtils::CrossEncoderReranker sub () {
+                        return new QoreTokenizerUtils::CrossEncoderReranker(
+                            <QoreTokenizerUtils::RerankerConfig>{
+                                "mode": "sglang",
+                                "url": config.url,
+                                "model": config.model,
+                                "api_key": config.api_key,
+                                "batch_size": config.batch_size,
+                            });
                     });
             }
         }
