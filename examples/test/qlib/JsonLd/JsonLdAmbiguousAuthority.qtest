@@ -4,11 +4,11 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /*  A relative reference of a JSON-LD document (a remote @context, an @import or a Link header context), resolved
-    against a URL with user information by the rules of RFC 3986, can give a URL that the compatibility reading of a
-    URL, the default URL parse mode, reads with another host: "/a:b@<other>/ctx" against
-    "http://user:<password>@<good>/doc" gives "http://user:<password>@<good>/a:b@<other>/ctx", whose host is <other>
-    there, with a password that holds the password of the base URL; the document loader would send it to <other> as
-    basic authentication.  Such a URL is refused in every URL parse mode (qore#8827).
+    against a URL with user information by the rules of RFC 3986, can give a URL whose text before its path gives
+    another host than its authority: "/a:b@<other>/ctx" against "http://user:<password>@<good>/doc" gives
+    "http://user:<password>@<good>/a:b@<other>/ctx".  parse_url() refuses such a URL in every URL parse mode, and the
+    document loader refuses the reference: no request is sent to <other>, and the error gives no password
+    (qore#8827, qore#9640).
 */
 
 %modern
@@ -122,19 +122,25 @@ public class JsonLdAmbiguousAuthorityTest inherits QUnit::Test {
         return sprintf("http://user:%s@127.0.0.1:%d/doc", Secret, good_port);
     }
 
-    #! runs the code in each URL parse mode: it must fail with JSON-LD-ERROR, the other server must get no request,
-    #! and the error must give no credential text
+    #! runs the code in each URL parse mode: parse_url() refuses the resolved URL, the code must fail with
+    #! JSON-LD-ERROR, the other server must get no request, and the error must give no credential text
     private checkModes(string label, code c) {
         on_exit set_global_url_parse_mode(UrlParseMode::Compat);
-        # the resolved URL holds the password of the base URL and names the other server in the compatibility reading
+        # the resolved URL holds the password of the base URL, and the text before its path gives the other server
         string resolved = resolveIri(baseUrl(), reference);
-        set_global_url_parse_mode(UrlParseMode::Compat);
-        assertEq(sprintf("%d", other_port), sprintf("%d", parse_url(resolved).port), label
-            + ": the compatibility reading names the other server");
         foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
                 "Strict": UrlParseMode::Strict}.pairIterator()) {
             set_global_url_parse_mode(mi.value);
             string ml = mi.key + ": " + label + ": ";
+            *hash<ExceptionInfo> perr;
+            try {
+                parse_url(resolved);
+            } catch (hash<ExceptionInfo> ex) {
+                perr = ex;
+            }
+            assertEq("PARSE-URL-ERROR", perr.err, ml + "parse_url() refuses the resolved URL");
+            assertEq(-1, sprintf("%s %y", perr.desc, perr.arg).find(Secret), ml + "the parser's error gives no "
+                "password");
             *hash<ExceptionInfo> err;
             try {
                 c();
