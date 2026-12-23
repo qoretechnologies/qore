@@ -90,6 +90,9 @@ public hashdecl PollingConnectionMonitorStopInfo {
     thread. Each connection gets its own timer that fires at the appropriate interval, dispatching
     ping operations to the thread pool via submitTask().
 
+    Since ConnectionProvider 3.18, stopping a monitor or removing or replacing a connection cancels only
+    that monitor's pings, even when other monitors on the same controller use the same connection name.
+
     @since ConnectionProvider 1.7
 */
 public class PollingConnectionMonitor inherits LoggerWrapper {
@@ -428,7 +431,7 @@ if (!info.complete) {
         # Cancel outside the lock to avoid deadlock with callbacks
         cancelStartScopes(start_scopes);
         foreach string name in (cancel_ping_names) {
-            controller.cancelByOwner("pcm:" + name);
+            controller.cancelByOwner(getPingOwner(name));
         }
         # cancelled again here, so that the controller's wait below covers them also if the other stop has not
         # cancelled them yet (no ping of the monitor is submitted to the controller while a stop is in progress)
@@ -436,7 +439,7 @@ if (!info.complete) {
             hash<string, bool> own_names = (map {$1: True}, cancel_ping_names) ?? {};
             foreach string name in (cancel_again_names) {
                 if (!own_names{name}) {
-                    controller.cancelByOwner("pcm:" + name);
+                    controller.cancelByOwner(getPingOwner(name));
                 }
             }
         }
@@ -642,7 +645,7 @@ if (!info.complete) {
             }
             # Cancel outside the lock to avoid deadlock with callbacks
             cancelStartScopes(start_scopes);
-            controller.cancelByOwner("pcm:" + name);
+            controller.cancelByOwner(getPingOwner(name));
         }
     }
 
@@ -688,7 +691,7 @@ if (!info.complete) {
         # Cancel outside the lock to avoid deadlock with callbacks
         if (need_cancel) {
             cancelStartScopes(start_scopes);
-            controller.cancelByOwner("pcm:" + name);
+            controller.cancelByOwner(getPingOwner(name));
         }
         return rv;
     }
@@ -1088,10 +1091,15 @@ if (!info.complete) {
             "sock": poll_info.socket,
             "spop": wrapped_spop,
             "to": ping_timeout,
-            "owner": "pcm:" + name,
+            "owner": getPingOwner(name),
         });
         # the outcome of the ping is handled by handlePingResult()
         settled = True;
+    }
+
+    #! Connection names are unique within a monitor, while the async I/O controller is shared across monitors
+    private:internal string getPingOwner(string name) {
+        return sprintf("pcm:%s:%s", get_object_unique_hash(self), name);
     }
 
     #! Thread-local key under which ping-handler log messages are queued while <tt>m</tt> is held

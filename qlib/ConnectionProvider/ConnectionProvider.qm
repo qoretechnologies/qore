@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.17";
+    version = "3.18";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -415,6 +415,11 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_18 ConnectionProvider 3.18
+    - stopping a @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" or removing or
+      replacing a connection no longer cancels pings of a connection of the same name in another monitor
+      (<a href="https://github.com/qoretechnologies/qore/issues/9846">issue 9846</a>)
 
     @section connectionprovider_3_17 ConnectionProvider 3.17
     - load the modules for \c agui, \c aguis and \c s3compatibles on demand

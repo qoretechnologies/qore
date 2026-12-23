@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - cancellation of concurrent HTTP pings on the shared async I/O controller
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires AsyncSocketIo
+%requires ConnectionProvider
+
+%exec-class PollingConnectionMonitorOwnerTest
+
+class PingController inherits AsyncSocketIo::AsyncSocketIoController {
+    public {
+        Queue submitted();
+        Queue cancelled();
+        Counter pending();
+    }
+
+    *object<Queue<hash<SocketPollResultInfo>>> submit(hash<SocketPollOperationInfo> info, *bool replace) {
+        pending.inc();
+        on_error pending.dec();
+        auto result = AsyncSocketIoController::submit(info, replace);
+        submitted.push(True);
+        return result;
+    }
+
+    int cancelByOwner(string owner) {
+        int count = AsyncSocketIoController::cancelByOwner(owner);
+        cancelled.push(count);
+        return count;
+    }
+}
+
+class PingMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    public {
+        Queue successes();
+    }
+
+    private {
+        Counter pending;
+    }
+
+    constructor(PingController ctl, date repeat) : PollingConnectionMonitor(ctl) {
+        pending = ctl.pending;
+        ping_timeout = 1D;
+        ping_repeat = repeat;
+    }
+
+    private handlePingResult(string name, int gen, hash<SocketPollResultInfo> result) {
+        on_exit pending.dec();
+        PollingConnectionMonitor::handlePingResult(name, gen, result);
+    }
+
+    private handlePingSuccess(string name, date delta, *bool oldok) {
+        PollingConnectionMonitor::handlePingSuccess(name, delta, oldok);
+        successes.push(name);
+    }
+}
+
+class PollingConnectionMonitorOwnerTest inherits QUnit::Test {
+    private {
+        const EventWait = 30s;
+        const Name = "shared";
+    }
+
+    constructor() : Test("PollingConnectionMonitorOwner", "1.0", \ARGV) {
+        foreach string action in ("stop", "remove", "replace") {
+            addTestCase(action + " leaves the other monitor polling", \testOwner(), (action,));
+        }
+        set_return_value(main());
+    }
+
+    private HttpConnection connection(Socket listener) {
+        string url = sprintf("http://127.0.0.1:%d/", listener.getSocketInfo().port);
+        return new HttpConnection(Name, "test", url, {}, {"ping_method": "GET", "ping_path": "/ping"});
+    }
+
+    # The HTTP client can send the request before the monitor submits its poll operation. Wait for both events.
+    private Socket holdPing(Socket listener, PingController ctl) {
+        Socket client = TestConnectionCount::acceptOwn(listener, EventWait);
+        on_error client.close();
+        client.readHTTPHeader(EventWait);
+        assertTrue(ctl.submitted.get(EventWait));
+        return client;
+    }
+
+    testOwner(string action) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+
+        PingController ctl();
+        PingMonitor first(ctl, 1D);
+        PingMonitor second(ctl, 0s);
+        list<Socket> clients();
+        on_exit {
+            first.stop();
+            second.stop();
+            listener.close();
+            map $1.close(), clients;
+            # The stop waits for cancellation, but its abort callback can still be queued. Keep both monitors
+            # alive until every submitted operation has delivered its result, also on an assertion failure.
+            assertEq(0, ctl.pending.waitForZero(EventWait), "all ping callbacks finished");
+        }
+        first.add(connection(listener));
+        clients += holdPing(listener, ctl);
+        second.add(connection(listener));
+        clients += holdPing(listener, ctl);
+
+        switch (action) {
+            case "stop": first.stop(); break;
+            case "remove": assertTrue(first.removeConnection(Name)); break;
+            case "replace": {
+                # Defer the replacement's first ping so only the second monitor can send the next request.
+                first.addOrUpdate(connection(listener), NOTHING, True);
+                break;
+            }
+        }
+        assertEq(1, ctl.cancelled.get(EventWait), "only the first monitor's ping was cancelled");
+        clients[1].send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assertEq(Name, second.successes.get(EventWait));
+        clients += holdPing(listener, ctl);
+        assertEq("I/O", second.getInfo().connections{Name});
+    }
+}
