@@ -8648,7 +8648,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! Returns a closure for performing bulk update operations using UNNEST
     /** Generates an efficient UPDATE ... FROM (SELECT unnest(...)) WHERE ... statement that processes
         all rows in a single SQL execution. Rows with PostgreSQL array columns are updated individually
-        so that the elements of each array stay together.
+        so that the elements of each array stay together. For a bulk update, supply one array per row
+        for each array column. If a later row is rejected, earlier updates remain in the transaction
+        until you roll it back.
 
         @param example_set an example single-row hash of SET column values
         @param example_cond an example single-row hash of WHERE condition values
@@ -8687,7 +8689,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                         throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
                     }
                 }
-                int count;
+                int count = 0;
                 for (int idx = 0; idx < size; ++idx) {
                     hash<auto> row = map {$1.key: $1.value[idx]}, set_data.pairIterator();
                     hash<auto> cond = map {$1.key: $1.value[idx]}, cond_data.pairIterator();
