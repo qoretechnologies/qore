@@ -228,6 +228,14 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
             "an error": "SERVER-ERROR",
             "an error without its end": "SERVER-ERROR",
             "the start of a good answer": "HTTP2-FLOW-CONTROL",
+            # without a header field, a body or an end
+            "only an error status": "STATUS",
+        };
+
+        #! the error of a protocol for an error status without a body that tells more
+        const StatusErrors = {
+            "datastream": "DATASTREAM-CLIENT-RECEIVE-ERROR",
+            "connect": "CONNECT-HTTP-ERROR",
         };
 
         #! the credit of an HTTP/2 stream and connection if the server grants none (RFC 9113 section 6.9.2)
@@ -259,6 +267,10 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
             }
             map addTestCase(protocol + ": " + $1 + " arrived before the send failed", \earlyAnswerTest(),
                 (protocol, $1)), keys Answers;
+            addTestCase(protocol + ": an error arrived before the thread was cancelled in a send", \earlyAnswerTest(),
+                (protocol, "an error", True));
+            addTestCase(protocol + ": only an error status arrived before the stream was reset", \statusResetTest(),
+                protocol);
         }
         foreach string protocol in ("datastream", "connect") {
             map addTestCase(sprintf("%s over HTTP/%s: an error status without a header field", protocol, $1),
@@ -629,9 +641,11 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                     # ":status: 500" is entry 14 of the HPACK static table
                     conn.sendFrame(RawHttp2TestServer::FrameHeaders, RawHttp2TestServer::FlagEndHeaders, f.stream_id,
                         <8e>);
-                    conn.sendFrame(RawHttp2TestServer::FrameData,
-                        answer == "an error" ? RawHttp2TestServer::FlagEndStream : 0, f.stream_id,
-                        binary(make_yaml({"err": "SERVER-ERROR", "desc": "refused"})));
+                    if (answer != "only an error status") {
+                        conn.sendFrame(RawHttp2TestServer::FrameData,
+                            answer == "an error" ? RawHttp2TestServer::FlagEndStream : 0, f.stream_id,
+                            binary(make_yaml({"err": "SERVER-ERROR", "desc": "refused"})));
+                    }
                 }
                 # the client has read the answer when it acknowledges the first PING frame, and has handed it to the
                 # stream when it acknowledges the second one
@@ -649,7 +663,10 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
     }
 
     #! an answer that has arrived tells more than the error of the send, and the request is given up all the same
-    earlyAnswerTest(string protocol, string answer) {
+    /** @param cancelled the send does not fail: its thread is cancelled when the answer has arrived, and the caller
+        gets that and not the answer
+    */
+    earlyAnswerTest(string protocol, string answer, bool cancelled = False) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the library is not built with debugging");
         }
@@ -669,17 +686,78 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                 }
             });
             on_exit HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook();
-            DataStreamClientIo client = getClient(listener.getUrl(), protocol, "2.0", SendLimit);
+            DataStreamClientIo client = getClient(listener.getUrl(), protocol, "2.0",
+                cancelled ? ClientTimeout : SendLimit);
             on_exit delete client;
-            string err = "no error";
-            try {
-                DataStreamClientIoFailedSourceTest::send(client, method, getLargeSource(tids), "/failed");
-            } catch (hash<ExceptionInfo> ex) {
-                err = ex.err;
+            Queue sender();
+            Queue results();
+            background sub () {
+                sender.push(gettid());
+                hash<auto!> result = {"err": "no error"};
+                try {
+                    DataStreamClientIoFailedSourceTest::send(client, method, getLargeSource(tids), "/failed");
+                } catch (hash<ExceptionInfo> ex) {
+                    result = {"err": ex.err, "desc": ex.desc};
+                }
+                results.push(result);
+            }();
+            int tid = sender.get(Guard);
+            if (cancelled) {
+                assertEq(0, answered.waitForZero(Guard), method);
+                assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test", Guard.durationMilliseconds()),
+                    method);
             }
-            assertEq(Answers{answer}, err, method);
+            hash<auto> result = results.get(Guard * 2);
+            string expected = cancelled ? "THREAD-CANCELLED" : Answers{answer};
+            if (expected == "STATUS") {
+                expected = StatusErrors{protocol};
+                assertRegex("status code 500", result.desc, method);
+            }
+            assertEq(expected, result.err, method);
             assertEq(0, answered.getCount(), method);
             assertEq("reset", events.get(Guard), method);
+        }
+    }
+
+    #! the status of an answer that has nothing else tells more than the reset of its stream
+    statusResetTest(string protocol) {
+        foreach string method in (Methods) {
+            RawHttp2TestServer::RawHttp2Listener listener();
+            on_exit listener.close();
+            Queue events();
+            background sub () {
+                try {
+                    RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+                    hash<auto> f;
+                    do {
+                        f = conn.readFrame(Guard);
+                    } while (f.type != RawHttp2TestServer::FrameData
+                        || !(f.flags & RawHttp2TestServer::FlagEndStream));
+                    # ":status: 500" is entry 14 of the HPACK static table
+                    conn.sendFrame(RawHttp2TestServer::FrameHeaders, RawHttp2TestServer::FlagEndHeaders, f.stream_id,
+                        <8e>);
+                    conn.rstStream(f.stream_id, RawHttp2TestServer::Cancel);
+                    events.push("answered");
+                    while (True) {
+                        conn.readFrame(Guard);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    events.push("closed");
+                }
+            }();
+            DataStreamClientIo client = getClient(listener.getUrl(), protocol, "2.0");
+            on_exit delete client;
+            list<string> parts = ("first", "second");
+            hash<auto!> result = {"err": "no error"};
+            try {
+                DataStreamClientIoFailedSourceTest::send(client, method, *string sub () { return shift parts; },
+                    "/status");
+            } catch (hash<ExceptionInfo> ex) {
+                result = {"err": ex.err, "desc": ex.desc};
+            }
+            assertEq("answered", events.get(Guard), method);
+            assertEq(StatusErrors{protocol}, result.err, method);
+            assertRegex("status code 500", result.desc, method);
         }
     }
 

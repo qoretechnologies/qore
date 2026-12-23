@@ -43,8 +43,8 @@ class Plan {
         int look = 0;
         #! the answer has no end: the server waits for the rest of the request first
         bool held = False;
-        #! the HTTP/2 server resets the stream with an error after its answer
-        bool reset = False;
+        #! if set, the HTTP/2 server resets the stream with this code after its answer
+        *int reset;
         #! zero when the client has queued the whole answer for its reader, for a plan with @ref look
         Counter queued(1);
         #! an entry when the answer has been sent
@@ -144,6 +144,7 @@ public class DataStreamClientIoEarlyAnswerTest inherits QUnit::Test {
         map addTestCase(sprintf("datastream over HTTP/%s: a good answer that waits for the rest of the request", $1),
             \heldTest(), $1), ("1.1", "2.0");
         addTestCase("datastream over HTTP/2: an answer and a reset while the source finishes", \resetTest());
+        addTestCase("datastream over HTTP/2: a good answer and a reset while the source finishes", \goodResetTest());
         foreach string protocol in (Protocols) {
             map addTestCase(sprintf("%s over HTTP/%s: an error status without a body", protocol, $1), \emptyErrorTest(),
                 (protocol, $1)), Versions;
@@ -263,8 +264,8 @@ public class DataStreamClientIoEarlyAnswerTest inherits QUnit::Test {
                     stream_id, part.substr(pos, MaxFrame));
             }
         }
-        if (plan.reset) {
-            conn.rstStream(stream_id, RawHttp2TestServer::Cancel);
+        if (exists plan.reset) {
+            conn.rstStream(stream_id, plan.reset);
         }
     }
 
@@ -505,10 +506,37 @@ public class DataStreamClientIoEarlyAnswerTest inherits QUnit::Test {
         };
         foreach string method in (Methods) {
             Plan plan(500, {"content-type": Yaml}, (binary(make_yaml({"err": "SERVER-ERROR", "desc": "refused"})),));
-            plan.reset = True;
+            plan.reset = RawHttp2TestServer::Cancel;
             hash<auto> rv = request("datastream", "2.0", method, plan, source);
             assertEq("SERVER-ERROR", rv.err, method);
             assertRegex("refused", rv.desc, method);
+        }
+    }
+
+    #! the server has all it needs, and gives the rest of the request up: the caller gets the whole good answer
+    goodResetTest() {
+        skipWithoutHooks();
+        foreach string method in (Methods) {
+            foreach int code in ((RawHttp2TestServer::NoError, RawHttp2TestServer::Cancel)) {
+                string label = sprintf("%s, %d", method, code);
+                Plan plan(200, {"content-type": Yaml}, (binary(make_yaml("answer")),));
+                plan.reset = code;
+                hash<auto> rv = queuedRequest("2.0", method, plan, 0, auto sub () {
+                    # the client has processed the reset, too
+                    plan.answered.get(Guard);
+                    return NOTHING;
+                });
+                assertNothing(rv.err, label);
+                assertEq(2, rv.calls, label);
+                # control: the end of the request did not reach the server
+                assertRegex("^aborted", rv.ended, label);
+                if (method == "sendDataStream") {
+                    assertEq("answer", rv.body, label);
+                } else {
+                    assertEq(("answer",), rv.items, label);
+                    assertEq(("no error",), rv.eod, label);
+                }
+            }
         }
     }
 

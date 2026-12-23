@@ -225,9 +225,11 @@ public class ConnectClientStream {
 
         @throw CONNECT-STREAM-ERROR if the stream is not writable
 
-        @note a message is not sent if this method raises an exception, for example if the message cannot be encoded, if
-        the server does not take the data in time, or if the thread is cancelled; unless another message is sent or
-        @ref writesDone() is called after that, @ref finish() cancels the call instead of ending the client's messages
+        @note a message is not sent if it cannot be encoded, or if the server does not take the data in time (this
+        method raises \c HTTP2-FLOW-CONTROL or \c HTTP3-FLOW-CONTROL then); after another error on a stream that has
+        not ended, for example if the thread is cancelled, it is not known whether the message was sent.  In all these
+        cases, unless another message is sent or @ref writesDone() is called after that, @ref finish() cancels the call
+        instead of ending the client's messages
     */
     write(auto message) {
         if (m_writes_done) {
@@ -276,9 +278,10 @@ public class ConnectClientStream {
         EndStreamResponse.
 
         The server takes the messages sent until then as the complete request: call @ref cancel() instead of or before
-        this method if not all messages were sent.  If a @ref write() failed and its message was not sent, this method
-        cancels the call and returns the error of that write, unless a later message was sent or @ref writesDone() was
-        called after it.  If the server had finished the call already, its answer is returned instead.
+        this method if not all messages were sent.  If a @ref write() failed although the stream had not ended, this
+        method cancels the call and returns the error of that write, unless a later message was sent or
+        @ref writesDone() was called after it.  If the server had finished the call already, its answer is returned
+        instead.
 
         @return a ConnectCallResult with response body, metadata, and error info; the error is
         @ref CONNECT_ERROR_CANCELED for a call cancelled with @ref cancel() before it finished
