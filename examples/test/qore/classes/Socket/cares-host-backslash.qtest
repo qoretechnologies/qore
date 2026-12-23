@@ -64,7 +64,7 @@ class CaresHostBackslashTest inherits QUnit::Test {
     }
 
     globalTearDown() {
-        if (dns) {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dns) {
             call_function("dbg_cares_set_servers", old_servers);
             dns.stop();
         }
