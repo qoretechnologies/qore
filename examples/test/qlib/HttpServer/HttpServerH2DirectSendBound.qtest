@@ -11,19 +11,23 @@
 # - a healthy client that reads chunks promptly is not charged for idle time between chunks.
 # On HTTP/3, a direct write is charged while it has data that ngtcp2 has not written to the network, also after its
 # data has been handed to nghttp3: one write larger than the client's flow-control credit or the congestion window is
-# reset within the window while the handler makes no further write, and its progress is the data written.
+# reset within the window while the handler makes no further write, and its progress is the data written.  A handler
+# whose stream the bound has reset is told so by its next send (QUIC-STREAM-CLOSED; qore#9740).
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires FsUtil
 %requires QUnit
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpServerAsyncIo
 %requires HttpClientIo
+%requires AsyncSocketIo
 %requires WebSocketHandler
 %requires WebSocketClient
 %requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
 %requires ../../RawHttp2TestClient.qm
 
 %exec-class HttpServerH2DirectSendBoundTest
@@ -67,6 +71,8 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
         int small_writes = 120;
         #! the stream ID of the last HTTP/3 paced response (dbg_quic_wait_stream_written())
         int h3_stream_id;
+        #! the process ID of the client of the last HTTP/3 paced response, if it runs in a process of its own
+        *int client_pid;
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -163,6 +169,7 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
                 s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200,
                     {"content-type": "application/octet-stream"});
                 h3_stream_id = hi.stream_id;
+                client_pid = hdr."x-client-pid" ? hdr."x-client-pid".toInt() : NOTHING;
                 received.push(hi.session_id);
                 binary b = binary(strmul("p", H3SmallWrite));
                 int sent = 0;
@@ -191,6 +198,38 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
                                 hi.io_wake();
                                 received.push("written");
                                 break;
+                            case "fill":
+                                # the held stream's send buffer is filled: the second write is refused (qore#9740)
+                                # debug-builtin-guard: see "stage"
+                                call_function("dbg_quic_hold_stream_data", hi.session_id, hi.stream_id, False,
+                                    True);
+                                received.push((trySend(s, hi, binary(strmul("F", H3BigWrite + 1))),
+                                    trySend(s, hi, b)));
+                                break;
+                            case "try":
+                                # a send whose result or error the test checks (qore#9740)
+                                received.push(trySend(s, hi, b));
+                                break;
+                            case "try-end":
+                                # the end of the stream without data (qore#9740)
+                                received.push(trySend(s, hi, NOTHING, True));
+                                break;
+                            case "wait":
+                                # a wait for room, which the reset of the stream ends (qore#9740)
+                                received.push(gettid());
+                                received.push(s.waitForQuicStreamDrain(hi.session_id, hi.stream_id, ClientTimeout));
+                                break;
+                            case "wait-send": {
+                                # a send that waits for room at most a millisecond at a time (qore#9740)
+                                AsyncSocketIo::Http3StreamContext ctx(s, hi.session_id, hi.stream_id, hi.io_wake);
+                                try {
+                                    ctx.sendDataWithTimeout(b, 1);
+                                    received.push("sent");
+                                } catch (hash<ExceptionInfo> ex) {
+                                    received.push(ex.err + ": " + ex.desc);
+                                }
+                                break;
+                            }
                             case "big":
                                 # one write larger than the client's credit; the handler makes no further write
                                 # until the test says so
@@ -277,6 +316,15 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
             }
         }
         return makeResponse(404, "not found");
+    }
+}
+
+#! makes one HTTP/3 send; returns its result, or its error (qore#9740)
+auto sub trySend(Socket s, hash<auto> hi, *binary data, bool end_stream = False) {
+    try {
+        return s.submitQuicStreamData(hi.session_id, hi.stream_id, data, end_stream);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ": " + ex.desc;
     }
 }
 
@@ -390,6 +438,13 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             \testH3DirectIdleGap());
         addTestCase("HTTP/3 one direct write larger than the client's credit is reset while the handler is idle (N1)",
             \testH3NoCreditBigWrite());
+        addTestCase("HTTP/3 a send after the bound reset its stream is told that the stream is closed",
+            \testH3SendAfterReset());
+        addTestCase("HTTP/3 a send that waits when the bound resets its stream keeps its own error",
+            \testH3WaitingSendAfterReset());
+        addTestCase("HTTP/3 the reset of the stream by the bound ends a wait for room", \testH3ResetEndsWait());
+        addTestCase("HTTP/3 the reset of the stream by the bound itself ends the wait for room of a silent client",
+            \testH3ResetEndsWaitSilentClient());
         addTestCase("HTTP/3 one direct write to a client whose packets are lost is reset while the handler is idle",
             \testH3BlackholedBigWrite());
         addTestCase("HTTP/3 a direct write that is not written is reset after the stall timeout",
@@ -1093,6 +1148,193 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
         assertRegex("RESET|CANCEL|CLOSED", r.err ?? "no error",
             sprintf("the response was reset for its client (read %d bytes)", r.got));
         assertLt(H3BigWrite, r.got, "the client did not receive the whole write");
+    }
+
+    #! a paced HTTP/3 response whose stream the bound has reset while its handler runs; the client's packets are lost,
+    #! so that the stream does not close (qore#9740)
+    /** @param cmd what the handler does before: "stage" stages a small write, "fill" fills the send buffer until a
+        write is refused
+
+        @return the answer of the handler to @p cmd as \c start, and the IDs of the session and stream
+    */
+    private hash<auto> startH3Reset(DirectSendHandler h, int port, HttpClientIo::HttpClientConnectionManager mgr,
+            string cmd) {
+        hash<auto> p = startH3Paced(h, port, mgr);
+        call_function("dbg_quic_drop_session_input", p.session_id, True);
+        h.pace.push(cmd);
+        p.start = h.received.get(ClientTimeout);
+        # three windows pass while the data waits: the bound resets the stream
+        passTime(3000);
+        return p;
+    }
+
+    #! a handler whose stream the bound has reset is told by its next send, also after the connection has closed
+    #! (qore#9740)
+    testH3SendAfterReset() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_cleanup_every_pass)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit call_function("dbg_quic_release_stream_data");
+        call_function("dbg_quic_cleanup_every_pass", True);
+        on_exit call_function("dbg_quic_cleanup_every_pass", False);
+        HttpClientIo::HttpClientConnectionManager mgr = getH3Client();
+        on_exit delete mgr;
+
+        hash<auto> p = startH3Reset(h, srv.port, mgr, "stage");
+        on_exit call_function("dbg_quic_drop_session_input", p.session_id, False);
+        assertEq("staged", p.start, "the handler staged a write");
+        h.pace.push("try");
+        assertRegex("^QUIC-STREAM-CLOSED: .*: the stream is closed$", h.received.get(ClientTimeout).toString(),
+            "a send on the open connection after the reset is told that the stream is closed");
+        # the connection closes for its idle timeout while the handler runs
+        call_function("dbg_quic_advance_clock", 3600000);
+        assertTrue(call_function("dbg_quic_wait_session", p.session_id, "closed", ClientTimeout),
+            "the connection has closed");
+        # a pass of the I/O thread after the close
+        call_function("dbg_quic_advance_clock", 1);
+        call_function("dbg_quic_advance_clock", 1);
+        h.pace.push("try");
+        assertRegex("^QUIC-STREAM-CLOSED: .*: the QUIC connection is closed", h.received.get(ClientTimeout).toString(),
+            "a send after the connection has closed is told that the connection is closed");
+        h.pace.push("try-end");
+        assertEq(0, h.received.get(ClientTimeout), "the end of the closed stream is no error");
+        assertFalse(call_function("dbg_quic_wait_session", p.session_id, "unused", 0),
+            "the session is used while the handler runs");
+        h.pace.push("end");
+        assertEq({"sent": 1}, h.received.get(ClientTimeout), "the handler ends");
+        assertTrue(call_function("dbg_quic_wait_session", p.session_id, "unused", ClientTimeout),
+            "no handler uses the session");
+        call_function("dbg_quic_advance_clock", 1);
+        call_function("dbg_quic_advance_clock", 1);
+        assertTrue(call_function("dbg_quic_wait_session", p.session_id, "gone", ClientTimeout),
+            "the session has ended");
+    }
+
+    #! a send that was refused for a full buffer before the bound reset the stream, and that is made again while it
+    #! waits, ends with its own error (qore#9740)
+    testH3WaitingSendAfterReset() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_drop_session_input)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit call_function("dbg_quic_release_stream_data");
+        HttpClientIo::HttpClientConnectionManager mgr = getH3Client();
+        on_exit delete mgr;
+
+        hash<auto> p = startH3Reset(h, srv.port, mgr, "fill");
+        on_exit call_function("dbg_quic_drop_session_input", p.session_id, False);
+        assertEq((0, 1), p.start, "the first write is staged, and the second is refused");
+        for (int i = 0; i < 3; ++i) {
+            h.pace.push("try");
+            assertEq(1, h.received.get(ClientTimeout), "the refused send is refused again");
+        }
+        h.pace.push("wait");
+        assertEq(Type::Int, h.received.get(ClientTimeout).type(), "the handler waits");
+        assertEq(-1, h.received.get(ClientTimeout), "a wait for room on the stream is told that it has ended");
+        h.pace.push("wait-send");
+        assertRegex("^STREAM-SEND-TIMEOUT: ", h.received.get(ClientTimeout).toString(),
+            "the waiting send ends with its own error");
+        h.pace.push("end");
+        assertEq({"sent": 0}, h.received.get(ClientTimeout), "the handler ends");
+    }
+
+    #! the reset of the stream ends a wait for room that began before (qore#9740)
+    testH3ResetEndsWait() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_drop_session_input)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit call_function("dbg_quic_release_stream_data");
+        HttpClientIo::HttpClientConnectionManager mgr = getH3Client();
+        on_exit delete mgr;
+
+        hash<auto> p = startH3Paced(h, srv.port, mgr);
+        call_function("dbg_quic_drop_session_input", p.session_id, True);
+        on_exit call_function("dbg_quic_drop_session_input", p.session_id, False);
+        # the stream is reset while the handler waits, not before: the bound also counts the time that passes for real
+        call_function("dbg_quic_pause_bound_checks", p.session_id, True);
+        on_exit call_function("dbg_quic_pause_bound_checks", p.session_id, False);
+        h.pace.push("fill");
+        assertEq((0, 1), h.received.get(ClientTimeout), "the first write is staged, and the second is refused");
+        h.pace.push("wait");
+        assertTrue(call_function("dbg_wait_for_cancellable_wait", h.received.get(ClientTimeout),
+            ClientTimeout.durationMilliseconds()), "the handler waits");
+        call_function("dbg_quic_pause_bound_checks", p.session_id, False);
+        passTime(3000);
+        # the wait is not limited by the test's own guard: a wait that times out returns 1
+        assertEq(-1, h.received.get(ClientTimeout), "the wait is told that the stream has ended");
+        h.pace.push("end");
+        assertEq({"sent": 0}, h.received.get(ClientTimeout), "the handler ends");
+    }
+
+    #! the reset of the stream by the bound itself ends a wait for room (qore#9740)
+    /** Nothing else can end the wait: the client is a process that is stopped, so no datagram arrives that wakes the
+        operations of the server's socket, and the time that ends the stream passes on the real clock, as an advance of
+        the test clock wakes them too (dbg_quic_advance_clock()).
+    */
+    testH3ResetEndsWaitSilentClient() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_hold_stream_data)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit call_function("dbg_quic_release_stream_data");
+
+        string script = sprintf("%%modern
+%%prepend-module-path \"%s\"
+%%requires HttpClientIo
+
+HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+    \"protocol\": \"h3\",
+    \"accept_all_certs\": True,
+    \"request_timeout\": 60s,
+    \"connect_timeout\": 15s,
+});
+# the response does not end: the test ends the process
+mgr.request(\"https://127.0.0.1:%d\", \"GET\", \"/h3-paced\", {\"x-client-pid\": getpid().toString()});
+", normalize_dir(get_script_dir() + "/../../../../qlib"), srv.port);
+        TmpFile f(NOTHING, ".qr");
+        f.file.write(script);
+        f.file.sync();
+        Counter exited(1);
+        background sub () {
+            on_exit exited.dec();
+            system(sprintf("'%s' '%s'", TestInterpreter::qore_interpreter(), f.path));
+        }();
+        # the client's process is ended before the test returns
+        on_exit exited.waitForZero();
+        on_exit {
+            if (h.client_pid) {
+                kill(h.client_pid, SIGKILL);
+            }
+        }
+
+        auto session_id = h.received.get(ClientTimeout);
+        assertEq(Type::Int, session_id.type(), "the request arrived");
+        # the stream is reset while the handler waits, not before; the timer of the bound, which goes on while its
+        # checks are paused, then runs the check that resets it
+        call_function("dbg_quic_pause_bound_checks", session_id, True);
+        on_exit call_function("dbg_quic_pause_bound_checks", session_id, False);
+        h.pace.push("fill");
+        assertEq((0, 1), h.received.get(ClientTimeout), "the first write is staged, and the second is refused");
+        assertEq(0, kill(h.client_pid, SIGSTOP), "the client's process is stopped");
+        h.pace.push("wait");
+        int tid = h.received.get(ClientTimeout);
+        assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, ClientTimeout.durationMilliseconds()),
+            "the handler waits");
+        call_function("dbg_quic_pause_bound_checks", session_id, False);
+        # the wait is not limited by the test's own guard: a wait that times out returns 1
+        assertEq(-1, h.received.get(2 * ClientTimeout), "the wait is told that the stream has ended");
+        h.pace.push("end");
+        assertEq({"sent": 0}, h.received.get(ClientTimeout), "the handler ends");
     }
 
     #! an HTTP/3 direct write that the congestion window holds back, as when the client's packets (its

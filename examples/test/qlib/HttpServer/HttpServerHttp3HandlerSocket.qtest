@@ -431,25 +431,37 @@ list<string> sub run_race() {
 ";
 
         #! waits for the send buffer of a stream of a socket without the stream's connection, and of one that raises
-        #! another error with the same code
+        #! other errors with the same code: another text, and the same text without the ID of the session as its
+        #! argument and with the ID of another session
         const WaitSource = "
 class FailingSocket inherits Socket {
+    public {
+        string desc = \"\";
+        auto arg;
+    }
+
     int waitForQuicStreamDrain(int session_id, int stream_id, timeout timeout_ms = 5s) {
-        throw \"QUIC-ERROR\", \"another error\";
+        throw \"QUIC-ERROR\", desc, arg;
     }
 }
 
 list<auto> sub run_wait() {
     Http3HandlerSocket sock(new Socket(), 1, 0);
-    int rv = sock.waitForQuicStreamDrain(1, 0, 10ms);
-    Http3HandlerSocket failing(new FailingSocket(), 1, 0);
-    *string err;
-    try {
-        failing.waitForQuicStreamDrain(1, 0, 10ms);
-    } catch (hash<ExceptionInfo> ex) {
-        err = ex.err + \": \" + ex.desc;
+    list<auto> l();
+    l += sock.waitForQuicStreamDrain(1, 0, 10ms);
+    string gone = \"no QUIC session with id 1 on this socket\";
+    foreach hash<auto> e in ({\"desc\": \"another error\"}, {\"desc\": gone}, {\"desc\": gone, \"arg\": 11}) {
+        FailingSocket real();
+        real.desc = e.desc;
+        real.arg = e.arg;
+        Http3HandlerSocket failing(real, 1, 0);
+        try {
+            l += failing.waitForQuicStreamDrain(1, 0, 10ms);
+        } catch (hash<ExceptionInfo> ex) {
+            l += ex.err + \": \" + ex.desc;
+        }
     }
-    return (rv, err);
+    return l;
 }
 ";
 
@@ -790,7 +802,8 @@ list<auto> sub run_wait() {
         assertTrue(exists cls, "the class is found in the module");
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.parse("%modern\n" + cls + StateStub + WaitSource, "wait");
-        assertEq((-1, "QUIC-ERROR: another error"), p.callFunction("run_wait"));
+        string gone = "QUIC-ERROR: no QUIC session with id 1 on this socket";
+        assertEq((-1, "QUIC-ERROR: another error", gone, gone), p.callFunction("run_wait"));
     }
 
     #! A subclass of HttpListener cannot override the method that marks a QUIC listener, whose handlers would then
