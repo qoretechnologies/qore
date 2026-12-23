@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - thread cancellation and sandbox interrupts while a new connection is pooled and submitted to the I/O controller
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests what becomes of a new connection when the request that created it ends while the connection is pooled and
+    submitted to the I/O controller (qore#9806).
+
+    A cancellation of the calling thread that becomes pending just before is raised before the connection is
+    submitted: the connection is taken out of the pool and closed, and the next request creates a new one.  Before the
+    fix, the connection stayed in the pool, and the next request failed after the connect timeout.
+
+    An interrupt of a sandboxed caller that uses the manager of unrestricted code is raised after the connection was
+    submitted: it stays in the pool, and the next request uses it.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+
+%exec-class HttpClientPoolSubmitCancelTest
+
+#! Calls a hook of the test when a new connection is about to be pooled, and records what the manager creates and closes
+class PoolingHookManager inherits HttpClientConnectionManager {
+    public {
+        #! the connections created
+        list<HttpClientConnection> created = ();
+        #! the connections closed outside the pool
+        list<HttpClientConnection> closed = ();
+        #! called once at the next check of the limit that follows the creation of a connection
+        *code hook;
+    }
+
+    private {
+        #! the number of connections created when the hook was set
+        int created_before = 0;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    setHook(code hook) {
+        created_before = created.size();
+        self.hook = hook;
+    }
+
+    #! Returns True if the pool holds the connection
+    bool isPooled(HttpClientConnection conn) {
+        foreach string key in (keys pool) {
+            foreach HttpClientConnection pooled_conn in (pool{key}) {
+                if (pooled_conn === conn) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    private HttpClientConnection createConnection(hash<auto> url_info, string key, string protocol) {
+        HttpClientConnection conn = HttpClientConnectionManager::createConnection(url_info, key, protocol);
+        push created, conn;
+        return conn;
+    }
+
+    private closeOutsidePool(HttpClientConnection conn, string reason) {
+        push closed, conn;
+        HttpClientConnectionManager::closeOutsidePool(conn, reason);
+    }
+
+    private bool atConnectionLimitLocked(string key) {
+        bool rv = HttpClientConnectionManager::atConnectionLimitLocked(key);
+        if (hook && created.size() > created_before) {
+            code c = hook;
+            hook = NOTHING;
+            c();
+        }
+        return rv;
+    }
+}
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+public class HttpClientPoolSubmitCancelTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+    }
+
+    constructor() : Test("HttpClientIo: a request that ends while its connection is pooled", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("ok", new OkHandler());
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        server.waitForAsyncIo();
+
+        foreach bool async in ((False, True)) {
+            foreach bool busy in ((False, True)) {
+                string desc = sprintf("%s request, %s", async ? "an async" : "a synchronous",
+                    busy ? "a leased connection in the pool" : "an empty pool");
+                addTestCase("a cancelled thread: " + desc, \pendingTest(), (async, busy, False));
+                addTestCase("an interrupted sandbox: " + desc, \pendingTest(), (async, busy, True));
+            }
+        }
+
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Makes the cancellation of the calling thread pending; it is raised at the next cancellation point
+    private static cancelSelf() {
+        int tid = gettid();
+        defer_thread_cancel(sub () {
+            Queue done();
+            background sub () {
+                on_exit done.push(True);
+                cancel_thread(tid);
+            }();
+            done.get(30s);
+        });
+    }
+
+    private pendingTest(bool async, bool busy, bool sandboxed) {
+        PoolingHookManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "enable_http3": False,
+            "connect_timeout": 3000,
+            "request_timeout": 15000,
+        });
+        on_exit mgr.closeAll();
+        *HttpClientConnection leased = busy ? mgr.leaseConnection(url) : NOTHING;
+        on_exit if (leased) {
+            mgr.releaseConnection(leased);
+        }
+        int before = mgr.created.size();
+        assertEq(busy ? 1 : 0, before);
+
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        Program caller(PO_NEW_STYLE);
+        caller.setSandboxManager(sm);
+        caller.parse("auto sub run(code c) { return c(); }", "caller");
+
+        mgr.setHook(sub () {
+            if (sandboxed) {
+                sm.requestInterrupt();
+            } else {
+                HttpClientPoolSubmitCancelTest::cancelSelf();
+            }
+        });
+
+        Queue result();
+        background sub () {
+            code request = int sub () {
+                return async
+                    ? mgr.requestAsync(url, "GET", "/first").get(30s).status_code
+                    : mgr.request(url, "GET", "/first").status_code;
+            };
+            string res;
+            try {
+                res = string(sandboxed ? caller.callFunction("run", request) : request());
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                res = ex.err;
+            }
+            result.push(res);
+        }();
+        assertEq(sandboxed ? "PROGRAM-INTERRUPTED" : "THREAD-CANCELLED", result.get(60s));
+        sm.clearInterrupt();
+
+        assertEq(before + 1, mgr.created.size(), "the request created one connection");
+        HttpClientConnection conn = mgr.created[before];
+        assertEq(sandboxed, mgr.isPooled(conn), "the connection is in the pool");
+        assertEq(!sandboxed, conn.isClosed(), "the connection is closed");
+        assertEq(sandboxed ? 0 : 1, mgr.closed.size(), "the number of connections closed outside the pool");
+        if (!sandboxed) {
+            assertTrue(mgr.closed[0] === conn, "the new connection was closed");
+        }
+        if (leased) {
+            assertTrue(mgr.isPooled(leased), "the leased connection is still in the pool");
+        }
+
+        assertEq(200, mgr.request(url, "GET", "/second").status_code, "the next request");
+        assertEq(before + (sandboxed ? 1 : 2), mgr.created.size(), "the connections created after the next request");
+    }
+}

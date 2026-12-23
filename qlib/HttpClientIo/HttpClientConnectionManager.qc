@@ -1327,8 +1327,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         static *code owner_call = HttpClientConnectionManager::initOwnerCall();
 
         #! True if code that no sandbox governs created the manager: only then its steps run in @ref owner_call
-        /** What a sandboxed owner's manager makes belongs to that sandbox, as the manager itself does; this includes a
-            trusted (governed) sandbox, whose interrupts and limits apply as well
+        /** The steps of any other manager run as the code that uses it.  What the manager makes belongs to the sandbox
+            of its owner then as long as only that sandbox uses the manager; this includes a trusted (governed)
+            sandbox, whose interrupts and limits apply as well.  If the owner shares such a manager with another
+            sandbox, a connection belongs to the sandbox whose request opened it, and ends for both when that sandbox
+            is interrupted
         */
         bool host_owned = !SandboxManager::isSandboxed();
 
@@ -1628,7 +1631,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         network and filesystem policy (see @ref owner_call; qore#9806).  The step completes once it has begun: an
         interrupt, a cancellation or a limit of the caller is raised after it.  A step must therefore not wait, and
         must not keep anything that the caller gave the manager other than plain data.  The arguments are evaluated by
-        the caller.
+        the caller; the options of the manager are read in the step.
 
         The connections, their submission, the pool and the watches of the races must be made here: requests of other
         callers fail otherwise.  The other objects (the notifiers, the waiters for a slot, the authenticators, the
@@ -1641,11 +1644,21 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @return the result of the step
     */
     private:internal auto ownerStep(string step, *softlist<auto> args) {
-        # the call is needed only if a sandbox governs the calling code, also a trusted (governed) one
-        if (host_owned && owner_call && SandboxManager::isSandboxed()) {
+        if (needsOwnerCall()) {
             return defer_thread_cancel(owner_call, self, step, args);
         }
         return runStep(step, args);
+    }
+
+    #! Returns True if a step of @ref ownerStep() must run in @ref owner_call for the calling code
+    /** The steps that create, pool and submit a connection are called directly if not, without the list of their
+        arguments.
+
+        @return @ref True if the manager is the host's and a sandbox governs the calling code, also a trusted
+        (governed) one
+    */
+    private:internal bool needsOwnerCall() {
+        return host_owned && owner_call && SandboxManager::isSandboxed();
     }
 
     #! Creates the call for the steps of a race of protocols that run after the call of the request that starts it
@@ -1683,21 +1696,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     private:internal auto runStep(string step, *list<auto> args) {
         switch (step) {
-            case "h1-connection": {
-                HttpClientCallerExemption exemption(owner_pgm_id);
-                return new Http1ClientConnection(args[0], args[1], args[2], args[3], args[4], args[5], args[6],
-                    args[7], args[8], args[9], args[10], args[11], args[12]);
-            }
-            case "h2-connection": {
-                HttpClientCallerExemption exemption(owner_pgm_id);
-                return new Http2ClientConnection(args[0], args[1], args[2], args[3], args[4], args[5], args[6],
-                    args[7], args[8], args[9], args[10], args[11], args[12], args[13]);
-            }
-            case "h3-connection": {
-                HttpClientCallerExemption exemption(owner_pgm_id);
-                return new Http3ClientConnection(args[0], args[1], args[2], args[3], args[4], args[5], args[6],
-                    args[7], args[8], args[9], args[10], args[11], args[12], args[13]);
-            }
+            case "h1-connection":
+                return makeHttp1Connection(args[0], args[1], args[2]);
+            case "h2-connection":
+                return makeHttp2Connection(args[0], args[1], args[2], args[3]);
+            case "h3-connection":
+                return makeHttp3Connection(args[0], args[1], args[2]);
             case "submit":
                 return submitConnectionToControllerIntern(args[0], args[1], args[2]);
             case "pool":
@@ -5939,8 +5943,8 @@ printf("%d connection(s) migrated\n", migrated);
             grantSingleSlotsLocked(key);
         }
         if (!atConnectionLimitLocked(key)) {
-            pooled = True;
-            ownerStep("pool", (key, conn));
+            # if this fails, the connection is not in the pool, and the caller closes it
+            pooled = poolConnectionLocked(key, conn);
 
             # Reserve a stream slot for the creator thread under the same lock
             # so the pool-scan path (holding only the read lock) cannot grab the
@@ -5970,6 +5974,41 @@ printf("%d connection(s) migrated\n", migrated);
         return False;
     }
 
+    #! Adds a new connection to the pool and submits it as the manager's own code, under the pool's lock
+    /** If this fails, for example because the cancellation of the thread is pending, the connection is taken out of the
+        pool again: a connection that was not submitted would let the next request wait for its connect timeout.  No
+        other request can have taken it, as the pool's lock is held.  The cancellation is deferred for this, as the
+        pending one would be raised again before the connection is taken out.
+
+        @return always @ref True; the caller of a call that fails must close the connection
+    */
+    private:internal bool poolConnectionLocked(string key, HttpClientConnection conn) {
+        on_error {
+            defer_thread_cancel(\takeFromPoolLocked(), key, conn);
+        }
+        if (needsOwnerCall()) {
+            ownerStep("pool", (key, conn));
+        } else {
+            addToPoolLocked(key, conn);
+        }
+        return True;
+    }
+
+    #! Takes a connection out of the pool, if it is there, under the pool's lock
+    private:internal takeFromPoolLocked(string key, HttpClientConnection conn) {
+        list<HttpClientConnection> keep = ();
+        foreach HttpClientConnection pooled_conn in (pool{key}) {
+            if (pooled_conn !== conn) {
+                push keep, pooled_conn;
+            }
+        }
+        if (keep) {
+            pool{key} = keep;
+        } else {
+            remove pool{key};
+        }
+    }
+
     #! Adds a new connection to the pool and submits it, under the pool's lock; a step of @ref ownerStep()
     /** In one step, so that an interrupt of the caller cannot leave a connection in the pool that was not submitted
         (qore#9806)
@@ -5980,6 +6019,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
         push pool{key}, conn;
         conn.setControllerRef(controller);
+        # no other step begins here: no sandbox governs the code of a step that runs as the owner's
         submitConnectionToController(key, conn);
     }
 
@@ -6342,44 +6382,82 @@ printf("%d connection(s) migrated\n", migrated);
             "bound_tls_key": exists origin_tls_credentials.key};
     }
 
-    #! Internal: creates an HTTP/1.1 connection with the exemption of the manager's own creations (qore#6981)
-    /** The caller evaluates everything that the connection is given (such as the proxy authorization, which can run
-        code of the manager's creator), so no other code runs while the exemption is held; see
-        HttpClientCallerExemption.  The connection belongs to the owner of the manager, whoever's request needs it
-        (see @ref ownerStep(); qore#9806)
+    #! Internal: creates an HTTP/1.1 connection for a request, which belongs to the owner of the manager
+    /** The caller evaluates everything that can run code of the manager's creator, such as the proxy authorization, so
+        that no such code runs in the step.  The connection belongs to the owner of the manager, whoever's request
+        needs it (see @ref ownerStep(); qore#9806)
     */
     private:internal Http1ClientConnection newHttp1Connection(hash<auto> url_info, *hash<auto> proxy_info) {
         hash<auto> target = getTlsTarget(url_info);
         checkConnectionCreation(url_info, proxy_info);
-        return ownerStep("h1-connection", (target, opts.connect_timeout, logger, 1,
-            getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info), proxy_info,
-            getConnectionClientCert(url_info), getConnectionClientKey(url_info), opts.ssl_ca_file, opts.ssl_ca_path,
-            opts.ssl_trust_store, getConnectionPinnedCert(url_info)));
+        return needsOwnerCall() ? ownerStep("h1-connection", (target, url_info, proxy_info))
+            : makeHttp1Connection(target, url_info, proxy_info);
     }
 
-    #! Internal: creates an HTTP/2 connection with the exemption of the manager's own creations (qore#6981)
-    /** See newHttp1Connection()
-    */
+    #! Internal: creates an HTTP/2 connection for a request; see newHttp1Connection()
     private:internal Http2ClientConnection newHttp2Connection(hash<auto> url_info, *hash<auto> proxy_info,
             bool offer_http11) {
         hash<auto> target = getTlsTarget(url_info);
         checkConnectionCreation(url_info, proxy_info);
-        return ownerStep("h2-connection", (target, opts.connect_timeout, logger,
-            opts.max_streams_per_connection, getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info),
-            proxy_info, getConnectionClientCert(url_info), getConnectionClientKey(url_info), opts.ssl_ca_file,
-            opts.ssl_ca_path, opts.ssl_trust_store, offer_http11, getConnectionPinnedCert(url_info)));
+        return needsOwnerCall() ? ownerStep("h2-connection", (target, url_info, proxy_info, offer_http11))
+            : makeHttp2Connection(target, url_info, proxy_info, offer_http11);
     }
 
-    #! Internal: creates an HTTP/3 connection with the exemption of the manager's own creations (qore#6981)
-    /** See newHttp1Connection()
-    */
+    #! Internal: creates an HTTP/3 connection for a request; see newHttp1Connection()
     private:internal Http3ClientConnection newHttp3Connection(hash<auto> url_info, *list<int> avoid_families) {
         hash<auto> target = getTlsTarget(url_info);
         checkConnectionCreation(url_info);
-        return ownerStep("h3-connection", (target, opts.connect_timeout, logger,
-            opts.max_streams_per_connection, getConnectionVerifyMode(url_info), getConnectionAcceptAll(url_info),
-            getConnectionClientCert(url_info), getConnectionClientKey(url_info), opts.ssl_ca_file, opts.ssl_ca_path,
-            opts.ssl_trust_store, NOTHING, avoid_families, getConnectionPinnedCert(url_info)));
+        return needsOwnerCall() ? ownerStep("h3-connection", (target, url_info, avoid_families))
+            : makeHttp3Connection(target, url_info, avoid_families);
+    }
+
+    #! Internal: creates an HTTP/1.1 connection with the exemption of the manager's own creations (qore#6981)
+    /** Called by newHttp1Connection(), which makes the checks, directly or as a step of @ref ownerStep().  The TLS
+        options of the connection are read by methods before the exemption is held, so that no other code runs with it;
+        see HttpClientCallerExemption
+    */
+    private:internal Http1ClientConnection makeHttp1Connection(hash<auto> target, hash<auto> url_info,
+            *hash<auto> proxy_info) {
+        *int verify_mode = getConnectionVerifyMode(url_info);
+        bool accept_all = getConnectionAcceptAll(url_info);
+        *SSLCertificate cert = getConnectionClientCert(url_info);
+        *SSLPrivateKey key = getConnectionClientKey(url_info);
+        *SSLCertificate pinned_cert = getConnectionPinnedCert(url_info);
+        HttpClientCallerExemption exemption(owner_pgm_id);
+        return new Http1ClientConnection(target, opts.connect_timeout, logger, 1, verify_mode, accept_all, proxy_info,
+            cert, key, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, pinned_cert);
+    }
+
+    #! Internal: creates an HTTP/2 connection with the exemption of the manager's own creations (qore#6981)
+    /** See makeHttp1Connection()
+    */
+    private:internal Http2ClientConnection makeHttp2Connection(hash<auto> target, hash<auto> url_info,
+            *hash<auto> proxy_info, bool offer_http11) {
+        *int verify_mode = getConnectionVerifyMode(url_info);
+        bool accept_all = getConnectionAcceptAll(url_info);
+        *SSLCertificate cert = getConnectionClientCert(url_info);
+        *SSLPrivateKey key = getConnectionClientKey(url_info);
+        *SSLCertificate pinned_cert = getConnectionPinnedCert(url_info);
+        HttpClientCallerExemption exemption(owner_pgm_id);
+        return new Http2ClientConnection(target, opts.connect_timeout, logger, opts.max_streams_per_connection,
+            verify_mode, accept_all, proxy_info, cert, key, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store,
+            offer_http11, pinned_cert);
+    }
+
+    #! Internal: creates an HTTP/3 connection with the exemption of the manager's own creations (qore#6981)
+    /** See makeHttp1Connection()
+    */
+    private:internal Http3ClientConnection makeHttp3Connection(hash<auto> target, hash<auto> url_info,
+            *list<int> avoid_families) {
+        *int verify_mode = getConnectionVerifyMode(url_info);
+        bool accept_all = getConnectionAcceptAll(url_info);
+        *SSLCertificate cert = getConnectionClientCert(url_info);
+        *SSLPrivateKey key = getConnectionClientKey(url_info);
+        *SSLCertificate pinned_cert = getConnectionPinnedCert(url_info);
+        HttpClientCallerExemption exemption(owner_pgm_id);
+        return new Http3ClientConnection(target, opts.connect_timeout, logger, opts.max_streams_per_connection,
+            verify_mode, accept_all, cert, key, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, NOTHING,
+            avoid_families, pinned_cert);
     }
 
     #! Internal: creates a connection for an explicitly selected or cached protocol
@@ -8169,8 +8247,8 @@ printf("%d connection(s) migrated\n", migrated);
                 "(max_connections_per_host %d)", http_client_msg_key(key), opts.max_connections_per_host);
             pooled_conn = takeAtLimitForAsyncLocked(key);
             if (!pooled_conn) {
-                pooled = True;
-                ownerStep("pool", (key, new_conn));
+                # if this fails, the connection is not in the pool, and is closed above
+                pooled = poolConnectionLocked(key, new_conn);
                 # Reserve+release under the same lock so the pool-scan path can't
                 # grab the sole slot mid-insert (mirrors the sync tail); released
                 # immediately because the async caller holds no StreamHandle —
@@ -9358,7 +9436,11 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private submitConnectionToController(string key, HttpClientConnection conn,
             bool initial = True) {
-        ownerStep("submit", (key, conn, initial));
+        if (needsOwnerCall()) {
+            ownerStep("submit", (key, conn, initial));
+        } else {
+            submitConnectionToControllerIntern(key, conn, initial);
+        }
     }
 
     #! Internal: submits a connection to the controller as the manager's own code; see submitConnectionToController()
