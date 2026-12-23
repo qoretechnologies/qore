@@ -127,7 +127,6 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     private {
         #! The output file path, if any
         *string path;
-        *code<OutputStreamWrapper()> opener;
 
         #! The output stream, if any
         *Qore::OutputStream output_stream;
@@ -145,6 +144,17 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         bool committed = False;
     }
 
+    private:internal {
+        #! Opens the location of the \c path option with the access of the code that created the provider
+        /** A provider that was deserialized has none, and it is not used if a derived class has changed the path:
+            the code that writes opens the location then
+        */
+        transient *code<OutputStreamWrapper()> opener;
+
+        #! The path that @ref opener opens
+        transient *string prepared_path;
+    }
+
     #! Creates the provider from constructor options
     /** @param options provider options as a generic hash
 
@@ -159,6 +169,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
             }
             path = copts.path;
             opener = FileLocationHandler::prepareOutputStreamForLocation(path);
+            prepared_path = path;
         } else if (copts.stream) {
             output_stream = copts.stream;
         }
@@ -211,7 +222,9 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     commit() {
         binary json_data = getJsonData();
         if (exists path) {
-            ProviderOutputStream::writeAll(opener(), json_data);
+            # the destructor does not send complete data again, also if the receiver answers with an error
+            ProviderOutputStream::writeAll(prepared_path == path ? opener()
+                : FileLocationHandler::getOutputStreamForLocation(path), json_data, sub () { committed = True; });
         } else if (exists output_stream) {
             output_stream.write(json_data);
             output_stream.close();

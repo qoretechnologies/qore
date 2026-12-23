@@ -94,6 +94,9 @@ string sub moveLink(string root, string name, hash<auto> rec) {
         addTestCase("different threads", \threadTest());
         addTestCase("refused and later records", \recordTest());
         addTestCase("failed outputs", \failedOutputTest());
+        addTestCase("derived classes", \derivedClassTest());
+        addTestCase("providers can be serialized", \serializationTest());
+        addTestCase("complete data that the receiver refuses are not sent again", \refusedDataTest());
         set_return_value(main());
     }
 
@@ -572,6 +575,272 @@ string sub moveLink(string root, string name, hash<auto> rec) {
         }
     }
 
+    #! A provider that has no open output can be serialized, also in a hash or list, before and after the first record
+    /** The CSV, fixed-length and EDIFACT providers have an output object, which cannot be serialized
+    */
+    serializationTest() {
+        TmpDir dir("output-serialization-");
+        foreach string name in ("json", "yaml", "hl7") {
+            foreach int count in (0, 1) {
+                foreach string container in ("none", "hash", "list") {
+                    string label = sprintf("%s %d %s", name, count, container);
+                    string path = dir.path + "/" + name;
+                    seed(path);
+                    AbstractDataProvider p = name == "hl7" ? new Hl7v2WriteDataProvider({"path": path})
+                        : provider(name, path);
+                    hash<auto> rec = name == "hl7" ? {"tag": "PID", "fields": ("first",)} : {"a": "first"};
+                    if (count && name != "hl7") {
+                        p.createRecord(rec);
+                    }
+                    auto data = container == "hash" ? {"p": p} : container == "list" ? (p,) : p;
+                    data = Serializable::deserialize(Serializable::serialize(data));
+                    AbstractDataProvider q = container == "hash" ? data.p : container == "list" ? data[0] : data;
+                    assertEq("original", ReadOnlyFile::readTextFile(path), label);
+                    q.createRecord(rec);
+                    q.finishCreate();
+                    # the original writes the same data
+                    string written = ReadOnlyFile::readTextFile(path);
+                    p.createRecord(rec);
+                    p.finishCreate();
+                    assertEq(ReadOnlyFile::readTextFile(path), written, label);
+                    assertNeq("original", written, label);
+                    assertEq(name == "hl7" ? 1 : count + 1, (written =~ x/(first)/g).size(), label);
+                }
+            }
+        }
+    }
+
+    #! The error of the receiver is raised, and dropping the provider does not send the complete data once more
+    /** Without a new call, the receiver gets the data once; a new call sends them again, as the caller asks for it
+    */
+    refusedDataTest() {
+        TestHandler handler();
+        FileLocationHandler::registerHandler("providerrefused", handler);
+        const string Location = "providerrefused://x";
+        handler.io_error = <ExceptionInfo>{"err": "TEST-ERROR", "desc": "refused"};
+        foreach string name in ("json", "yaml", "csv", "fixed") {
+            foreach string call in (name =~ /json|yaml/ ? ("finishCreate", "commit") : ("finishCreate",)) {
+                string label = name + " " + call;
+                TestStream stream();
+                handler.streams = (stream, new TestStream(), new TestStream());
+                handler.opened = 0;
+                AbstractDataProvider p = provider(name, Location);
+                p.createRecord(record(name, ""));
+                assertThrows("TEST-ERROR", "refused", sub () { call_object_method(p, call); }, NOTHING, label);
+                assertEq((1, 1), (handler.opened, stream.closes), label);
+                delete p;
+                assertEq(1, handler.opened, label);
+            }
+        }
+        # a repeated call
+        handler.streams = (new TestStream(), new TestStream(), new TestStream());
+        handler.opened = 0;
+        JsonFileWriteDataProvider p({"path": Location});
+        p.createRecord({"a": "x"});
+        assertThrows("TEST-ERROR", "refused", \p.commit());
+        remove handler.io_error;
+        p.commit();
+        delete p;
+        assertEq(2, handler.opened);
+    }
+
+    #! A class that inherits from a provider can have own members of any name, and can use and change inherited ones
+    derivedClassTest() {
+        TmpDir dir("output-derived-");
+        string path = dir.path + "/file";
+        hash<auto> classes = {
+            "CsvWriteDataProvider": ("csv", ("literal_path", "path_output", "path_writer"), NOTHING),
+            "FixedLengthWriteDataProvider": ("fixed", ("output", "output_writer", "file_name"), NOTHING),
+            "EdifactWriteDataProvider": ("edi", ("output", "output_writer"), NOTHING),
+            "JsonFileWriteDataProvider": ("json", ("opener", "prepared_path"), "path"),
+            "YamlDocumentWriteDataProvider": ("yaml", ("opener", "prepared_path"), "opts.path"),
+            "Hl7v2WriteDataProvider": ("hl7", ("output_path", "prepared_path"), "path"),
+        };
+        foreach hash<auto> i in (classes.pairIterator()) {
+            (string name, list<string> members, *string inherited) = i.value;
+            hash<auto> opts = {"path": path}
+                + (name == "csv" ? {"headers": ("a",)} : name == "fixed" ? {"spec": Spec} : {});
+            hash<auto> rec = name == "hl7" ? {"tag": "PID", "fields": ("x",)} : record(name, path);
+            foreach string access in ("private", "public", "private:internal") {
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+%%requires EdifactUtil
+%%requires JsonFileDataProvider
+%%requires YamlDocumentDataProvider
+%%requires Hl7v2Util
+class Derived inherits %s {
+    %s {
+%s
+    }
+    constructor(hash<auto> opts) : %s(opts) {
+        %s
+    }
+}
+int sub test(hash<auto> opts, hash<auto> rec) {
+    Derived d(opts);
+    d.createRecord(rec);
+    d.finishCreate();
+    return hstat(opts.path).size;
+}", i.key, access, (map sprintf("        *int %s;", $1), members).join("\n"), i.key,
+                    (map $1 + " = 1;", members).join(" ")), name);
+                assertGt(0, p.callFunction("test", opts, rec), name + " " + access);
+            }
+            if (inherited) {
+                # the path that a derived class sets is the one written to
+                seed(path);
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("
+%%requires JsonFileDataProvider
+%%requires YamlDocumentDataProvider
+%%requires Hl7v2Util
+class Derived inherits %s {
+    constructor(hash<auto> opts, string path) : %s(opts) {
+        self.%s = path;
+    }
+}
+sub test(hash<auto> opts, string path, hash<auto> rec) {
+    Derived d(opts, path);
+    d.createRecord(rec);
+    d.finishCreate();
+}", i.key, i.key, inherited), name);
+                p.callFunction("test", opts, path + "-other", rec);
+                assertEq("original", ReadOnlyFile::readTextFile(path), name);
+                assertRegex("x", ReadOnlyFile::readTextFile(path + "-other"), name);
+                unlink(path + "-other");
+            }
+        }
+        # a derived class with a writer of its own for the same file: the provider does not empty the file after it
+        foreach list<string> i in (
+            ("csv", "CsvWriteDataProvider(path, {'headers': ('a',)})",
+                "writer = new CsvFileWriter(path, {'headers': ('a',)})"),
+            ("csv", "CsvWriteDataProvider({'path': path, 'headers': ('a',)})",
+                "writer = new CsvFileWriter(path, {'headers': ('a',)})"),
+            ("fixed", "FixedLengthWriteDataProvider(path, Spec, {'file_flags': O_TRUNC})",
+                "writer = new FixedLengthFileWriter(path, Spec)"),
+            ("fixed", "FixedLengthWriteDataProvider({'path': path, 'spec': Spec})",
+                "writer = new FixedLengthFileWriter(path, Spec)"),
+            ("edi", "EdifactWriteDataProvider(path)", "m_writer = new EdifactFileWriter(path)"),
+        ) {
+            unlink(path);
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+%%requires EdifactUtil
+const Spec = {'r': {'a': {'length': 1, 'type': 'string'}}};
+class Derived inherits %s {
+    constructor(string path) : %s {
+        %s;
+    }
+}
+sub test(string path, list<auto> records) {
+    Derived d(path);
+    map d.createRecord($1), records;
+    d.finishCreate();
+}", i[1].split("(")[0], i[1], i[2]), i[1]);
+            p.callFunction("test", path, (record(i[0], path), record(i[0], path)));
+            assertEq(2, (ReadOnlyFile::readTextFile(path) =~ x/(x)/g).size(), i[1]);
+        }
+        # records that a derived class writes with the inherited writer are in the file also without finishCreate()
+        foreach list<string> i in (
+            ("CsvWriteDataProvider(path, {'headers': ('a',)})", "writer.writeLine({'a': 'x'})", "a\nx\n"),
+            ("CsvWriteDataProvider({'path': path, 'headers': ('a',)})", "writer.writeLine({'a': 'x'})", "a\nx\n"),
+            ("FixedLengthWriteDataProvider({'path': path, 'spec': {'r': {'a': {'length': 1, 'type': 'string'}}}})",
+                "writer.write({'type': 'r', 'record': {'a': 'x'}})", "x\n"),
+            ("EdifactWriteDataProvider(path)", "m_writer.writeSegment('UNH', ('x',))", "UNH+x'"),
+        ) {
+            seed(path);
+            Program p(PO_NEW_STYLE);
+            p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+%%requires EdifactUtil
+class Derived inherits %s {
+    constructor(string path) : %s {}
+    add() {
+        %s;
+    }
+}
+sub test(string path) {
+    Derived d(path);
+    d.add();
+}", i[0].split("(")[0], i[0], i[1]), i[0]);
+            p.callFunction("test", path);
+            assertEq(i[2], ReadOnlyFile::readTextFile(path), i[0]);
+        }
+        # a derived class sets its own writer after the first record: the location with this record is completed
+        {
+            TestHandler handler();
+            FileLocationHandler::registerHandler("providerderived", handler);
+            foreach list<string> i in (
+                ("csv", "CsvWriteDataProvider({'path': 'providerderived://x', 'headers': ('a',)})",
+                    "new CsvWriter(stream, {'headers': ('a',)})", "a\nx\n"),
+                ("fixed", "FixedLengthWriteDataProvider({'path': 'providerderived://x', 'spec': Spec})",
+                    "new FixedLengthWriter(stream, Spec)", "x\n"),
+            ) {
+                TestStream stream();
+                TestStream own();
+                handler.streams = (stream,);
+                Program p(PO_NEW_STYLE);
+                p.parse(sprintf("
+%%requires CsvUtil
+%%requires FixedLengthUtil
+const Spec = {'r': {'a': {'length': 1, 'type': 'string'}}};
+class Derived inherits %s {
+    constructor() : %s {}
+    set(OutputStream stream) {
+        writer = %s;
+    }
+}
+sub test(OutputStream stream, hash<auto> rec) {
+    Derived d();
+    d.createRecord(rec);
+    d.set(stream);
+    d.createRecord(rec);
+    d.finishCreate();
+}", i[1].split("(")[0], i[1], i[2]), i[0]);
+                p.callFunction("test", own, record(i[0], ""));
+                assertEq((i[3], 1), (stream.data, stream.closes), i[0]);
+                assertEq((i[3], 0), (own.data, own.closes), i[0]);
+            }
+        }
+        # a stream and a writer of a derived class: the stream is closed, and the file is left alone
+        {
+            seed(path);
+            TestStream stream();
+            Program p(PO_NEW_STYLE);
+            p.parse("
+%requires CsvUtil
+class Derived inherits CsvWriteDataProvider {
+    constructor(string path, OutputStream stream) : CsvWriteDataProvider({'path': path, 'headers': ('a',)}) {
+        location_stream = stream;
+        writer = new CsvWriter(stream, {'headers': ('a',)});
+    }
+}
+sub test(string path, OutputStream stream) {
+    Derived d(path, stream);
+    d.createRecord({'a': 'x'});
+    d.finishCreate();
+    d.finishCreate();
+}", "stream");
+            p.callFunction("test", path, stream);
+            assertEq(("a\nx\n", 1), (stream.data, stream.closes));
+            assertEq("original", ReadOnlyFile::readTextFile(path));
+        }
+        # the inherited members with the options and the path
+        Program p(PO_NEW_STYLE);
+        p.parse("
+%requires EdifactUtil
+class Derived inherits EdifactWriteDataProvider {
+    constructor(string path, hash<auto> opts) : EdifactWriteDataProvider(path, opts) {}
+    list<auto> get() { return (m_path, m_opts); }
+}
+auto sub test(string path) { Derived d(path, {'pretty_print': True}); return d.get(); }", "edifact");
+        assertEq((path, {"pretty_print": True}), p.callFunction("test", path));
+    }
+
     #! A failed output never looks complete
     failedOutputTest() {
         TestHandler handler();
@@ -701,6 +970,8 @@ class TestHandler inherits AbstractFileLocationHandler {
         list<auto> streams = ();
         int opened = 0;
         *code hook;
+        #! the error of the background output, such as the answer of a server
+        *hash<ExceptionInfo> io_error;
     }
 
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
@@ -709,7 +980,11 @@ class TestHandler inherits AbstractFileLocationHandler {
             hook();
         }
         auto stream = shift streams;
-        return new OutputStreamWrapper(stream instanceof Qore::OutputStream ? stream : stream(), new WaitGroup());
+        OutputStreamWrapper w(stream instanceof Qore::OutputStream ? stream : stream(), new WaitGroup());
+        if (io_error) {
+            w.setIoError(io_error);
+        }
+        return w;
     }
 
     private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {

@@ -154,7 +154,16 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
     private {
         #! the writer object
         FixedLengthAbstractWriter writer;
+    }
+
+    private:internal {
+        #! The output, if a path was given
         *ProviderOutputStream output;
+
+        #! The writer of the output; if a derived class has replaced the inherited one, an unused output is not opened
+        *FixedLengthAbstractWriter output_writer;
+
+        #! The path given as an argument, not with the \c path option
         *string file_name;
     }
 
@@ -170,7 +179,8 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
         check_creator_file_access("the path of a fixed-length write data provider");
         file_name = path;
         output = new ProviderOutputStream(path, O_WRONLY | O_CREAT | (opts.file_flags ?? 0), NOTHING);
-        writer = new FixedLengthProviderWriter(output, specs, opts);
+        writer = output_writer = new FixedLengthProviderWriter(output, specs, opts);
+        output.start();
     }
 
     #! Creates the FixedLengthWriteDataProvider with the output data stream where data will be writeen and an option hash
@@ -197,8 +207,9 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
                 error("CONSTRUCTOR-ERROR", "cannot provide both \"stream\" and \"path\" options; use either one or the other");
             }
             output = new ProviderOutputStream(copts.path);
-            writer = new FixedLengthProviderWriter(output, copts.spec,
+            writer = output_writer = new FixedLengthProviderWriter(output, copts.spec,
                 copts{FixedLengthWriteOptionList});
+            output.start();
             return;
         }
         if (copts.stream) {
@@ -221,16 +232,13 @@ public class FixedLengthWriteDataProvider inherits DataProvider::AbstractDataPro
         @return the data written to the data provider
     */
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
-        if (output) {
-            output.start();
-        }
         writer.write(rec);
         return rec;
     }
 
     #! Creates the output even if the result has no records
     private auto finishCreateImpl() {
-        if (output) {
+        if (output && (writer == output_writer || output.isOpened())) {
             # more records can follow, except after a location that is not a local file
             output.finish(True);
         }

@@ -338,10 +338,16 @@ public class ProviderOutputStream inherits Qore::OutputStream {
     }
 
     #! From now on, writing data opens the destination
-    /** Called before a record is written, so that a record that cannot be formatted does not open the destination
+    /** Called when the writer has been created and has written its headers. A record that cannot be formatted does not
+        open the destination, as nothing is written then
     */
     start() {
         started = True;
+    }
+
+    #! Returns @ref True if the destination has been opened, also if it is closed again
+    bool isOpened() {
+        return opened;
     }
 
     #! Writes bytes, keeping constructor output until start() or open()
@@ -431,10 +437,16 @@ public class ProviderOutputStream inherits Qore::OutputStream {
 
         @param os the output stream; it must not be used after this call
         @param data the data
+        @param completed called when the stream is closed, before the end of background output is waited for: the receiver
+        has the complete data then, also if this method raises an error of the background output, such as the answer of a
+        server
     */
-    static writeAll(OutputStreamWrapper os, binary data) {
+    static writeAll(OutputStreamWrapper os, binary data, *code completed) {
         ProviderOutputStream::writeTo(os, data);
         os.close();
+        if (completed) {
+            completed();
+        }
         os.waitForIo();
     }
 
