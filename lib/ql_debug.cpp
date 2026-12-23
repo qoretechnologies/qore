@@ -36858,7 +36858,8 @@ static QoreValue f_dbg_socket_has_async_io_owner(const QoreListNode* params, Run
     cancellation waits before it cancels the operations handed back to it, until the pause is ended; 4, a stopping I/O
     thread waits before its last command drain; 5, the caller of the cancellation waits after it has sent its commands;
     6, an I/O thread waits before it drains its commands; 7 and 8 do not pause, and record that stop() waits for a
-    cancellation in progress and that an idle I/O thread stays for a cancellation that waits for a step (qore#6703).  With @a pause
+    cancellation in progress and that an idle I/O thread stays for a cancellation that waits for a step (qore#6703);
+    9, an idle I/O thread waits right before its atomic autostop decision lock (qore#9851).  With @a pause
     false, the pause is ended (or cancelled if not taken yet), and the function returns True if a thread took it.
     A test must end the pauses that it requests (also when it fails), or the thread waits until the process exits.
 */
