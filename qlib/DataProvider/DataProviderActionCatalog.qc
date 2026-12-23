@@ -9434,7 +9434,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         module that starts each of its apps once, also when the app's connection scheme is looked up first, and that
         registers the app and then its actions.  An action that another thread registers meanwhile for the app can
         therefore be registered before the one with the same name that the app's initialization registers; if they
-        differ, the later one is refused.
+        differ, the later one is refused: the initialization stops there, is not run again, and is reported by
+        getInitializationFailures(), and a list of actions that it registers in one call is refused as a whole.
     */
     private:internal static initPendingForRegistration(string app) {
         if (!appcache{app}) {

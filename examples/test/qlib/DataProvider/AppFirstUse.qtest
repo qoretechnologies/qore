@@ -88,10 +88,11 @@ class DemandApp {
                     noted = True;
                     waiting.push(gettid());
                 }
-                cond.wait(m);
+                # checked before the wait: abandon() wakes only the threads that wait already
                 if (abandoned) {
                     throw "ABANDONED", "the wait for the start of the app was given up";
                 }
+                cond.wait(m);
             }
             if (started) {
                 return;
