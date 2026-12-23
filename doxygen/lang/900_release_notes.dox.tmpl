@@ -3793,6 +3793,8 @@
         @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
+      - @ref FilePoller::FilePoller::stop() "stop()" and @ref FilePoller::FilePoller::waitStop() "waitStop()"
+        report a polling thread that the starter discarded without running
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
@@ -3829,6 +3831,8 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - @ref FtpPoller::FtpPoller::stop() "stop()" and @ref FtpPoller::FtpPoller::waitStop() "waitStop()"
+        report a polling thread that the starter discarded without running
       - @ref FtpPoller::FtpPoller::updateOptions() "updateOptions()" and the \c updateConnectionObjects() method of the
         data providers raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object
         (see @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)

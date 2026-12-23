@@ -167,8 +167,24 @@ class ExtractionPipelineCloseTest inherits QUnit::Test {
         addTestCase("each batch is a run: a late request of a run does not stop the next one", \restartTest());
         addTestCase("a host's request before the extraction threads run: no extraction is made; the run waits for "
             "the threads", \requestBeforeThreadsRunTest());
+        addTestCase("a dropped thread ends its run and reports the error", \droppedThreadTest());
         set_return_value(main());
     }
+
+    droppedThreadTest() {
+        TestHost host();
+        code<int(code<nothing()>)> drop = int sub (code c) {
+            return -1;
+        };
+        GateLlmBackend backend(host);
+        ExtractionPipeline pipeline = makePipeline(host, backend, 2, drop);
+        assertThrows("THREAD-ERROR", "an extraction thread did not run", \pipeline.extractBatch(), (("t0", "t1"),));
+        pipeline.close();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size());
+    }
+
 
     private ExtractionPipeline makePipeline(TestHost host, GateLlmBackend backend, int parallel = 2,
             *code<int(code<nothing()>)> start_thread) {

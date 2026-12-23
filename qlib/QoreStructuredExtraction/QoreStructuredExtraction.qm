@@ -28,7 +28,7 @@
 
 %requires(reexport) QoreLlmUtils
 %requires json
-%requires ProducerClose
+%requires ProducerClose >= 1.1
 
 module QoreStructuredExtraction {
     version = "1.0.0";
@@ -114,5 +114,7 @@ ExtractionPipeline pipeline(llm, ExtractionSchema::NerSchema,
     @section qorestructuredextractionrelnotes QoreStructuredExtraction Module Release Notes
 
     @subsection qorestructuredextraction_1_0 QoreStructuredExtraction Module Version 1.0
+    - a parallel call reports an extraction worker discarded by the thread starter
+      (<a href="https://github.com/qoretechnologies/qore/issues/9807">issue 9807</a>)
     - initial release
 */
