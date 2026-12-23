@@ -633,14 +633,14 @@ class ProtobufTest inherits QUnit::Test {
         hash<auto> d1 = schema.decode("OneofMsg", data1);
         assertEq("test", d1.name, "oneof name preserved");
         assertEq("hello", d1.text, "oneof text set");
-        assertEq(0, d1.number, "oneof number is default when text is set");
+        assertEq({"name": "test", "text": "hello"}, d1, "only the member that is set is decoded: text");
 
         # Test setting number alternative
         binary data2 = schema.encode("OneofMsg", {"name": "test2", "number": 42});
         hash<auto> d2 = schema.decode("OneofMsg", data2);
         assertEq("test2", d2.name, "oneof name preserved");
         assertEq(42, d2.number, "oneof number set");
-        assertEq("", d2.text, "oneof text is default when number is set");
+        assertEq({"name": "test2", "number": 42}, d2, "only the member that is set is decoded: number");
 
         # Verify schema shows oneof metadata
         hash<auto> info = schema.messageSchema("OneofMsg");

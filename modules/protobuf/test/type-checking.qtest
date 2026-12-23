@@ -565,6 +565,7 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         assertTypeError(schema, "test.AllRepeated", {"r_string": ("a", 1)}, "test.AllRepeated", "r_string", "integer", "r_string int");
         assertTypeError(schema, "test.AllRepeated", {"r_bytes": (<01>, "bad")}, "test.AllRepeated", "r_bytes", "string", "r_bytes string");
         assertTypeError(schema, "test.AllRepeated", {"r_enum": (0, "COLOR_RED")}, "test.AllRepeated", "r_enum", "string", "r_enum string");
+        assertTypeError(schema, "test.AllRepeated", {"r_enum": (0, "1")}, "test.AllRepeated", "r_enum", "string", "r_enum numeric string");
         assertTypeError(schema, "test.AllRepeated", {"r_msg": ({"cents": 1}, "bad")}, "test.AllRepeated", "r_msg", "string", "r_msg non-hash");
         assertTypeError(schema, "test.AllRepeated", {"r_msg": (NOTHING,)}, "test.AllRepeated", "r_msg", "nothing", "r_msg nothing");
         assertTypeError(schema, "test.AllRepeated", {"r_msg": ({"cents": "bad"},)}, "test.Inner", "cents", "string", "r_msg nested field");
@@ -615,6 +616,7 @@ class ProtobufTypeCheckingTest inherits QUnit::Test {
         assertTypeError(schema, "test.AllMaps", {"m_str_string": {"k": 1}}, "test.AllMaps", "m_str_string", "integer", "map string val int");
         assertTypeError(schema, "test.AllMaps", {"m_str_bytes": {"k": "raw"}}, "test.AllMaps", "m_str_bytes", "string", "map bytes val string");
         assertTypeError(schema, "test.AllMaps", {"m_str_enum": {"k": "RED"}}, "test.AllMaps", "m_str_enum", "string", "map enum val string");
+        assertTypeError(schema, "test.AllMaps", {"m_str_enum": {"k": "1"}}, "test.AllMaps", "m_str_enum", "string", "map enum val numeric string");
         assertTypeError(schema, "test.AllMaps", {"m_str_msg": {"k": "not-hash"}}, "test.AllMaps", "m_str_msg", "string", "map msg val non-hash");
         assertTypeError(schema, "test.AllMaps", {"m_str_msg": {"k": NOTHING}}, "test.AllMaps", "m_str_msg", "nothing", "map msg val nothing");
         assertTypeError(schema, "test.AllMaps", {"m_str_msg": {"k": NULL}}, "test.AllMaps", "m_str_msg", "NULL", "map msg val NULL");

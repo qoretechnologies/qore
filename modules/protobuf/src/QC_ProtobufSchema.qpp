@@ -326,7 +326,7 @@ list<string> ProtobufSchema::messageTypes() {
 //! Returns a default (zero-valued) message as a Qore hash
 /** @param type the fully-qualified message type name
     @return a hash with all fields set to their default values; message fields have no value (see
-    @ref protobufnesting)
+    @ref protobufnesting), and the members of a oneof are not included, as none is set (see @ref protobufexoneof)
 
     @throw PROTOBUF-TYPE-ERROR if the message type is not found, or if \a type contains a NUL character
 
@@ -353,7 +353,7 @@ hash<auto> ProtobufSchema::defaultMessage(string type) {
 
     @throw PROTOBUF-TYPE-ERROR if the message type is not found, if \a type contains a NUL character, or if a field
     value, repeated element, map key, or map value cannot be converted to the field's protobuf type without loss
-    @throw PROTOBUF-FIELD-ERROR if a hash key doesn't match a field
+    @throw PROTOBUF-FIELD-ERROR if a hash key doesn't match a field, or two members of the same oneof have a value
     @throw PROTOBUF-ENCODE-ERROR if serialization fails
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
     @ref protobufnesting)
@@ -376,8 +376,9 @@ binary ProtobufSchema::encode(string type, hash<auto> data) {
 /** @param type the fully-qualified message type name
     @param data the protobuf-encoded binary data
 
-    @return the decoded message as a hash; extension fields that are set are given with their full names in square
-    brackets (see @ref protobufextensions)
+    @return the decoded message as a hash; of the members of a oneof, only the one that is set is included (see
+    @ref protobufexoneof); extension fields that are set are given with their full names in square brackets (see
+    @ref protobufextensions)
 
     @throw PROTOBUF-TYPE-ERROR if the message type is not found, or if \a type contains a NUL character
     @throw PROTOBUF-DECODE-ERROR if parsing fails, or a string map key in the message contains a NUL character,
@@ -410,6 +411,7 @@ hash<auto> ProtobufSchema::decode(string type, binary data) {
 
     @throw PROTOBUF-TYPE-ERROR if the message type is not found, if \a type contains a NUL character, or if a field
     value, repeated element, map key, or map value cannot be converted to the field's protobuf type without loss
+    @throw PROTOBUF-FIELD-ERROR if a hash key doesn't match a field, or two members of the same oneof have a value
     @throw PROTOBUF-JSON-ERROR if JSON conversion fails, or an extension field is set and the module was built with a
     protobuf version before v22 (see @ref protobufextensions)
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
@@ -433,7 +435,8 @@ string ProtobufSchema::toJson(string type, hash<auto> data) {
 /** @param type the fully-qualified message type name
     @param json the JSON string to parse
 
-    @return the parsed message as a hash
+    @return the parsed message as a hash; of the members of a oneof, only the one that is set is included (see
+    @ref protobufexoneof)
 
     @throw PROTOBUF-TYPE-ERROR if the message type is not found, or if \a type contains a NUL character
     @throw PROTOBUF-JSON-ERROR if JSON parsing fails
