@@ -170,9 +170,9 @@ public class PineconeRestClientTest inherits QUnit::Test {
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "evil.example?a.pinecone.io");
         assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain",
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "https://evil.example?a.pinecone.io");
-        assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain",
+        assertThrows("VECTOR-STORE-ERROR", "not a valid DNS host name",
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "evil.example#a.pinecone.io");
-        assertThrows("VECTOR-STORE-ERROR", "not .* or a subdomain",
+        assertThrows("VECTOR-STORE-ERROR", "not a valid DNS host name",
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "https://evil.example#a.pinecone.io");
         assertThrows("VECTOR-STORE-ERROR", "not a usable host or URL",
             \QoreRagUtils::PineconeVectorStore::checkIndexHost(), "evil.example\\a.pinecone.io");

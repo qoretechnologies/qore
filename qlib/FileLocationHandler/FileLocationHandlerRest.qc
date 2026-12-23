@@ -488,7 +488,11 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
         }
         # the request path is everything after the authority, including any query; the origin, the path and the user
         # information come from one reading of the URL (qore#8827)
-        hash<HttpUrlReading> r = get_http_url_reading(url);
+        *hash<HttpUrlReading> r = get_http_url_reading(url);
+        if (!r) {
+            throw "LOCATION-ERROR", sprintf("REST location %y has no host",
+                AbstractFileLocationHandler::removeUserInfo(url));
+        }
         string path = HttpIoSupport::encodeRequestTarget(r.target);
         hash<auto> client_opts = opts - ("method", "error_passthru", "encoding_errors") + {
             "url": r.userinfo_origin,

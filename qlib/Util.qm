@@ -3386,7 +3386,11 @@ public hashdecl HttpUrlReading {
 
     @param url an absolute URL with a host
 
-    @return the origin, the target and the user information of the URL, or @ref nothing if the reading has no host
+    @return the origin, the target and the user information of the URL, or @ref nothing if the reading has no host;
+    a host that starts with \c "#" or \c "?" is no host, and a host with a \c "#" or \c "?" after its first
+    character, which the compatibility reading gives for a URL without a port, a path or a query
+    (ex: \c "h#f" for <tt>http://h#f</tt>), is the text before it as in the strict reading, if that reading has the same
+    user information
 
     @note the host of the origin keeps its spelling in the URL and no default port is added: two origins must not be
     compared as text; compare the scheme and the host in lower case and the effective port from the \c info member
@@ -3404,6 +3408,29 @@ public hashdecl HttpUrlReading {
 */
 public *hash<HttpUrlReading> sub get_http_url_reading(string url) {
     hash<UrlInfo> info = parse_url(url);
+    # a URL with no path, query or port can have the fragment or the query in the host of its compatibility reading
+    # (ex: "h#f" for "http://h#f"): the URL has no host if the host starts with it, otherwise the host is the text
+    # before it as in the strict reading, if that reading has the same user information
+    if (*string h = info.host) {
+        int i = h.find("#");
+        int q = h.find("?");
+        if (q >= 0 && (i < 0 || q < i)) {
+            i = q;
+        }
+        if (!i) {
+            return;
+        }
+        if (i > 0) {
+            try {
+                hash<UrlInfo> strict = parse_url(url, QURL_MODE_STRICT);
+                if (strict.host === h.substr(0, i) && strict.username === info.username
+                        && strict.password === info.password) {
+                    info = strict;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
     if (!info.host.val()) {
         return;
     }

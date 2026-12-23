@@ -7993,7 +7993,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645); a host that can hold
             # credentials is masked, as the compatibility reading can take text of the user information for it
             # (qore#8827)
-            string hostport = format_url_host(get_masked_host(url_info.host));
+            string host = get_masked_host(url_info.host);
+            # a UNIX socket path is written as a "socket=" host, as in the URL
+            string hostport = host =~ /^\// ? "socket=" + encode_url(host, True) : format_url_host(host);
             if (url_info.port && (url_info.port != 80 || url_info.protocol != "http") && (url_info.port != 443
                 || url_info.protocol != "https")) {
                 hostport += sprintf(":%d", url_info.port);

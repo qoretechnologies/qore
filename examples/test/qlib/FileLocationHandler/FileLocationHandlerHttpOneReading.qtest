@@ -91,6 +91,7 @@ public class FileLocationHandlerHttpOneReadingTest inherits QUnit::Test {
         addTestCase("HTTP connection", \connectionTest());
         addTestCase("endpoint URLs", \endpointTest());
         addTestCase("store URLs", \storeUrlTest());
+        addTestCase("URLs without a port, a path or a query", \noPortTest());
         set_return_value(main());
     }
 
@@ -383,5 +384,53 @@ public class FileLocationHandlerHttpOneReadingTest inherits QUnit::Test {
         # an ordinary URL keeps its text
         assertEq("https://u:" + Pass + "@" + a + "/v3/stores/S",
             BigCommerceRestClientBase::getStoreUrl("https://u:" + Pass + "@" + a + "/v3?x=1#f", "S"));
+    }
+
+    # a fragment or a query after a host without a port or a path is not part of the host: the compatibility reading
+    # takes it for the host, the origin is the host before it; a URL with only a fragment or a query has no host
+    noPortTest() {
+        # URL: origin, target
+        hash<string, list<string>> rows = {
+            "http://h#f": ("http://h", ""),
+            "http://u:" + Pass + "@h#f": ("http://h", ""),
+            "http://h?x": ("http://h", "?x"),
+            "https://h?q=1#f": ("https://h", "?q=1"),
+            "http://u:" + Pass + "@h?x#f": ("http://h", "?x"),
+            "http://[::1]#f": ("http://[::1]", ""),
+            "http://socket=%2Ftmp%2Fs.sock#f": ("http://socket=%2Ftmp%2Fs.sock", ""),
+            "http://h:8080#f": ("http://h:8080", ""),
+        };
+        foreach hash<auto> mi in (getModes().pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach hash<auto> i in (rows.pairIterator()) {
+                string msg = sprintf("%s %y", mi.key, replace(i.key, Pass, "<pw>"));
+                hash<HttpUrlReading> r = get_http_url_reading(i.key);
+                assertEq(i.value[0], r.origin, msg + ": origin");
+                assertEq(i.value[1], r.target, msg + ": target");
+                assertTrue(r.same, msg + ": the text of the URL");
+                assertEq(i.key =~ /@/ ? replace(i.value[0], "://", "://u:" + Pass + "@") : i.value[0],
+                    r.userinfo_origin, msg + ": the origin with the user information");
+                assertEq(i.value[0], HttpClientIoPollOperation::splitUrl(i.key).origin, msg + ": HttpConnection");
+                assertEq(i.value[0] + i.value[1], (new HttpClientDataProvider({"url": i.key})).getUrl(),
+                    msg + ": HttpClientDataProvider");
+                # the store URL keeps the user information
+                assertEq(r.userinfo_origin + "/stores/S", BigCommerceRestClientBase::getStoreUrl(i.key, "S"),
+                    msg + ": store URL");
+            }
+            foreach string url in ("http://#x", "http://?x", "http://#" + Pass) {
+                string msg = sprintf("%s %y", mi.key, replace(url, Pass, "<pw>"));
+                assertEq(NOTHING, get_http_url_reading(url), msg + ": no host");
+                assertThrows("HTTP-CLIENT-URL-ERROR", "has no host", \HttpClientIoPollOperation::splitUrl(), (url,),
+                    msg + ": HttpConnection");
+                assertThrows("CONSTRUCTOR-ERROR", "has no host", sub () { new HttpClientDataProvider({"url": url}); },
+                    NOTHING, msg + ": HttpClientDataProvider");
+                assertThrows("LOCATION-ERROR", "has no host", \FileLocationHandler::getTextFileFromLocation(),
+                    ("rest://" + url.substr(7) + "/p",), msg + ": REST location");
+            }
+        }
+        # a host with a '#' after a port is the host of the compatibility reading, not the text before the '#'
+        assertFalse(get_http_url_reading("http://127.0.0.1:8080#:3128").same);
+        assertEq("http://127.0.0.1:8080#:3128", get_http_url_reading("http://127.0.0.1:8080#:3128").origin);
     }
 }

@@ -148,6 +148,19 @@ public class MaskedTargetMessagesTest inherits QUnit::Test {
             assertEq(0, MaskedTargetMessagesTest::shown(MaskedTargetMessagesTest::exText(ex)), mi.key
                 + ": ordinary URL: no password");
             assertRegex("REST URL \"http://u@" + hp + "/api/x\"", ex.desc, mi.key + ": ordinary URL: readable");
+
+            # a UNIX socket URL is given with its socket path as a "socket=" host and the request path
+            string sock = "socket=" + encode_url("/nonexistent-9640/x.sock", True);
+            rc = new RestClient({"url": "http://" + sock + "/api", "timeout": 5s}, True);
+            remove ex;
+            try {
+                rc.get("x");
+                fail(mi.key + ": socket URL: expected an exception");
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            assertEq("(REST URL \"http://" + sock + "/api/x\")", (ex.desc =~ x/(\(REST URL "[^"]*"\))/)[0],
+                mi.key + ": socket URL: the socket and the request path");
         }
     }
 
@@ -186,7 +199,7 @@ public class MaskedTargetMessagesTest inherits QUnit::Test {
             on_exit set_global_url_parse_mode(UrlParseMode::Compat);
             list<string> log = ();
             code dbg = sub (string msg) { log += msg; };
-            # a socket path with the text of user information (the debug log gave it as "/user:<pw>:80")
+            # a socket path with the text of user information
             string url = "smtp://socket=" + encode_url("/user:" + Pass + ":80", True);
             try {
                 SmtpClient s(url, NOTHING, dbg);
