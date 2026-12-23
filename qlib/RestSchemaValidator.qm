@@ -786,7 +786,7 @@ public namespace RestSchemaValidator {
 
         @since RestSchemaValidator 2.5
     */
-    public class AbstractObjectBase inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
+    public class AbstractObjectBase inherits DataProvider::PublishedSchemaObject {
         public {
             #! Allows extensions to the schema
             /**
@@ -910,7 +910,7 @@ public namespace RestSchemaValidator {
     /** This class provides common validation constraint members shared by both
         Swagger 2.0 and OpenAPI 3.0 schema definitions.
     */
-    public class AbstractSchemaBase inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
+    public class AbstractSchemaBase inherits DataProvider::PublishedSchemaObject {
         private {
             #! The compiled pattern (\c src: the pattern, \c re: its Regex), if any (qore#6603)
             transient *hash<auto> pattern_cache;
@@ -3844,7 +3844,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for parameter objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractParameterObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
+    public class AbstractParameterObject inherits DataProvider::PublishedSchemaObject {
         public {
             #! The name of the parameter (case sensitive)
             /** - If @ref inLoc is \c "path", the \c name field MUST correspond to the
@@ -4001,7 +4001,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for response objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractResponseObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
+    public class AbstractResponseObject inherits DataProvider::PublishedSchemaObject {
         public {
             #! A short description of the response
             /** GFM/CommonMark syntax can be used for rich text representation.
@@ -4025,7 +4025,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for the responses object shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractResponsesObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
+    public class AbstractResponsesObject inherits DataProvider::PublishedSchemaObject {
         #! Returns the default response, if any
         abstract *AbstractResponseObject getDefaultResponse();
 
@@ -4037,7 +4037,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for path item objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractPathItemObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
+    public class AbstractPathItemObject inherits DataProvider::PublishedSchemaObject {
         #! Returns the operation for the given HTTP method
         /** @param method the HTTP method name (case insensitive)
             @param path the path for error reporting
@@ -4062,7 +4062,7 @@ public namespace RestSchemaValidator {
     /** This class provides the common interface for operation objects shared by both
         Swagger 2.0 and OpenAPI 3.0 specifications.
     */
-    public class AbstractOperationObject inherits Qore::Serializable, DataProvider::PublishedSchemaObject {
+    public class AbstractOperationObject inherits DataProvider::PublishedSchemaObject {
         public {
             #! The URI path for the operation
             string path;
@@ -4121,7 +4121,7 @@ public namespace RestSchemaValidator {
     }
 
     #! abstract REST schema validation classes
-    public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, Qore::Serializable, DataProvider::PublishedSchemaObject {
+    public class AbstractRestSchemaValidator inherits Logger::LoggerWrapper, DataProvider::PublishedSchemaObject {
         private:internal {
             #! Serializes the type builds of this schema; the thread holding it is the one building
             transient Mutex type_build_lock();
