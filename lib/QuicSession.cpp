@@ -1959,7 +1959,7 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
 
     // Set SNI hostname for virtual hosting
     if (!SSL_set_tlsext_host_name(ssl_, host)) {
-        xsink->raiseException("QUIC-SSL-ERROR", "failed to set SNI hostname '%s'", qore_msg_text(host).c_str());
+        xsink->raiseException("QUIC-SSL-ERROR", "failed to set SNI hostname '%s'", qore_msg_host_text(host).c_str());
         return -1;
     }
 

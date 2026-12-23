@@ -271,6 +271,10 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
     }
 
     constructor() : Test("ConnectionUpStatus", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         Logger logger("server", LoggerLevel::getLevelError());
 
         # a private directory with a short name under the temporary directory, as the path of a UNIX domain socket is

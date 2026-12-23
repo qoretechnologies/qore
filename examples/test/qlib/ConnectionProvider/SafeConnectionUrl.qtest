@@ -482,8 +482,8 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             <SafeUrlRow>{"url": "gen://u:7429/x;token=ZQX@h/p", "safe": "gen://u:7429/x;<masked>",
                 "uh": {"host": "u", "port": 7429, "path": "/x;<masked>"}},
             # user information without a host and an '@' in the path: get_masked_url() reads the password up to it
-            <SafeUrlRow>{"url": "gen://u:ZQX@:8080/a@b?q=ZQX", "safe": "gen://u:<masked>@/<masked>",
-                "uh": {"username": "u", "path": "/<masked>"}},
+            # no host, and get_masked_url() hides more than the password: "<masked>" as a whole (qore#9640)
+            <SafeUrlRow>{"url": "gen://u:ZQX@:8080/a@b?q=ZQX", "safe": "<masked>", "uh": {}},
             <SafeUrlRow>{"url": "gen://:7429/a@b?q=1", "safe": "gen:///<masked>", "uh": {"path": "/<masked>"}},
             # IPv6 hosts
             <SafeUrlRow>{"url": "gen://[::1]:80/p?token=ZQX", "safe": "gen://[::1]:80/p?token=<masked>",
@@ -1137,6 +1137,9 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("SafeConnectionUrl", "1.0") {
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827); the safe URLs of the compatibility
+        # reading are tested in qlib/UrlMasking/QlibClientHostMasked.qtest (qore#9640)
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("rows", \rowTest());
         addTestCase("look-alike names", \lookAlikeTest());
         addTestCase("refused URLs", \refusedTest());
@@ -1156,7 +1159,185 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
         addTestCase("parity corpus", \parityTest());
         addTestCase("linear time", \linearTest());
         addTestCase("masked form time", \maskedFormTimeTest());
+        addTestCase("safe URLs against get_masked_url()", \maskedTextTest());
+        addTestCase("every connection scheme against get_masked_url()", \allSchemesMaskedTextTest());
         set_return_value(main());
+    }
+
+    #! the halves of a fake password text, for the checks of safe URLs against get_masked_url() (qore#9640)
+    const SecretA = "FAKEPW8827a";
+    const SecretB = "FAKEPW8827b";
+
+    #! the number of the occurrences of the halves of the fake password text in a text
+    private static int halves(string text) {
+        # the occurrences, as the same text can be in a URL twice (ex: "http://u:PW@h/x:PW@g")
+        return (text.split(SecretA).size() - 1) + (text.split(SecretB).size() - 1);
+    }
+
+    #! the texts that a connection shows: its safe URL, the URL and the URL hash of its information
+    private static list<string> shownTexts(AbstractConnection c) {
+        hash<ConnectionInfo> info = c.getInfo();
+        return (c.getSafeUrl(), info.url, sprintf("%y", info.url_hash));
+    }
+
+    #! the most occurrences of the halves of the fake password text in one of the texts that a connection shows
+    private static int shownHalves(AbstractConnection c) {
+        return max(map halves($1), shownTexts(c));
+    }
+
+    #! a URL of which get_masked_url() hides more than the password is given as get_masked_url() gives it, or as
+    #! "<masked>" with a query, a fragment or ";" parameters, and its URL hash is empty (qore#9640)
+    maskedTextTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        string s = SecretA + SecretB;
+        # the forms u:x and u/x of the user information, which the compatibility reading takes for the host or the
+        # path
+        hash<string, string> forms = {
+            "http://u:x:8080/" + s + "@127.0.0.1/": "<masked>",
+            "http://u:x:8080/" + s + "@host/p": "<masked>",
+            "gen://u:x:8080/" + s + "@host": "<masked>",
+            "http://u/x:" + s + "@host/": get_masked_url("http://u/x:" + s + "@host/"),
+            "http://u/x:" + SecretA + "/" + SecretB + "@host": get_masked_url("http://u/x:" + SecretA + "/" + SecretB
+                + "@host"),
+            # with a query: "<masked>", as get_masked_url() does not mask its sensitive values
+            "http://u:x:8080/" + s + "@host/p?token=t1": "<masked>",
+        };
+        # ordinary URLs keep the safe URL of the rules
+        hash<string, string> plain = {
+            "http://host/a@b": "http://host/a@b",
+            "http://user:" + s + "@host/p": "http://user:<masked>@host/p",
+            "http://user:" + s + "@host/p?token=t1": "http://user:<masked>@host/p?token=<masked>",
+            "mongodb://user:" + s + "@h1:27017,h2:27018/db": "mongodb://user:<masked>@h1:27017,h2:27018/db",
+            "gen://h1:1,h2:2/x": "gen://h1:1,h2:2/x",
+            # no user information in the reading of the URL: only the token values are masked
+            "https://h/v1/m:generateContent?email=a@b&key=" + s: "https://h/v1/<masked>",
+            "http://host:8080/a@b": "http://host:8080/a@b",
+        };
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            foreach hash<auto> fi in (forms.pairIterator()) {
+                string label = sprintf("%s: %s: ", mi.key, replace(fi.key, s, "<pw>"));
+                assertEq(0, halves(fi.value), label + "the expected form hides the password");
+                SafeUrlGenConn c;
+                try {
+                    c = new SafeUrlGenConn("c", fi.key);
+                } catch (hash<ExceptionInfo> ex) {
+                    # refused in this mode: no text of it
+                    assertEq(0, halves(sprintf("%s %s %y", ex.err, ex.desc, ex.arg)), label + "the error");
+                    continue;
+                }
+                assertEq(fi.value, c.getSafeUrl(), label + "the safe URL");
+                hash<ConnectionInfo> info = c.getInfo();
+                assertEq(fi.value, info.url, label + "the URL of the information");
+                assertEq({}, info.url_hash - "protocol", label + "the URL hash");
+                assertEq(0, shownHalves(c), label + "no half of the password");
+            }
+            foreach hash<auto> pi in (plain.pairIterator()) {
+                string label = sprintf("%s: %s: ", mi.key, replace(pi.key, s, "<pw>"));
+                assertEq(pi.value, new SafeUrlGenConn("c", pi.key).getSafeUrl(), label + "the safe URL");
+            }
+        }
+        # HttpConnection and RestConnection
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        string u = "http://u:x:8080/" + s + "@127.0.0.1/";
+        foreach AbstractConnection c in (new HttpConnection("c", "c", u, {"monitor": False}),
+                new RestConnection("c", "c", u, {"monitor": False})) {
+            assertEq("<masked>", c.getSafeUrl(), c.getType());
+            assertEq(0, shownHalves(c), c.getType() + ": no half of the password");
+        }
+    }
+
+    #! for URLs made with a fixed seed for every connection scheme, no connection that can be created with one shows
+    #! a part of the password that get_masked_url() hides, in every URL parse mode (qore#9640)
+    allSchemesMaskedTextTest() {
+        list<string> failed = ();
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        Queue warnings();
+        set_url_parse_warning_queue(warnings);
+        on_exit set_url_parse_warning_queue();
+        list<string> users = ("user", "", "u@x", "u:x", "u/x", "u#", "u?", "8080");
+        list<string> sep = (":", ":80", ":8080/", ":@", "%3A", ":/", ":?", ":#");
+        list<string> mid = ("", "/", "?", "#", "@", ":", "@h/", "/a:");
+        list<string> ats = ("@", "@@", "/@", "?@", "#@");
+        list<string> hosts = ("host", "127.0.0.1", "[::1]", "h:80", "", "h1:1,h2:2");
+        list<string> tails = ("", "/", "/p", "?q=1", "#f", "/p@q", "?token=t1");
+        int seed = 9640;
+        code pick = auto sub (list<auto> l) {
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+            # a high bit: the low bit of this generator alternates
+            if (!((seed >> 16) & 1)) {
+                return l[0];
+            }
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+            return l[(seed >> 8) % l.size()];
+        };
+        list<string> rest = ();
+        {
+            hash<string, bool> seen;
+            while (seen.size() < 120) {
+                seen{pick(users) + pick(sep) + SecretA + pick(mid) + SecretB + pick(ats) + pick(hosts)
+                    + pick(tails)} = True;
+            }
+            # the same text twice, as the password and in the path (ex: "u:PW@h/x:PW@g")
+            while (seen.size() < 150) {
+                seen{pick(users) + pick(sep) + SecretA + pick(ats) + pick(hosts) + pick(mid) + pick(sep) + SecretA
+                    + pick(ats) + pick(tails)} = True;
+            }
+            rest = keys seen;
+        }
+        # the connection types that replace the URL that they are given, whose safe URL is not made from it by these
+        # rules: a Confluence connection takes its URL from the site that the host of the URL names
+        hash<string, string> own_syntax = {
+            "confluence": "the URL is made from the site that the host of the given URL names",
+        };
+        int created;
+        int schemes;
+        foreach string scheme in (ConnectionSchemeCache::listAllSchemeNames()) {
+            *hash<ConnectionSchemeInfo> si;
+            try {
+                si = ConnectionSchemeCache::getScheme(scheme);
+            } catch (hash<ExceptionInfo> ex) {
+                continue;
+            }
+            if (!si || own_syntax{scheme}) {
+                continue;
+            }
+            ++schemes;
+            foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                    "Strict": UrlParseMode::Strict}.pairIterator()) {
+                set_global_url_parse_mode(mi.value);
+                list<string> shown = ();
+                foreach string r in (rest) {
+                    string u = scheme + "://" + r;
+                    AbstractConnection c;
+                    try {
+                        c = si.cls.newObject({"name": "c", "url": u}, {"monitor": False});
+                    } catch (hash<ExceptionInfo> ex) {
+                        # a URL or options that the type refuses
+                        continue;
+                    }
+                    ++created;
+                    int shown_halves;
+                    try {
+                        shown_halves = shownHalves(c);
+                    } catch (hash<ExceptionInfo> ex) {
+                        shown_halves = halves(sprintf("%s: %s %y", ex.err, ex.desc, ex.arg));
+                    }
+                    # each text that the connection shows, against get_masked_url() of the URL
+                    if (shown_halves > halves(get_masked_url(u))) {
+                        shown += u;
+                    }
+                }
+                if (shown) {
+                    failed += sprintf("%s: %s: %y", mi.key, scheme,
+                        (map replace(replace($1, SecretA, "<a>"), SecretB, "<b>"), shown[0..2]));
+                }
+            }
+        }
+        assertEq((), failed, "URLs that show text that get_masked_url() hides");
+        assertGt(0, schemes);
+        assertGt(0, created);
     }
 
     #! checks the safe URL, the information URL and the URL hash of a connection
@@ -2093,6 +2274,11 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
 
     #! the classes of the parts that the rules mask where the base implementation did not
     static *string diffClass(string new_safe) {
+        # a URL of which get_masked_url() hides more than the password, with a query, a fragment or ";" parameters
+        # (qore#9640)
+        if (new_safe == "<masked>") {
+            return "masked-text";
+        }
         # the password is masked by both
         string s = regex_subst(new_safe, ":<masked>@", ":@");
         if (s !~ /<masked>/) {

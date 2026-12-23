@@ -36,12 +36,22 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreUriReference.h"
 #include "qore/intern/qore_encoding_private.h"
+#include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
+#include "qore/intern/xxhash.h"
+#include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreIoClassesOps.h"
 
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
+#include <mutex>
+#include <random>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -265,6 +275,23 @@ void q_url_append_host_value(std::string& out, const char* host, size_t len) {
     }
 }
 
+void q_url_append_host_port(std::string& out, const char* host, size_t len, int port, int default_port) {
+    size_t start = out.size();
+    q_url_append_host_value(out, host, len);
+    // a host with a ':' is read back as a host and a port unless the port follows it, except when it is written as
+    // one host in brackets ("[::1]"), whose ':' are inside them; a host with a stray bracket and a ':' (ex:
+    // "u:1234]") is followed by its port too (qore#9640)
+    bool in_brackets = out.size() > start + 1 && out[start] == '[' && out.find(']', start) == out.size() - 1;
+    bool port_required = !in_brackets && out.find(':', start) != std::string::npos;
+    int written_port = (port > 0 && (port != default_port || port_required))
+        ? port
+        : ((port <= 0 && port_required && default_port > 0) ? default_port : 0);
+    if (written_port > 0) {
+        out += ':';
+        out += std::to_string(written_port);
+    }
+}
+
 struct qore_url_private {
 public:
     QoreStringNode* protocol, *path, *username, *password, *host;
@@ -326,16 +353,88 @@ public:
         return parse(url, options, xsink);
     }
 
+    //! parses the URL in the mode that the options give, or else in the URL parse mode of the caller (qore#8827)
     DLLLOCAL int parse(const char* url, int options = 0, ExceptionSink* xsink = nullptr) {
+        int mode = q_url_options_parse_mode(options);
+        if (mode < 0) {
+            mode = qore_get_url_parse_mode();
+        }
+        if (mode == QORE_URL_PARSE_STRICT) {
+            return parseMode(url, options, true, xsink);
+        }
+        // the compatibility reading is the result; in the mode Warn, a URL that it accepts and that the strict reading
+        // refuses or reads differently is reported; parseCompat() returns 0 only when it raised no exception, so a
+        // URL with an exception (ex: a part whose percent-decoding fails) is not reported
+        if (!parseCompat(url, options, xsink)) {
+            if (mode == QORE_URL_PARSE_WARN) {
+                warnStrictReading(url, options);
+            }
+            return 0;
+        }
+        return -1;
+    }
+
+    //! parses the URL with the compatibility reading, or with the strict reading if only the strict reading accepts it
+    /** A URL that the compatibility reading refuses and that the strict reading accepts is read as the strict reading
+        reads it, so that the mode Compat refuses no URL that the strict reading of Qore 3 accepts (qore#8827); such a
+        URL cannot be in stored configuration that Qore 2 read, as Qore 2 refused it, so no URL that Qore 2 accepted is
+        read differently; no warning is given for it, also not in the mode Warn
+    */
+    DLLLOCAL int parseCompat(const char* url, int options, ExceptionSink* xsink) {
+        // the exceptions of the compatibility reading: passed to the caller's sink if the strict reading refuses the
+        // URL too, or cleared when the URL is read as the strict reading reads it
+        ExceptionSink compat_sink;
+        if (!parseMode(url, options, false, xsink ? &compat_sink : nullptr)) {
+            // parseMode() fails for every exception (ex: URL-ENCODING-ERROR for a part whose percent-decoding fails,
+            // which leaves the other parts), so none is lost here (the independent review of the qore#8827 fix-up,
+            // BL2)
+            assert(!compat_sink);
+            return 0;
+        }
+        // the strict reading, without the options that decode parts, decides whether the URL is read as it reads it;
+        // its exceptions are not the caller's: if it refuses the URL too, the URL is refused with the exceptions of
+        // the compatibility reading; if it accepts it, the URL is parsed again with the options of the caller, whose
+        // exceptions are the caller's (ex: URL-ENCODING-ERROR for a part whose percent-decoding fails)
+        ExceptionSink strict_sink;
+        if (!parseMode(url, options & ~(QURL_DECODE | QURL_DECODE_PATH | QURL_KEEP_BRACKETS), true, &strict_sink)) {
+            assert(!strict_sink);
+            compat_sink.clear();
+            return parseMode(url, options, true, xsink);
+        }
+        strict_sink.clear();
         reset();
         zero();
-        parse_intern(url, options, xsink);
-        if (xsink && !*xsink && !isValid()) {
-            // no text of a URL that is refused is given, also not with its password masked, as the credentials in it
-            // cannot be found reliably (qore#8959)
-            xsink->raiseException("PARSE-URL-ERROR", "URL cannot be parsed");
+        if (xsink) {
+            xsink->assimilate(compat_sink);
         }
-        return isValid() ? 0 : -1;
+        return -1;
+    }
+
+    //! parses the URL with the strict reading (\a strict true) or the compatibility reading of %Qore 2
+    /** @return -1 if the URL cannot be parsed or if an exception was raised for it (ex: URL-ENCODING-ERROR for a part
+        whose percent-decoding fails, which leaves the other parts set), 0 if not; no caller can take a URL with an
+        exception for one that was parsed (the independent review of the qore#8827 fix-up, BL2)
+    */
+    DLLLOCAL int parseMode(const char* url, int options, bool strict, ExceptionSink* xsink) {
+        reset();
+        zero();
+        // the exceptions of this parse are raised in a sink of its own, so that they are seen also if the caller's
+        // sink holds an exception already; they are all passed to the caller's sink
+        ExceptionSink parse_sink;
+        parse_intern(url, options, strict, xsink ? &parse_sink : nullptr);
+        if (parse_sink) {
+            xsink->assimilate(parse_sink);
+            return -1;
+        }
+        if (!isValid()) {
+            if (xsink && !*xsink) {
+                // no text of a URL that is refused is given, also not with its password masked, as the credentials
+                // in it cannot be found reliably (qore#8959)
+                xsink->raiseException("PARSE-URL-ERROR", "URL cannot be parsed");
+            }
+            return -1;
+        }
+        return 0;
     }
 
     DLLLOCAL bool isValid() const {
@@ -384,30 +483,35 @@ private:
         }
     }
 
-    DLLLOCAL void parse_intern(const char* buf, int options, ExceptionSink* xsink) {
+    // the strict reading and the compatibility reading of Qore 2 are one parser: each rule of the strict reading that
+    // the compatibility reading does not have is a branch on \a strict where it applies (qore#8827)
+    DLLLOCAL void parse_intern(const char* buf, int options, bool strict, ExceptionSink* xsink) {
         if (!buf || !buf[0]) {
             return;
         }
 
         // the URL is not printed, as it can contain a password (qore#6961)
-        printd(5, "QoreURL::parse_intern() options: %d\n", options);
+        printd(5, "QoreURL::parse_intern() options: %d strict: %d\n", options, strict);
 
         // buf is continuously shrinked depending on the part of the string
         // that remains to be processed
         std::string sbuf(buf);
 
-        // the fragment is all from the first '#' (RFC 3986 section 3.5): it holds no scheme, user information, host
-        // or port, so it is set aside before they are looked for, and it is given at the end of the path, as it is
-        // when a path comes before it; otherwise an '@' or a "://" in the fragment made the text before it the user
-        // information or the scheme, so that a fragment could give another host (qore#8827)
+        // strict: the fragment is all from the first '#' (RFC 3986 section 3.5): it holds no scheme, user information,
+        // host or port, so it is set aside before they are looked for, and it is given at the end of the path, as it
+        // is when a path comes before it; otherwise an '@' or a "://" in the fragment made the text before it the user
+        // information or the scheme, so that a fragment could give another host (qore#8827); the compatibility reading
+        // reads a '#' as any other character, as Qore 2 did
         std::string fragment;
-        size_t fragment_start = sbuf.find('#');
-        if (fragment_start != std::string::npos) {
-            fragment = sbuf.substr(fragment_start);
-            sbuf.erase(fragment_start);
+        if (strict) {
+            size_t fragment_start = sbuf.find('#');
+            if (fragment_start != std::string::npos) {
+                fragment = sbuf.substr(fragment_start);
+                sbuf.erase(fragment_start);
+            }
         }
 
-        if (parse_parts(sbuf, buf, options, xsink)) {
+        if (parse_parts(sbuf, buf, options, strict, xsink)) {
             return;
         }
 
@@ -454,7 +558,7 @@ private:
 
     //! parses the URL without its fragment; returns -1 if the URL cannot be parsed (raising an exception if there is an
     //! ExceptionSink), 0 if not
-    DLLLOCAL int parse_parts(std::string& sbuf, const char* buf, int options, ExceptionSink* xsink) {
+    DLLLOCAL int parse_parts(std::string& sbuf, const char* buf, int options, bool strict, ExceptionSink* xsink) {
         bool keep_brackets = options & QURL_KEEP_BRACKETS;
         // the offset of sbuf in the URL
         size_t base = 0;
@@ -463,17 +567,19 @@ private:
         QoreString tmp;
 
         // a URL with an '@' anywhere, also in its fragment, is not read as a Windows drive or UNC path, as in release
-        // 2.2.1: the fragment has been removed from sbuf, and a password with a raw '#' before the '@' that ends the
-        // user information would otherwise make the whole URL a path, with the password in it, which then would not
-        // be masked (qore#8827)
+        // 2.2.1: the fragment has been removed from sbuf in the strict reading, and a password with a raw '#' before
+        // the '@' that ends the user information would otherwise make the whole URL a path, with the password in it,
+        // which then would not be masked (qore#8827); in the compatibility reading, sbuf has the whole URL, and the
+        // text of a scheme before an '@' cannot be "file", so this is the check of release 2.2.1 too
         bool has_at = strchr(buf, '@');
 
-        // the text before the first "://" must be a valid scheme (RFC 3986 section 3.1); any other text was taken for
-        // the scheme, so that the protocol could hold the user information, and the rest of the URL was read as the
-        // host and the path: a client that has a default for a URL without a scheme could then connect to that host
-        // without TLS and send it the user information; such a URL is refused, with a fixed message that gives no text
-        // of it (qore#8959)
-        if (q_url_has_invalid_scheme(sbuf)) {
+        // strict: the text before the first "://" must be a valid scheme (RFC 3986 section 3.1); any other text was
+        // taken for the scheme, so that the protocol could hold the user information, and the rest of the URL was read
+        // as the host and the path: a client that has a default for a URL without a scheme could then connect to that
+        // host without TLS and send it the user information; such a URL is refused, with a fixed message that gives no
+        // text of it (qore#8959); the compatibility reading takes any text before the first "://" for the scheme, as
+        // Qore 2 did, and the clients refuse a protocol that is not a scheme without giving it
+        if (strict && q_url_has_invalid_scheme(sbuf)) {
             if (xsink) {
                 xsink->raiseException("PARSE-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
             }
@@ -481,7 +587,13 @@ private:
         }
 
         // look for the scheme, move 'pos' after the scheme (protocol) specification
-        size_t scheme_end = q_url_scheme_end(sbuf);
+        size_t scheme_end;
+        if (strict) {
+            scheme_end = q_url_scheme_end(sbuf);
+        } else {
+            size_t separator = sbuf.find("://");
+            scheme_end = separator == std::string::npos ? 0 : separator + 3;
+        }
         if (scheme_end) {
             size_t protocol_separator = scheme_end - 3;
             protocol = new QoreStringNode(sbuf.c_str(), protocol_separator);
@@ -526,11 +638,12 @@ private:
             return 0;
         }
 
-        // the authority, with any user information, ends at the first '/' or '?' (RFC 3986 section 3.2; the fragment
-        // has been set aside); the user information was taken up to an '@' after a '/' or a '?' when a ':' came before
-        // it, so that the text of a path or a query became the user information and the text after the '@' the host,
-        // and a client connected to that host (qore#8827)
-        size_t path_start = sbuf.find_first_of("/?");
+        // strict: the authority, with any user information, ends at the first '/' or '?' (RFC 3986 section 3.2; the
+        // fragment has been set aside); the user information was taken up to an '@' after a '/' or a '?' when a ':'
+        // came before it, so that the text of a path or a query became the user information and the text after the
+        // '@' the host, and a client connected to that host (qore#8827)
+        // the compatibility reading finds the end of the authority as Qore 2 did (see compatPathStart())
+        size_t path_start = strict ? sbuf.find_first_of("/?") : compatPathStart(sbuf);
         if (path_start != std::string::npos) {
             // get pathname if not at EOS
             path = new QoreStringNode(sbuf.c_str() + path_start);
@@ -549,8 +662,9 @@ private:
         // the '@' (issues #3457, #4568 and #4673), gets the message that says how to give it, and not the error for a
         // "port" that is the start of the password; a URL with an empty authority (a path only) has no host or port
         // that a user name or a password could be read as; the proxy URL parser of the HTTP client connection manager
-        // applies the same rule (qore#8827)
-        if (!sbuf.empty() && q_url_authority_is_ambiguous(buf, base + sbuf.size())) {
+        // applies the same rule (qore#8827); the compatibility reading reads the user information up to that '@', as
+        // Qore 2 did
+        if (strict && !sbuf.empty() && q_url_authority_is_ambiguous(buf, base + sbuf.size())) {
             if (xsink) {
                 xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_ambiguous_authority_text);
             }
@@ -609,18 +723,24 @@ private:
                 return -1;
             }
             // the host is the address, followed by '%' and the zone if there is one, which is decoded after the RFC
-            // 6874 delimiter "%25" (qore#8789)
+            // 6874 delimiter "%25" (qore#8789); this applies in every mode, also in the compatibility reading, which
+            // took any other text in brackets for the host, as Qore 2 did: that text never reached the check of a raw
+            // '\' or control character in a host below, so that "https://[evil\good]/" had the host "evil\good", which
+            // WHATWG parsers read as "evil" (qore#9545), and "http://[user:password]/" a host with user information,
+            // and a zone with a ':' was percent-decoded in the host; an IPv6 address and a valid zone have neither
+            // character; the proxy URL parser of the HTTP client connection manager reads a host in brackets alike
+            // (qore#8827)
             std::string lit;
             if (checkIpLiteral(sbuf.c_str() + 1, right_bracket - 1, &lit, xsink)) {
                 invalidate();
                 return -1;
             }
+            ip_literal_host = true;
             if (keep_brackets) {
                 lit.insert(0, 1, '[');
                 lit += ']';
             }
             host = new QoreStringNode(lit.c_str(), lit.size());
-            ip_literal_host = true;
             sbuf = sbuf.substr(right_bracket + 1);
         }
 
@@ -629,7 +749,8 @@ private:
         // a host name or an IPv4 address never has a ':'; so a host with a ':' is refused, also in one of the hosts
         // of a URL with several hosts separated by ',', as is a scheme without "//" ("http:host:80"); a UNIX domain
         // socket path is not a host; such a host in brackets must be an IPv6 address, which only a ':' can follow, as
-        // the first host must (qore#8827)
+        // the first host must (qore#8827); the compatibility reading has only the rule for a host in brackets, which
+        // every mode has, as for the first host (qore#9545, qore#8827), and none of the others, as Qore 2 had none
         if (!ip_literal && qore_ascii_strncasecmp(sbuf.c_str(), "socket=", 7)) {
             size_t start = 0;
             while (true) {
@@ -642,7 +763,7 @@ private:
                 // that has a '[' and an '@', so it is refused with a message that gives no text of the URL
                 // (qore#8827)
                 // (a host in brackets without a ']' is refused below)
-                if (sbuf[start] != '[' || right_bracket != std::string::npos) {
+                if (strict && (sbuf[start] != '[' || right_bracket != std::string::npos)) {
                     size_t outside = sbuf[start] == '[' ? right_bracket + 1 : start;
                     if (outside < start + len) {
                         size_t delim = sbuf.find_first_of("[]", outside);
@@ -653,7 +774,8 @@ private:
                         }
                     }
                 }
-                if (len && sbuf[start] != '[') {
+                // the compatibility reading takes a host that is not in brackets as Qore 2 did
+                if (strict && len && sbuf[start] != '[') {
                     size_t colon = sbuf.find(':', start);
                     if (colon != std::string::npos && colon < start + len) {
                         size_t colon2 = sbuf.find(':', colon + 1);
@@ -667,8 +789,8 @@ private:
                             return -1;
                         }
                     }
-                } else if (len) {
-                    // the same errors as for the first host
+                } else if (len && sbuf[start] == '[') {
+                    // the same errors as for the first host, in every mode
                     if (right_bracket == std::string::npos) {
                         if (xsink) {
                             xsink->raiseException("PARSE-URL-ERROR", "URL has an IPv6 address without a closing "
@@ -704,6 +826,11 @@ private:
         // port, so that anything else there is refused as a non-numeric port and not dropped (qore#8673); sbuf[0] is
         // that ":" when sbuf is not empty, as only a ":" can follow the "]" (checked above)
         size_t port_start = ip_literal ? (sbuf.empty() ? std::string::npos : 0) : sbuf.rfind(':');
+        // the compatibility reading takes a host "::" for the IPv6 address and not for a host ":" and an empty port, as
+        // Qore 2 did; the strict reading refused it above, as it has more than one ':'
+        if (!strict && port_start == 1 && sbuf[0] == ':') {
+            port_start = std::string::npos;
+        }
         if (port_start != std::string::npos) {
             // find the end of port data
             if (port_start + 1 == sbuf.size()) {
@@ -1011,6 +1138,130 @@ private:
     static void doInvalidPortException(ExceptionSink* xsink) {
         xsink->raiseException("PARSE-URL-ERROR", "URL has an invalid port value; it must be between 0 and 65535");
     }
+
+    //! returns the offset of the path in the URL after its scheme as Qore 2 found it, or std::string::npos
+    /** The compatibility reading (qore#8827): the user information ends at the first '@' after the first ':' unless
+        the text after that ':' looks like a port (a digit before a '/' or the end), and the path starts at the first
+        '/', or else '?', after that, unless a ':' and an '@' follow it (issue #3457), so that a password can have a
+        raw '/', '?' or '#'; q_url_legacy_userinfo() follows the same steps to find the password for masking
+    */
+    static size_t compatPathStart(const std::string& sbuf) {
+        size_t path_start = sbuf.find(':');
+        if (path_start != std::string::npos && path_start) {
+            // ignore if this is the port separator
+            if (!q_url_has_port_text(sbuf.c_str() + path_start + 1)) {
+                path_start = sbuf.find('@', path_start + 1);
+            } else if (sbuf.find('@', path_start + 1) == std::string::npos) {
+                // ignore if there is no subsequent '@' sign
+                path_start = std::string::npos;
+            }
+        }
+        if (path_start == std::string::npos) {
+            path_start = 0;
+        }
+
+        path_start = sbuf.find('/', path_start);
+        if (path_start == std::string::npos) {
+            path_start = sbuf.find('?');
+        }
+        if (path_start != std::string::npos) {
+            // issue #3457: make sure there are no ':' and '@' signs after this mark
+            size_t char_pos = sbuf.find(':', path_start + 1);
+            if (char_pos != std::string::npos) {
+                size_t char_pos2 = sbuf.find('@', path_start + 1);
+                if (char_pos2 != std::string::npos) {
+                    if (char_pos2 > char_pos) {
+                        char_pos = char_pos2;
+                    }
+                    path_start = sbuf.find('/', char_pos + 1);
+                    if (path_start == std::string::npos) {
+                        path_start = sbuf.find('?', char_pos + 1);
+                    }
+                }
+            }
+        }
+        return path_start;
+    }
+
+    //! returns true if the two strings are both missing or are equal
+    static bool sameString(const QoreStringNode* a, const QoreStringNode* b) {
+        if (!a || !b) {
+            return !a && !b;
+        }
+        return a->size() == b->size() && !memcmp(a->c_str(), b->c_str(), a->size());
+    }
+
+    //! reports the URL that this object read with the compatibility reading if the strict reading refuses it or reads
+    //! it differently (the URL parse mode Warn; qore#8827)
+    DLLLOCAL void warnStrictReading(const char* url, int options) const {
+        qore_url_private strict_url;
+        // the exception of the strict reading only gives the description of the warning: it is not the caller's,
+        // as the result is the compatibility reading, so it is cleared below on every path
+        ExceptionSink strict_sink;
+        int strict_rc = strict_url.parseMode(url, options, true, &strict_sink);
+        const char* err;
+        std::string desc;
+        // a strict reading that raises an exception (ex: for a part whose percent-decoding fails) refuses the URL,
+        // also if parts are left
+        if (strict_rc) {
+            err = "URL-STRICT-REFUSED";
+            // the message of the strict reading gives no text of the URL
+            if (strict_sink) {
+                QoreStringValueHelper str(strict_sink.getExceptionDesc());
+                desc = str->c_str();
+            } else {
+                desc = "URL cannot be parsed";
+            }
+        } else {
+            std::string parts;
+            auto add = [&parts] (const char* name) {
+                if (!parts.empty()) {
+                    parts += ", ";
+                }
+                parts += name;
+            };
+            if (!sameString(protocol, strict_url.protocol)) {
+                add("protocol");
+            }
+            if (!sameString(username, strict_url.username)) {
+                add("username");
+            }
+            if (!sameString(password, strict_url.password)) {
+                add("password");
+            }
+            if (!sameString(host, strict_url.host)) {
+                add("host");
+            }
+            if (port != strict_url.port || port_given != strict_url.port_given) {
+                add("port");
+            }
+            if (!sameString(path, strict_url.path)) {
+                add("path");
+            }
+            if (parts.empty()) {
+                strict_sink.clear();
+                return;
+            }
+            err = "URL-STRICT-DIFFERS";
+            desc = "strict URL parsing reads the " + parts + " of the URL differently";
+        }
+        strict_sink.clear();
+        q_url_report_parse_warning(err, desc, getWarningOrigin(strict_url, url), url);
+    }
+
+    //! returns the origin of the URL as read by this object for a warning: the scheme, the host and the port, without
+    //! user information, path, query or fragment (see q_url_warning_origin())
+    DLLLOCAL std::string getWarningOrigin(const qore_url_private& strict_url, const char* url) const {
+        std::vector<std::string> passwords;
+        for (const QoreStringNode* pw : {password, strict_url.password}) {
+            if (pw && !pw->empty()) {
+                passwords.emplace_back(pw->c_str(), pw->size());
+            }
+        }
+        // the host with its length: a NUL character in it does not cut it (a "socket=" host is decoded)
+        return q_url_warning_origin(url, protocol ? protocol->c_str() : nullptr,
+            host ? std::string(host->c_str(), host->size()) : std::string(), port_given ? port : -1, passwords);
+    }
 };
 
 std::string q_mask_url_password(const char* url) {
@@ -1247,7 +1498,7 @@ void q_raise_url_refused(ExceptionSink* xsink, const char* err, const char* pref
 
 bool q_url_parser_reads_user_info(const std::string& url) {
     qore_url_private url_priv;
-    url_priv.parse(url.c_str());
+    url_priv.parseMode(url.c_str(), 0, true, nullptr);
     // the user information is checked also when the URL cannot be parsed: a host or a port that parse_url() refuses
     // after the user information is read leaves it set, and the proxy URL parser could otherwise take the user name
     // and the password for the host and the port
@@ -1266,7 +1517,7 @@ static bool q_url_legacy_password_span(const std::string& url, size_t& pos, size
 static int q_url_parser_password_span(const std::string& str, size_t& pos, size_t& len) {
     len = 0;
     qore_url_private url_priv;
-    url_priv.parse(str.c_str());
+    url_priv.parseMode(str.c_str(), 0, true, nullptr);
     if (!url_priv.isValid()) {
         return -1;
     }
@@ -1294,7 +1545,7 @@ bool q_url_may_hide_password(const std::string& url, size_t& colon) {
         return false;
     }
     qore_url_private url_priv;
-    url_priv.parse(url.c_str());
+    url_priv.parseMode(url.c_str(), 0, true, nullptr);
     if (!url_priv.isValid()) {
         // a URL that cannot be parsed is masked as such by the caller
         return false;
@@ -1394,6 +1645,24 @@ bool q_url_legacy_password_differs(const std::string& url) {
     return len != legacy_len || pos != legacy_pos;
 }
 
+bool q_url_compat_host_masked(const std::string& url, int options) {
+    options &= ~QURL_MODE_MASK;
+    // the compatibility reading, in every URL parse mode: a URL is masked where it is displayed, whose mode can differ
+    // from the mode of the code that reads it, and the compatibility reading is the reading that can take text of the
+    // user information for the host; an explicit mode is read without a warning and without the check of a
+    // restricting sandbox, which only applies to the mode in effect
+    QoreURL compat(url, options | QURL_MODE_COMPAT);
+    const QoreString* host = compat.isValid() ? compat.getHost() : nullptr;
+    if (!host || !qore_msg_host_masked(*host)) {
+        return false;
+    }
+    // a host that the strict reading gives too was not taken from the user information (ex: a "socket=" host that
+    // starts with '[')
+    QoreURL strict(url, options | QURL_MODE_STRICT);
+    const QoreString* strict_host = strict.isValid() ? strict.getHost() : nullptr;
+    return !strict_host || !strict_host->equal(*host);
+}
+
 std::string q_url_message_text(const std::string& url) {
     // an empty string has nothing to mask
     if (url.empty()) {
@@ -1403,8 +1672,33 @@ std::string q_url_message_text(const std::string& url) {
     if (url.find('\0') != std::string::npos) {
         return "<masked>";
     }
-    QoreURL u(url.c_str());
-    return u.isValid() ? q_mask_url_password(url) : std::string("<masked>");
+    QoreURL u(url.c_str(), QURL_MODE_STRICT);
+    // a URL whose host can hold credentials in the compatibility reading is not given in any form (qore#9640): the
+    // password that such a host holds is not one that the readings find, so it cannot be masked in place
+    if (!u.isValid() || q_url_compat_host_masked(url, QURL_KEEP_BRACKETS)) {
+        return "<masked>";
+    }
+    return q_mask_url_password(url);
+}
+
+bool q_url_masked_text_hides_more(const std::string& url, const QoreString* password, std::string& masked) {
+    masked = q_url_message_text(url);
+    if (masked == url) {
+        return false;
+    }
+    size_t prefix = 0;
+    while (prefix < masked.size() && prefix < url.size() && masked[prefix] == url[prefix]) {
+        ++prefix;
+    }
+    size_t suffix = 0;
+    while (suffix < masked.size() - prefix && suffix < url.size() - prefix
+            && masked[masked.size() - 1 - suffix] == url[url.size() - 1 - suffix]) {
+        ++suffix;
+    }
+    size_t hidden_len = url.size() - prefix - suffix;
+    // the masking hides exactly the password that the reader found, which its own URL masks too
+    return !password || !hidden_len || hidden_len != password->size()
+        || memcmp(url.data() + prefix, password->c_str(), hidden_len);
 }
 
 bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted) {
@@ -1565,6 +1859,447 @@ std::string q_mask_url_password(const std::string& url) {
         str.replace(begin, end - begin, "<masked>");
     }
     return str;
+}
+
+std::string q_url_warning_text(const std::string& text) {
+    // the most bytes given; the text is cut before a character that would make it longer, and "..." is appended
+    static constexpr size_t max_bytes = 256;
+    std::string rv;
+    const char* p = text.data();
+    size_t len = text.size();
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = static_cast<unsigned char>(p[i]);
+        char buf[8];
+        const char* add = p + i;
+        size_t add_len = 1;
+        size_t step = 1;
+        if (c == '\\') {
+            // a '\' is doubled, so that an escape in the text cannot be taken for one that is made here
+            add = "\\\\";
+            add_len = 2;
+        } else if (c < 0x20 || c == 0x7f) {
+            snprintf(buf, sizeof(buf), "\\x%02x", c);
+            add = buf;
+            add_len = 4;
+        } else if (c >= 0x80) {
+            qore_offset_t clen = QCS_UTF8->getCharLen(p + i, len - i);
+            if (clen <= 0 || static_cast<size_t>(clen) > len - i) {
+                // a byte that is not valid UTF-8
+                snprintf(buf, sizeof(buf), "\\x%02x", c);
+                add = buf;
+                add_len = 4;
+            } else {
+                step = static_cast<size_t>(clen);
+                unsigned cp = 0;
+                if (step == 2) {
+                    cp = ((c & 0x1f) << 6) | (static_cast<unsigned char>(p[i + 1]) & 0x3f);
+                } else if (step == 3) {
+                    cp = ((c & 0x0f) << 12) | ((static_cast<unsigned char>(p[i + 1]) & 0x3f) << 6)
+                        | (static_cast<unsigned char>(p[i + 2]) & 0x3f);
+                }
+                // the C1 control characters (ex: NEL) and the line and paragraph separators end a line in some
+                // readers
+                if ((cp >= 0x80 && cp < 0xa0) || cp == 0x2028 || cp == 0x2029) {
+                    snprintf(buf, sizeof(buf), "\\u%04x", cp);
+                    add = buf;
+                    add_len = 6;
+                } else {
+                    add_len = step;
+                }
+            }
+        }
+        if (rv.size() + add_len > max_bytes) {
+            rv += "...";
+            break;
+        }
+        rv.append(add, add_len);
+        i += step;
+    }
+    return rv;
+}
+
+//! returns true if \a text contains \a part, in time linear in the sizes of both (the Knuth-Morris-Pratt algorithm)
+/** std::string::find() can take time quadratic in them (ex: a part "aa...ab" in a text "aa...a"), and the texts
+    searched by q_url_warning_origin() are parts of a URL of any length (the independent review of the qore#8827
+    fix-up, N4)
+*/
+static bool q_url_contains(const std::string& text, const std::string& part) {
+    if (part.empty()) {
+        return true;
+    }
+    if (part.size() > text.size()) {
+        return false;
+    }
+    // fail[i]: the length of the longest proper prefix of part[0..i] that is also a suffix of it
+    std::vector<size_t> fail(part.size(), 0);
+    for (size_t i = 1, k = 0; i < part.size(); ++i) {
+        while (k && part[i] != part[k]) {
+            k = fail[k - 1];
+        }
+        if (part[i] == part[k]) {
+            ++k;
+        }
+        fail[i] = k;
+    }
+    for (size_t i = 0, k = 0; i < text.size(); ++i) {
+        while (k && text[i] != part[k]) {
+            k = fail[k - 1];
+        }
+        if (text[i] == part[k] && ++k == part.size()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string q_url_warning_origin(const std::string& url, const char* scheme, const std::string& host, int port,
+        const std::vector<std::string>& passwords) {
+    // the text that q_mask_url_password() hides in the URL: every password that either reading finds, and, in a URL
+    // that the strict reading cannot parse, all from the first ':' to the last '@'
+    std::string masked = q_mask_url_password(url);
+    std::string hidden;
+    if (masked != url) {
+        size_t prefix = 0;
+        while (prefix < masked.size() && prefix < url.size() && masked[prefix] == url[prefix]) {
+            ++prefix;
+        }
+        size_t suffix = 0;
+        while (suffix < masked.size() - prefix && suffix < url.size() - prefix
+                && masked[masked.size() - 1 - suffix] == url[url.size() - 1 - suffix]) {
+            ++suffix;
+        }
+        hidden = url.substr(prefix, url.size() - prefix - suffix);
+    }
+    // a part that the masking hides, or that holds a password, is given as "<masked>"; each search takes linear time
+    auto hides = [&hidden, &passwords] (const std::string& part) -> bool {
+        if (part.empty()) {
+            return false;
+        }
+        if (!hidden.empty() && q_url_contains(hidden, part)) {
+            return true;
+        }
+        for (const std::string& pw : passwords) {
+            if (!pw.empty() && (q_url_contains(part, pw) || q_url_contains(pw, part))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // the compatibility reading takes a '#' or a '?' and the text after it (a fragment or a query, which can hold a
+    // token) for part of the host: only the text before it is given, and no port, which then comes from that text
+    std::string host_part = host;
+    size_t host_end = host.find_first_of("#?");
+    if (host_end != std::string::npos) {
+        host_part.erase(host_end);
+        port = -1;
+    }
+    std::string rv;
+    if (scheme && *scheme) {
+        // a protocol that is not a scheme can hold the user information (qore#8912, qore#8959)
+        rv = QoreUriReference::isValidScheme(scheme, strlen(scheme)) ? scheme : "<masked>";
+        rv += "://";
+    }
+    if (!host_part.empty()) {
+        // a host that can hold user information (ex: "user:password", which the compatibility reading takes from
+        // "http://user:password:3128") is masked as in the messages of connections (qore_msg_host_masked())
+        if (hides(host_part) || qore_msg_host_masked(host_part)) {
+            rv += "<masked>";
+        } else if (host_part.find(':') != std::string::npos && host_part[0] != '[') {
+            // an IPv6 address, given in brackets
+            rv += '[';
+            rv += host_part;
+            rv += ']';
+        } else {
+            rv += host_part;
+        }
+    }
+    if (port >= 0) {
+        std::string port_str = std::to_string(port);
+        rv += ':';
+        rv += hides(port_str) ? std::string("<masked>") : port_str;
+    }
+    // the whole origin is escaped and capped once, so that no part of it can skip it: the compatibility reading takes
+    // any character for the host (ex: a newline, which would start a line of its own on the standard error output),
+    // also in the zone of an IPv6 address, after its '%'
+    return rv.empty() ? std::string("<masked>") : q_url_warning_text(rv);
+}
+
+// returns true if the host, as the parser gives it, is an IPv6 address that can be followed by '%' and a zone: the
+// parser gives a zone that it decoded after the RFC 6874 delimiter "%25" after a single '%' (ex: the host "fe80::1%25"
+// of "http://[fe80::1%2525]/", whose zone is "25"), which q_url_is_ip_literal() reads as the delimiter "%25" and an
+// empty zone; the zone is read verbatim then, with the rule of every zone (q_url_zone_is_valid()), which no ':' or '@'
+// passes (qore#9640)
+static bool q_msg_host_is_ip_literal(const char* host, size_t len) {
+    if (q_url_is_ip_literal(host, len)) {
+        return true;
+    }
+    const char* pct = static_cast<const char*>(memchr(host, '%', len));
+    if (!pct) {
+        return false;
+    }
+    size_t addr_len = static_cast<size_t>(pct - host);
+    // inet_pton() reads the address as a C string, which a NUL character would cut
+    if (memchr(host, '\0', addr_len)) {
+        return false;
+    }
+    std::string addr(host, addr_len);
+    struct in6_addr in6;
+    if (inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
+        return false;
+    }
+    return q_url_zone_is_valid(pct + 1, len - addr_len - 1);
+}
+
+bool qore_msg_host_masked(const char* host, size_t len) {
+    if (!host || !len) {
+        return false;
+    }
+    // a NUL character: the text after it would be cut from a message, which shows a C string, and from any check of
+    // the host as one; the host is masked, as get_masked_host() masks it, also a UNIX socket path that holds one
+    if (memchr(host, '\0', len)) {
+        return true;
+    }
+    if (memchr(host, '@', len)) {
+        return true;
+    }
+    // a UNIX socket path is not masked, unless it has a ':': the compatibility reading takes a host that starts with
+    // a '/' from text such as "http:///user:password:80/p@x", where the text up to the port holds user information;
+    // the socket is still used, and only the message is masked (qore#9640)
+    if (host[0] == '/') {
+        return memchr(host, ':', len) != nullptr;
+    }
+    // a '[' or a ']' outside of an IPv6 address in brackets: the compatibility reading takes a '[' or a ']' outside
+    // of a host in brackets as Qore 2 did, so that the text of user information can be in the host (ex: the host
+    // "password]" of "http://[user:x@password]:1/"); only an IPv6 address in brackets is given (qore#8827)
+    if (memchr(host, '[', len) || memchr(host, ']', len)) {
+        if (len > 2 && host[0] == '[' && host[len - 1] == ']' && !memchr(host + 1, '[', len - 2)
+                && !memchr(host + 1, ']', len - 2)) {
+            return !q_msg_host_is_ip_literal(host + 1, len - 2);
+        }
+        return true;
+    }
+    if (!memchr(host, ':', len)) {
+        return false;
+    }
+    // an IPv6 address without brackets is given
+    return !q_msg_host_is_ip_literal(host, len);
+}
+
+bool qore_msg_host_masked(const std::string& host) {
+    return qore_msg_host_masked(host.data(), host.size());
+}
+
+bool qore_msg_host_masked(const QoreString& host) {
+    return qore_msg_host_masked(host.c_str(), host.size());
+}
+
+std::string qore_msg_host_text(const char* host) {
+    if (!host) {
+        return std::string();
+    }
+    // a C string ends at its first NUL character, so its length is the whole host
+    if (qore_msg_host_masked(host, strlen(host))) {
+        return "<masked>";
+    }
+    return qore_msg_text(host);
+}
+
+std::string qore_msg_host_text(const std::string& host) {
+    if (qore_msg_host_masked(host)) {
+        return "<masked>";
+    }
+    // a host that is not masked has no NUL character
+    return qore_msg_text(host.c_str());
+}
+
+std::string qore_msg_host_text(const QoreString& host) {
+    if (qore_msg_host_masked(host)) {
+        return "<masked>";
+    }
+    // a host that is not masked has no NUL character
+    return qore_msg_text(host);
+}
+
+// the URL parse modes (qore#8827)
+std::atomic<int> qore_global_url_parse_mode{QORE_URL_PARSE_COMPAT};
+std::atomic<bool> qore_url_parse_mode_program_set{false};
+
+int qore_get_url_parse_mode() {
+    // the Program is looked up only once a Program has set a mode, so that the common case costs one atomic load
+    if (qore_url_parse_mode_program_set.load(std::memory_order_acquire)) {
+        const QoreProgram* pgm = qore_get_calling_program();
+        if (pgm) {
+            int mode = qore_program_get_url_parse_mode(pgm);
+            if (mode >= 0) {
+                return mode;
+            }
+        }
+    }
+    return qore_global_url_parse_mode.load(std::memory_order_acquire);
+}
+
+static const char* q_url_parse_mode_name(int mode) {
+    switch (mode) {
+        case QORE_URL_PARSE_COMPAT: return "UrlParseMode::Compat";
+        case QORE_URL_PARSE_WARN: return "UrlParseMode::Warn";
+        default: return "UrlParseMode::Strict";
+    }
+}
+
+int qore_check_url_parse_mode_change(int current, int requested, const char* what, ExceptionSink* xsink) {
+    if (requested >= current || !qore_caller_restricts_process_control()) {
+        return 0;
+    }
+    xsink->raiseException("URL-PARSE-MODE-ERROR", "%s: code that a restricting sandbox governs, or code acting for "
+        "it, can only make the URL parse mode stricter; %s is in effect, and %s was requested", what,
+        q_url_parse_mode_name(current), q_url_parse_mode_name(requested));
+    return -1;
+}
+
+namespace {
+//! The record of the URLs reported in the URL parse mode Warn and the queue that the warnings go to (qore#8827)
+struct UrlParseWarningRecord {
+    std::mutex m;
+    //! keyed hashes of the URLs reported, no text of them
+    std::unordered_set<uint64_t> seen;
+    //! the hashes in the order they were added: the oldest is removed when the record is full
+    std::deque<uint64_t> order;
+    //! the key of the hashes, set at the first warning
+    uint64_t seed = 0;
+    bool seeded = false;
+    //! the queue that the warnings are pushed to, if any (a reference is held)
+    Queue* queue = nullptr;
+
+    // the lock must be held
+    void clear() {
+        seen.clear();
+        order.clear();
+    }
+
+    // the lock must be held; returns true if the URL is new and is now remembered
+    bool add(const char* url) {
+        if (!seeded) {
+            try {
+                std::random_device rd;
+                seed = (static_cast<uint64_t>(rd()) << 32) ^ rd();
+            } catch (...) {
+                seed = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())
+                    ^ reinterpret_cast<uintptr_t>(this);
+            }
+            seeded = true;
+        }
+        uint64_t key = XXH64(url, strlen(url), seed);
+        if (seen.find(key) != seen.end()) {
+            return false;
+        }
+        if (order.size() >= QORE_URL_PARSE_WARNING_RECORD_SIZE) {
+            seen.erase(order.front());
+            order.pop_front();
+        }
+        seen.insert(key);
+        try {
+            order.push_back(key);
+        } catch (...) {
+            seen.erase(key);
+            throw;
+        }
+        return true;
+    }
+};
+
+UrlParseWarningRecord& url_parse_warning_record() {
+    // never destroyed: a URL can be parsed by code that runs while the static objects of the process are destroyed
+    // (qore#8450); its queue is released by qore_url_parse_warning_cleanup()
+    static QoreNeverDestroyed<UrlParseWarningRecord> record;
+    return record.value;
+}
+}
+
+//! reports the warning; \a xsink takes the exceptions of the queue, which are not the caller's
+static void q_url_report_parse_warning_intern(const char* err, const std::string& desc, const std::string& origin,
+        const char* url, ExceptionSink& xsink) {
+    UrlParseWarningRecord& rec = url_parse_warning_record();
+    // a warning that code governed by a restricting sandbox triggers (ex: with QURL_MODE_WARN, which such code
+    // may give, as it is stricter than Compat) goes only to the queue that the host set: such code could
+    // otherwise write to the standard error output of the process without bound, by giving more URLs than the
+    // record holds
+    bool restricted = qore_caller_restricts_process_control();
+    // the reference to the queue taken under the lock is released by the holder, also if an exception is thrown
+    ReferenceHolder<Queue> queue(&xsink);
+    {
+        std::lock_guard<std::mutex> lock(rec.m);
+        if (restricted && !rec.queue) {
+            // dropped, and not recorded: the URL is reported when code that is not restricted reads it
+            return;
+        }
+        if (!rec.add(url)) {
+            return;
+        }
+        if (rec.queue) {
+            rec.queue->ref();
+            queue = rec.queue;
+        }
+    }
+    // the description is a fixed text of the library (a message of the strict reading, or the names of the parts
+    // of the URL that it reads differently), with no text of the URL: it is one line of bounded length as it is,
+    // and it is given whole (a cap would cut a message of the proxy URL parser, which is longer than 256 bytes)
+#ifndef NDEBUG
+    for (char ch : desc) {
+        assert(static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7f);
+    }
+#endif
+    if (!queue) {
+        qore_stderr_printf("WARNING: %s: %s: %s\n", err, origin.c_str(), desc.c_str());
+        return;
+    }
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclUrlParseWarningInfo, nullptr), &xsink);
+    h->setKeyValue("err", new QoreStringNode(err), &xsink);
+    h->setKeyValue("desc", new QoreStringNode(desc), &xsink);
+    h->setKeyValue("origin", new QoreStringNode(origin), &xsink);
+    // never blocks and respects the maximum size of the queue: a warning that finds the queue full is dropped,
+    // and its URL stays in the record (it is not reported again); the queue takes the hash in every other case
+    if (qore_queue_ops(*queue).tryPush(&xsink, QoreValue(*h)) != QoreQueue::QTP_FULL) {
+        h.release();
+    }
+}
+
+void q_url_report_parse_warning(const char* err, const std::string& desc, const std::string& origin,
+        const char* url) noexcept {
+    try {
+        ExceptionSink xsink;
+        q_url_report_parse_warning_intern(err, desc, origin, url, xsink);
+        // an exception of the warning queue (ex: one raised when the last reference to a queue that the host
+        // replaced is released) is not the caller's: parsing is not affected by a warning, so it is dropped; the
+        // holders of the queue and of the warning are released in the helper, before it is cleared here
+        xsink.clear();
+    } catch (...) {
+        // a warning that cannot be made (no memory) is dropped; parsing is not affected
+    }
+}
+
+void qore_set_url_parse_warning_queue(Queue* queue, ExceptionSink* xsink) {
+    UrlParseWarningRecord& rec = url_parse_warning_record();
+    Queue* old;
+    {
+        std::lock_guard<std::mutex> lock(rec.m);
+        old = rec.queue;
+        rec.queue = queue;
+        rec.clear();
+    }
+    if (old) {
+        old->deref(xsink);
+    }
+}
+
+void qore_reset_url_parse_warnings() noexcept {
+    UrlParseWarningRecord& rec = url_parse_warning_record();
+    std::lock_guard<std::mutex> lock(rec.m);
+    rec.clear();
+}
+
+void qore_url_parse_warning_cleanup(ExceptionSink* xsink) {
+    qore_set_url_parse_warning_queue(nullptr, xsink);
 }
 
 QoreURL::QoreURL() : priv(new qore_url_private) {

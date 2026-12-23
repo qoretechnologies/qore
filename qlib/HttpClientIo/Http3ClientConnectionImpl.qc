@@ -83,7 +83,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
         # (qore#7544)
         setConnectionOwner(HttpClientCallerExemption::check(ssl_ca_file, ssl_ca_path));
         log(LoggerLevel::DEBUG, "creating QUIC connection to %s:%d (max_streams=%d)",
-            url_info.host, url_info.port, max_streams);
+            http_client_msg_host(url_info.host), url_info.port, max_streams);
 
         HttpClientCallerExemption exemption();
         poll_op = new Http3ClientPollOperation(url_info, connect_timeout, logger, ssl_verify_mode,

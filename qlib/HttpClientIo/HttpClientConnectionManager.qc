@@ -1403,7 +1403,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         origin_tls_credentials = remove self.opts.origin_tls_credentials;
         if (origin_tls_credentials) {
             foreach string url in ((origin_tls_credentials.url,) + (origin_tls_credentials.additional_origins ?? ())) {
-                hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(url);
+                hash<UrlInfo> target = parseCredentialOrigin(url);
                 client_credential_origins{tlsOriginKey(target)} = True;
             }
         }
@@ -1882,7 +1882,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             conn.releaseStreamReservation();
         }
         log(LoggerLevel::DEBUG, "leased %s connection %d to %s:%d for a persistent session",
-            conn.getProtocol(), conn.getConnectionId(), url_info.host, url_info.port);
+            conn.getProtocol(), conn.getConnectionId(), http_client_msg_host(url_info.host), url_info.port);
         return conn;
     }
 
@@ -4360,7 +4360,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                     conn.close();
                 } catch (hash<ExceptionInfo> ex) {
                     log(LoggerLevel::DEBUG, "closeAll: close error for %s: %s: %s",
-                        key, ex.err, log_get_masked_exception_desc(ex));
+                        http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -4675,12 +4675,12 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         string key = getPoolKey(parseRequestUrl(url));
         if (!stream) {
             throwAttemptTimeout(sprintf("no connection to %s was acquired within the request's time: the time ran out "
-                "when an attempt failed", key), NOTHING, ex);
+                "when an attempt failed", http_client_msg_key(key)), NOTHING, ex);
         }
         # an attempt that sent the request (a refused request, a failed read of an idempotent one) is ended by the time
         # as well
         throwAttemptTimeout(sprintf("the request to %s was ended by its time: the time ran out when an attempt "
-            "failed", key), NOTHING, ex);
+            "failed", http_client_msg_key(key)), NOTHING, ex);
     }
 
     #! Calls the test hook of the failed attempts, if any (a debug build of the library only; qore#7475)
@@ -4823,14 +4823,14 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
                 foreach HttpClientConnection conn in (conns) {
                     if (conn.isClosed()) {
-                        log(LoggerLevel::DEBUG, "removing closed connection to %s", key);
+                        log(LoggerLevel::DEBUG, "removing closed connection to %s", http_client_msg_key(key));
                         continue;
                     }
                     # a leased connection is its session's, and a reserved one its request's: neither is closed
                     # for its idle time here; the write lock excludes new reservations (#6194)
                     if (!conn.isLeased() && conn.getOutstandingStreamCount() == 0
                             && (all || (now_mono_us - conn.getLastActivityMonotonicUs()) > idle_limit_us)) {
-                        log(LoggerLevel::DEBUG, "closing idle connection to %s", key);
+                        log(LoggerLevel::DEBUG, "closing idle connection to %s", http_client_msg_key(key));
                         recordClose(conn, all
                             ? "the idle connections of the manager were closed"
                             : "it was idle for longer than the idle timeout");
@@ -4906,7 +4906,7 @@ printf("%d connection(s) migrated\n", migrated);
                 if (item.conn.migrate(migration_timeout)) {
                     ++migrated;
                     log(LoggerLevel::DEBUG, "migrated connection %d to %s",
-                        item.conn.getConnectionId(), item.key);
+                        item.conn.getConnectionId(), http_client_msg_key(item.key));
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # errors of the caller, not of the connection, end the call: the other connections are not drained
@@ -4914,7 +4914,8 @@ printf("%d connection(s) migrated\n", migrated);
                     rethrow;
                 }
                 log(LoggerLevel::ERROR, "migration failed for connection %d to %s: %s: %s",
-                    item.conn.getConnectionId(), item.key, ex.err, log_get_masked_exception_desc(ex));
+                    item.conn.getConnectionId(), http_client_msg_key(item.key), ex.err,
+                    log_get_masked_exception_desc(ex));
                 # a connection that cannot be migrated is drained, so new requests get a new connection
                 try {
                     item.conn.setDraining();
@@ -4964,6 +4965,28 @@ printf("%d connection(s) migrated\n", migrated);
         return target.protocol + "|" + HttpRedirectFollower::getOriginKey(target);
     }
 
+    #! Returns the parsed origin of a URL that TLS credentials are bound to, or that is checked against them
+    /** The origins of TLS credentials are new in %Qore 3.0, and are read with the strict URL reading in every
+        @ref url_parse_modes "URL parse mode", as the C++ @ref Qore::HTTPClient "HTTPClient" reads them: the
+        compatibility reading takes text before a raw \c "#" or \c "?" for user information, so that
+        \c "https://a.example#@b.example" would bind the credentials to \c b.example.  A URL that the URL parse mode of
+        the caller reads with another origin is refused, as a request reads its URL in that mode, so that a check of
+        the strict reading cannot pass for a request that goes to another host (qore#8827)
+
+        @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the URL parse mode of the caller reads the URL with another origin
+        than the strict reading
+        @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host (the message gives no form of the URL)
+    */
+    private:internal static hash<UrlInfo> parseCredentialOrigin(string url) {
+        hash<UrlInfo> rv = HttpRedirectFollower::parseOrigin(url, QURL_MODE_STRICT);
+        if (tlsOriginKey(HttpRedirectFollower::parseOrigin(url)) != tlsOriginKey(rv)) {
+            # the URL is not given: it can hold credentials
+            throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "ambiguous credential origin host: the URL parse mode of the "
+                "caller reads another origin than the strict URL reading";
+        }
+        return rv;
+    }
+
     #! Reports whether another client using this transport must share its TLS origin policy
     bool hasBoundTlsCredentials() {
         return exists origin_tls_credentials;
@@ -4978,9 +5001,15 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Checks that the URL can be used with this manager's connection-owned TLS credentials
+    /** The URL is read as the origins of the credentials are (see parseCredentialOrigin())
+
+        @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the URL is not on an origin that the credentials are bound to, or
+        the URL parse mode of the caller reads it with another origin than the strict reading
+        @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
+    */
     nothing checkTlsCredentialOrigin(string url) {
         if (origin_tls_credentials) {
-            hash<UrlInfo> target = HttpRedirectFollower::parseOrigin(url);
+            hash<UrlInfo> target = parseCredentialOrigin(url);
             if (!client_credential_origins.hasKey(tlsOriginKey(target))) {
                 throw "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "TLS credentials are bound to the configured origins";
             }
@@ -5078,7 +5107,8 @@ printf("%d connection(s) migrated\n", migrated);
         if (binding && !binding.allowsOrigin(url_info.protocol == "https", url_info.host ?? "", url_info.port ?? 0)) {
             throw "PERMISSION-DENIED", sprintf("the HTTP client connection manager was created for a client whose "
                 "target was given by trusted code; it does not create connections to %s://%s:%d",
-                url_info.protocol ?? "", format_url_host(url_info.host ?? ""), url_info.port ?? 0);
+                get_masked_url_scheme(url_info.protocol) ?? "", http_client_msg_host(url_info.host ?? ""),
+                url_info.port ?? 0);
         }
     }
 
@@ -5315,7 +5345,7 @@ printf("%d connection(s) migrated\n", migrated);
                 }
                 if (!quiet) {
                     log(LoggerLevel::DEBUG, "re-probing HTTP/3 + HTTP/2 for %s after the HTTP/1.1 "
-                        "fallback interval elapsed", key);
+                        "fallback interval elapsed", http_client_msg_key(key));
                 }
                 # QUIC cannot tunnel through HTTP proxies — probe H2 only there
                 return canUseHttp3() ? "happy-eyeballs" : "h2";
@@ -5333,8 +5363,8 @@ printf("%d connection(s) migrated\n", migrated);
                 int elapsed_us = clock_get_monotonic_us() - h3_probe_times{key};
                 if (elapsed_us >= H3_REPROBE_INTERVAL.durationMicroseconds()) {
                     if (!quiet) {
-                        log(LoggerLevel::DEBUG, "re-probing HTTP/3 + HTTP/2 for %s after %y elapsed", key,
-                            microseconds(elapsed_us));
+                        log(LoggerLevel::DEBUG, "re-probing HTTP/3 + HTTP/2 for %s after %y elapsed",
+                            http_client_msg_key(key), microseconds(elapsed_us));
                     }
                     return "happy-eyeballs";
                 }
@@ -5373,7 +5403,8 @@ printf("%d connection(s) migrated\n", migrated);
     private static checkWaitAllowed(string key, string what) {
         if (AsyncIoController::onIoExecutionPath()) {
             throw "HTTPCLIENT-NOT-READY", sprintf("no connection to %s is ready, and %s cannot be waited for in a "
-                "poll operation; acquire a connection with acquireConnectionAsync() and retry", key, what);
+                "poll operation; acquire a connection with acquireConnectionAsync() and retry",
+                http_client_msg_key(key), what);
         }
     }
 
@@ -5440,13 +5471,13 @@ printf("%d connection(s) migrated\n", migrated);
             if (!pinned.tryReserveStream()) {
                 throw "HTTPCLIENT-CAPACITY-ERROR",
                     sprintf("no free stream slot on the pinned persistent connection %d to %s",
-                        pinned.getConnectionId(), key);
+                        pinned.getConnectionId(), http_client_msg_key(key));
             }
             from_pool = True;
             # an error of the logger is handled as one after the acquisition of a connection that is handed out (see
             # logHandOut(); qore#9128)
             if (logger) {
-                logHandOut(pinned, "using pinned persistent %s connection %d for %s", key);
+                logHandOut(pinned, "using pinned persistent %s connection %d for %s", http_client_msg_key(key));
             }
             return pinned;
         }
@@ -5507,7 +5538,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
         # the pooled path makes no try frame of its own: see logHandOut() (qore#9128)
         if (live_conn && logger) {
-            logHandOut(live_conn, "reusing %s connection %d to %s", key);
+            logHandOut(live_conn, "reusing %s connection %d to %s", http_client_msg_key(key));
         }
         return live_conn;
     }
@@ -5552,7 +5583,7 @@ printf("%d connection(s) migrated\n", migrated);
                 if (isConnectionEvictableAtCheckout(conn)) {
                     push checkout_evictions, conn;
                     log(LoggerLevel::DEBUG, "evicting unavailable connection %d to %s at checkout",
-                        conn.getConnectionId(), key);
+                        conn.getConnectionId(), http_client_msg_key(key));
                 } else {
                     push live, conn;
                     # as in the scan above: a leased connection belongs to its session, and a connection
@@ -5827,7 +5858,8 @@ printf("%d connection(s) migrated\n", migrated);
                         if (wait_ms != 0) {
                             checkWaitAllowed(key, "the connection that another request is creating");
                             log(LoggerLevel::DEBUG,
-                                "waiting for the connection that another request is creating for %s", key);
+                                "waiting for the connection that another request is creating for %s",
+                                http_client_msg_key(key));
                             waited = True;
                             rc = HttpClientDeferredLog::wait(create_cond, al, wait_ms,
                                 bool sub () { return creating{key} == owner_claim; });
@@ -5844,7 +5876,8 @@ printf("%d connection(s) migrated\n", migrated);
                             # woken by the release of another key's claim: the same claim is waited for again
                             continue;
                         }
-                        log(LoggerLevel::DEBUG, "creation wait timed out for %s, taking over", key);
+                        log(LoggerLevel::DEBUG, "creation wait timed out for %s, taking over",
+                            http_client_msg_key(key));
                         break;
                     }
                     if (!rescan) {
@@ -5948,7 +5981,7 @@ printf("%d connection(s) migrated\n", migrated);
                 return conn;
             }
             closeOutsidePool(conn, sprintf("the pool of %s was full when it was created (max_connections_per_host "
-                "%d), so its request went back to the pool", key, opts.max_connections_per_host));
+                "%d), so its request went back to the pool", http_client_msg_key(key), opts.max_connections_per_host));
             # the end of this iteration releases the request's claim (see above), and the next one scans the pool
         }
     }
@@ -6042,7 +6075,7 @@ printf("%d connection(s) migrated\n", migrated);
             return;
         }
         log(LoggerLevel::DEBUG, "%s: HTTP/3 connection %d in address family %d failed without reaching a server "
-            "(%s); trying it last for new connections", key, conn.getConnectionId(), family, err);
+            "(%s); trying it last for new connections", http_client_msg_key(key), conn.getConnectionId(), family, err);
         h3_failed_families{key}{family} = now + H3FamilyFailureTtl.durationMicroseconds();
     }
 
@@ -6105,8 +6138,8 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private HttpClientConnection createConnection(hash<auto> url_info, string key, string protocol) {
         if (protocol == "h1") {
-            log(LoggerLevel::DEBUG, "creating new HTTP/1.1 connection to %s%s", key,
-                proxy_info ? sprintf(" via proxy %s:%d", format_url_host(proxy_info.host), proxy_info.port) : "");
+            log(LoggerLevel::DEBUG, "creating new HTTP/1.1 connection to %s%s", http_client_msg_key(key),
+                proxy_info ? sprintf(" via proxy %s:%d", http_client_msg_host(proxy_info.host), proxy_info.port) : "");
             HttpClientConnection conn = newHttp1Connection(url_info, getConnectionProxyInfo(url_info));
             applyTcpUserTimeout(conn);
             return conn;
@@ -6118,8 +6151,8 @@ printf("%d connection(s) migrated\n", migrated);
         }
 
         # Create H2 connection
-        log(LoggerLevel::DEBUG, "creating new HTTP/2 connection to %s%s", key,
-            proxy_info ? sprintf(" via proxy %s:%d", format_url_host(proxy_info.host), proxy_info.port) : "");
+        log(LoggerLevel::DEBUG, "creating new HTTP/2 connection to %s%s", http_client_msg_key(key),
+            proxy_info ? sprintf(" via proxy %s:%d", http_client_msg_host(proxy_info.host), proxy_info.port) : "");
         HttpClientConnection h2 = newHttp2Connection(url_info, getConnectionProxyInfo(url_info),
             opts.protocol == "auto");
         applyTcpUserTimeout(h2);
@@ -6203,9 +6236,9 @@ printf("%d connection(s) migrated\n", migrated);
         string proto = winner.getProtocol();
         if (proto == "h1") {
             log(LoggerLevel::DEBUG, "happy eyeballs: h1 won for %s after HTTP/2 was refused via ALPN (HTTP/3 %s)",
-                key, heSettled(h3conn) ? "failed" : "still connecting");
+                http_client_msg_key(key), heSettled(h3conn) ? "failed" : "still connecting");
         } else {
-            log(LoggerLevel::DEBUG, "happy eyeballs: %s won for %s", proto, key);
+            log(LoggerLevel::DEBUG, "happy eyeballs: %s won for %s", proto, http_client_msg_key(key));
         }
         # Close the losers before the winner is pool-inserted.  H3 is the only
         # candidate during the stagger phase, so there is no loser to close then.
@@ -6314,7 +6347,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private Http1ClientConnection heStartH1Leg(hash<auto> url_info, string key) {
         log(LoggerLevel::DEBUG, "happy eyeballs: %s refused HTTP/2 via ALPN; starting HTTP/1.1 alongside HTTP/3",
-            key);
+            http_client_msg_key(key));
         Http1ClientConnection h1conn = cast<Http1ClientConnection>(createConnection(url_info, key, "h1"));
         try {
             h1conn.setControllerRef(controller);
@@ -6369,7 +6402,7 @@ printf("%d connection(s) migrated\n", migrated);
         if (h1_err) {
             reasons += sprintf("H1/TCP: %s", h1_err.desc ?? h1_err.err ?? "no error reported");
         }
-        string desc = sprintf("could not connect to %s", key);
+        string desc = sprintf("could not connect to %s", http_client_msg_key(key));
         if (reasons) {
             desc += ": " + reasons.join("; ");
         }
@@ -6527,7 +6560,7 @@ printf("%d connection(s) migrated\n", migrated);
         # Stagger delay: H3 gets a head start before H2 begins
         int HappyEyeballsStaggerMs = 100;
 
-        log(LoggerLevel::DEBUG, "happy eyeballs: starting H3 + H2 race for %s", key);
+        log(LoggerLevel::DEBUG, "happy eyeballs: starting H3 + H2 race for %s", http_client_msg_key(key));
 
         # the timings of the waits of the race, for the argument of a timeout (qore#7694)
         int race_start_us = clock_get_monotonic_us();
@@ -6543,8 +6576,8 @@ printf("%d connection(s) migrated\n", migrated);
             h3conn.setManagerContext(self, key);
             submitConnectionToController(key, h3conn);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation failed (%s: %s), using H2", key, ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation failed (%s: %s), using H2",
+                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             # H3 not available — just return H2
@@ -6611,7 +6644,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
 
         # H3 didn't connect yet — start H2 in parallel
-        log(LoggerLevel::DEBUG, "happy eyeballs: starting H2 for %s (H3 still pending)", key);
+        log(LoggerLevel::DEBUG, "happy eyeballs: starting H2 for %s (H3 still pending)", http_client_msg_key(key));
         h2conn = newHttp2Connection(url_info, getConnectionProxyInfo(url_info), opts.protocol == "auto");
         applyTcpUserTimeout(h2conn);
         h2conn.setControllerRef(controller);
@@ -6639,11 +6672,12 @@ printf("%d connection(s) migrated\n", migrated);
             # the deadline belongs to the request, not to the connection: the race goes on in the background, and
             # its winner is pooled for later requests (#6429)
             log(LoggerLevel::DEBUG, "happy eyeballs: the request's time for %s ran out in the race; the race goes on "
-                "in the background", key);
+                "in the background", http_client_msg_key(key));
             # the background race owns the claim from here on, whether or not it could be watched
             handed_over = True;
             heHandOverRace(url_info, key, h3conn, h2conn, h1conn, race_notifier, race_deadline, claim);
-            log(LoggerLevel::DEBUG, "happy eyeballs: handed the race for %s over to the background", key);
+            log(LoggerLevel::DEBUG, "happy eyeballs: handed the race for %s over to the background",
+                http_client_msg_key(key));
             throwAcquireTimeout(key, "no protocol connected in the happy-eyeballs race", {
                 "stages": stages,
                 "total_ms": (clock_get_monotonic_us() - race_start_us) / 1000,
@@ -6680,7 +6714,7 @@ printf("%d connection(s) migrated\n", migrated);
         };
         if (took_ms > asked_ms + HappyEyeballsLateWaitMs) {
             log(LoggerLevel::WARN, "happy eyeballs: the %s wait for %s took %d ms, %d ms were asked: the I/O "
-                "controller delivered the timeout late", stage, key, took_ms, asked_ms);
+                "controller delivered the timeout late", stage, http_client_msg_key(key), took_ms, asked_ms);
         }
     }
 
@@ -6735,7 +6769,8 @@ printf("%d connection(s) migrated\n", migrated);
                 return;
             }
             if (now >= race_deadline) {
-                log(LoggerLevel::DEBUG, "happy eyeballs: no outcome of the race for %s in time", key);
+                log(LoggerLevel::DEBUG, "happy eyeballs: no outcome of the race for %s in time",
+                    http_client_msg_key(key));
                 return;
             }
             if (shutdown) {
@@ -6799,8 +6834,8 @@ printf("%d connection(s) migrated\n", migrated);
             heCloseLegs(h3conn, h2conn, h1conn);
             heEndBackgroundRace(key, claim);
             in_flight.dec();
-            log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s could not go on in the background: %s: %s", key,
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s could not go on in the background: %s: %s",
+                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -6934,7 +6969,7 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             if (from_timer) {
                 log(LoggerLevel::WARN, "happy eyeballs: the watch of the race for %s that went on in the background "
-                    "did not complete in time; stepping the race", key);
+                    "did not complete in time; stepping the race", http_client_msg_key(key));
             } else if (safety_timer) {
                 controller.cancelTimer(safety_timer);
             }
@@ -6964,7 +6999,8 @@ printf("%d connection(s) migrated\n", migrated);
                     }
                     if (pooled) {
                         log(LoggerLevel::DEBUG, "happy eyeballs: pooled %s connection %d, the winner of the race for "
-                            "%s that went on in the background", w.getProtocol(), w.getConnectionId(), key);
+                            "%s that went on in the background", w.getProtocol(), w.getConnectionId(),
+                            http_client_msg_key(key));
                     } else {
                         closeUnpooledRaceWinner(key, w);
                     }
@@ -6989,7 +7025,8 @@ printf("%d connection(s) migrated\n", migrated);
                     break;
                 }
                 if (clock_get_monotonic_us() >= race_deadline) {
-                    log(LoggerLevel::DEBUG, "happy eyeballs: no outcome of the race for %s in time", key);
+                    log(LoggerLevel::DEBUG, "happy eyeballs: no outcome of the race for %s in time",
+                        http_client_msg_key(key));
                     break;
                 }
                 heWatchBackgroundRace(claim, race_notifier, race_deadline);
@@ -7000,7 +7037,7 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             heCloseLegs(h3conn, h2conn, h1conn);
             log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s that went on in the background failed: %s: %s",
-                key, ex.err, log_get_masked_exception_desc(ex));
+                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -7216,7 +7253,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
         checkWaitAllowed(key, "a place of the limit of connections per host that other requests hold");
         log(LoggerLevel::DEBUG, "waiting for a place of the limit of connections to %s that the connections that "
-            "other requests are creating hold", key);
+            "other requests are creating hold", http_client_msg_key(key));
         int state = w.wait(wait_ms > 0 ? wait_ms : 0);
         if (state == HttpClientSlotWaiter::Waiting) {
             # the time ran out; the request can be given a place, or woken, until it leaves the queue under the lock
@@ -7695,7 +7732,7 @@ printf("%d connection(s) migrated\n", migrated);
         if (!async_races.hasKey(key)) {
             return;
         }
-        log(LoggerLevel::DEBUG, "happy eyeballs (async): abandoning race for %s", key);
+        log(LoggerLevel::DEBUG, "happy eyeballs (async): abandoning race for %s", http_client_msg_key(key));
         abandonAsyncRaceLocked(key);
     }
 
@@ -7716,7 +7753,8 @@ printf("%d connection(s) migrated\n", migrated);
         on_exit removeAsyncRaceLocked(key);
         heSetAsyncRaceOutcome(race, NOTHING, err ?? <ExceptionInfo>{
             "err": "HTTPCLIENT-CONNECT-ERROR",
-            "desc": sprintf("the happy-eyeballs race for %s was abandoned before a protocol connected", key),
+            "desc": sprintf("the happy-eyeballs race for %s was abandoned before a protocol connected",
+                http_client_msg_key(key)),
         });
         heAbandonTimers(race);
         heCloseLegs(race.h3conn, race.h2conn, race.h1conn);
@@ -7864,7 +7902,7 @@ printf("%d connection(s) migrated\n", migrated);
             # race, can have filled the pool meanwhile (qore#8964); the reason is that of the close of a connection that
             # is not pooled from here on
             unpooled_reason = sprintf("the pool of %s was full when it was created for an async caller "
-                "(max_connections_per_host %d)", key, opts.max_connections_per_host);
+                "(max_connections_per_host %d)", http_client_msg_key(key), opts.max_connections_per_host);
             pooled_conn = takeAtLimitForAsyncLocked(key);
             if (!pooled_conn) {
                 if (!pool.hasKey(key)) {
@@ -7979,7 +8017,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private *EventNotifier startAsyncHE(hash<auto> url_info, string key, *HttpClientConnection pinned,
             reference<*HttpClientConnection> conn_out, reference<*AsyncRace> driven_race) {
-        log(LoggerLevel::DEBUG, "happy eyeballs (async): starting H3 + H2 race for %s", key);
+        log(LoggerLevel::DEBUG, "happy eyeballs (async): starting H3 + H2 race for %s", http_client_msg_key(key));
         hash<auto> h3_url_info = prepareH3Probe(url_info, key);
 
         *Http3ClientConnection h3conn;
@@ -7991,7 +8029,7 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG,
                 "happy eyeballs (async): H3 creation failed (%s: %s), using H2",
-                key, ex.err, log_get_masked_exception_desc(ex));
+                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             {
@@ -8194,8 +8232,8 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             defer_thread_cancel(\heWatchAsyncRaceIntern(), race);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s cannot be watched: %s: %s", race.key,
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s cannot be watched: %s: %s",
+                http_client_msg_key(race.key), ex.err, log_get_masked_exception_desc(ex));
             defer_thread_cancel(\heFailAsyncRace(), race, heAsyncRaceError(race.key, ex));
         }
     }
@@ -8290,7 +8328,8 @@ printf("%d connection(s) migrated\n", migrated);
         if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
             return <ExceptionInfo>{
                 "err": "HTTPCLIENT-CONNECT-ERROR",
-                "desc": sprintf("the happy-eyeballs race for %s was ended by %s: %s", key, ex.err, ex.desc),
+                "desc": sprintf("the happy-eyeballs race for %s was ended by %s: %s", http_client_msg_key(key),
+                    ex.err, ex.desc),
                 "arg": ex,
             };
         }
@@ -8382,7 +8421,7 @@ printf("%d connection(s) migrated\n", migrated);
         *int safety_timer = remove race.safety_timer;
         if (from_timer) {
             log(LoggerLevel::WARN, "happy eyeballs (async): the watch of the race for %s did not complete in time; "
-                "stepping the race", race.key);
+                "stepping the race", http_client_msg_key(race.key));
         } else if (safety_timer) {
             try {
                 controller.cancelTimer(safety_timer);
@@ -8413,7 +8452,8 @@ printf("%d connection(s) migrated\n", migrated);
                 return False;
             }
             if (clock_get_monotonic_us() >= race.race_deadline) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): no outcome of the race for %s in time", key);
+                log(LoggerLevel::DEBUG, "happy eyeballs (async): no outcome of the race for %s in time",
+                    http_client_msg_key(key));
                 heAsyncTerminal(race);
             }
             return True;
@@ -8421,8 +8461,8 @@ printf("%d connection(s) migrated\n", migrated);
             # a race that failed was ended with its error (heAsyncTerminal(), heStartAsyncLeg()); any other failure of
             # the step, also a cancellation of its thread, ends it here (idempotent)
             defer_thread_cancel(\abandonAsyncRaceLocked(), key, heAsyncRaceError(key, ex));
-            log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s ended with %s: %s", key, ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s ended with %s: %s",
+                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
             return False;
         }
     }
@@ -8448,7 +8488,8 @@ printf("%d connection(s) migrated\n", migrated);
             if (!race.h2conn) {
                 # the bound passed in the head start of HTTP/3 (not reached in practice: the bound is far longer)
                 heCloseLegs(race.h3conn);
-                throw "HTTPCLIENT-CONNECT-ERROR", sprintf("no protocol connected to %s in time", race.key);
+                throw "HTTPCLIENT-CONNECT-ERROR", sprintf("no protocol connected to %s in time",
+                    http_client_msg_key(race.key));
             }
             heThrowConnectError(race.h3conn, race.h2conn, race.h1conn, race.key);
         } catch (hash<ExceptionInfo> ex) {
@@ -8489,7 +8530,7 @@ printf("%d connection(s) migrated\n", migrated);
     /** @note Caller holds async_race_lock. */
     private startRaceH2(AsyncRace race) {
         log(LoggerLevel::DEBUG,
-            "happy eyeballs (async): starting H2 for %s (H3 still pending)", race.key);
+            "happy eyeballs (async): starting H2 for %s (H3 still pending)", http_client_msg_key(race.key));
         Http2ClientConnection h2conn = newHttp2Connection(race.url_info, getConnectionProxyInfo(race.url_info),
             False);
         # the race owns the candidate as soon as it exists, so that it is closed if it cannot be submitted
@@ -8663,7 +8704,7 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private closeUnpooledRaceWinner(string key, HttpClientConnection winner) {
         closeOutsidePool(winner, sprintf("the pool of %s was full when it won its protocol race (happy eyeballs)",
-            key));
+            http_client_msg_key(key)));
     }
 
     #! Internal: records and closes the connections that the checkout scan of getConnection() evicted, when it succeeds
@@ -8917,7 +8958,7 @@ printf("%d connection(s) migrated\n", migrated);
                 : candidates[rand() % candidates.size()];
             if (best.tryReserveStream()) {
                 log(LoggerLevel::DEBUG, "using %s connection %d with %d streams to %s (at connection limit)",
-                    best.getProtocol(), best.getConnectionId(), min_streams, key);
+                    best.getProtocol(), best.getConnectionId(), min_streams, http_client_msg_key(key));
                 return best;
             }
         } else if (sandbox_refused) {
@@ -8925,7 +8966,7 @@ printf("%d connection(s) migrated\n", migrated);
             sandbox_refused.checkSandboxUse();
         }
         throw "HTTPCLIENT-CAPACITY-ERROR", sprintf("all %d connections to %s have reached the concurrent stream limit",
-            countOpenPooledLocked(key), key);
+            countOpenPooledLocked(key), http_client_msg_key(key));
     }
 
     #! Internal: returns the number of open connections in the pool of a key that can take new requests
@@ -9046,7 +9087,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         if (initial) {
             log(LoggerLevel::DEBUG, "submitting %s connection %d to controller for %s",
-                conn.getProtocol(), conn.getConnectionId(), key);
+                conn.getProtocol(), conn.getConnectionId(), http_client_msg_key(key));
             # Set manager context once — connection_ref is already set in the
             # connection impl constructor via poll_op.setConnection(self)
             conn.setManagerContext(self, key);
@@ -9130,7 +9171,7 @@ printf("%d connection(s) migrated\n", migrated);
             # isH2cIncompatible() set must not be used here (this callback runs
             # on the I/O thread and cannot see the sibling H3 candidate)
             if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex)) {
-                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", key);
+                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h1");
@@ -9155,7 +9196,7 @@ printf("%d connection(s) migrated\n", migrated);
             *hash<auto> op_err = op.getError();
             recordH3FamilyFailure(key, conn, op_err.err);
             if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
-                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", key);
+                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h1");
@@ -9707,7 +9748,7 @@ printf("%d connection(s) migrated\n", migrated);
             if (alt_host != origin_host) {
                 log(LoggerLevel::DEBUG,
                     "Alt-Svc: ignoring cross-origin h3 alternative %s:%d (origin %s)",
-                    alt_host, alt_port, origin_host);
+                    http_client_msg_host(alt_host), alt_port, http_client_msg_host(origin_host));
                 continue;
             }
             # Cache key MUST be the origin (host:origin_port), not the Alt-Svc
@@ -9719,7 +9760,7 @@ printf("%d connection(s) migrated\n", migrated);
             string key = sprintf("%s:%d", origin_host, url_info.port);
             log(LoggerLevel::DEBUG,
                 "Alt-Svc: H3 advertised for origin %s via alt-port %d",
-                key, alt_port);
+                http_client_msg_key(key), alt_port);
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
             if (alt_port != url_info.port) {
@@ -9790,7 +9831,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         if (url_info.protocol != "https" && isH2cIncompatible(err)) {
             # Plain HTTP: h2c failed → server doesn't support HTTP/2 prior knowledge
-            log(LoggerLevel::DEBUG, "h2c failed for %s (%s), falling back to HTTP/1.1", key, err);
+            log(LoggerLevel::DEBUG, "h2c failed for %s (%s), falling back to HTTP/1.1", http_client_msg_key(key), err);
             RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
             on_exit HttpClientDeferredLog::writeUnlock(al);
             cacheProtocol(key, "h1");
@@ -9816,7 +9857,7 @@ printf("%d connection(s) migrated\n", migrated);
             }
             if (is_h3_err || is_h3_conn_err) {
                 # HTTPS: H3 failed → fall back to H2
-                log(LoggerLevel::DEBUG, "H3 failed for %s (%s), falling back to HTTP/2", key, err);
+                log(LoggerLevel::DEBUG, "H3 failed for %s (%s), falling back to HTTP/2", http_client_msg_key(key), err);
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h2");
@@ -9832,7 +9873,8 @@ printf("%d connection(s) migrated\n", migrated);
                 #
                 # Not applied when a protocol was explicitly configured: an
                 # explicit "h2" must fail loudly rather than silently downgrade.
-                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, falling back to HTTP/1.1", key);
+                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, falling back to HTTP/1.1",
+                    http_client_msg_key(key));
                 RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
                 on_exit HttpClientDeferredLog::writeUnlock(al);
                 cacheProtocol(key, "h1");
@@ -9973,7 +10015,8 @@ printf("%d connection(s) migrated\n", migrated);
         @throw HTTPCLIENT-TIMEOUT always
     */
     private static throwAcquireTimeout(string key, string reason, *hash<auto> arg) {
-        throw "HTTPCLIENT-TIMEOUT", sprintf("no connection to %s was acquired within the request's time: %s", key,
+        throw "HTTPCLIENT-TIMEOUT", sprintf("no connection to %s was acquired within the request's time: %s",
+            http_client_msg_key(key),
             reason), arg;
     }
 

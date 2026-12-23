@@ -415,7 +415,8 @@ public class HttpClientStreamHandle {
     #! Returns the description and the argument of a timeout that ended the wait for the stream's connection
     /** The description names the target of the connection and the time waited, and the argument has \c host, \c port
         and \c timeout_ms; the connection manager gives the same timeout for an attempt whose connection error the
-        time of the request ended (qore#7475)
+        time of the request ended (qore#7475); a host that can hold credentials is given as \c "<masked>", as in the
+        connection errors (see get_masked_host())
 
         @param timeout_ms the time limit of the wait for the connection, in milliseconds
         @param waited_ms the time waited for the connection, in milliseconds, if known; if not, \a timeout_ms, the
@@ -429,13 +430,15 @@ public class HttpClientStreamHandle {
             waited_ms = timeout_ms;
         }
         hash<HttpClientConnectionInfo> info = conn.getConnectionInfo();
+        # a host that can hold credentials is masked, as in the connection errors (qore#8827)
+        string host = get_masked_host(info.host);
         # a UNIX domain socket has no port
-        string target = info.port ? sprintf("%s:%d", info.host, info.port) : info.host;
+        string target = info.port ? sprintf("%s:%d", host, info.port) : host;
         return {
             "desc": sprintf("connection establishment timed out: the connection to %s was not established before the "
                 "time of the request ran out (after a wait of %d ms)", target, waited_ms),
             "arg": {
-                "host": info.host,
+                "host": host,
                 "port": info.port,
                 "timeout_ms": timeout_ms,
                 "waited_ms": waited_ms,

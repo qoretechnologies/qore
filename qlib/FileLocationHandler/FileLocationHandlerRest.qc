@@ -486,11 +486,12 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             throw "LOCATION-ERROR", sprintf("REST location %y missing URI path",
                 AbstractFileLocationHandler::removeUserInfo(url));
         }
-        # the request path is everything after the authority, including any query
-        *list<*string> parts = (url =~ x/^([a-z]+:\/\/[^\/?#]*)([^#]*)/);
-        string path = HttpIoSupport::encodeRequestTarget(parts[1]);
+        # the request path is everything after the authority, including any query; the origin, the path and the user
+        # information come from one reading of the URL (qore#8827)
+        hash<HttpUrlReading> r = get_http_url_reading(url);
+        string path = HttpIoSupport::encodeRequestTarget(r.target);
         hash<auto> client_opts = opts - ("method", "error_passthru", "encoding_errors") + {
-            "url": parts[0],
+            "url": r.userinfo_origin,
             # the client follows redirects; the handler checks the response status itself
             "error_passthru": True,
             "allow_any_response": True,

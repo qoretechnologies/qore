@@ -2160,11 +2160,11 @@
     and is kept in a serialized client; it was ignored before
     (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
-    @par URLs End Their Authority at a Path, a Query or a Fragment and Need Brackets for an IPv6 Host
-    @ref Qore::parse_url() "parse_url()" ends user information at \c "#", \c "/" or \c "?" and refuses URLs in which
-    %Qore 2 read it up to a later \c "\@", also without credentials (\c "/", \c "?" in a password as \c "%2F", \c "%3F",
-    such an \c "\@" in a path, query or fragment as \c "%40"), unbracketed IPv6 hosts, invalid hosts or zones
-    with \c ":" in brackets, \c "[" or \c "]" outside them and schemes without \c "//" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
+    @par Strict URL Parsing Is Planned to Become the Default
+    URLs are read as %Qore 2 read them by default (@ref Qore::UrlParseMode "UrlParseMode::Compat"); the default is
+    planned to become @ref Qore::UrlParseMode "UrlParseMode::Strict", which refuses URLs that it cannot read
+    unambiguously, so use @ref Qore::UrlParseMode "UrlParseMode::Warn" to find the URLs that it would affect (see
+    @ref url_parse_modes; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @par URLs Read the RFC 6874 Zone Delimiter of an IPv6 Host
     @ref Qore::parse_url() "parse_url()" reads \c "%25" in an IPv6 host as the RFC 6874 zone delimiter (also in a zone
@@ -2196,11 +2196,35 @@
     location cut at its first NUL byte (and so could open another file) (see
     @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>).
 
-    @par URLs With an Invalid Scheme Are Refused, and URL Errors Do Not Give a Refused URL
-    @ref Qore::parse_url() "parse_url()", the clients and the user modules refuse a URL whose text before the first
-    \c "://" is not a valid scheme, and their errors for a URL that cannot be parsed no longer give any text of it,
-    which %Qore 2 gave with its password (see @ref url_scheme_refusal and @ref url_refusal_messages;
-    <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
+    @par Redirect Origins Are Read Strictly
+    The origin of a redirect location that @ref Qore::HTTPClient "HTTPClient" and the HTTP clients of the library
+    follow is read strictly in every mode, so a host that is not valid there (ex: <tt>http://::1:8080/</tt>, an IPv6
+    address without brackets, or <tt>http://a]/</tt>) is refused (see @ref url_parse_modes;
+    <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
+
+    @par Malformed Hosts in Brackets Are Refused in Every URL Parse Mode
+    @parblock
+    A host in brackets that is not an IPv6 address with an optional valid zone (ex: <tt>http://[user:password]/</tt>),
+    followed by text other than a port, or without a \c "]" is refused in every mode, also in \c Compat, where %Qore 2
+    took it for the host or dropped text silently (see @ref url_parse_mode_always;
+    <a href="https://github.com/qoretechnologies/qore/issues/8673">issue 8673</a>, <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
+
+    In \c Compat and \c Warn, a URL that the compatibility reading refuses and the strict reading accepts (ex:
+    <tt>http://[::1]?a=b/c</tt> or <tt>http://[fe80::1%25lo]\#frag</tt>) is read as the strict reading reads it
+    (see @ref url_parse_mode_compat_accepted).
+    @endparblock
+
+    @par Hosts That Can Hold Credentials Are Masked in Errors, Logs and Safe URLs
+    The errors, log messages and safe URLs (ex: @ref Qore::get_safe_url() "get_safe_url()") of the sockets, clients and
+    user modules give \c "<masked>" for a host with an \c "\@", a \c ":" outside of an IPv6 address or a stray \c "["
+    or \c "]", as it can hold credentials (see @ref url_parse_mode_always; issues
+    <a href="https://github.com/qoretechnologies/qore/issues/8827">8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/9640">9640</a>).
+
+    @par URL Errors Do Not Give a Refused URL
+    The errors of @ref Qore::parse_url() "parse_url()", the clients and the user modules for a URL that cannot be
+    parsed no longer give any text of it, which %Qore 2 gave with its password, and
+    @ref Qore::get_masked_url() "get_masked_url()" returns \c "<masked>" for a URL that the strict reading refuses
+    (see @ref url_refusal_messages; <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
 
     @par A switch default Label No Longer Matches NOTHING Before Later Cases
     In a @ref switch "switch statement", a \c default label before other cases no longer matches @ref nothing "NOTHING"
@@ -2308,6 +2332,12 @@
     @ref Qore::SSLPrivateKey::hasPemPrivateKey() "SSLPrivateKey::hasPemPrivateKey()" tells whether OpenSSL's PEM
     reader reads a private key object from PEM data, as from a file of CA certificates, without decoding the key
     (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
+
+    @par Opt-in Strict URL Parsing
+    URLs can be read strictly (@ref Qore::UrlParseMode "UrlParseMode::Strict") or checked for it (\c Warn) for the
+    process, a Program or a call, and the default reading accepts the URLs that %Qore 2 refused and the strict reading
+    accepts (see @ref url_parse_modes; the default is planned to become strict;
+    <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>, <a href="https://github.com/qoretechnologies/qore/issues/8796">issue 8796</a>).
 
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
@@ -3557,6 +3587,11 @@
       - see @ref csvutil_v1_12 for all changes
 
     - @ref connectionproviderintro "ConnectionProvider" module
+      - the safe URL of a URL whose masked form (@ref Qore::get_masked_url() "get_masked_url()") hides more than its
+        password is that masked form, or \c "<masked>" (see @ref connectionprovider_3_16;
+        <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
+      - the safe URL of a connection masks a host that can hold credentials
+        (@ref connectionprovider_3_16; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the tests of a module can check that the options of its connection schemes that hold credentials are declared
         sensitive (see @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit";
@@ -3597,7 +3632,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
       - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached (see
         @ref connectionprovider_3_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
+      - see @ref connectionprovider_3_16, @ref connectionprovider_3_15, @ref connectionprovider_3_14, @ref connectionprovider_3_13, @ref connectionprovider_3_12,
         @ref connectionprovider_3_11, @ref connectionprovider_3_10, @ref connectionprovider_3_9,
         @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
@@ -3775,6 +3810,8 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - one reading of the URL gives the origin, the path and the user information of an HTTP or REST location
+        (see @ref filelocationhandler_v3_6; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;
@@ -3839,6 +3876,8 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - a host that can hold credentials is masked in the URL of the log messages
+        (see @ref ftppollerv2_6; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
       - @ref FtpPoller::FtpPoller::updateOptions() "updateOptions()" and the \c updateConnectionObjects() method of the
         data providers raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object
         (see @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
@@ -3902,6 +3941,8 @@
       - see @ref Googlerestclientv1_0_1 for all changes
 
     - @ref httpclientdataproviderintro "HttpClientDataProvider" module
+      - one reading of the URL gives the origin, the path and the user information of the requests
+        (see @ref httpclientdataprovider_v1_5; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked
         (see @ref httpclientdataprovider_v1_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -3961,6 +4002,8 @@
         @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
+      - added @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()", which masks a host that can hold
+        credentials in the \c Host and \c :authority request headers (see @ref httputil1_16 "HttpServerUtil 1.16")
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
         handler (see @ref httputil1_11 "HttpServerUtil 1.11")
       - the trailer fields of a chunked request body are not merged into the request's header fields
@@ -3989,7 +4032,7 @@
         process-wide registration (see @ref httputil1_15; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - added @ref HttpServer::isServerAuthentication() "isServerAuthentication()" so an authenticator can verify that
         the server's own dispatch is authenticating a request with its original credentials
-      - see @ref httputil1_15, @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref
+      - see @ref httputil1_16, @ref httputil1_15, @ref httputil1_14, @ref httputil1_13, @ref httputil1_12, @ref httputil1_11, @ref
         httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
@@ -4124,10 +4167,12 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pop3clientintro "Pop3Client" module
+      - a host that can hold credentials is masked in the connection target of its debug log and poll operations
+        (@ref pop3client_v2_4; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - a line of a message that starts with \c "." is returned without the \c "." that the server adds before it
         (RFC 1939 section 3) (<a href="https://github.com/qoretechnologies/qore/issues/6319">issue 6319</a>)
-      - see @ref pop3client_v2_2 and @ref pop3client_v2_1 for all changes
+      - see @ref pop3client_v2_4, @ref pop3client_v2_2 and @ref pop3client_v2_1 for all changes
 
     - @ref providerindexintro "ProviderIndex" module
       - indexes can be built with worker processes, which
@@ -4193,6 +4238,9 @@
         @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
+      - the origins that TLS credentials are bound to are read strictly in every URL parse mode, and a host that can
+        hold credentials is masked in its errors
+        (@ref restclientv2_19; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the \c oauth2_token_args connection option is declared sensitive and masked in the information of a
         connection (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
@@ -4314,6 +4362,8 @@
       - see @ref schemareverse_v1_3 and @ref schemareverse_v1_2 for all changes
 
     - @ref serversenteventclientintro "ServerSentEventClient" module
+      - a host that can hold credentials is masked in the errors of the client and its connection error log
+        (@ref serversenteventclient_v1_9; <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
       - clients redact credential-derived header values in connection errors and logs, and
         @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" honours \c sensitive_headers on
         cross-origin redirects (see @ref serversenteventclient_v1_3;
@@ -4333,7 +4383,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
       - a host can close a client and know when its last event callback has returned (see
         @ref serversenteventclient_close; <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-      - see @ref serversenteventclient_v1_5, @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
+      - see @ref serversenteventclient_v1_9, @ref serversenteventclient_v1_5, @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
         @ref serversenteventclient_v1_1 for all changes
 
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module
@@ -4353,6 +4403,8 @@
       - see @ref servicenowrestdataprovider_v2_1 for all changes
 
     - @ref smtpclientintro "SmtpClient" module
+      - a host that can hold credentials is masked in the connection target of its debug log and poll operations
+        (@ref smtpclient_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
 
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module
@@ -4428,6 +4480,8 @@
       - see @ref tablemapperv1_5, @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes
 
     - @ref telnetclientintro "TelnetClient" module
+      - a host that can hold credentials is masked in the connection target of its debug log and poll operations
+        (@ref telnetclient_v1_9; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"), which sends
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
@@ -4437,6 +4491,9 @@
         the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
 
     - @ref utilintro "Util" module
+      - the new @ref Util::get_http_url_reading() "get_http_url_reading()" gives the origin, the target and the user
+        information of an HTTP URL from one reading of it, and @ref Util::get_http_endpoint_url()
+        "get_http_endpoint_url()" uses it (see @ref util_3_8; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
         @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -4469,7 +4526,7 @@
       - @ref Util::string_ends_with() "string_ends_with()" finds a suffix that ends with a multi-byte character
         (ex: <tt>string_ends_with("café", "é")</tt> is @ref True "True"), through the fix of
         @ref <string>::rfind() "<string>::rfind()" (issue #6246)
-      - see @ref util_3_6, @ref util_3_5, @ref util_3_4, @ref util_3_3, @ref util_3_2, @ref util_3_1 and
+      - see @ref util_3_8, @ref util_3_6, @ref util_3_5, @ref util_3_4, @ref util_3_3, @ref util_3_2, @ref util_3_1 and
         @ref util_3_0 for all changes
 
     - @ref vscdebugadapterintro "VscDebugAdapter" module
@@ -4478,6 +4535,8 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - a host that can hold credentials is masked in the connection timeout errors of the client
+        (@ref wsc_v2_13; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the \c updateConnectionObjects() method of a data provider raises
         \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
         @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
@@ -4511,7 +4570,7 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8795">issue
         8795</a>)
-      - see @ref wsc_v2_8, @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
+      - see @ref wsc_v2_13, @ref wsc_v2_8, @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
       - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data;
@@ -4726,6 +4785,8 @@
     - @ref httpserverasynciointro "HttpServerAsyncIo": asynchronous I/O support for the
       @ref httpserverintro "HttpServer"
     - @ref httpstreamclientintro "HttpStreamClient": API for reading HTTP streaming responses
+    - @ref httputilintro "HttpUtil": shared HTTP client and server utilities: cookies (RFC 6265) and redirects
+      (RFC 9110)
     - @ref huggingfacedataproviderintro "HuggingFaceDataProvider": data provider for Hugging Face
     - @ref huggingfacerestclientintro "HuggingFaceRestClient": REST client for the Hugging Face Hub API
     - @ref imapclientintro "ImapClient": IMAP4rev1 client with asynchronous I/O
@@ -7532,18 +7593,12 @@
     - @ref Qore::parse_url() "parse_url()" took the text after the last \c ":" as the port of an IPv6 address in
       brackets and dropped the rest (as in a URL with several hosts); anything but a port after it is now an error
       (<a href="https://github.com/qoretechnologies/qore/issues/8673">issue 8673</a>)
-    - @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients ended the host neither at a \c "#" (an \c "\@"
-      in the fragment made another host) nor at a \c "?" followed by a \c "/" (such URLs now have the right host or
-      are refused, see below), took any text in brackets and an IPv6 host without brackets as a host (now errors), and
-      the HTTP client sent the fragment, encoded, in the request target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/8796">issue 8796</a>)
+    - the HTTP client sent the fragment of a URL, encoded, in the request target
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - @ref Qore::get_safe_url() "get_safe_url()" returned the password of a URL whose text before the first \c "://"
       is not a scheme unmasked; as a fail-safe, it now also masks URLs with a \c ":" before an \c "\@" that the
       parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
-    - URLs in which %Qore 2 read user information up to an \c "\@" after the end of the authority (the first \c "/", \c "?" or \c "#"), as in
-      <tt>https://host/p?t=12:00&e=a\@b.com</tt> or <tt>http://host?x\@evil/p</tt>, were parsed with the wrong host by @ref Qore::parse_url() "parse_url()" and the HTTP
-      and FTP clients, which connected to it; they are now refused (an \c "\@" there that %Qore 2 did not take for the end of user information, as in
-      <tt>https://host/users/a\@b.com</tt>, is accepted as before), and a raw \c "/" or \c "?" in a password must be percent-encoded (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - the C++ API \c QoreURL::parse() and the \c QoreURL constructor with an \c ExceptionSink and a \c std::string
       argument read memory that had been freed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)

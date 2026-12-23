@@ -37,6 +37,10 @@ public class ConnectionProviderTest inherits QUnit::Test {
     }
 
     constructor() : Test("ConnectionProvider Test", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("url", \urlTest());
         addTestCase("cache test", \cacheTest());
         addTestCase("ftp", \ftpConnectionTest());

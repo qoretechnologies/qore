@@ -56,6 +56,10 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
     }
 
     constructor() : Test("user module URL scheme masking test", "1.0") {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("parse_url() gives the user information as the scheme", \parseUrlTest());
         addTestCase("WebSocketClient", \webSocketClientTest());
         addTestCase("ServerSentEventClient", \serverSentEventClientTest());

@@ -133,6 +133,10 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         - the query of \c effective_url is masked with @ref HttpServer::http_mask_url() "http_mask_url()"
         - \c response-body (also in \c info) is described with
           @ref HttpServer::http_get_value_summary() "http_get_value_summary()", without its data
+        - the \c Host and \c :authority values of \c headers and \c request-headers (also in \c info and in the
+          entries of \c redirects) are masked with
+          @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()" if their host can hold credentials
+          (since ConnectionProvider 3.16)
         - the other keys, such as \c headers (with \c Set-Cookie and \c Location), \c request-headers (with
           \c Authorization), \c status_message, \c redirects, \c info and any key that is not known, are masked
           together as one hash with @ref HttpServer::http_mask_value() "http_mask_value()", so that a key with a
@@ -178,9 +182,11 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             if (output.hasKey("response-body")) {
                 rv."response-body" = http_get_value_summary(output."response-body");
             }
-            hash<auto> rest = output - (plain_keys + ("effective_url", "response-body"));
+            # new hashes without the type of the caller's hashes ({} + ...): a copy keeps the type (ex:
+            # hash<string, hash<string, int>>), which a masked value may not have
+            hash<auto> rest = {} + (output - (plain_keys + ("effective_url", "response-body")));
             if (rest.info.typeCode() == NT_HASH) {
-                hash<auto> rinfo = rest.info;
+                hash<auto> rinfo = {} + rest.info;
                 if (rinfo.hasKey("response-body")) {
                     rinfo."response-body" = http_get_value_summary(rinfo."response-body");
                 }
@@ -193,10 +199,21 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
                         }
                     }
                 }
+                # the Host header of the request gives the host of the URL, which can hold credentials (qore#9640)
+                foreach string hk in ("headers", "request-headers") {
+                    if (rinfo.hasKey(hk)) {
+                        rinfo{hk} = http_mask_host_headers(rinfo{hk});
+                    }
+                }
                 if (rinfo.redirects.typeCode() == NT_LIST) {
                     rinfo.redirects = map HttpClientIoPollOperation::maskRedirectInfo($1), rinfo.redirects;
                 }
                 rest.info = rinfo;
+            }
+            foreach string hk in ("headers", "request-headers") {
+                if (rest.hasKey(hk)) {
+                    rest{hk} = http_mask_host_headers(rest{hk});
+                }
             }
             if (rest.redirects.typeCode() == NT_LIST) {
                 rest.redirects = map HttpClientIoPollOperation::maskRedirectInfo($1), rest.redirects;
@@ -212,7 +229,9 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         if (r.typeCode() != NT_HASH) {
             return r;
         }
-        hash<auto> rv = r;
+        # a new hash<auto> ({} + ...): a copy keeps the type of the caller's hash (ex: hash<string, int>), which a
+        # masked value may not have, and this method does not throw
+        hash<auto> rv = {} + r;
         foreach string k in ("request_url", "target_url", "location") {
             if (rv{k}.typeCode() == NT_STRING) {
                 rv{k} = http_mask_url(get_masked_url(rv{k}));
@@ -230,7 +249,7 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
                     }
                 }
             }
-            rv.headers = hdrs;
+            rv.headers = http_mask_host_headers(hdrs);
         }
         return rv;
     }
@@ -428,27 +447,33 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         @throw HTTP-CLIENT-URL-ERROR the URL has no host or an unsupported scheme
     */
     static hash<auto> splitUrl(string url) {
-        *list<*string> parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)([^#]*)/s);
-        if (!parts || !parts[1].val()) {
+        # the origin and the path come from the reading of the URL that gives the user information of the request
+        # (getRequestHeaders()), in the URL parse mode in effect (qore#8827)
+        *hash<HttpUrlReading> r;
+        if (url =~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\//) {
+            try {
+                r = get_http_url_reading(url);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        if (!r) {
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host",
                 http_mask_url(get_masked_url(url)));
         }
-        string scheme = parts[0].lwr();
+        string scheme = r.origin.substr(0, r.origin.find("://"));
         if (scheme != "http" && scheme != "https") {
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has unsupported scheme %y; expecting \"http\" or "
                 "\"https\"", http_mask_url(get_masked_url(url)), scheme);
         }
         # user information is never part of the origin
-        string authority = parts[1];
-        authority =~ s/^.*@//s;
-        string path = HttpClientIoPollOperation::encodeRequestTarget(parts[2] ?? "");
+        string path = HttpClientIoPollOperation::encodeRequestTarget(r.target);
         if (path !~ /^\//) {
             path = "/" + path;
         }
         return {
-            "origin": scheme + "://" + authority,
+            "origin": r.origin,
             "path": path,
         };
     }

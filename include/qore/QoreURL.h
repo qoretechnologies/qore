@@ -43,6 +43,26 @@
 #define QURL_MAINTAIN_CASE (1 << 3)
 #define QURL_DECODE_ANY    (QURL_DECODE | QURL_DECODE_PATH)
 
+//! QoreURL option: parse the URL as %Qore 2 did (the compatibility reading); see @ref url_parse_modes
+/** The URL parse mode is a field of two bits in the options; without one, the URL is parsed in the mode of the
+    calling Program or, if it sets none, in the process-wide mode (see set_global_url_parse_mode())
+
+    @since %Qore 3.0
+*/
+#define QURL_MODE_COMPAT   (1 << 4)
+//! QoreURL option: parse the URL as @ref QURL_MODE_COMPAT does, and report a URL that @ref QURL_MODE_STRICT refuses or reads differently
+/** @since %Qore 3.0
+*/
+#define QURL_MODE_WARN     (2 << 4)
+//! QoreURL option: parse the URL with the strict reading (RFC 3986 authority, refusals); see @ref url_parse_modes
+/** @since %Qore 3.0
+*/
+#define QURL_MODE_STRICT   (3 << 4)
+//! The mask of the URL parse mode field in the QoreURL options
+/** @since %Qore 3.0
+*/
+#define QURL_MODE_MASK     (3 << 4)
+
 //! qore_resolve_url() option: reject arguments that are not valid URI references
 /** Both arguments must match the RFC 3986 \c URI-reference grammar: the scheme, authority (userinfo, host, port),
     path, query, and fragment are each validated against the character set and structure allowed for them, so a

@@ -126,14 +126,24 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             return;
         }
         const char* url = opts_.proxy_url.c_str();
-        // the text before the first "://" outside the fragment must be a valid scheme, with the rule of parse_url():
-        // that text can contain the password for the proxy, and the URL is refused with a fixed message that gives no
-        // text of it, as parse_url() refuses it, and not read as a URL without a scheme, which would connect without
-        // TLS to the host after the "://" (qore#8674, qore#8959)
-        if (q_url_has_invalid_scheme(opts_.proxy_url)) {
-            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed: %s",
-                q_url_invalid_scheme_text);
-            return;
+        // the rules of the strict URL reading follow the URL parse mode of the code that creates the manager, as for
+        // parse_url(): they refuse the URL in UrlParseMode::Strict, are reported in UrlParseMode::Warn, and are not
+        // applied in UrlParseMode::Compat (qore#8827)
+        int url_mode = qore_get_url_parse_mode();
+        // the warning for a rule of the strict reading in UrlParseMode::Warn, reported once the URL is parsed
+        std::string strict_warning;
+        // strict: the text before the first "://" outside the fragment must be a valid scheme, with the rule of
+        // parse_url(): that text can contain the password for the proxy, and the URL is refused with a fixed message
+        // that gives no text of it, as parse_url() refuses it, and not read as a URL without a scheme, which would
+        // connect without TLS to the host after the "://" (qore#8674, qore#8959); otherwise the URL is read as one
+        // without a scheme, as before
+        if (url_mode != QORE_URL_PARSE_COMPAT && q_url_has_invalid_scheme(opts_.proxy_url)) {
+            if (url_mode == QORE_URL_PARSE_STRICT) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed: %s",
+                    q_url_invalid_scheme_text);
+                return;
+            }
+            strict_warning = std::string("the proxy URL cannot be parsed: ") + q_url_invalid_scheme_text;
         }
         size_t scheme_len = q_url_scheme_end(opts_.proxy_url);
         const char* scheme_end = scheme_len ? url + scheme_len - 3 : nullptr;
@@ -185,10 +195,17 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
         // or "host:3128?u=a@b"), is read with the host and the port before it, as parse_url() and RFC 3986 read it;
         // parse_url() reads user information only in the authority that is checked here, and a URL in which it reads
         // any is refused, so that a change of either parser cannot make them read a URL differently (qore#8827)
-        if (q_url_authority_is_ambiguous(opts_.proxy_url, (host_start - url) + hostport.size())
-                || q_url_parser_reads_user_info(opts_.proxy_url)) {
-            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_ambiguous_authority_text);
-            return;
+        // (this is a rule of the strict reading: see url_mode above)
+        if (url_mode != QORE_URL_PARSE_COMPAT
+                && (q_url_authority_is_ambiguous(opts_.proxy_url, (host_start - url) + hostport.size())
+                    || q_url_parser_reads_user_info(opts_.proxy_url))) {
+            if (url_mode == QORE_URL_PARSE_STRICT) {
+                xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_ambiguous_authority_text);
+                return;
+            }
+            if (strict_warning.empty()) {
+                strict_warning = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
+            }
         }
 
         // Split host:port; an IPv6 address literal is given in brackets: "[::1]:3128" (RFC 3986 section 3.2.2), and
@@ -263,6 +280,13 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                     "decimal number from 1 to 65535");
                 return;
             }
+        }
+
+        if (!strict_warning.empty()) {
+            // the origin of the proxy as it is read here, without any part that can hold a password that another
+            // reading finds (the port can be the start of a password that release 2.2.1 read)
+            q_url_report_parse_warning("URL-STRICT-REFUSED", strict_warning,
+                q_url_warning_origin(opts_.proxy_url, ssl ? "https" : "http", proxy_host, proxy_port, {}), url);
         }
 
         proxy_info_.reset(new ProxyInfo{std::move(proxy_host), proxy_port, ssl});
@@ -687,7 +711,7 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
         }
         if (!*xsink) {
             xsink->raiseException("HTTPCLIENT-CONNECT-ERROR", "connection to %s:%d timed out after %d ms",
-                qore_msg_text(host).c_str(), port, b->opts_.connect_timeout_ms);
+                qore_msg_host_text(host).c_str(), port, b->opts_.connect_timeout_ms);
         }
         // the caller gets no connection: the reservation taken for it (with the streaming-send slot, for a
         // streaming-send acquisition) and its reference are released here, once (qore#7309); the connection is not
@@ -924,15 +948,17 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
                     if (!scan.allowed && scan.refused) {
                         xsink->assimilate(scan.refused);
                     } else if (!scan.allowed && scan.skipped) {
+                        // the target is given as connection errors give it: a host that can hold credentials is
+                        // masked (qore#8827)
                         xsink->raiseException("NETWORK-ACCESS-DENIED", "the network sandbox of the calling code "
-                            "cannot use the %d connections to %s, which were opened for code under another sandbox "
-                            "and are still being made or lead to destinations it cannot decide on, and no further "
-                            "connection can be opened (the limit is %d)", count, key.c_str(),
-                            b->opts_.max_connections_per_host);
+                            "cannot use the %d connections to %s:%d, which were opened for code under another "
+                            "sandbox and are still being made or lead to destinations it cannot decide on, and no "
+                            "further connection can be opened (the limit is %d)", count,
+                            qore_msg_host_text(host).c_str(), port, b->opts_.max_connections_per_host);
                     } else {
                         xsink->raiseException("HTTPCLIENT-CAPACITY-ERROR",
-                            "all %d connections to %s have reached the "
-                            "concurrent stream limit", count, key.c_str());
+                            "all %d connections to %s:%d have reached the "
+                            "concurrent stream limit", count, qore_msg_host_text(host).c_str(), port);
                     }
                     return nullptr;  // drain_guard fires
                 }
@@ -1183,7 +1209,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                 if (opts_.protocol_required) {
                     xsink->raiseException("HTTPCLIENT-HTTP3-SSL-REQUIRED", "HTTP/3 was required for this client, "
                         "but it runs over QUIC, which requires TLS, and the request target 'http://%s:%d' is not "
-                        "a TLS target", qore_msg_text(host).c_str(), port);
+                        "a TLS target", qore_msg_host_text(host).c_str(), port);
                     return nullptr;
                 }
                 // an opportunistic HTTP/3 upgrade applies to the origin that advertised it, not to a plaintext one
@@ -1197,7 +1223,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     if (opts_.protocol_required) {
                         xsink->raiseException("HTTPCLIENT-PROXY-ERROR", "HTTP/2 was required for this client, but "
                             "the request target 'http://%s:%d' is not a TLS target, and cleartext HTTP/2 cannot be "
-                            "sent through an HTTP proxy", qore_msg_text(host).c_str(), port);
+                            "sent through an HTTP proxy", qore_msg_host_text(host).c_str(), port);
                         return nullptr;
                     }
                     protocol = HttpClientProtocol::H1;
@@ -1324,11 +1350,11 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                         qore_async_io_log(QORE_LOG_LEVEL_WARN,
                             "negotiate-timeout-proxy target='%s:%d' "
                             "timeout_ms=%d",
-                            host, port, opts_.connect_timeout_ms);
+                            qore_msg_host_text(host).c_str(), port, opts_.connect_timeout_ms);
                         xsink->raiseException("HTTPCLIENT-NEGOTIATE-TIMEOUT",
                             "ALPN negotiation through proxy to %s:%d "
                             "timed out after %d ms",
-                            qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms);
+                            qore_msg_host_text(host).c_str(), port, opts_.connect_timeout_ms);
                     }
                     ExceptionSink dx;
                     h1->setManager(nullptr);
@@ -1411,12 +1437,12 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     qore_async_io_log(QORE_LOG_LEVEL_WARN,
                         "negotiate-timeout target='%s:%d' state='%s' "
                         "elapsed_us=%lld timeout_ms=%d",
-                        host, port, neg_state, (long long)elapsed_us,
+                        qore_msg_host_text(host).c_str(), port, neg_state, (long long)elapsed_us,
                         opts_.connect_timeout_ms);
                     xsink->raiseException("HTTPCLIENT-NEGOTIATE-TIMEOUT",
                         "ALPN negotiation with %s:%d timed out after %d ms "
                         "(neg state: %s)",
-                        qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms, neg_state);
+                        qore_msg_host_text(host).c_str(), port, opts_.connect_timeout_ms, neg_state);
                 }
                 ExceptionSink dx;
                 neg->closeConnection(&dx);
@@ -1480,7 +1506,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
             if (!*xsink) {
                 xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                     "connection to %s:%d timed out after %d ms",
-                    qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms);
+                    qore_msg_host_text(host).c_str(), port, opts_.connect_timeout_ms);
             }
             conn->setManager(nullptr);
             ExceptionSink dx;
@@ -1572,7 +1598,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::finalizeAsyncConnecti
         if (!*xsink) {
             xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
                 "ALPN negotiation with %s:%d could not be handed over to a concrete "
-                "connection", neg->getTargetHost(), neg->getTargetPort());
+                "connection", qore_msg_host_text(neg->getTargetHost()).c_str(), neg->getTargetPort());
         }
         // a concrete connection that failed is released by the holder; the I/O thread can still hold it
         if (concrete) {
@@ -1730,7 +1756,7 @@ HttpClientConnectionBase* qore_http_manager_ops::swapNegotiatedConnectionImpl(Ht
         } else {
             xsink->raiseException("HTTPCLIENT-STATE-ERROR", "cannot submit a request on the connection to %s:%d: "
                 "the connection that its ALPN negotiation handed over to accepts no request (it is closed or "
-                "draining)", neg->getTargetHost(), neg->getTargetPort());
+                "draining)", qore_msg_host_text(neg->getTargetHost()).c_str(), neg->getTargetPort());
         }
         return nullptr;
     }

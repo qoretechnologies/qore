@@ -115,6 +115,15 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
         hash<auto> hdr = {
             "Accept": MimeTypeJsonLd + ", " + MimeTypeJson + ";q=0.9, */*;q=0.1",
         };
+        # the URL is loaded only if both readings of a URL read the same host, port and user information, so that the
+        # user information is sent to the host that both read: a relative reference resolved against a URL with user
+        # information can give a URL that the compatibility reading, the default mode, reads with another host
+        # (qore#8827)
+        if (!urlReadingsAgree(url)) {
+            throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED, "the URL has an ambiguous authority: the strict "
+                "reading of the URL and the reading of the URL parse mode in effect do not read the same host, port "
+                "and user information");
+        }
         # user information in the URL is sent as basic authentication
         hash<UrlInfo> url_info = parse_url(url);
         if (url_info.username.val()) {
@@ -228,6 +237,13 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
                                 && (exists ctx_info.username || exists ctx_info.password)) {
                             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
                                 "Link header context URL must not contain user information");
+                        }
+                        # see urlReadingsAgree() (qore#8827)
+                        if (!urlReadingsAgree(context_url)) {
+                            throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
+                                "Link header context URL has an ambiguous authority: the strict reading of the URL "
+                                "and the reading of the URL parse mode in effect do not read the same host, port and "
+                                "user information");
                         }
                     }
                 }

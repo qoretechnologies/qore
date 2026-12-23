@@ -60,10 +60,10 @@ NegotiatingConnectionPollOpPriv::NegotiatingConnectionPollOpPriv(QoreObject* sel
     // on the monotonic clock, as the elapsed times logged from it are intervals (#6150)
     submit_time_us = q_get_monotonic_us();
     ASYNC_IO_TRACE("negotiate-create target='%s:%d' priv=%p\n",
-        this->target_host.c_str(), this->target_port, (void*)this);
+        qore_msg_host_text(this->target_host).c_str(), this->target_port, (void*)this);
     qore_async_io_log(QORE_LOG_LEVEL_DEBUG,
         "negotiate-create target='%s:%d' priv=%p",
-        this->target_host.c_str(), this->target_port, (void*)this);
+        qore_msg_host_text(this->target_host).c_str(), this->target_port, (void*)this);
 }
 
 NegotiatingConnectionPollOpPriv::~NegotiatingConnectionPollOpPriv() {
@@ -131,7 +131,7 @@ QoreHashNode* NegotiatingConnectionPollOpPriv::continuePoll(ExceptionSink* xsink
 QoreHashNode* NegotiatingConnectionPollOpPriv::handleConnecting(ExceptionSink* xsink) {
     int64_t elapsed_us = q_get_monotonic_us() - submit_time_us;
     ASYNC_IO_TRACE("handleConnecting begin target='%s:%d' priv=%p elapsed_us=%lld\n",
-        target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+        qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
 
     if (!current_op) {
         setError("HTTPCLIENT-NEGOTIATE-ERROR",
@@ -162,7 +162,7 @@ QoreHashNode* NegotiatingConnectionPollOpPriv::handleConnecting(ExceptionSink* x
         // Still progressing — pass the poll info back to the controller
         // so it re-arms epoll for the right events.
         ASYNC_IO_TRACE("handleConnecting still-connecting target='%s:%d' priv=%p elapsed_us=%lld\n",
-            target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+            qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
         return clampConnectDeadline(poll_info, xsink);
     }
 
@@ -173,10 +173,10 @@ QoreHashNode* NegotiatingConnectionPollOpPriv::handleConnecting(ExceptionSink* x
     }
 
     ASYNC_IO_TRACE("handleConnecting tcp+tls done target='%s:%d' priv=%p elapsed_us=%lld\n",
-        target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+        qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
     qore_async_io_log(QORE_LOG_LEVEL_DEBUG,
         "negotiate-handshake-done target='%s:%d' priv=%p elapsed_us=%lld",
-        target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+        qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
 
     // TCP + SSL handshake done.  Read the negotiated ALPN protocol.
     SimpleRefHolder<QoreStringNode> alpn(qore_socket_object_private(sock_obj).getAlpnProtocolForAsyncPoll());
@@ -186,7 +186,7 @@ QoreHashNode* NegotiatingConnectionPollOpPriv::handleConnecting(ExceptionSink* x
     }
 
     ASYNC_IO_TRACE("handleConnecting alpn='%s' target='%s:%d' priv=%p elapsed_us=%lld\n",
-        alpn_id.c_str(), target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+        alpn_id.c_str(), qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
 
     // Validate the ALPN id against our offer list (defense against
     // non-conforming servers — per RFC 7301 the server MUST reject with
@@ -205,11 +205,11 @@ QoreHashNode* NegotiatingConnectionPollOpPriv::handleConnecting(ExceptionSink* x
     // handleCompletion()): the connection that takes the socket over submits it under the socket's key, which this
     // operation holds until the controller has removed it (qore#9617)
     ASYNC_IO_TRACE("negotiate-decided alpn='%s' target='%s:%d' priv=%p elapsed_us=%lld\n",
-        alpn_id.c_str(), target_host.c_str(), target_port, (void*)this,
+        alpn_id.c_str(), qore_msg_host_text(target_host).c_str(), target_port, (void*)this,
         (long long)elapsed_us);
     qore_async_io_log(QORE_LOG_LEVEL_DEBUG,
         "negotiate-alpn-decided alpn='%s' target='%s:%d' priv=%p elapsed_us=%lld",
-        alpn_id.c_str(), target_host.c_str(), target_port, (void*)this,
+        alpn_id.c_str(), qore_msg_host_text(target_host).c_str(), target_port, (void*)this,
         (long long)elapsed_us);
     decided_alpn = std::move(alpn_id);
 
@@ -242,7 +242,7 @@ int NegotiatingConnectionPollOpPriv::checkConnectDeadline(ExceptionSink* xsink) 
     }
     // the same error as the blocking acquisition has always raised
     QoreStringMaker desc("ALPN negotiation with %s:%d timed out after %lld ms (neg state: %s)",
-        target_host.c_str(), target_port, (long long)(connect_timeout_us / 1000), getStateName());
+        qore_msg_host_text(target_host).c_str(), target_port, (long long)(connect_timeout_us / 1000), getStateName());
     setError("HTTPCLIENT-NEGOTIATE-TIMEOUT", desc.c_str(), xsink);
     return -1;
 }
@@ -277,10 +277,10 @@ void NegotiatingConnectionPollOpPriv::setError(const char* err, const char* desc
 
     int64_t elapsed_us = q_get_monotonic_us() - submit_time_us;
     ASYNC_IO_TRACE("negotiate-setError err='%s' desc='%s' target='%s:%d' priv=%p elapsed_us=%lld\n",
-        err, desc, target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+        err, desc, qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
     qore_async_io_log(QORE_LOG_LEVEL_DEBUG,
         "negotiate-setError err='%s' desc='%s' target='%s:%d' priv=%p elapsed_us=%lld",
-        err, desc, target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+        err, desc, qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
 
     error_info = new QoreHashNode(autoTypeInfo);
     error_info->setKeyValue("err", new QoreStringNode(err), xsink);
@@ -305,10 +305,10 @@ void NegotiatingConnectionPollOpPriv::setError(const char* err, const char* desc
 void NegotiatingConnectionPollOpPriv::abort(ExceptionSink* xsink) {
     int64_t elapsed_us = q_get_monotonic_us() - submit_time_us;
     ASYNC_IO_TRACE("negotiate-abort target='%s:%d' priv=%p elapsed_us=%lld\n",
-        target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+        qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
     qore_async_io_log(QORE_LOG_LEVEL_DEBUG,
         "negotiate-abort target='%s:%d' priv=%p elapsed_us=%lld",
-        target_host.c_str(), target_port, (void*)this, (long long)elapsed_us);
+        qore_msg_host_text(target_host).c_str(), target_port, (void*)this, (long long)elapsed_us);
 
     neg_state.store(NegState::CLOSED, std::memory_order_release);
     releaseCurrentOp(xsink);
@@ -328,7 +328,7 @@ bool NegotiatingConnectionPollOpPriv::handleCompletion(bool canceled, const Qore
     // no-op for an owner that was already reported closed, so that no owner waits for a negotiation that ended.
     if (!canceled && !ex_hash && neg_state.load(std::memory_order_acquire) == NegState::DECIDED) {
         ASYNC_IO_TRACE("onAlpnDecided fire alpn='%s' target='%s:%d' priv=%p\n",
-            decided_alpn.c_str(), target_host.c_str(), target_port, (void*)this);
+            decided_alpn.c_str(), qore_msg_host_text(target_host).c_str(), target_port, (void*)this);
         notifyOwnerReady(std::move(decided_alpn));
     } else {
         notifyOwnerClosed(xsink);
@@ -465,7 +465,7 @@ int NegotiatingHttpClientConnection::buildAndSubmit(const Http1SslConfig& ssl_co
     if (n <= 0 || (size_t)n >= sizeof(target_str)) {
         xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
             "connect target host:port string too long: host='%s' port=%d",
-            qore_msg_text(target_host.c_str()).c_str(), target_port);
+            qore_msg_host_text(target_host).c_str(), target_port);
         return -1;
     }
 

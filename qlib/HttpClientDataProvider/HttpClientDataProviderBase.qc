@@ -493,14 +493,20 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         if (url !~ /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//) {
             url = "http://" + url;
         }
-        *list<*string> parts = (url =~ x/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?:([^@\/?#]*)@)?([^\/?#]*)(.*)$/s);
-        if (!parts || !parts[2].val()) {
+        # the origin, the path and the user information come from one reading of the URL (qore#8827)
+        *hash<HttpUrlReading> r;
+        try {
+            r = get_http_url_reading(url);
+        } catch (hash<ExceptionInfo> ex) {
+            # the parser's message gives no text of the URL
+            throw "CONSTRUCTOR-ERROR", sprintf("the target URL cannot be parsed: %s", ex.desc);
+        }
+        if (!r) {
             # the URL is not included in the message, as it can contain credentials
             throw "CONSTRUCTOR-ERROR", "the target URL has no host";
         }
-        origin = parts[0].lwr() + parts[2];
-        url_path = parts[3];
-        url_path =~ s/#.*//s;
+        origin = r.origin;
+        url_path = r.target;
         self.url = origin + url_path;
 
         # the headers are set in an "auto!" local: the headers option may be narrowed (e.g. hash<string, int> for
@@ -512,12 +518,11 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
             if (options.username.val()) {
                 username = options.username;
                 password = options.password;
-            } else if (parts[1].val()) {
-                # user information in the URL is sent with HTTP basic authentication
-                hash<UrlInfo> url_info = parse_url(url);
-                # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
-                username = decode_url_userinfo(url_info.username);
-                password = decode_url_userinfo(url_info.password, True);
+            } else if (r.username.val() || r.password.val()) {
+                # user information in the URL is sent with HTTP basic authentication; the user information of a URL
+                # is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+                username = decode_url_userinfo(r.username);
+                password = decode_url_userinfo(r.password, True);
             }
             if (exists username) {
                 dh.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", username,

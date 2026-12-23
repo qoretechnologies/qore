@@ -164,6 +164,10 @@ class UrlBracketHostTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("URL host in brackets", "1.0", \ARGV) {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("parse_url()", \parseUrlTest());
         addTestCase("get_safe_url() and get_masked_url()", \safeUrlTest());
         addTestCase("HTTPClient getSafeURL()", \httpClientTest());

@@ -434,6 +434,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     @section wsc_v2_13 v2.13
     - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
       building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
+    - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
+      connection timeout errors of the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @section wsc_v2_12 v2.12
     - @ref WebSocketClient::WebSocketClient::setAsyncApiValidator() "WebSocketClient::setAsyncApiValidator()" and
@@ -451,6 +454,7 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       provider only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
+
     @section wsc_v2_10 v2.10
     - a @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject" whose \c ssl_ca_file option names
       a file that holds a private key, no PEM certificate or a malformed one, or more than 8 MiB, is refused with
@@ -7085,7 +7089,8 @@ ws.setEventQueue();
     */
     private string getHcioTargetKey() {
         hash<UrlInfo> ui = parse_url(http_opts.url);
-        return sprintf("%s:%d", ui.host, ui.port ?? (isUrlTls() ? 443 : 80));
+        # the key is given only in messages: a host that can hold credentials is masked (qore#8827)
+        return sprintf("%s:%d", get_masked_host(ui.host) ?? "", ui.port ?? (isUrlTls() ? 443 : 80));
     }
 
     #! Returns True if the current URL uses TLS (https)

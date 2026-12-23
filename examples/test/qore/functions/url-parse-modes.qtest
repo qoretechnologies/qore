@@ -1,0 +1,1112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../TestInterpreter.qm
+
+%exec-class UrlParseModesTest
+
+#! Tests the URL parse modes Compat, Warn and Strict (qore#8827, qore#8959)
+/** Compat reads URLs as %Qore 2 read them, Strict refuses or reads differently the URLs of each class below, Warn
+    reads them as Compat and reports each once, and the passwords in them are masked as either reading finds them in
+    every mode; all credentials are fake
+*/
+class UrlParseModesTest inherits QUnit::Test {
+    public {
+        #! a fake password text that is in every password below
+        const Pw = "Xyzzy";
+
+        #! the URLs of each class that the two readings read differently, with the Compat reading and the warning code
+        const Cases = (
+            # an invalid scheme: Compat takes the text before "://" for the protocol
+            {"url": "a b://user:Xyzzy1@host/", "compat": {"protocol": "a b", "username": "user",
+                "password": "Xyzzy1", "host": "host", "path": "/"}, "err": "URL-STRICT-REFUSED",
+                "class": "invalid scheme"},
+            # a raw '/' in a password: Compat reads the password up to the '@'
+            {"url": "http://user:pa/Xyzzy2@host:8080/path", "compat": {"protocol": "http", "username": "user",
+                "password": "pa/Xyzzy2", "host": "host", "port": 8080, "path": "/path"}, "err": "URL-STRICT-REFUSED",
+                "class": "raw '/' in a password"},
+            # a raw '?' in a password
+            {"url": "http://user:pa?Xyzzy3@host:8080/path", "compat": {"protocol": "http", "username": "user",
+                "password": "pa?Xyzzy3", "host": "host", "port": 8080, "path": "/path"},
+                "err": "URL-STRICT-REFUSED", "class": "raw '?' in a password"},
+            # a raw '#' in a password
+            {"url": "http://user:p#Xyzzy4@host/path", "compat": {"protocol": "http", "username": "user",
+                "password": "p#Xyzzy4", "host": "host", "path": "/path"}, "err": "URL-STRICT-REFUSED",
+                "class": "raw '#' in a password"},
+            # an '@' in a query: Compat reads user information up to it
+            {"url": "http://host/path?x=a:Xyzzy5@evil", "compat": {"protocol": "http",
+                "username": "host/path?x=a", "password": "Xyzzy5", "host": "evil"}, "err": "URL-STRICT-REFUSED",
+                "class": "'@' in a query"},
+            # an unbracketed IPv6 address
+            {"url": "http://::1:8080/x", "compat": {"protocol": "http", "host": "::1", "port": 8080, "path": "/x"},
+                "err": "URL-STRICT-REFUSED", "class": "unbracketed IPv6 address"},
+            {"url": "http://fe80::1/x", "compat": {"protocol": "http", "host": "fe80:", "port": 1, "path": "/x"},
+                "err": "URL-STRICT-REFUSED", "class": "unbracketed IPv6 address with a port"},
+            {"url": "tcp://::", "compat": {"protocol": "tcp", "host": "::"}, "err": "URL-STRICT-REFUSED",
+                "class": "the host \"::\""},
+            # a '[' or ']' outside of brackets
+            {"url": "http://ho[st/x", "compat": {"protocol": "http", "host": "ho[st", "path": "/x"},
+                "err": "URL-STRICT-REFUSED", "class": "'[' outside of brackets"},
+            # a fragment: Compat reads a '#' as an ordinary character, the strict reading sets the fragment aside
+            {"url": "http://host#frag", "compat": {"protocol": "http", "host": "host#frag"},
+                "err": "URL-STRICT-DIFFERS", "class": "fragment"},
+        );
+
+        #! a URL that both readings read the same
+        const SameUrl = "http://user:Xyzzy0@host.example.com:8080/path?q=1";
+    }
+
+    constructor() : Test("UrlParseModesTest", "1.0") {
+        addTestCase("default mode", \defaultModeTest());
+        addTestCase("Compat reading", \compatTest());
+        addTestCase("Strict reading", \strictTest());
+        addTestCase("parseURL", \parseUrlTest());
+        addTestCase("Warn reports", \warnTest());
+        addTestCase("Compat refusals that Strict accepts", \compatRefusalTest());
+        addTestCase("host in brackets in every mode", \bracketTest());
+        addTestCase("host in brackets is an IPv6 address in every mode", \bracketIpv6OnlyTest());
+        addTestCase("Warn record bound", \warnBoundTest());
+        addTestCase("Warn record reset", \warnResetTest());
+        addTestCase("Warn queue maximum size", \warnQueueMaxTest());
+        addTestCase("Warn standard error output", \warnStderrTest());
+        addTestCase("Warn origin of a host that can hold user information", \warnCredentialHostTest());
+        addTestCase("Warn text escaped and capped", \warnEscapeTest());
+        addTestCase("Warn origin of a port that is part of a password", \warnPasswordPortTest());
+        addTestCase("Warn origin of a host that is part of a password", \warnPasswordHostTest());
+        addTestCase("masking in every mode", \maskingTest());
+        addTestCase("client errors in every mode", \clientErrorTest());
+        addTestCase("precedence", \precedenceTest());
+        addTestCase("percent-decoding errors in every mode", \decodeErrorTest());
+        addTestCase("percent-decoding errors write nothing to stderr", \decodeErrorStderrTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        set_url_parse_warning_queue();
+    }
+
+    setUp() {
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        set_url_parse_warning_queue();
+    }
+
+    #! returns the parts of a URL that the cases give
+    private static hash<auto> parts(hash<auto> h) {
+        return h{"protocol", "username", "password", "host", "port", "path"} - (map $1.key, h.pairIterator(),
+            !exists $1.value);
+    }
+
+    #! the default mode is checked in a child process: setUp() sets the process-wide mode Compat before each test
+    #! case, so a check in this process would only check what setUp() set (qore#8827)
+    defaultModeTest() {
+        assertTrue(Option::HAVE_URL_PARSE_MODE, "the option is set");
+        # the process-wide mode, the mode in effect, the reading of a URL that the strict reading refuses, and the
+        # mode of a new Program, in a process that sets no mode
+        string script = "Program p(PO_NEW_STYLE); printf(\"%y\\n\", (get_global_url_parse_mode(), "
+            "get_url_parse_mode(), parse_url(\"http://::1:8080/x\").host, p.getUrlParseMode()));";
+        int rc;
+        string out = backquote(sprintf("%s -ne '%s' 2>&1", TestInterpreter::qore_interpreter(), script), \rc);
+        assertEq(0, rc, "the child ends normally");
+        assertEq(sprintf("%y\n", (UrlParseMode::Compat, UrlParseMode::Compat, "::1", NOTHING)), out,
+            "the default is Compat: the process-wide mode, the mode in effect and the reading of a URL; a new "
+            "Program sets no mode");
+        assertEq(4096, URL_PARSE_WARNING_RECORD_SIZE, "the record size is documented");
+        assertEq(0, QURL_MODE_COMPAT & (QURL_KEEP_BRACKETS | QURL_DECODE | QURL_DECODE_PATH | QURL_MAINTAIN_CASE),
+            "the mode options do not overlap the other options");
+        assertEq(0, QURL_MODE_STRICT & (QURL_KEEP_BRACKETS | QURL_DECODE | QURL_DECODE_PATH | QURL_MAINTAIN_CASE),
+            "the mode options do not overlap the other options");
+    }
+
+    compatTest() {
+        foreach hash<auto> c in (Cases) {
+            string label = c."class";
+            assertEq(c.compat, parts(parse_url(c.url)), label + ": the default mode reads the URL as Qore 2");
+            assertEq(c.compat, parts(parse_url(c.url, QURL_MODE_COMPAT)), label + ": QURL_MODE_COMPAT");
+            set_global_url_parse_mode(UrlParseMode::Strict);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            assertEq(c.compat, parts(parse_url(c.url, QURL_MODE_COMPAT)),
+                label + ": QURL_MODE_COMPAT takes precedence over the process-wide mode");
+        }
+        # the other options apply in Compat
+        assertEq("p/w", parse_url("http://user:p%2Fw@host/", QURL_MODE_COMPAT | QURL_DECODE).password,
+            "QURL_DECODE applies in Compat");
+        assertEq("[::1]", parse_url("http://[::1]:80/", QURL_MODE_COMPAT | QURL_KEEP_BRACKETS).host,
+            "QURL_KEEP_BRACKETS applies in Compat");
+    }
+
+    strictTest() {
+        foreach hash<auto> c in (Cases) {
+            string label = c."class";
+            if (c.err == "URL-STRICT-REFUSED") {
+                assertThrows("PARSE-URL-ERROR", \parse_url(), (c.url, QURL_MODE_STRICT),
+                    label + ": QURL_MODE_STRICT refuses the URL");
+                set_global_url_parse_mode(UrlParseMode::Strict);
+                on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+                assertThrows("PARSE-URL-ERROR", \parse_url(), (c.url,),
+                    label + ": the process-wide mode Strict refuses the URL");
+                # the message gives no text of the URL
+                try {
+                    parse_url(c.url);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(-1, ex.desc.find(Pw), label + ": the message gives no password");
+                    assertEq(-1, ex.desc.find(c.url), label + ": the message gives no text of the URL");
+                }
+            } else {
+                assertNeq(c.compat, parts(parse_url(c.url, QURL_MODE_STRICT)),
+                    label + ": QURL_MODE_STRICT reads the URL differently");
+            }
+        }
+        # the fragment is set aside before the host is read
+        assertEq("host", parse_url("http://host#frag", QURL_MODE_STRICT).host, "the strict reading ends the host");
+        assertEq(parse_url(SameUrl, QURL_MODE_COMPAT), parse_url(SameUrl, QURL_MODE_STRICT),
+            "both readings read an unambiguous URL the same");
+    }
+
+    parseUrlTest() {
+        foreach hash<auto> c in (Cases) {
+            string label = c."class";
+            assertEq(c.compat, parts(parseURL(c.url)), label + ": parseURL() reads the URL in Compat");
+            set_global_url_parse_mode(UrlParseMode::Strict);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            if (c.err == "URL-STRICT-REFUSED") {
+                assertNothing(parseURL(c.url), label + ": parseURL() returns nothing in Strict");
+            } else {
+                assertNeq(c.compat, parts(parseURL(c.url)), label + ": parseURL() reads differently in Strict");
+            }
+        }
+        # parseURL() is not folded to the mode at parse time: a closure parsed before the mode is set follows it
+        code f = *hash<UrlInfo> sub () { return parseURL("http://::1:8080/x"); };
+        assertEq("::1", f().host, "parseURL() in Compat");
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertNothing(f(), "parseURL() with a constant argument follows the mode at run time");
+    }
+
+    #! checks that a warning gives no text of a password
+    private checkWarningMasked(hash<UrlParseWarningInfo> w, string label) {
+        foreach string key in ("err", "desc", "origin") {
+            assertEq(-1, w{key}.find(Pw), sprintf("%s: the %s of the warning gives no password", label, key));
+        }
+    }
+
+    warnTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        assertEq(UrlParseMode::Warn, get_url_parse_mode(), "the mode is Warn");
+        foreach hash<auto> c in (Cases) {
+            string label = c."class";
+            # Warn reads the URL as Compat
+            assertEq(c.compat, parts(parse_url(c.url)), label + ": Warn reads the URL as Compat");
+            assertEq(1, q.size(), label + ": one warning");
+            # a warning is read with an immediate timeout (-1): the parse pushed it before it returned, so a missing
+            # warning fails the test (QUEUE-TIMEOUT) instead of making it wait without end
+            hash<UrlParseWarningInfo> w = q.get(-1);
+            assertEq(c.err, w.err, label + ": the warning code");
+            assertTrue(w.desc.val(), label + ": the warning has a description");
+            checkWarningMasked(w, label);
+            # a URL is reported once
+            parse_url(c.url);
+            parse_url(c.url, QURL_MODE_WARN);
+            assertEq(0, q.size(), label + ": the URL is reported once");
+        }
+        # an unambiguous URL is not reported
+        parse_url(SameUrl);
+        assertEq(0, q.size(), "an unambiguous URL is not reported");
+        # the warning names the parts that differ, and the origin gives the scheme, the host and the port that are used
+        set_url_parse_warning_queue(q);
+        parse_url("http://host2#frag");
+        hash<UrlParseWarningInfo> w = q.get(-1);
+        assertEq("URL-STRICT-DIFFERS", w.err, "a fragment");
+        assertEq("strict URL parsing reads the host, path of the URL differently", w.desc,
+            "the warning names the parts that differ");
+        assertEq("http://host2", w.origin, "the origin of the Compat reading without the fragment");
+        # the origin of a URL that the strict reading refuses
+        parse_url("http://::1:8080/x");
+        w = q.get(-1);
+        assertEq("URL-STRICT-REFUSED", w.err, "an unbracketed IPv6 address");
+        assertEq("http://[::1]:8080", w.origin, "the origin of the Compat reading, with the IPv6 host in brackets");
+        # a fragment or a query, which can hold a token, is not given (qore#8827)
+        hash<string, string> origins = {
+            "https://app.example#access_token=Xyzzy30&x=1": "https://app.example",
+            "http://host3?x=a/b#sid=Xyzzy31": "http://host3",
+            # a port after the '#' or '?' comes from the fragment or the query, and is not given
+            "http://host4#a:Xyzzy32:80/": "http://host4",
+            "http://host6?t=Xyzzy33:443/p": "http://host6",
+        };
+        foreach hash<auto> i in (origins.pairIterator()) {
+            string label = replace(i.key, Pw, "<pw>");
+            parse_url(i.key);
+            assertEq(1, q.size(), label + ": one warning");
+            w = q.get(-1);
+            assertEq(i.value, w.origin, label + ": the origin gives the host up to the '#' or '?'");
+            checkWarningMasked(w, label);
+        }
+        # a scheme that is not valid is masked in the origin
+        parse_url("a b://user:Xyzzy9@host/");
+        w = q.get(-1);
+        assertEq("<masked>://host", w.origin, "a scheme that is not valid is masked");
+        # a host that holds a password of either reading is masked
+        parse_url("http://host/path?x=a:Xyzzy8@evil");
+        w = q.get(-1);
+        checkWarningMasked(w, "an '@' in a query");
+        # QURL_MODE_WARN reports a URL in Compat and Strict
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq("host#frag2", parse_url("http://host#frag2", QURL_MODE_WARN).host, "QURL_MODE_WARN in Strict");
+        assertEq(1, q.size(), "QURL_MODE_WARN reports the URL");
+        q.clear();
+        # no warning in Compat or Strict
+        parse_url("http://host#frag3", QURL_MODE_COMPAT);
+        try {
+            parse_url("http://::2:80/", QURL_MODE_STRICT);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertEq(0, q.size(), "Compat and Strict report nothing");
+    }
+
+    #! the URLs of the classes that %Qore 2 refused (or, for a fragment after an IPv6 address, read by dropping the
+    #! fragment) and that the strict reading accepts: Compat and Warn read them as the strict reading does, without a
+    #! warning; any other URL that %Qore 2 refused is still refused
+    compatRefusalTest() {
+        hash<string, hash<auto>> fallback = {
+            # a fragment after a port: Qore 2 read the fragment in the port
+            "http://host:8080#frag": {"host": "host", "port": 8080, "path": "#frag"},
+            "http://user:Xyzzy15@host:8080#frag": {"username": "user", "password": "Xyzzy15", "host": "host",
+                "port": 8080, "path": "#frag"},
+            "http://[::1]:8080#frag": {"host": "::1", "port": 8080, "path": "#frag"},
+            # a fragment after an IPv6 address in brackets: Qore 2 read the host and dropped the fragment; the rules
+            # for a host in brackets refuse text after the ']' in every mode (qore#8673), and Compat takes the strict
+            # reading for this class
+            "http://[::1]#frag": {"host": "::1", "path": "#frag"},
+            # a ':' in a fragment after a host without a port: Qore 2 read a port in the fragment
+            "http://host#a:b": {"host": "host", "path": "#a:b"},
+            "http://host#:": {"host": "host", "path": "#:"},
+            # a '/' in a query after a port without a path: Qore 2 ended the port at the '/'
+            "http://host:8080?x=a/b": {"host": "host", "port": 8080, "path": "?x=a/b"},
+            # a query after an IPv6 address in brackets without a port, and a fragment after an IPv6 address with an
+            # RFC 6874 zone, with and without a port: the compatibility reading refuses the text after the ']', and
+            # the strict reading decodes the zone (qore#8827)
+            "http://[::1]?a=b/c": {"host": "::1", "path": "?a=b/c"},
+            "http://[fe80::1%25lo]#frag": {"host": "fe80::1%lo", "path": "#frag"},
+            "http://[fe80::1%25lo]:8080#frag": {"host": "fe80::1%lo", "port": 8080, "path": "#frag"},
+            "http://[fe80::1%25lo]?a=b/c": {"host": "fe80::1%lo", "path": "?a=b/c"},
+            # a raw '\' in a fragment after a host without a port: the compatibility reading takes the fragment for
+            # the host, which the rule of qore#9545 refuses
+            "http://a#x\\y": {"host": "a", "path": "#x\\y"},
+            "http://a#\\": {"host": "a", "path": "#\\"},
+        };
+        Queue q();
+        set_url_parse_warning_queue(q);
+        foreach hash<auto> i in (fallback.pairIterator()) {
+            string label = replace(i.key, Pw, "<pw>");
+            hash<auto> strict = parts(parse_url(i.key, QURL_MODE_STRICT)) - "protocol";
+            assertEq(i.value, strict, label + ": Strict reads the URL");
+            assertEq(strict, parts(parse_url(i.key, QURL_MODE_COMPAT)) - "protocol",
+                label + ": Compat reads the URL as Strict");
+            assertEq(strict, parts(parse_url(i.key, QURL_MODE_WARN)) - "protocol",
+                label + ": Warn reads the URL as Strict");
+            assertEq(strict, parts(parse_url(i.key)) - "protocol", label + ": the default mode reads the URL");
+            set_global_url_parse_mode(UrlParseMode::Warn);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            assertEq(strict, parts(parseURL(i.key)) - "protocol", label + ": parseURL() in Warn");
+            assertEq(0, q.size(), label + ": Warn reports nothing");
+        }
+
+        # a URL that Qore 2 accepted keeps its reading, also where the strict reading differs
+        assertEq("host#frag", parse_url("http://host#frag", QURL_MODE_COMPAT).host,
+            "a fragment after a host without a port or a ':' keeps the Compat reading");
+        assertEq("host:8080", parse_url("http://host:8080?x=1", QURL_MODE_COMPAT){"host", "port"}.values().join(":"),
+            "a query after a port without a '/' keeps the Compat reading");
+
+        # any other URL that the compatibility reading refuses and the strict reading accepts is read as the strict
+        # reading reads it too, so that Compat and Warn refuse no URL that Strict accepts (qore#8827): a path with a
+        # ':' before a '?' and an '@', which Qore 2 read in the
+        # authority, and URLs whose authority as Qore 2 took it has the shape of a class above but whose host in the
+        # strict reading is another one
+        list<string> strict_only = (
+            "http://h/:?@",
+            "http://#hh@",
+            "http://h/#:?@",
+            "h/#:?@",
+        );
+        foreach string url in (strict_only) {
+            hash<auto> strict = parts(parse_url(url, QURL_MODE_STRICT));
+            assertEq(strict, parts(parse_url(url, QURL_MODE_COMPAT)), url + ": Compat reads the URL as Strict");
+            assertEq(strict, parts(parse_url(url, QURL_MODE_WARN)), url + ": Warn reads the URL as Strict");
+            set_global_url_parse_mode(UrlParseMode::Warn);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            assertEq(strict, parts(parseURL(url)), url + ": parseURL() in Warn");
+            assertEq(0, q.size(), url + ": Warn reports nothing for it");
+        }
+        assertEq("h", parse_url("http://h/:?@", QURL_MODE_COMPAT).host, "Compat reads the host before the path");
+        assertEq("#hh@", parse_url("http://#hh@", QURL_MODE_COMPAT).path, "Compat reads an empty authority");
+        assertEq("h", parse_url("http://h/#:?@", QURL_MODE_COMPAT).host, "Compat reads the host before the path");
+        assertEq("h/#:?@", parse_url("h/#:?@", QURL_MODE_COMPAT).path, "Compat reads a path without a scheme");
+
+        # a URL that both readings refuse is refused in Compat and Warn: the classes above when the strict reading
+        # refuses the URL too
+        list<string> refused = (
+            "http://host:80x#frag",
+            "http://host:99999#frag",
+            "http://[notv6]#frag",
+            "http://[::1]x?a=b/c",
+            "http://[fe80::1%25]#frag",
+        );
+        foreach string url in (refused) {
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url, QURL_MODE_STRICT), url + ": Strict refuses");
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url, QURL_MODE_COMPAT), url + ": Compat refuses");
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url, QURL_MODE_WARN), url + ": Warn refuses");
+            set_global_url_parse_mode(UrlParseMode::Warn);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            assertNothing(parseURL(url), url + ": parseURL() returns nothing in Warn");
+            assertEq(0, q.size(), url + ": Warn reports nothing for a URL that it refuses");
+        }
+    }
+
+    #! the rules for a host in brackets apply in every mode: it must end with a ']', and only a port may follow it
+    #! (qore#8673); %Qore 2 accepted these URLs and dropped the text silently (it read "http://[::1]:80:90" with the
+    #! port 90)
+    bracketTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        list<string> refused = (
+            # text after the ']' other than a port
+            "http://[::1]x",
+            "http://[::1]x/path",
+            "http://[fe80::1%eth0]x/",
+            # no ']'
+            "http://[::1",
+            "http://[::1/path",
+            # a second port
+            "http://[::1]:80:90",
+            "http://[::1]:80:90/path",
+        );
+        foreach string url in (refused) {
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url, QURL_MODE_COMPAT), url + ": Compat refuses");
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url, QURL_MODE_WARN), url + ": Warn refuses");
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url, QURL_MODE_STRICT), url + ": Strict refuses");
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url,), url + ": the default mode refuses");
+        }
+        assertEq(0, q.size(), "Warn reports nothing for a URL that every mode refuses");
+        # a port after the ']', and a path, are read in every mode
+        foreach int mode in ((QURL_MODE_COMPAT, QURL_MODE_WARN, QURL_MODE_STRICT)) {
+            hash<UrlInfo> h = parse_url("http://[::1]:8080/path", mode);
+            assertEq(("::1", 8080, "/path"), (h.host, h.port, h.path), sprintf("a port after the ']' (%d)", mode));
+        }
+    }
+
+    #! A host in brackets is an IPv6 address, with an optional zone, in every mode, and a raw '\\' or control
+    #! character in a host is refused in every mode (qore#9545): the compatibility reading of %Qore 2 took any text in
+    #! brackets for the host, so that "https://[evil\\good]/" had the host "evil\\good", which the URL parsers of
+    #! WHATWG read as the host "evil", and "http://[user:password]/" a host with user information; the HTTP client
+    #! connection manager reads the host of a proxy URL in brackets alike
+    bracketIpv6OnlyTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        list<string> refused = (
+            # a raw '\' or control character in a host, with and without brackets (qore#9545)
+            "https://evil\\good/",
+            "https://[evil\\good]/",
+            "https://[evil\\good]:443/",
+            "https://u:p@[evil\\good]/",
+            "https://[a\nb]:443/",
+            "https://[a\rb]/",
+            "https://[a\x7fb]/",
+            "https://[\\]/",
+            # text in brackets that is not an IPv6 address: a host name, or user information
+            "http://[notv6]/x",
+            "http://[user:Xyzzy40]:3128/",
+            "http://[user:Xyzzy41]/p",
+            "http://[a%0Ab]/",
+            "http://[]/",
+            # a zone with a ':', which no interface name or index has, also with a percent-encoded control character
+            # after it, which the compatibility reading of Qore 2 decoded into the host (qore#8789)
+            "http://[fe80::1%eth0:%0A]/",
+            "http://[fe80::1%eth0:x]/",
+            "http://[fe80::1%:]/",
+            # a zone that is not valid
+            "http://[fe80::1%eth0%0A]/",
+            "http://[fe80::1%25%0A]/",
+            "http://[fe80::1%]/",
+            "http://[fe80::1%25]/",
+            "http://[fe80::1%e\\0]/",
+            # a host in brackets in a list of hosts has the same rule
+            "mongodb://h1:1,[evil\\good]:2/db",
+            "mongodb://h1:1,[notv6]:2/db",
+            "mongodb://h1:1,[user:Xyzzy44]:2/db",
+            "mongodb://h1:1,[fe80::1%eth0:x]:2/db",
+            "mongodb://h1:1,[fe80::1%25]:2/db",
+            "mongodb://h1:1,[::1]x:2/db",
+            "mongodb://h1:1,[::1/db",
+        );
+        list<int> opts = (0, QURL_DECODE, QURL_KEEP_BRACKETS, QURL_DECODE | QURL_KEEP_BRACKETS);
+        hash<string, int> modes = {
+            "Compat": QURL_MODE_COMPAT,
+            "Warn": QURL_MODE_WARN,
+            "Strict": QURL_MODE_STRICT,
+        };
+        foreach string url in (refused) {
+            string label = sprintf("%y", replace(url, Pw, "<pw>"));
+            foreach int opt in (opts) {
+                assertThrows("PARSE-URL-ERROR", \parse_url(), (url, opt), sprintf("%s (%d): the default mode refuses",
+                    label, opt));
+                foreach hash<auto> m in (modes.pairIterator()) {
+                    string mlabel = sprintf("%s (%d): %s", label, opt, m.key);
+                    *hash<ExceptionInfo> ex;
+                    try {
+                        parse_url(url, opt | m.value);
+                    } catch (hash<ExceptionInfo> ex0) {
+                        ex = ex0;
+                    }
+                    assertEq("PARSE-URL-ERROR", ex.err, mlabel + " refuses");
+                    # the message gives no text of the host
+                    assertEq(-1, (ex.desc ?? "").find(Pw), mlabel + ": the message gives no password");
+                    assertEq(-1, (ex.desc ?? "").find("evil"), mlabel + ": the message gives no text of the host");
+                    assertNRegex("[[:cntrl:]]", ex.desc ?? "", mlabel + ": the message has no control character");
+                }
+            }
+            foreach UrlParseMode mode in ((UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Strict)) {
+                set_global_url_parse_mode(mode);
+                on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+                assertThrows("PARSE-URL-ERROR", \parse_url(), (url,), sprintf("%s: process-wide mode %d refuses",
+                    label, mode));
+                assertNothing(parseURL(url), sprintf("%s: parseURL() in the process-wide mode %d", label, mode));
+                assertEq("<masked>", get_masked_url(url), sprintf("%s: get_masked_url() in the process-wide mode %d",
+                    label, mode));
+            }
+            # the clients refuse the URL in every mode, without its text
+            foreach hash<auto> m in (modes.pairIterator()) {
+                set_global_url_parse_mode(m.value == QURL_MODE_COMPAT ? UrlParseMode::Compat
+                    : (m.value == QURL_MODE_WARN ? UrlParseMode::Warn : UrlParseMode::Strict));
+                on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+                *hash<ExceptionInfo> ex;
+                try {
+                    HTTPClient hc({"url": url, "connect_timeout": 1, "timeout": 1});
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertTrue(exists ex, sprintf("%s: %s: HTTPClient refuses the URL", label, m.key));
+                assertEq(-1, (ex.desc ?? "").find(Pw), sprintf("%s: %s: the HTTPClient error gives no password",
+                    label, m.key));
+            }
+        }
+        assertEq(0, q.size(), "Warn reports nothing for a URL that every mode refuses");
+        # an IPv6 address in brackets, with a valid zone, is read in every mode
+        hash<string, string> accepted = {
+            "https://[::1]/": "::1",
+            "https://[::1]:8443/p": "::1",
+            "http://[fe80::1%eth0]:8080/": "fe80::1%eth0",
+            "http://[fe80::1%25eth0]/": "fe80::1%eth0",
+            "http://[fe80::1%25e%2Dx]/": "fe80::1%e-x",
+            "http://u:Xyzzy42@[::1]/": "::1",
+            "mongodb://h1:1,[::1]:2/db": "h1:1,[::1]",
+            "mongodb://h1:1,[fe80::1%eth0]:2/db": "h1:1,[fe80::1%eth0]",
+        };
+        foreach hash<auto> i in (accepted.pairIterator()) {
+            foreach hash<auto> m in (modes.pairIterator()) {
+                assertEq(i.value, parse_url(i.key, m.value).host, sprintf("%y: %s", replace(i.key, Pw, "<pw>"),
+                    m.key));
+            }
+            assertEq(i.value, parse_url(i.key).host, sprintf("%y: the default mode", replace(i.key, Pw, "<pw>")));
+        }
+        assertEq(0, q.size(), "Warn reports nothing for an IPv6 address in brackets");
+        # the proxy URL of HTTPClient and of the connection manager of HttpClientIo reads a host in brackets alike in
+        # every mode
+        foreach hash<auto> m in (modes.pairIterator()) {
+            set_global_url_parse_mode(m.value == QURL_MODE_COMPAT ? UrlParseMode::Compat
+                : (m.value == QURL_MODE_WARN ? UrlParseMode::Warn : UrlParseMode::Strict));
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string proxy in ("http://[evil\\good]:3128", "http://[notv6]:3128", "http://[fe80::1%eth0:x]:1",
+                    "http://[user:Xyzzy43]:3128") {
+                string label = sprintf("%s: proxy %y", m.key, replace(proxy, Pw, "<pw>"));
+                assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+                        HTTPClient hc({"url": "http://127.0.0.1:1/", "proxy": proxy, "connect_timeout": 1});
+                    }, NOTHING, label + ": HTTPClient refuses it");
+                *hash<ExceptionInfo> ex;
+                try {
+                    new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"proxy_url": proxy});
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertTrue(exists ex, label + ": the connection manager refuses it");
+                assertEq(-1, (ex.desc ?? "").find(Pw), label + ": the error gives no password");
+                assertEq(-1, (ex.desc ?? "").find("evil"), label + ": the error gives no text of the host");
+            }
+        }
+        assertEq(0, q.size(), "Warn reports nothing for a proxy URL that every mode refuses");
+    }
+
+    warnBoundTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        int n = URL_PARSE_WARNING_RECORD_SIZE;
+        # n + 1 URLs fill the record and drop the first one
+        for (int i = 0; i <= n; ++i) {
+            parse_url(sprintf("http://host%d#f", i));
+        }
+        assertEq(n + 1, q.size(), "each URL is reported once");
+        q.clear();
+        # the last n URLs are remembered
+        parse_url(sprintf("http://host%d#f", n));
+        parse_url("http://host1#f");
+        assertEq(0, q.size(), "the URLs in the record are not reported again");
+        # the first URL was dropped from the record, and is reported again; it drops the second one
+        parse_url("http://host0#f");
+        assertEq(1, q.size(), "the oldest URL is dropped when the record is full");
+        q.clear();
+        parse_url("http://host1#f");
+        assertEq(1, q.size(), "the record drops its URLs in the order that they were added");
+        q.clear();
+        parse_url(sprintf("http://host%d#f", n));
+        assertEq(0, q.size(), "a URL added later is still in the record");
+    }
+
+    warnResetTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        string url = "http://reset-host#f";
+        parse_url(url);
+        assertEq(1, q.size(), "the URL is reported");
+        q.clear();
+        parse_url(url);
+        assertEq(0, q.size(), "the URL is reported once");
+
+        # setting the process-wide mode clears the record
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        parse_url(url);
+        assertEq(1, q.size(), "the record is cleared when the process-wide mode is set");
+        q.clear();
+
+        # setting the queue clears the record
+        Queue q2();
+        set_url_parse_warning_queue(q2);
+        parse_url(url);
+        assertEq(0, q.size(), "the old queue gets no warning");
+        assertEq(1, q2.size(), "the record is cleared when the queue is set");
+        q2.clear();
+
+        # setting the mode of a Program clears the record
+        parse_url(url);
+        assertEq(0, q2.size(), "the URL is reported once");
+        Program pgm(PO_NEW_STYLE);
+        pgm.setUrlParseMode(UrlParseMode::Warn);
+        parse_url(url);
+        assertEq(1, q2.size(), "the record is cleared when the mode of a Program is set");
+        q2.clear();
+
+        # the queue can be removed: the warnings are then written to the standard error output
+        set_url_parse_warning_queue();
+        assertEq(0, q2.size(), "no warning when the queue is removed");
+    }
+
+    #! the warnings respect the maximum size of the queue: a warning that finds the queue full is dropped, the push
+    #! never blocks, and the URL of a dropped warning stays in the record
+    warnQueueMaxTest() {
+        Queue q(2);
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        # five URLs that the strict reading reads differently: the queue takes the first two, and the parse of the
+        # others returns at once (a blocking push would wait forever, as nothing takes from the queue here)
+        for (int i = 0; i < 5; ++i) {
+            assertEq(sprintf("qmax%d#f", i), parse_url(sprintf("http://qmax%d#f", i)).host, "the URL is read");
+        }
+        assertEq(2, q.size(), "the queue holds no more warnings than its maximum size");
+        assertEq("URL-STRICT-DIFFERS", q.get(-1).err, "the first warning is kept");
+        assertEq("URL-STRICT-DIFFERS", q.get(-1).err, "the second warning is kept");
+        assertEq(0, q.size(), "the dropped warnings are not in the queue");
+        # the URLs of the dropped warnings stay in the record: they are not reported again
+        for (int i = 0; i < 5; ++i) {
+            parse_url(sprintf("http://qmax%d#f", i));
+        }
+        assertEq(0, q.size(), "a URL whose warning was dropped is not reported again");
+        # a new URL is reported when the queue has room
+        parse_url("http://qmax5#f");
+        assertEq(1, q.size(), "a new URL is reported when the queue has room");
+    }
+
+    warnStderrTest() {
+        string script = "set_global_url_parse_mode(UrlParseMode::Warn); parse_url(\"http://user:pa/Xyzzy7@host/p\");"
+            " parse_url(\"http://user:pa/Xyzzy7@host/p\"); parse_url(\"http://host#f\"); print(\"done\\n\");";
+        int rc;
+        string out = backquote(sprintf("%s -ne '%s' 2>&1", TestInterpreter::qore_interpreter(), script), \rc);
+        assertEq(0, rc, "the child ends normally");
+        list<string> lines = cast<list<string>>(select out.split("\n"), $1);
+        assertEq(3, lines.size(), "each URL is reported once on the standard error output");
+        assertRegex("^WARNING: URL-STRICT-REFUSED: http://host: ", lines[0], "the refused URL");
+        assertRegex("^WARNING: URL-STRICT-DIFFERS: http://host: ", lines[1], "the URL read differently");
+        assertEq("done", lines[2], "the child ends");
+        assertEq(-1, out.find(Pw), "no password is written");
+    }
+
+    #! A host with a ':' that is not an IPv6 address, which the compatibility reading takes for the host when a port
+    #! follows it, can hold user information ("user:password:3128"); the origin of its warning gives "<masked>" for
+    #! the host on each path that reports a URL: parse_url() (to the queue and to the standard error output), the URL
+    #! and the proxy URL of an HTTPClient, and the proxy URL of an HttpClientConnectionManager (qore#8827); such text
+    #! in brackets is refused in every mode (see bracketIpv6OnlyTest())
+    warnCredentialHostTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        # parse_url(): the host is masked, the port is given
+        hash<string, string> origins = {
+            "http://user:Xyzzy20:80/p": "http://<masked>:80",
+            "http://user:Xyzzy21:3128/p": "http://<masked>:3128",
+        };
+        foreach hash<auto> i in (origins.pairIterator()) {
+            string label = "parse_url(): " + replace(i.key, Pw, "<pw>");
+            parse_url(i.key);
+            assertEq(1, q.size(), label + ": one warning");
+            hash<UrlParseWarningInfo> w = q.get(-1);
+            assertEq("URL-STRICT-REFUSED", w.err, label + ": the strict reading refuses the URL");
+            assertEq(i.value, w.origin, label + ": the origin masks the host");
+            checkWarningMasked(w, label);
+        }
+        # an IPv6 address is given (the first URL is read with the strict reading, without a warning)
+        parse_url("http://[::1]:8080#frag");
+        parse_url("http://::1:8081/x");
+        assertEq("http://[::1]:8081", q.get(-1).origin, "an IPv6 host is given");
+        assertEq(0, q.size(), "no other warning");
+        # a "socket=" host is percent-decoded and can hold a NUL character: the origin is decided with all of the bytes
+        # of the host up to its '#', which is masked then, as it is not given in part
+        origins = {
+            "http://socket=%00#x#Xyzzy22": "http://<masked>",
+            "http://socket=%00x#Xyzzy23": "http://<masked>",
+            "http://socket=x%u#%00user:Xyzzy24:80/": "http://x%u",
+        };
+        foreach hash<auto> i in (origins.pairIterator()) {
+            string label = "parse_url(): " + replace(i.key, Pw, "<pw>");
+            parse_url(i.key);
+            assertEq(1, q.size(), label + ": one warning");
+            hash<UrlParseWarningInfo> w = q.get(-1);
+            assertEq("URL-STRICT-DIFFERS", w.err, label + ": the strict reading reads the host differently");
+            assertEq(i.value, w.origin, label + ": the origin of the host");
+            checkWarningMasked(w, label);
+        }
+
+        # the URL and the proxy URL of an HTTPClient
+        try {
+            HTTPClient hc({"url": "http://user:Xyzzy23:1/", "connect_timeout": 1, "timeout": 1});
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(-1, ex.desc.find(Pw), "HTTPClient url: the error gives no password");
+        }
+        assertEq(1, q.size(), "HTTPClient url: one warning");
+        hash<UrlParseWarningInfo> w = q.get(-1);
+        assertEq("http://<masked>:1", w.origin, "HTTPClient url: the origin masks the host");
+        checkWarningMasked(w, "HTTPClient url");
+        try {
+            HTTPClient hc({"url": "http://127.0.0.1:1/", "proxy": "http://user:Xyzzy24:2", "connect_timeout": 1,
+                "timeout": 1});
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(-1, ex.desc.find(Pw), "HTTPClient proxy: the error gives no password");
+        }
+        assertEq(1, q.size(), "HTTPClient proxy: one warning");
+        w = q.get(-1);
+        assertEq("http://<masked>:2", w.origin, "HTTPClient proxy: the origin masks the host");
+        checkWarningMasked(w, "HTTPClient proxy");
+
+        # the proxy URL of an HttpClientConnectionManager, which reads it with parse_url()
+        try {
+            new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "proxy_url": "http://user:Xyzzy25:3128",
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(-1, ex.desc.find(Pw), "connection manager proxy: the error gives no password");
+        }
+        assertEq(1, q.size(), "connection manager proxy: one warning");
+        w = q.get(-1);
+        assertEq("http://<masked>:3128", w.origin, "connection manager proxy: the origin masks the host");
+        checkWarningMasked(w, "connection manager proxy");
+
+        # the standard error output of a process without a queue
+        string script = "set_global_url_parse_mode(UrlParseMode::Warn); parse_url(\"http://user:Xyzzy26:3128/\");"
+            " print(\"done\\n\");";
+        int rc;
+        string out = backquote(sprintf("%s -ne '%s' 2>&1", TestInterpreter::qore_interpreter(), script), \rc);
+        assertEq(0, rc, "the child ends normally");
+        assertRegex("^WARNING: URL-STRICT-REFUSED: http://<masked>:3128: ", out, "the host is masked on stderr");
+        assertEq(-1, out.find(Pw), "no password is written");
+    }
+
+    #! The compatibility reading takes characters for the host that no rule of every mode refuses: a warning gives the
+    #! host and the description with control characters and line separators escaped and capped, so that it is one line
+    #! of bounded length (qore#8827); a raw '\\' or control character in
+    #! the host of a URL with a scheme other than "file", with user information or with a port is refused in every
+    #! mode (qore#9545), as is any text in brackets that is not an IPv6 address, so the control characters reach the
+    #! origin only in the host of a "file" URL, and the line separators in any host
+    warnEscapeTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        hash<string, string> origins = {
+            # a newline, which would start a line of its own
+            "file://a\nINJECTED#f": "file://a\\x0aINJECTED",
+            # a carriage return and an escape character (ANSI sequences)
+            "file://a\r\eX#f": "file://a\\x0d\\x1bX",
+            # DEL
+            "file://a\x7fb#f": "file://a\\x7fb",
+            # NEL and the line separator, in any URL
+            "http://a\u0085b\u2028c#f": "http://a\\u0085b\\u2028c",
+            "http://a\u2029b#x": "http://a\\u2029b",
+            # a '\\' is doubled, so that the text "\x0a" cannot be taken for an escaped newline
+            "file://a\\x0ab#f": "file://a\\\\x0ab",
+            # other characters are given as they are
+            "http://hést#f": "http://hést",
+        };
+        foreach hash<auto> i in (origins.pairIterator()) {
+            string label = sprintf("%y", i.key);
+            parse_url(i.key);
+            assertEq(1, q.size(), label + ": one warning");
+            hash<UrlParseWarningInfo> w = q.get(-1);
+            assertEq(i.value, w.origin, label + ": the origin escapes the host");
+            assertNRegex("[[:cntrl:]]", w.origin + w.desc, label + ": no control character");
+            assertNRegex("\u2028|\u2029|\u0085", w.origin + w.desc, label + ": no line separator");
+            assertEq(-1, w.desc.find("INJECTED"), label + ": the description gives no text of the URL");
+            checkWarningMasked(w, label);
+        }
+        # a long host is cut
+        parse_url("http://" + strmul("a", 100000) + "#f");
+        hash<UrlParseWarningInfo> w = q.get(-1);
+        assertEq("http://" + strmul("a", 256 - 7) + "...", w.origin, "a long origin is cut after 256 bytes");
+
+        # a raw control character or '\\' in the host of another URL is refused in every mode, before any warning
+        # (qore#9545), also in a zone of an IPv6 address without brackets, which the compatibility reading takes for
+        # the host and the port
+        foreach string url in ("http://a\nINJECTED:80/", "http://fe80::1%\nINJECTED:80/x", "http://fe80::1%\e[31mRED:81/x",
+                "http://a\\b#f", "http://[a\nINJECTED]:80/") {
+            assertThrows("PARSE-URL-ERROR", \parse_url(), url, sprintf("%y is refused", url));
+        }
+        assertEq(0, q.size(), "a refused URL is not reported");
+
+        # an IPv6 address without brackets with a valid zone: the compatibility reading takes it for the host and the
+        # port (the strict reading refuses it); the origin gives it in brackets, capped; a zone that is not valid,
+        # which a password can continue, is masked (qore_msg_host_masked())
+        origins = {
+            "http://fe80::1%eth0:82/x": "http://[fe80::1%eth0]:82",
+            "http://fe80::1%e\u2028th0:84/x": "http://<masked>:84",
+            "http://fe80::1%eth0:Xyzzy35:85/x": "http://<masked>:85",
+        };
+        foreach hash<auto> i in (origins.pairIterator()) {
+            string label = sprintf("%y", i.key);
+            parse_url(i.key);
+            assertEq(1, q.size(), label + ": one warning");
+            w = q.get(-1);
+            assertEq("URL-STRICT-REFUSED", w.err, label + ": the strict reading refuses the URL");
+            assertEq(i.value, w.origin, label + ": the origin masks or formats the zone");
+            assertNRegex("[[:cntrl:]]", w.origin + w.desc, label + ": no control character");
+            checkWarningMasked(w, label);
+        }
+        parse_url("http://fe80::1%" + strmul("z", 5000) + ":83/x");
+        w = q.get(-1);
+        assertEq(259, w.origin.size(), "a long zone is cut after 256 bytes");
+        assertEq("http://[fe80::1%" + strmul("z", 256 - 16) + "...", w.origin, "the cut origin of a long zone");
+        # the proxy URL of an HttpClientConnectionManager is read with parse_url(): a control character in its host is
+        # refused, without a warning
+        try {
+            new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+                "proxy_url": "http://fe80::1%\nINJP:3128",
+            });
+            fail("connection manager proxy: a control character in the host is refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNRegex("[[:cntrl:]]", ex.desc, "connection manager proxy: the error has no control character");
+            assertEq(-1, ex.desc.find("INJP"), "connection manager proxy: the error gives no text of the URL");
+        }
+        assertEq(0, q.size(), "connection manager proxy: no warning for a refused URL");
+        # in brackets, a valid zone is read identically by both readings (no warning), and an invalid zone is refused
+        # by both readings (qore#8789, no warning)
+        parse_url("http://[fe80::1%eth0]:84/x");
+        assertEq(0, q.size(), "an address in brackets with a valid zone is read so by both readings");
+        assertThrows("PARSE-URL-ERROR", \parse_url(), "http://[fe80::1%\nINJB]:84/x");
+        assertEq(0, q.size(), "an address in brackets with an invalid zone is refused by both readings");
+
+        # the standard error output: the warning is one line
+        hash<string, string> stderr_origins = {
+            "\"file://a\\nINJECTED#f\"": "URL-STRICT-DIFFERS: file://a\\x0aINJECTED",
+            "\"http://a\\u2028FORGED LINE#f\"": "URL-STRICT-DIFFERS: http://a\\u2028FORGED LINE",
+            "\"http://fe80::1%eth0:Xyzzy36:86/x\"": "URL-STRICT-REFUSED: http://<masked>:86",
+            "\"http://fe80::1%\" + strmul(\"z\", 5000) + \":87/x\"": "URL-STRICT-REFUSED: http://[fe80::1%"
+                + strmul("z", 240) + "...",
+        };
+        foreach hash<auto> i in (stderr_origins.pairIterator()) {
+            string label = "stderr: " + i.key;
+            string script = sprintf("set_global_url_parse_mode(UrlParseMode::Warn); parse_url(%s); "
+                "print(\"done\\n\");", i.key);
+            int rc;
+            string out = backquote(sprintf("%s -ne '%s' 2>&1", TestInterpreter::qore_interpreter(), script), \rc);
+            assertEq(0, rc, label + ": the child ends normally");
+            list<string> lines = cast<list<string>>(select out.split("\n"), $1);
+            assertEq(2, lines.size(), label + ": the warning is one line");
+            assertEq(0, lines[0].find("WARNING: " + i.value + ": "), label + ": the origin is escaped and capped");
+            assertTrue(lines[0].size() < 1024, label + ": the line is bounded");
+            assertNRegex("[[:cntrl:]]", lines[0], label + ": no control character");
+            assertEq(-1, out.find(Pw), label + ": no password is written");
+            assertEq("done", lines[1], label + ": the child ends");
+        }
+    }
+
+    #! A URL that the strict reading refuses, in which the reading of release 2.2.1 takes the user information up to
+    #! the '@' (the password then starts with "8088"), while the compatibility reading ends the authority at the '/'
+    #! or '?', and takes the start of that password for the port: the origin gives "<masked>" for the port, which
+    #! only the masking of the URL finds (qore#8827); the host "u[x" has a
+    #! '[' that does not enclose an IPv6 address, which can come from user information, so it is masked too
+    #! (qore_msg_host_masked())
+    warnPasswordPortTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        hash<string, string> origins = {
+            "http://u[x:8088/Xyzzy50@host": "http://<masked>:<masked>",
+            "http://u[x:8089?Xyzzy51@host": "http://<masked>:<masked>",
+        };
+        foreach hash<auto> i in (origins.pairIterator()) {
+            string label = replace(i.key, Pw, "<pw>");
+            hash<auto> h = parse_url(i.key);
+            assertEq("u[x", h.host, label + ": the compatibility reading takes the host before the ':'");
+            assertEq(i.key =~ /8088/ ? 8088 : 8089, h.port, label + ": and the start of the password for the port");
+            assertEq("<masked>", get_masked_url(i.key), label + ": the URL is masked");
+            assertEq(1, q.size(), label + ": one warning");
+            hash<UrlParseWarningInfo> w = q.get(-1);
+            assertEq("URL-STRICT-REFUSED", w.err, label + ": the strict reading refuses the URL");
+            assertEq(i.value, w.origin, label + ": the port is masked in the origin");
+            checkWarningMasked(w, label);
+        }
+    }
+
+    #! A URL that the strict reading refuses, whose host is the start of its password: the host has no '@' and no
+    #! ':', so that only the passwords that the readings find mask it (not the masking of hosts that can hold user
+    #! information, qore_msg_host_masked()), and the origin gives "<masked>" for it (the independent review of the
+    #! qore#8827 fix-up, SF2)
+    warnPasswordHostTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        set_global_url_parse_mode(UrlParseMode::Warn);
+        string url = "http://u:Xyzzy52pw#@Xyzzy52/p";
+        hash<auto> h = parse_url(url);
+        assertEq("Xyzzy52", h.host, "the compatibility reading takes the host after the '@'");
+        assertEq("Xyzzy52pw#", h.password, "and the password before it, which starts with the host");
+        assertEq(1, q.size(), "one warning");
+        hash<UrlParseWarningInfo> w = q.get(-1);
+        assertEq("URL-STRICT-REFUSED", w.err, "the strict reading refuses the URL");
+        assertEq("http://<masked>", w.origin, "the host is masked in the origin");
+        checkWarningMasked(w, "host in the password");
+
+        # the host is found in the password only after a partial match ("XyzzyXyzzy" then "X", not "Z"): the
+        # linear-time search must go on from the longest prefix of the host that the text matched (the independent
+        # review of the qore#8827 fix-up, N4)
+        url = "http://u:XyzzyXyzzyXyzzyZ#@XyzzyXyzzyZ/p";
+        h = parse_url(url);
+        assertEq("XyzzyXyzzyZ", h.host, "partial match: the compatibility reading takes the host after the '@'");
+        assertEq("XyzzyXyzzyXyzzyZ#", h.password, "partial match: and the password before it, which has the host");
+        assertEq(1, q.size(), "partial match: one warning");
+        w = q.get(-1);
+        assertEq("http://<masked>", w.origin, "partial match: the host is masked in the origin");
+        checkWarningMasked(w, "host in the password after a partial match");
+    }
+
+    #! the URLs whose percent-decoding fails, by the part that has the invalid encoding, with the options that decode
+    #! it and the description of the URL-ENCODING-ERROR exception, as the release before the URL parse modes gives it
+    private static list<hash<auto>> decodeErrorUrls() {
+        string one_byte = "percent encoding indicated a multi-byte UTF-8 character but only one byte was provided";
+        return (
+            {"part": "host", "url": "http://a%ff/", "opts": QURL_DECODE, "desc": one_byte},
+            {"part": "host without a path", "url": "http://a%ff", "opts": QURL_DECODE, "desc": one_byte},
+            {"part": "host (overlong)", "url": "http://a%c0%8a/", "opts": QURL_DECODE,
+                "desc": "decoding gave a string that is not valid UTF-8: invalid byte sequence at byte offset 1 of "
+                    "the decoded string"},
+            {"part": "username", "url": "http://u%ff:Xyzzy60@h/", "opts": QURL_DECODE, "desc": one_byte},
+            {"part": "password", "url": "http://u:Xyzzy61%ff@h/", "opts": QURL_DECODE, "desc": one_byte},
+            {"part": "username and password", "url": "http://u%ff:Xyzzy62%ff@h/", "opts": QURL_DECODE,
+                "desc": one_byte},
+            {"part": "path", "url": "http://h/%ff", "opts": QURL_DECODE_PATH, "desc": one_byte},
+            {"part": "path with QURL_DECODE", "url": "http://h/%ff", "opts": QURL_DECODE | QURL_DECODE_PATH,
+                "desc": one_byte},
+            {"part": "query", "url": "http://h/p?q=%ff", "opts": QURL_DECODE_PATH, "desc": one_byte},
+            {"part": "fragment", "url": "http://h/p#%ff", "opts": QURL_DECODE_PATH, "desc": one_byte},
+        );
+    }
+
+    #! A part of a URL whose percent-decoding fails raises URL-ENCODING-ERROR in every mode, as in the release before
+    #! the URL parse modes, also when a path is left; the compatibility reading lost the exception and gave the URL
+    #! without the part (the independent review of the qore#8827 fix-up, BL2); no URL is reported in the mode Warn
+    decodeErrorTest() {
+        Queue q();
+        set_url_parse_warning_queue(q);
+        foreach hash<auto> i in (decodeErrorUrls()) {
+            foreach UrlParseMode mode in ((UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Strict)) {
+                # the mode in effect, and the mode given with the options
+                foreach bool per_call in ((False, True)) {
+                    string label = sprintf("%s, mode %d%s", i.part, mode, per_call ? " (per call)" : "");
+                    int opts = i.opts;
+                    if (per_call) {
+                        set_global_url_parse_mode(UrlParseMode::Compat);
+                        opts |= (mode == UrlParseMode::Compat ? QURL_MODE_COMPAT
+                            : (mode == UrlParseMode::Warn ? QURL_MODE_WARN : QURL_MODE_STRICT));
+                    } else {
+                        set_global_url_parse_mode(mode);
+                    }
+                    *hash<auto> h;
+                    *hash<ExceptionInfo> ex;
+                    try {
+                        h = parse_url(i.url, opts);
+                    } catch (hash<ExceptionInfo> ex0) {
+                        ex = ex0;
+                    }
+                    assertEq(NOTHING, h, label + ": no URL is returned");
+                    assertEq("URL-ENCODING-ERROR", ex.err, label + ": the decoding error is raised");
+                    assertEq(i.desc, ex.desc, label + ": with the description of the release before");
+                    assertEq(-1, (ex.desc ?? "").find(Pw), label + ": the description gives no password");
+                    assertEq(0, q.size(), label + ": no URL is reported");
+                }
+            }
+        }
+        # a URL of a class that the compatibility reading refuses and reads as the strict reading does (a fragment
+        # after a port): its decoding error is raised too
+        foreach UrlParseMode mode in ((UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Strict)) {
+            set_global_url_parse_mode(mode);
+            assertThrows("URL-ENCODING-ERROR", sub () { parse_url("http://a%ff:8080#frag", QURL_DECODE); }, NOTHING,
+                sprintf("fragment after a port, mode %d", mode));
+        }
+        # an IPv6 address with a zone without brackets: the compatibility reading takes it for the host, whose
+        # decoding fails; the strict reading refuses the URL
+        foreach UrlParseMode mode in ((UrlParseMode::Compat, UrlParseMode::Warn)) {
+            set_global_url_parse_mode(mode);
+            assertThrows("URL-ENCODING-ERROR", sub () { parse_url("http://fe80::1%\xffX:80/", QURL_DECODE); },
+                NOTHING, sprintf("IPv6 zone without brackets, mode %d", mode));
+        }
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertThrows("PARSE-URL-ERROR", sub () { parse_url("http://fe80::1%\xffX:80/", QURL_DECODE); }, NOTHING,
+            "IPv6 zone without brackets, mode Strict");
+        # with a raw control character in the zone, the host is refused before it is decoded, in every mode
+        # (qore#9545)
+        foreach UrlParseMode mode in ((UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Strict)) {
+            set_global_url_parse_mode(mode);
+            assertThrows("PARSE-URL-ERROR", sub () { parse_url("http://fe80::1%\xff\nX:80/", QURL_DECODE); },
+                NOTHING, sprintf("IPv6 zone without brackets with a control character, mode %d", mode));
+        }
+        assertEq(0, q.size(), "no URL is reported");
+        # the URLs are valid without decoding
+        foreach hash<auto> i in (decodeErrorUrls()) {
+            foreach UrlParseMode mode in ((UrlParseMode::Compat, UrlParseMode::Strict)) {
+                set_global_url_parse_mode(mode);
+                hash<auto> h = parse_url(i.url);
+                assertEq("http", h.protocol, sprintf("%s, mode %d: valid without decoding", i.part, mode));
+            }
+        }
+    }
+
+    #! A percent-decoding error writes nothing to the standard error output in any mode: the exception that the
+    #! compatibility reading lost was reported there as an unhandled exception (the independent review of the
+    #! qore#8827 fix-up, BL2)
+    decodeErrorStderrTest() {
+        string script = "int n = 0; foreach UrlParseMode m in ((UrlParseMode::Compat, UrlParseMode::Warn, "
+            "UrlParseMode::Strict)) { set_global_url_parse_mode(m); foreach string u in ((\"http://a%ff/\", "
+            "\"http://u%ff:Xyzzy63@h/\", \"http://u:Xyzzy64%ff@h/\")) { try { parse_url(u, QURL_DECODE); } catch "
+            "(hash<ExceptionInfo> ex) { if (ex.err == \"URL-ENCODING-ERROR\") { ++n; } } } } "
+            "printf(\"thrown: %d\\n\", n);";
+        int rc;
+        string out = backquote(sprintf("%s -ne '%s' 2>&1", TestInterpreter::qore_interpreter(), script), \rc);
+        assertEq(0, rc, "the child ends normally");
+        assertEq("thrown: 9\n", out, "every decoding error is raised, and nothing else is written");
+    }
+
+    #! the URLs that are masked: every case with a password, and URLs whose readings find different passwords
+    private list<string> maskedUrls() {
+        return cast<list<string>>((map $1.url, Cases, $1.compat.password) + (
+            "http://host:80#u:Xyzzy10@evil/p",
+            "http://us[er:Xyzzy12@host/",
+        ));
+    }
+
+    maskingTest() {
+        foreach UrlParseMode mode in (UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Strict) {
+            set_global_url_parse_mode(mode);
+            set_url_parse_warning_queue(new Queue());
+            foreach string url in (maskedUrls()) {
+                string label = sprintf("%s: %s", mode, replace(url, Pw, "<pw>"));
+                string masked = get_masked_url(url);
+                assertEq(-1, masked.find(Pw), label + ": get_masked_url() masks the password");
+                string safe;
+                try {
+                    safe = get_safe_url(url);
+                } catch (hash<ExceptionInfo> ex) {
+                    safe = ex.desc;
+                }
+                assertEq(-1, safe.find(Pw), label + ": get_safe_url() masks the password");
+            }
+            # an empty password, which hides nothing, is given as it was before the modes, in every mode; the
+            # masking reads the URL with the strict reading as well as with the reading of release 2.2.1
+            foreach string url in ("http://u:@h#:", "http://hh:@[::1]#", "http://hh:@#:") {
+                assertEq(url, get_masked_url(url), sprintf("%s: %s: an empty password is kept", mode, url));
+            }
+        }
+    }
+
+    clientErrorTest() {
+        foreach UrlParseMode mode in (UrlParseMode::Compat, UrlParseMode::Warn, UrlParseMode::Strict) {
+            set_global_url_parse_mode(mode);
+            set_url_parse_warning_queue(new Queue());
+            foreach string url in (maskedUrls()) {
+                string label = sprintf("%s: %s", mode, replace(url, Pw, "<pw>"));
+                # HTTPClient: the URL is parsed when it is set; a connection that fails gives the URL masked
+                try {
+                    HTTPClient hc({"url": url, "connect_timeout": 1, "timeout": 1});
+                    hc.setURL(url);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(-1, ex.desc.find(Pw), label + ": the HTTPClient error gives no password");
+                }
+                # FtpClient
+                try {
+                    FtpClient fc(url);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(-1, ex.desc.find(Pw), label + ": the FtpClient error gives no password");
+                }
+            }
+        }
+        # Compat: the protocol of an invalid scheme is not given in the error of a client
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        try {
+            HTTPClient hc({"url": "a b://user:Xyzzy13@host/"});
+            assertTrue(False, "the HTTPClient refuses an invalid scheme");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err, "the HTTPClient refuses an invalid scheme in Compat");
+            assertEq(-1, ex.desc.find("a b"), "the HTTPClient error gives no text of the invalid scheme");
+        }
+        try {
+            FtpClient fc("a b://user:Xyzzy13@host/");
+            assertTrue(False, "the FtpClient refuses an invalid scheme");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNSUPPORTED-PROTOCOL", ex.err, "the FtpClient refuses an invalid scheme in Compat");
+            assertEq(-1, ex.desc.find("a b"), "the FtpClient error gives no text of the invalid scheme");
+        }
+    }
+
+    precedenceTest() {
+        Program pgm(PO_NEW_STYLE);
+        pgm.parse("auto sub mode() { return get_url_parse_mode(); }
+auto sub host(string url, int opts) { return parse_url(url, opts).host; }", "precedence");
+        assertNothing(pgm.getUrlParseMode(), "a Program has no mode by default");
+        assertEq(UrlParseMode::Compat, pgm.callFunction("mode"), "a Program follows the process-wide mode");
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        assertEq(UrlParseMode::Strict, pgm.callFunction("mode"), "a Program follows the process-wide mode");
+        pgm.setUrlParseMode(UrlParseMode::Compat);
+        assertEq(UrlParseMode::Compat, pgm.getUrlParseMode(), "the Program mode");
+        assertEq(UrlParseMode::Compat, pgm.callFunction("mode"), "the Program mode takes precedence");
+        assertEq(UrlParseMode::Strict, get_url_parse_mode(), "the Program mode applies only to its code");
+        assertEq("host#f", pgm.callFunction("host", "http://host#f", 0), "the code of the Program reads in Compat");
+        assertEq("host", pgm.callFunction("host", "http://host#f", QURL_MODE_STRICT),
+            "a call mode takes precedence over the Program mode");
+        pgm.setUrlParseMode();
+        assertNothing(pgm.getUrlParseMode(), "the Program follows the process-wide mode again");
+        assertEq(UrlParseMode::Strict, pgm.callFunction("mode"), "the process-wide mode");
+    }
+}

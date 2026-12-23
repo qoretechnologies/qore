@@ -82,6 +82,10 @@ public class HttpClientIoRequestTargetHostTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("HttpClientIoRequestTargetHost", "1.0", \ARGV) {
+
+        # the strict URL reading is tested in UrlParseMode::Strict (qore#8827)
+
+        set_global_url_parse_mode(UrlParseMode::Strict);
         addTestCase("request() without max_response_body_size", \requestTest());
         addTestCase("request() with max_response_body_size", \requestLimitTest());
         addTestCase("requestAsync()", \requestAsyncTest());
