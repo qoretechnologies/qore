@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class SealedOAuth2KeptTrustStoreTest
+
+#! The trust store that RestClient keeps for sealed OAuth2 credentials of code restricted from external information
+/** The store is made for the first such code that creates credentials without CA certificates, and every later one
+    gets it: it must be the module's own, so that a value that reaches the class can be published for the whole
+    process.  The checks are in SealedOAuth2KeptTrustStore/kept-trust-store-worker.q, which runs in a child process
+    for each case, in the execution mode of this test, as the store is made once in a process
+*/
+class SealedOAuth2KeptTrustStoreTest inherits QUnit::Test {
+    public {
+        #! the results when two callers create credentials and the host publishes the type after each
+        const CreateAndPublish = {
+            "first": "ok",
+            "publish-after-first": "ok",
+            "allowed-after-first": "1",
+            "second": "ok",
+            "publish-after-second": "ok",
+            "allowed-after-second": "1",
+            "one-store": "1",
+        };
+
+        #! the expected results of each case
+        const Expected = {
+            "tenant-first": CreateAndPublish,
+            "tenant-loads-module": CreateAndPublish,
+            "host-first": {
+                "publish-first": "ok",
+                "allowed-first": "1",
+                "store-before": "0",
+            } + CreateAndPublish,
+            "no-external-info": CreateAndPublish,
+            "trusted-first": CreateAndPublish,
+            "fails-first": {
+                "failed": "OAUTH2-SEALED-ERROR",
+                "store-after-failure": "0",
+                "publish-after-failure": "ok",
+            } + CreateAndPublish,
+            "concurrent": {
+                "first-in-call": "1",
+                "lock-held": "1",
+                "created": "8",
+                "calls": "1",
+                "stores": "1",
+                "publish": "ok",
+            },
+            "access": {
+                "first": "ok",
+                "member": "PRIVATE-MEMBER",
+                "member-reflection": "REFLECTION-ACCESS-ERROR",
+                "store-read": "REFLECTION-ACCESS-ERROR",
+                "store-change": "REFLECTION-ACCESS-ERROR",
+                "call-read": "REFLECTION-ACCESS-ERROR",
+                "call-change": "REFLECTION-ACCESS-ERROR",
+                "method": "UNKNOWN-METHOD",
+                "delete-store": "SANDBOX-OBJECT-ACCESS-ERROR",
+                "delete-creds": "deleted",
+                "unchanged": "1",
+                "second": "ok",
+                "one-store": "1",
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("SealedOAuth2KeptTrustStoreTest", "1.0", \ARGV) {
+        addTestCase("a sandboxed caller first, then the host", \caseTest(), "tenant-first");
+        addTestCase("a sandboxed caller loads the module first", \caseTest(), "tenant-loads-module");
+        addTestCase("the host first, then sandboxed callers", \caseTest(), "host-first");
+        addTestCase("a caller restricted by its parse options only first", \caseTest(), "no-external-info");
+        addTestCase("a caller in a trusted sandbox first", \caseTest(), "trusted-first");
+        addTestCase("a failed first attempt leaves nothing behind", \caseTest(), "fails-first");
+        addTestCase("concurrent first callers get one store", \caseTest(), "concurrent");
+        addTestCase("a sandboxed caller cannot read or change the store", \caseTest(), "access");
+        set_return_value(main());
+    }
+
+    caseTest(string name) {
+        TmpDir dir("qore-kept-trust-store-");
+        assertEq(Expected{name}, run(name, dir.path));
+    }
+
+    #! runs the worker with an empty default CA directory; the worker sets the default CA file
+    private hash<string, string> run(string name, string ca_dir) {
+        string dir = normalize_dir(get_script_dir());
+        string cmd = sprintf("SSL_CERT_DIR=%s QORE_MODULE_DIR=%s %s %s %s %s %s 2>&1", quote(ca_dir),
+            quote((normalize_dir(dir + "/../../../../qlib"), ENV.QORE_MODULE_DIR ?? ()).join(PathSep)),
+            quote(TestInterpreter::qore_interpreter()),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path(), ("-b",)),
+            quote(dir + "/SealedOAuth2KeptTrustStore/kept-trust-store-worker.q"), quote(name),
+            quote(dir + "/sealed-oauth2-localhost.pem"));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, "worker exit code: " + out);
+        hash<string, string> results;
+        foreach string line in (out.split("\n")) {
+            if (*list<*string> kv = (line =~ x/^([a-z-]+)=(.*)$/)) {
+                results{kv[0]} = kv[1];
+            }
+        }
+        return results;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}
