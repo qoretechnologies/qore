@@ -5967,6 +5967,9 @@ void QoreObjectDestructorBudgets::enterPartIntern(const qore_class_private& cls)
     if (!host) {
         // the sandbox part goes on with what is left of its budgets: spent stays spent
         td->sandbox_budgets.attach(td->tid, sandbox_part, helper);
+        // as in QoreProgramDeletionBudgetScope::attachFor(): the code of this part has not run yet.  The host part
+        // needs no such note: its budgets were started for it and are never those of a deletion
+        td->sandbox_budgets.noteExpiredBefore(helper);
         return;
     }
     if (host_started) {
