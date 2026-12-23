@@ -1,0 +1,133 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ValueMaskSharedMasks.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires ValueMask
+
+%exec-class ValueMaskSharedMasksTest
+
+#! The masks that the module keeps serve every caller, whoever used them first (qore#9806)
+public class ValueMaskSharedMasksTest inherits QUnit::Test {
+    private {
+        #! A use of each kind of mask, with a mask that no other case uses, and its result
+        const Uses = {
+            "date": {
+                "code": auto sub () { return ValueMask::ValueMask::parseDate("03/02/2026", "DD/MM/YYYY"); },
+                "exp": 2026-02-03,
+            },
+            "date with a zone": {
+                "code": auto sub () {
+                    return ValueMask::ValueMask::parseDate("04.02.2026", "DD.MM.YYYY", "America/New_York");
+                },
+                "exp": 2026-02-04T00:00:00-05:00,
+            },
+            "time": {
+                "code": auto sub () {
+                    return ValueMask::ValueMask::parseDate("11:12", "HH:mm", NOTHING, "time").format("HH:mm");
+                },
+                "exp": "11:12",
+            },
+            "number": {
+                "code": auto sub () { return ValueMask::ValueMask::parseNumber("1.234,50", "#.##0,00").toString(); },
+                "exp": "1234.5",
+            },
+            "regex": {
+                "code": auto sub () { return ValueMask::ValueMask::matchesPattern("PC-1234", "PC-[0-9]{4}"); },
+                "exp": True,
+            },
+            "glob": {
+                "code": auto sub () { return ValueMask::ValueMask::matchesPattern("INV-7", "INV-*", "glob"); },
+                "exp": True,
+            },
+        };
+    }
+
+    constructor() : Test("ValueMaskSharedMasks", "1.0", \ARGV) {
+        addTestCase("a mask that a tenant used first works after the tenant was interrupted", \interruptedTest());
+        addTestCase("a mask that a tenant used first works after the tenant is gone", \deletedTest());
+        addTestCase("a mask that is not kept gives the same result", \notKeptTest());
+        set_return_value(main());
+    }
+
+    interruptedTest() {
+        hash<auto> first = getTenant("vm-first");
+        hash<auto> second = getTenant("vm-second");
+        foreach hash<auto> i in (Uses.pairIterator()) {
+            assertEq(i.value.exp, runFor(first, i.value.code), i.key + ": first tenant");
+        }
+        first.sm.requestInterrupt();
+        # the interrupt ends the calls of the tenant that it is for
+        assertEq("PROGRAM-INTERRUPTED", runFor(first, Uses."date".code));
+        foreach hash<auto> i in (Uses.pairIterator()) {
+            assertEq(i.value.exp, runFor(second, i.value.code), i.key + ": another tenant");
+            assertEq(i.value.exp, i.value.code(), i.key + ": the host");
+        }
+    }
+
+    deletedTest() {
+        code use = auto sub () { return ValueMask::ValueMask::parseDate("2026_02_05", "YYYY_MM_DD"); };
+        {
+            hash<auto> first = getTenant("vm-deleted");
+            assertEq(2026-02-05, runFor(first, use));
+            first.sm.requestInterrupt();
+            object pgm = remove first.pgm;
+            delete pgm;
+        }
+        assertEq(2026-02-05, runFor(getTenant("vm-after"), use), "another tenant");
+        assertEq(2026-02-05, use(), "the host");
+    }
+
+    notKeptTest() {
+        # longer than any pattern that is kept, and an unknown kind, which is read as a date mask
+        string pattern = strmul("a", 501);
+        assertFalse(ValueMask::ValueMask::matchesPattern(pattern, pattern), "a pattern that is too long is not valid");
+        assertEq(2026-02-06, ValueMask::ValueMask::parseDate("2026-02-06", "YYYY-MM-DD", NOTHING, "other"));
+        assertEq(2026-02-06, ValueMask::ValueMask::parseDate("2026-02-06", "YYYY-MM-DD"));
+    }
+
+    #! Returns a tenant: a restricted Program with an isolation domain of its own and a function that runs a closure
+    private hash<auto> getTenant(string name) {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | (PO_LOCKDOWN & ~PO_NO_THREAD_CLASSES));
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain(name);
+        p.setSandboxManager(sm);
+        p.parse("auto sub run(code c) { return c(); }", name);
+        return {"pgm": p, "sm": sm};
+    }
+
+    #! Runs a closure for a tenant; returns its result or the error code
+    private auto runFor(hash<auto> tenant, code c) {
+        try {
+            return tenant.pgm.callFunction("run", c);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
