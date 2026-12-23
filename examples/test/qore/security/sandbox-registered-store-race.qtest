@@ -201,6 +201,9 @@ string sub program_parse() {
             \cyclicGraphTest());
         addTestCase("a check of another thread that marks nothing refuses a Program that tenant code imports into "
             "meanwhile", \checkOnlyRaceTest());
+        addTestCase("a registration of another thread fails when tenant code first parses code into a Program "
+            "meanwhile",
+            \firstParseTest());
         addTestCase("a write never waits for a parse whose constant initializer waits for the writer (B-1)",
             \b1Test());
         set_return_value(main());
@@ -944,6 +947,22 @@ string sub program_parse() {
         assertFalse(SandboxManager::isRegisteredObject(hp), name + ": the Program is not registered");
     }
 %endif
+
+    firstParseTest() {
+%ifdef QoreDebug
+        # the tenant's parse has not made the Program a sandboxed one yet when the registration walks it: it is marked
+        # as any other Program, and the pin of the parse refuses the mark
+        Program t = tenant();
+        Program hp(PO_NEW_STYLE);
+        lent_program = hp;
+        hash<auto> r = registerDuringStore(t, "parse-race", hp, "program_parse");
+        assertTrue(r.hooked, "the registration ran during the parse");
+        assertEq("\"done\"", r.store, "the tenant's parse");
+        assertGovernedAttach(r.reg_ex, "parse code into", t);
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
 
     private hash<auto> registerDuringStore(Program t, string name, auto obj, string func, auto arg) {
         *string store;
