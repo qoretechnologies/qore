@@ -20,6 +20,27 @@
 
 %exec-class OpenApi3VendorSchemasTest
 
+class ScanProbe {
+    private {
+        string label;
+        code cb;
+    }
+
+    constructor(string l, code c) {
+        label = l;
+        cb = c;
+    }
+
+    int typeCode() {
+        return NT_HASH;
+    }
+
+    auto pairIterator() {
+        cb(label, get_thread_call_stack().size());
+        return {}.pairIterator();
+    }
+}
+
 class OpenApi3VendorSchemasTest inherits QUnit::Test {
     constructor() : Test("OpenApi3VendorSchemasTest", "1.0", \ARGV) {
         addTestCase("trailing slash paths", \trailingSlashPaths());
@@ -42,12 +63,11 @@ class OpenApi3VendorSchemasTest inherits QUnit::Test {
     referenceScan() {
         list<string> visits;
         list<int> depths;
-        auto probe = hash<auto> sub (string label) {
-            return {"pairIterator": auto sub () {
-                push visits, label;
-                push depths, get_thread_call_stack().size();
-                return {}.pairIterator();
-            }};
+        auto probe = object sub (string label) {
+            return new ScanProbe(label, sub (string l, int d) {
+                push visits, l;
+                push depths, d;
+            });
         };
         auto nested = probe("nested");
         for (int i = 0; i < 32; ++i) {

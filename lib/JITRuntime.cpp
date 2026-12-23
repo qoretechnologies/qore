@@ -6827,6 +6827,19 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_self_method_ref_aot(const char* met
 extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t object_bits,
         const char* method_name, ExceptionSink* xsink) try {
     QoreValue obj_val = fromBits(object_bits);
+    // what a call x{"name"}(...) calls: "\x03<method name>" (qore#9710, qore_aot_object_method_ref_name())
+    if (method_name[0] == '\x03') {
+        return toBits(qore_make_brace_call_target(&loc_builtin, obj_val, method_name + 1, xsink));
+    }
+    // a reference \x{"name"}() with a value that can be a hash: "\x04<method name>", or "\x05<method name>" if it has a
+    // declared hash type
+    if (method_name[0] == '\x04' || method_name[0] == '\x05') {
+        const bool declared_hash = method_name[0] == '\x05';
+        ++method_name;
+        if (qore_brace_reference_is_to_hash_code(obj_val, declared_hash)) {
+            return toBits(qore_make_hash_code_reference(obj_val, method_name, xsink));
+        }
+    }
     QoreObject* obj = obj_val.getType() == NT_OBJECT ? obj_val.get<QoreObject>() : nullptr;
     if (!obj) {
         // issue #995: a reference to a pseudo-method of the value, as in ParseObjectMethodReferenceNode::makeReference();
@@ -29052,27 +29065,33 @@ static uint64_t qore_rt_dot_eval_method_direct_impl(uint64_t base_bits, const Qo
         }
 
         case NT_HASH: {
-            const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method->getName());
-            if (ref) {
-                ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
-                    return toBits(QoreValue());
+            // Built-in hash pseudo-methods take precedence over code stored under their name (qore#9710)
+            if (!pseudo_classes_hash_has_method(method->getName())) {
+                const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method->getName());
+                if (ref) {
+                    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                        return toBits(QoreValue());
+                    }
+                    return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
                 }
-                return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
             }
             break;
         }
 
         case NT_WEAKREF_HASH: {
-            // the hash is held with a reference of its own while its member is called (qore#7198)
-            ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
-            const AbstractQoreNode* ref = check_call_ref(*h, method->getName());
-            if (ref) {
-                ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
-                if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
-                    return toBits(QoreValue());
+            // Built-in hash pseudo-methods take precedence over code stored under their name (qore#9710)
+            if (!pseudo_classes_hash_has_method(method->getName())) {
+                // the hash is held with a reference of its own while its member is called (qore#7198)
+                ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
+                const AbstractQoreNode* ref = check_call_ref(*h, method->getName());
+                if (ref) {
+                    ReferenceHolder<QoreListNode> arg_list(buildArgListFromNanBoxed(args, nargs, xsink), xsink);
+                    if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
+                        return toBits(QoreValue());
+                    }
+                    return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
                 }
-                return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
             }
             break;
         }
@@ -29162,10 +29181,11 @@ static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits, c
         return toBits(QoreValue());
     }
 
-    // Match QoreDotEvalOperatorNode::evalWithBase(): objects and hashes get
-    // normal name-based dispatch before pseudo-method dispatch.  This preserves
-    // user method overrides such as className() and hash member callrefs such as
-    // h.size().
+    // Match QoreDotEvalOperatorNode::evalWithBase(): objects get normal
+    // name-based dispatch before pseudo-method dispatch (preserving user method
+    // overrides such as className()).  Hashes dispatch built-in pseudo-methods
+    // directly without checking hash code members (qore#9710); NT_WEAKREF_HASH
+    // falls through qore_pseudo_class_accepts_type() to pseudo_classes_eval().
     // the type is read once (see below)
     qore_type_t bt = base.getType();
     switch (bt) {
@@ -29176,8 +29196,6 @@ static uint64_t qore_rt_dot_eval_pseudo_method_direct_impl(uint64_t base_bits, c
             }
             [[fallthrough]];
         case NT_WEAKREF:
-        case NT_HASH:
-        case NT_WEAKREF_HASH:
             return dot_eval_fallback_with_args(base, method->getName(), args, arg_cleanups, nargs, xsink,
                 explicit_type_param_instantiation);
         default:
@@ -29372,30 +29390,37 @@ static uint64_t dot_eval_fallback_with_args(QoreValue base, const char* method_n
         return toBits(pinned->invoke(*arg_list, xsink));
     }
 
-    // Check for hash member closures/call references (e.g. h.f() where h.f is a closure)
+    // Check for hash member closures/call references (e.g. h.f() where h.f is a closure),
+    // only when method_name is not a built-in hash pseudo-method (qore#9710)
     if (base.getType() == NT_HASH) {
-        const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method_name);
-        if (ref) {
+        if (const QoreMethod* pm = pseudo_classes_find_hash_method(method_name)) {
+            return toBits(pseudo_hash_method_eval(*pm, base, *arg_list, xsink));
+        } else {
+            const AbstractQoreNode* ref = check_call_ref(base.getInternalNode(), method_name);
+            if (ref) {
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
-            if (arg_cleanups) {
-                return toBits(qore_rt_invoke_call_ref_given_list(
-                    reinterpret_cast<const ResolvedCallReferenceNode*>(ref), *arg_list, xsink));
-            }
+                if (arg_cleanups) {
+                    return toBits(qore_rt_invoke_call_ref_given_list(
+                        reinterpret_cast<const ResolvedCallReferenceNode*>(ref), *arg_list, xsink));
+                }
 #endif
-            return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
+                return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
+            }
         }
     } else if (base.getType() == NT_WEAKREF_HASH) {
-        // the hash is held with a reference of its own while its member is called (qore#7198)
-        ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
-        const AbstractQoreNode* ref = check_call_ref(*h, method_name);
-        if (ref) {
+        if (!pseudo_classes_hash_has_method(method_name)) {
+            // the hash is held with a reference of its own while its member is called (qore#7198)
+            ReferenceHolder<QoreHashNode> h(base.get<WeakHashReferenceNode>()->lock(), xsink);
+            const AbstractQoreNode* ref = check_call_ref(*h, method_name);
+            if (ref) {
 #ifdef QORE_JIT_RUNTIME_TAKE_OVER_UNIT
-            if (arg_cleanups) {
-                return toBits(qore_rt_invoke_call_ref_given_list(
-                    reinterpret_cast<const ResolvedCallReferenceNode*>(ref), *arg_list, xsink));
-            }
+                if (arg_cleanups) {
+                    return toBits(qore_rt_invoke_call_ref_given_list(
+                        reinterpret_cast<const ResolvedCallReferenceNode*>(ref), *arg_list, xsink));
+                }
 #endif
-            return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
+                return toBits(reinterpret_cast<const ResolvedCallReferenceNode*>(ref)->invoke(*arg_list, xsink));
+            }
         }
     }
 

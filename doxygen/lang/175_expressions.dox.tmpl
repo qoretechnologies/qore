@@ -167,9 +167,12 @@
     This makes a call reference to an object method call, binding the object and the method in the call reference. If the object expression has a class type, the method must exist and be accessible in that class, or be a pseudo-method of objects or a member of the class (a parse exception is thrown otherwise); the method is resolved each time the reference is created, with the class of the object that the expression gives (a subclass can override the method), so a reference expression evaluated for objects of different classes refers to the method of each object's class; the variant of an overloaded method is selected each time the reference is called, with the arguments of that call.  If the object's class has no such method or member and objects have no such pseudo-method (a @ref methodGate_methods "methodGate()" method is not used for a reference), an \c OBJECT-METHOD-REFERENCE-ERROR exception will be thrown; if the method is not accessible where the reference is made, or is the \c constructor(), \c destructor() or \c copy() method of the object's class or of one of its parent classes, an \c ILLEGAL-CALL-REFERENCE exception will be thrown.\n\n
     When called, a call reference to an object method will be executed in the context of the object originally referenced. Object method call references do not prolong the lifetime of an object; if the object is deleted (for example, by going out of scope), then if called the call reference will cause an \c OBJECT-ALREADY-DELETED exception to be thrown.\n\n
     @anchor call_reference_pseudo_method
-    A reference made with a value that is not an object calls what a call of the method with the value calls: a
-    @ref closure "closure" or call reference in a hash under the name of the method (see @ref hash_code_member_calls),
-    or the pseudo-method of the value's type (<tt>\\l.size()</tt> for a list \c l refers to @ref <list>::size() "<list>::size()").  The
+    A reference made with a value that is not an object calls what a call of the method with the value calls: the
+    built-in pseudo-method of the value's type (<tt>\\l.size()</tt> for a list \c l refers to
+    @ref <list>::size() "<list>::size()", and <tt>\\h.keys()</tt> for a hash \c h always refers to
+    @ref <hash>::keys() "<hash>::keys()"), or, for a hash and a name that is not a built-in hash method, a
+    @ref closure "closure" or call reference in the hash under that name; <tt>\\h{"keys"}()</tt> refers to the code
+    that a hash holds under the name of a built-in method (see @ref hash_code_member_calls).  The
     reference holds the value it was made with: a call does not see a later change of the variable.  If the type of
     the expression cannot have the method, a parse exception is thrown; if the value has none at run time, a
     \c PSEUDO-METHOD-DOES-NOT-EXIST exception, as for a call.  A reference to a method that the class of an object

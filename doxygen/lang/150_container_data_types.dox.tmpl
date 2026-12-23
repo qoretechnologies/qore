@@ -763,28 +763,30 @@ int timeout = config.get("timeout", 30); # 30 if "timeout" is not in the hash
     @endcode
 
     @anchor hash_code_member_calls
-    A method call of a hash (<tt>h.name(args)</tt>) calls the @ref closure "closure" or the
-    @ref call_reference "call reference" that the hash holds under the key \c name, if any, with the arguments of the
-    call, and otherwise the pseudo-method of the name.  A call through an expression of a hash type that names a
-    pseudo-method whose signature accepts the arguments of the call is checked at parse time as a call of the
-    pseudo-method; it has the pseudo-method's return type only when the hash cannot hold code under the key.  A call
-    that the pseudo-method does not accept (such as a call of a closure under the key \c "get" without arguments) is
-    resolved at run time instead when the hash can hold code under the key: when its values can be code (\c hash,
-    <tt>hash<auto></tt>, <tt>*hash</tt>, <tt>hash<string, code></tt>), or for a @ref hashdecl "hashdecl" with a member
-    of the name that can hold code, whose code type then gives the call its return type; otherwise (such as through a
-    <tt>hash<string, int></tt>, or a <tt>hash<auto></tt> variable assigned <tt>{"a": 1}</tt>, whose value is then a
-    <tt>hash<string, int></tt> that cannot be given code; see @ref pitfalls_narrowing and @ref auto_no_narrow) it is a
-    parse error.  A call through an expression without a declared type is resolved at run time:
+    A method call of a hash (<tt>h.name(args)</tt>) whose name is a built-in method of @ref Qore::zzz8hashzzz9 "<hash>"
+    (including methods inherited from @ref Qore::zzz8valuezzz9 "<value>") always calls the built-in method, even if the
+    hash holds a @ref closure "closure" or @ref call_reference "call reference" under the key \c name (since %Qore 3.0;
+    in %Qore 2.2.1 and earlier, code stored under the key took precedence).  This applies to all hash types
+    (\c hash, <tt>hash<auto></tt>, <tt>hash<string, code></tt>, @ref hashdecl "hashdecls", and untyped expressions), in
+    all execution modes and AOT code.  A call whose arguments the built-in method does not accept raises the usual
+    parse-time or run-time argument error; the code in the hash is not called.
+
+    When \c name is not the name of a built-in hash method, <tt>h.name(args)</tt> calls the closure or call reference
+    stored under the key \c name, if any.  To call code stored under the name of a built-in hash method, index the key
+    with the @ref hash_element_operator "hash element operator" (<tt>h{"keys"}()</tt> or <tt>h{"get"}()</tt>):
     @code{.py}
 int n = 0;
-hash<auto> counter = {"get": int sub () { return ++n; }, "x": 1};
-int v = counter.get();          # calls the closure: <hash>::get() requires a key and a default value
-int x = counter{"x"};           # reads the key
-bool b = counter.hasKey("get"); # reads the keys whatever the hash holds
+hash<auto> counter = {"get": int sub () { return ++n; }, "inc": int sub () { return ++n; }};
+int v = counter{"get"}();           # calls the closure stored under "get"
+int v2 = counter.inc();             # calls the closure stored under "inc" (not a built-in hash method)
+list<string> ks = counter.keys();   # always calls <hash>::keys()
+auto def = counter.get("x", 0);     # always calls <hash>::get()
     @endcode
-    Where a hash can hold code under the name of a pseudo-method, use @ref <hash>::hasKey() "hasKey()" and the
-    @ref hash_element_operator "hash element operator" (<tt>h{key}</tt>) to read its keys (since %Qore 3.0, a call that
-    the pseudo-method does not accept is resolved at run time).
+    With the name of a built-in method, <tt>h{"name"}()</tt> raises a \c REFERENCE-CALL-ERROR exception if the hash
+    holds no code under the key, or if a variable or member declared with a hash type has no value; the built-in method
+    is not called.  A reference <tt>\\h{"name"}()</tt> refers to the code that such a call calls, or raises the same
+    exception.  Only hashes have this rule: with an @ref object "object" or any other value, <tt>x{"name"}()</tt> is
+    the same call as <tt>x.name()</tt>, so it calls the method of an object.
 
     @section object Object
 

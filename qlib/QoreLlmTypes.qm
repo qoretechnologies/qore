@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.2.0";
+    version = "1.3.0";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -136,6 +136,10 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_3 QoreLlmTypes 1.3.0
+    - the member of \c QoreLlmUtils::LlmAsyncSubmission that waits for the response and returns it is \c get_response
+      (<a href="https://github.com/qoretechnologies/qore/issues/9710">issue 9710</a>)
 
     @subsection qorellmtypes_1_2 QoreLlmTypes 1.2.0
     - \c QoreLlmUtils::LlmProviderRegistry publishes each factory strictly
@@ -2321,7 +2325,7 @@ startRequestAsync(op, opts, hash<LlmAsyncSubmission> sub (EventNotifier notifier
     return <LlmAsyncSubmission>{
         "cancel": sub () { future.cancel(); },
         "is_done": bool sub () { return future.isDone(); },
-        "get": auto sub () { return future.get(); },
+        "get_response": auto sub () { return future.get(); },
     };
 }, sub (auto response) { ... }, sub (hash<ExceptionInfo> ex) { ... });
         @endcode
@@ -2334,7 +2338,7 @@ startRequestAsync(op, opts, hash<LlmAsyncSubmission> sub (EventNotifier notifier
             hash<LlmAsyncSubmission> submission = submit(notifier);
             code<nothing()> cancel_request = submission.cancel;
             code<bool()> request_done = submission.is_done;
-            code<auto()> get_result = submission.get;
+            code<auto()> get_result = submission.get_response;
             try {
                 Priv::LlmAsyncNotifierWatch::watch(notifier, sub () {
                     op.post(sub () {
@@ -2690,7 +2694,7 @@ public hashdecl LlmAsyncSubmission {
     code<bool()> is_done;
 
     #! Returns the response of a request that has ended, or raises its error
-    code<auto()> get;
+    code<auto()> get_response;
 }
 
 #! An asynchronous LLM call in flight

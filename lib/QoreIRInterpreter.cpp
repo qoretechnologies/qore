@@ -13318,7 +13318,7 @@ static QORE_IR_INLINE_SITE void irDotEvalMethodDirect(Given& given, QoreIRDotEva
             : direct_inst->fallback_method_name;
         qore_type_t base_type = base.getType();
         bool name_dispatch_first = base_type == NT_OBJECT || base_type == NT_WEAKREF
-            || base_type == NT_HASH || base_type == NT_WEAKREF_HASH;
+            || base_type == NT_WEAKREF_HASH;
 
         // Resolve pseudo-method at runtime if not resolved at
         // deserialization time (e.g. pseudo-class not found)
@@ -13472,7 +13472,7 @@ static QORE_IR_INLINE_SITE void irInvokeDotEvalMethodDirect(Given& given,
             : de_invoke_inst->fallback_method_name;
         qore_type_t base_type = base.getType();
         bool name_dispatch_first = base_type == NT_OBJECT || base_type == NT_WEAKREF
-            || base_type == NT_HASH || base_type == NT_WEAKREF_HASH;
+            || base_type == NT_WEAKREF_HASH;
 
         // Resolve pseudo-method at runtime if not resolved at
         // deserialization time

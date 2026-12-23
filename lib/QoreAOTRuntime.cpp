@@ -2735,6 +2735,12 @@ const QoreMethod* qore_aot_find_named_method(const QoreClass* qc, const char* me
 
 // documented in QoreAOT.h
 std::string qore_aot_object_method_ref_name(const ParseObjectMethodReferenceNode* omr) {
+    if (omr->isBraceCall()) {
+        return std::string(1, '\x03') + omr->getMethodName();
+    }
+    if (omr->isBraceReference()) {
+        return std::string(1, omr->isDeclaredHashBraceReference() ? '\x05' : '\x04') + omr->getMethodName();
+    }
     const QoreClass* qc = omr->getInheritedMethodClass();
     if (!qc) {
         return omr->getMethodName();
@@ -2791,6 +2797,12 @@ bool qore_aot_decode_object_method_ref(QoreProgram* pgm, const char* ref, const 
 // documented in QoreAOT.h
 ParseObjectMethodReferenceNode* qore_aot_make_object_method_ref(QoreProgram* pgm, QoreValue target,
         const char* ref) {
+    const bool brace_call = ref && ref[0] == '\x03';
+    const bool brace_ref_hash = ref && ref[0] == '\x05';
+    const bool brace_ref = brace_ref_hash || (ref && ref[0] == '\x04');
+    if (brace_call || brace_ref) {
+        ++ref;
+    }
     const char* method_name;
     const QoreClass* declared_class;
     const QoreMethod* method;
@@ -2802,6 +2814,11 @@ ParseObjectMethodReferenceNode* qore_aot_make_object_method_ref(QoreProgram* pgm
         strdup(method_name));
     if (method) {
         rv->setParseResolution(declared_class, method);
+    }
+    if (brace_call) {
+        rv->setBraceCall();
+    } else if (brace_ref) {
+        rv->setBraceReference(brace_ref_hash);
     }
     return rv;
 }

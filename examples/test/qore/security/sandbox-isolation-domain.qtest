@@ -986,21 +986,21 @@ code sub mk() {
         for (int i = 0; i < 20; ++i) {
             counter.inc();
         }
-        assertEq(20, counter.get());
+        assertEq(20, counter{"get"}());
 
         # a direct call of the closure by the build's code, in a loop: the host's build (which may run any tenant's
         # code) warms up the build's call site first, so that the tenant's call takes its fast paths
         BuildCallLoop(counter.inc, 50);
-        assertEq(70, counter.get());
+        assertEq(70, counter{"get"}());
         assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildCallLoop, (counter.inc, 50)));
-        assertEq(70, counter.get());
+        assertEq(70, counter{"get"}());
 
         # a nested build that a sandbox without a domain enters inside the tenant's build: the tenant's isolation
         # still holds
         Program y = tenant(NOTHING, "nested-no-domain");
         assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildCallArgs,
             (y.getCallReference("call"), (BuildCallArgs, (counter.inc,)))));
-        assertEq(70, counter.get());
+        assertEq(70, counter{"get"}());
 
         # parsing code in the other tenant's Program
         assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("call", BuildParse,
@@ -1059,7 +1059,7 @@ code sub mk() {
             # the isolation error, or the error of the call whose limits cannot be enforced; the counter is unchanged
             assertTrue(ex.err == "SANDBOX-ISOLATION-ERROR" || ex.err == "SANDBOX-ERROR", ex.err);
         }
-        assertEq(70, counter.get());
+        assertEq(70, counter{"get"}());
     }
 
     sharedWorker() {

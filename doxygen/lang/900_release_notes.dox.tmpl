@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Built-In Hash Methods Take Precedence Over Code Stored Under Their Name
+    A method call on a hash whose name is a built-in @ref Qore::zzz8hashzzz9 "<hash>" or
+    @ref Qore::zzz8valuezzz9 "<value>" method now always calls that method, not code stored under the key;
+    <tt>h{"name"}()</tt> calls the stored code, and is an error without it (see @ref hash_code_member_calls;
+    <a href="https://github.com/qoretechnologies/qore/issues/9710">issue 9710</a>).
+
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names

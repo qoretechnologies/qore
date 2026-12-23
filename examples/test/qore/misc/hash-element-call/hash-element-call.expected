@@ -1,0 +1,488 @@
+0 hash: "stored 1" (arguments evaluated: 1)
+0 hash<auto>: "stored 2" (arguments evaluated: 1)
+0 *hash<auto>: "stored"
+0 hash<string, code>: "stored 3" (arguments evaluated: 1)
+0 hashdecl: "decl 4" (arguments evaluated: 1)
+0 hashdecl without code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 untyped: "stored 7" (arguments evaluated: 1)
+0 untyped, two arguments: RUNTIME-OVERLOAD-ERROR: no variant matching 'stored(integer, integer)' can be found; the following variants were tested: (arguments evaluated: 2)
+0 untyped, keys: "stored 14" (arguments evaluated: 1)
+0 untyped, named arguments: "code a=11 b=10" (arguments evaluated: 2)
+0 nested: "stored 12" (arguments evaluated: 1)
+0 nested with braces: "stored 13" (arguments evaluated: 1)
+0 another name: "stored 15" (arguments evaluated: 1)
+0 hash literal: "stored 16" (arguments evaluated: 1)
+0 member, typed: "stored 17"
+0 member, untyped: "stored 18"
+0 list element: "stored 19"
+0 int list element: 0
+0 weak reference: "stored 20"
+0 weak reference, untyped: "stored 7" (arguments evaluated: 1)
+0 weak reference, no code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 weak reference, built-in method: 8
+0 weak reference, another name: "stored 21"
+0 weak reference, method reference: 8
+0 weak reference, reference to code: "stored 22"
+0 weak reference to a freed hash: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 no key: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 no key, untyped: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 int: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'integer')
+0 string: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'string')
+0 no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 no key, keys: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 no key, another name: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <hash>::other() has been defined
+0 object parameter: "method size m"
+0 class parameter: "overriding method size m"
+0 class parameter, named arguments: "method get 6 5" (arguments evaluated: 2)
+0 private method in the class: "private method type, private method type"
+0 Methods size: "method size m"
+0 Methods size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '::Methods::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+0 Methods val: "code of a member"
+0 Methods lsize: "static method lsize"
+0 Methods type: METHOD-IS-PRIVATE: Methods::type() is private and cannot be accessed externally
+0 Methods get: "method get 9 2" (arguments evaluated: 1)
+0 Methods get named: "method get 11 10" (arguments evaluated: 2)
+0 Methods keys: ["val"]
+0 SubMethods size: "overriding method size m"
+0 SubMethods size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '::SubMethods::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+0 SubMethods val: "code of a member"
+0 SubMethods lsize: "static method lsize"
+0 SubMethods type: METHOD-IS-PRIVATE: SubMethods::type() is private and cannot be accessed externally
+0 SubMethods get: "method get 9 2" (arguments evaluated: 1)
+0 SubMethods get named: "method get 11 10" (arguments evaluated: 2)
+0 SubMethods keys: ["val"]
+0 WithGate size: 0
+0 WithGate size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '<object>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+0 WithGate val: False
+0 WithGate lsize: 1
+0 WithGate type: "object"
+0 WithGate get: "gate get [9]" (arguments evaluated: 1)
+0 WithGate get named: NAMED-CALL-NOT-SUPPORTED: cannot call WithGate::get() with named arguments: the class has no method of the name, and its methodGate() method takes the arguments of the call by position
+0 WithGate keys: []
+0 Plain size: 2
+0 Plain size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '<object>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+0 Plain val: True
+0 Plain lsize: 1
+0 Plain type: "object"
+0 Plain get: METHOD-DOES-NOT-EXIST: no method Plain::get() has been defined and no pseudo-method <object>::get() is available (class lang: Qore)
+0 Plain get named: METHOD-DOES-NOT-EXIST: no method Plain::get() has been defined
+0 Plain keys: ["a", "b"]
+0 deleted object: RUNTIME-OVERLOAD-ERROR: no variant matching '<value>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+0 weak reference to an object: "method size m"
+0 weak reference to a deleted object: OBJECT-ALREADY-DELETED: cannot call Methods::size() on an object that has already been deleted
+0 member with code removed by an argument: "member \"removed\""
+0 member with code replaced by an argument: "member \"replaced\""
+0 private method and member: METHOD-IS-PRIVATE: PrivateAndMember::size() is private and cannot be accessed externally
+0 private method and member, error: METHOD-IS-PRIVATE: PrivateAndMember::size() is private and cannot be accessed externally
+0 weak reference, removed: "stored 24"
+0 weak reference, removed, dot: 2
+0 weak reference, removed, reference: "stored 25"
+0 weak reference, value of a hash: "stored 26"
+0 weak reference, value of a hash, reference: "stored 27"
+0 weak reference, shift: "stored 28"
+0 weak reference, shift, reference: "stored 29"
+0 declared member without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 declared member with code without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 declared local without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 declared local with code without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 declared member without a value, dot: 0
+0 unknown type without a value: 0
+0 reference, dot: 3
+0 reference: "stored 5"
+0 reference, static method: "static method lsize"
+0 reference, hashdecl: "stored 6"
+0 reference, untyped: "stored 7"
+0 reference, weak reference: "stored 8"
+0 reference, not code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'integer')
+0 reference, no key: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 reference, no key, untyped: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 reference, another name: "stored 9"
+0 reference, object: "method size m"
+0 reference, string: 3
+0 reference, no value: 0
+0 reference, key assigned later: "stored"
+0 reference, default argument: "stored 4"
+0 reference to a closure: 6
+0 reference to a closure, untyped: 7
+0 reference to a closure, code hash: 15
+0 reference to a closure, closure variable: 9
+0 reference to a closure, callref variable: 9
+0 reference to a call reference, callref variable: "stored 4"
+0 reference to a closure, auto variable: "10 stored 6"
+0 reference to a closure, hash: 12
+0 reference to a closure, hash of both: "13 stored 9 stored 10"
+0 reference to a closure, list: "16 stored 12"
+0 reference to a closure, kept: "kept!"
+0 reference, declared hash, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 reference, declared code hash, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 reference, member, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 reference, *hash, no value: 0
+0 reference, no value, assigned: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 reference, no value, in a list: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 reference, no value, argument: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 call, no value, assigned: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 call, no value, in a list: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 call, no value, argument: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 call, no value, operand: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+0 string parameter: 3
+0 list parameter: 3
+0 int parameter: 1
+0 *hash<auto> without a value: 0
+0 string size: 4
+0 string type: "string"
+0 string keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <string>::keys() has been defined
+0 list size: 2
+0 list type: "list"
+0 list keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <list>::keys() has been defined
+0 float size: 0
+0 float type: "float"
+0 float keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <float>::keys() has been defined
+0 number size: 0
+0 number type: "number"
+0 number keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <number>::keys() has been defined
+0 bool size: 0
+0 bool type: "bool"
+0 bool keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <bool>::keys() has been defined
+0 binary size: 2
+0 binary type: "binary"
+0 binary keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <binary>::keys() has been defined
+0 date size: 0
+0 date type: "date"
+0 date keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <date>::keys() has been defined
+0 nothing size: 0
+0 nothing type: "nothing"
+0 nothing keys: []
+0 NULL size: 0
+0 NULL type: "NULL"
+0 NULL keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <NULL>::keys() has been defined
+0 call reference size: 0
+0 call reference type: "call reference"
+0 call reference keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <call reference>::keys() has been defined
+1 hash: "stored 1" (arguments evaluated: 1)
+1 hash<auto>: "stored 2" (arguments evaluated: 1)
+1 *hash<auto>: "stored"
+1 hash<string, code>: "stored 3" (arguments evaluated: 1)
+1 hashdecl: "decl 4" (arguments evaluated: 1)
+1 hashdecl without code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 untyped: "stored 7" (arguments evaluated: 1)
+1 untyped, two arguments: RUNTIME-OVERLOAD-ERROR: no variant matching 'stored(integer, integer)' can be found; the following variants were tested: (arguments evaluated: 2)
+1 untyped, keys: "stored 14" (arguments evaluated: 1)
+1 untyped, named arguments: "code a=11 b=10" (arguments evaluated: 2)
+1 nested: "stored 12" (arguments evaluated: 1)
+1 nested with braces: "stored 13" (arguments evaluated: 1)
+1 another name: "stored 15" (arguments evaluated: 1)
+1 hash literal: "stored 16" (arguments evaluated: 1)
+1 member, typed: "stored 17"
+1 member, untyped: "stored 18"
+1 list element: "stored 19"
+1 int list element: 0
+1 weak reference: "stored 20"
+1 weak reference, untyped: "stored 7" (arguments evaluated: 1)
+1 weak reference, no code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 weak reference, built-in method: 8
+1 weak reference, another name: "stored 21"
+1 weak reference, method reference: 8
+1 weak reference, reference to code: "stored 22"
+1 weak reference to a freed hash: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 no key: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 no key, untyped: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 int: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'integer')
+1 string: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'string')
+1 no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 no key, keys: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 no key, another name: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <hash>::other() has been defined
+1 object parameter: "method size m"
+1 class parameter: "overriding method size m"
+1 class parameter, named arguments: "method get 6 5" (arguments evaluated: 2)
+1 private method in the class: "private method type, private method type"
+1 Methods size: "method size m"
+1 Methods size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '::Methods::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+1 Methods val: "code of a member"
+1 Methods lsize: "static method lsize"
+1 Methods type: METHOD-IS-PRIVATE: Methods::type() is private and cannot be accessed externally
+1 Methods get: "method get 9 2" (arguments evaluated: 1)
+1 Methods get named: "method get 11 10" (arguments evaluated: 2)
+1 Methods keys: ["val"]
+1 SubMethods size: "overriding method size m"
+1 SubMethods size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '::SubMethods::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+1 SubMethods val: "code of a member"
+1 SubMethods lsize: "static method lsize"
+1 SubMethods type: METHOD-IS-PRIVATE: SubMethods::type() is private and cannot be accessed externally
+1 SubMethods get: "method get 9 2" (arguments evaluated: 1)
+1 SubMethods get named: "method get 11 10" (arguments evaluated: 2)
+1 SubMethods keys: ["val"]
+1 WithGate size: 0
+1 WithGate size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '<object>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+1 WithGate val: False
+1 WithGate lsize: 1
+1 WithGate type: "object"
+1 WithGate get: "gate get [9]" (arguments evaluated: 1)
+1 WithGate get named: NAMED-CALL-NOT-SUPPORTED: cannot call WithGate::get() with named arguments: the class has no method of the name, and its methodGate() method takes the arguments of the call by position
+1 WithGate keys: []
+1 Plain size: 2
+1 Plain size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '<object>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+1 Plain val: True
+1 Plain lsize: 1
+1 Plain type: "object"
+1 Plain get: METHOD-DOES-NOT-EXIST: no method Plain::get() has been defined and no pseudo-method <object>::get() is available (class lang: Qore)
+1 Plain get named: METHOD-DOES-NOT-EXIST: no method Plain::get() has been defined
+1 Plain keys: ["a", "b"]
+1 deleted object: RUNTIME-OVERLOAD-ERROR: no variant matching '<value>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+1 weak reference to an object: "method size m"
+1 weak reference to a deleted object: OBJECT-ALREADY-DELETED: cannot call Methods::size() on an object that has already been deleted
+1 member with code removed by an argument: "member \"removed\""
+1 member with code replaced by an argument: "member \"replaced\""
+1 private method and member: METHOD-IS-PRIVATE: PrivateAndMember::size() is private and cannot be accessed externally
+1 private method and member, error: METHOD-IS-PRIVATE: PrivateAndMember::size() is private and cannot be accessed externally
+1 weak reference, removed: "stored 24"
+1 weak reference, removed, dot: 2
+1 weak reference, removed, reference: "stored 25"
+1 weak reference, value of a hash: "stored 26"
+1 weak reference, value of a hash, reference: "stored 27"
+1 weak reference, shift: "stored 28"
+1 weak reference, shift, reference: "stored 29"
+1 declared member without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 declared member with code without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 declared local without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 declared local with code without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 declared member without a value, dot: 0
+1 unknown type without a value: 0
+1 reference, dot: 3
+1 reference: "stored 5"
+1 reference, static method: "static method lsize"
+1 reference, hashdecl: "stored 6"
+1 reference, untyped: "stored 7"
+1 reference, weak reference: "stored 8"
+1 reference, not code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'integer')
+1 reference, no key: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 reference, no key, untyped: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 reference, another name: "stored 9"
+1 reference, object: "method size m"
+1 reference, string: 3
+1 reference, no value: 0
+1 reference, key assigned later: "stored"
+1 reference, default argument: "stored 4"
+1 reference to a closure: 6
+1 reference to a closure, untyped: 7
+1 reference to a closure, code hash: 15
+1 reference to a closure, closure variable: 9
+1 reference to a closure, callref variable: 9
+1 reference to a call reference, callref variable: "stored 4"
+1 reference to a closure, auto variable: "10 stored 6"
+1 reference to a closure, hash: 12
+1 reference to a closure, hash of both: "13 stored 9 stored 10"
+1 reference to a closure, list: "16 stored 12"
+1 reference to a closure, kept: "kept!"
+1 reference, declared hash, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 reference, declared code hash, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 reference, member, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 reference, *hash, no value: 0
+1 reference, no value, assigned: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 reference, no value, in a list: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 reference, no value, argument: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 call, no value, assigned: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 call, no value, in a list: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 call, no value, argument: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 call, no value, operand: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+1 string parameter: 3
+1 list parameter: 3
+1 int parameter: 1
+1 *hash<auto> without a value: 0
+1 string size: 4
+1 string type: "string"
+1 string keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <string>::keys() has been defined
+1 list size: 2
+1 list type: "list"
+1 list keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <list>::keys() has been defined
+1 float size: 0
+1 float type: "float"
+1 float keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <float>::keys() has been defined
+1 number size: 0
+1 number type: "number"
+1 number keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <number>::keys() has been defined
+1 bool size: 0
+1 bool type: "bool"
+1 bool keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <bool>::keys() has been defined
+1 binary size: 2
+1 binary type: "binary"
+1 binary keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <binary>::keys() has been defined
+1 date size: 0
+1 date type: "date"
+1 date keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <date>::keys() has been defined
+1 nothing size: 0
+1 nothing type: "nothing"
+1 nothing keys: []
+1 NULL size: 0
+1 NULL type: "NULL"
+1 NULL keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <NULL>::keys() has been defined
+1 call reference size: 0
+1 call reference type: "call reference"
+1 call reference keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <call reference>::keys() has been defined
+2 hash: "stored 1" (arguments evaluated: 1)
+2 hash<auto>: "stored 2" (arguments evaluated: 1)
+2 *hash<auto>: "stored"
+2 hash<string, code>: "stored 3" (arguments evaluated: 1)
+2 hashdecl: "decl 4" (arguments evaluated: 1)
+2 hashdecl without code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 untyped: "stored 7" (arguments evaluated: 1)
+2 untyped, two arguments: RUNTIME-OVERLOAD-ERROR: no variant matching 'stored(integer, integer)' can be found; the following variants were tested: (arguments evaluated: 2)
+2 untyped, keys: "stored 14" (arguments evaluated: 1)
+2 untyped, named arguments: "code a=11 b=10" (arguments evaluated: 2)
+2 nested: "stored 12" (arguments evaluated: 1)
+2 nested with braces: "stored 13" (arguments evaluated: 1)
+2 another name: "stored 15" (arguments evaluated: 1)
+2 hash literal: "stored 16" (arguments evaluated: 1)
+2 member, typed: "stored 17"
+2 member, untyped: "stored 18"
+2 list element: "stored 19"
+2 int list element: 0
+2 weak reference: "stored 20"
+2 weak reference, untyped: "stored 7" (arguments evaluated: 1)
+2 weak reference, no code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 weak reference, built-in method: 8
+2 weak reference, another name: "stored 21"
+2 weak reference, method reference: 8
+2 weak reference, reference to code: "stored 22"
+2 weak reference to a freed hash: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 no key: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 no key, untyped: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 int: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'integer')
+2 string: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'string')
+2 no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 no key, keys: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 no key, another name: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <hash>::other() has been defined
+2 object parameter: "method size m"
+2 class parameter: "overriding method size m"
+2 class parameter, named arguments: "method get 6 5" (arguments evaluated: 2)
+2 private method in the class: "private method type, private method type"
+2 Methods size: "method size m"
+2 Methods size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '::Methods::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+2 Methods val: "code of a member"
+2 Methods lsize: "static method lsize"
+2 Methods type: METHOD-IS-PRIVATE: Methods::type() is private and cannot be accessed externally
+2 Methods get: "method get 9 2" (arguments evaluated: 1)
+2 Methods get named: "method get 11 10" (arguments evaluated: 2)
+2 Methods keys: ["val"]
+2 SubMethods size: "overriding method size m"
+2 SubMethods size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '::SubMethods::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+2 SubMethods val: "code of a member"
+2 SubMethods lsize: "static method lsize"
+2 SubMethods type: METHOD-IS-PRIVATE: SubMethods::type() is private and cannot be accessed externally
+2 SubMethods get: "method get 9 2" (arguments evaluated: 1)
+2 SubMethods get named: "method get 11 10" (arguments evaluated: 2)
+2 SubMethods keys: ["val"]
+2 WithGate size: 0
+2 WithGate size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '<object>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+2 WithGate val: False
+2 WithGate lsize: 1
+2 WithGate type: "object"
+2 WithGate get: "gate get [9]" (arguments evaluated: 1)
+2 WithGate get named: NAMED-CALL-NOT-SUPPORTED: cannot call WithGate::get() with named arguments: the class has no method of the name, and its methodGate() method takes the arguments of the call by position
+2 WithGate keys: []
+2 Plain size: 2
+2 Plain size with an argument: RUNTIME-OVERLOAD-ERROR: no variant matching '<object>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+2 Plain val: True
+2 Plain lsize: 1
+2 Plain type: "object"
+2 Plain get: METHOD-DOES-NOT-EXIST: no method Plain::get() has been defined and no pseudo-method <object>::get() is available (class lang: Qore)
+2 Plain get named: METHOD-DOES-NOT-EXIST: no method Plain::get() has been defined
+2 Plain keys: ["a", "b"]
+2 deleted object: RUNTIME-OVERLOAD-ERROR: no variant matching '<value>::size(integer)' can be found; the following variants were tested: (arguments evaluated: 1)
+2 weak reference to an object: "method size m"
+2 weak reference to a deleted object: OBJECT-ALREADY-DELETED: cannot call Methods::size() on an object that has already been deleted
+2 member with code removed by an argument: "member \"removed\""
+2 member with code replaced by an argument: "member \"replaced\""
+2 private method and member: METHOD-IS-PRIVATE: PrivateAndMember::size() is private and cannot be accessed externally
+2 private method and member, error: METHOD-IS-PRIVATE: PrivateAndMember::size() is private and cannot be accessed externally
+2 weak reference, removed: "stored 24"
+2 weak reference, removed, dot: 2
+2 weak reference, removed, reference: "stored 25"
+2 weak reference, value of a hash: "stored 26"
+2 weak reference, value of a hash, reference: "stored 27"
+2 weak reference, shift: "stored 28"
+2 weak reference, shift, reference: "stored 29"
+2 declared member without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 declared member with code without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 declared local without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 declared local with code without a value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 declared member without a value, dot: 0
+2 unknown type without a value: 0
+2 reference, dot: 3
+2 reference: "stored 5"
+2 reference, static method: "static method lsize"
+2 reference, hashdecl: "stored 6"
+2 reference, untyped: "stored 7"
+2 reference, weak reference: "stored 8"
+2 reference, not code: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'integer')
+2 reference, no key: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 reference, no key, untyped: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 reference, another name: "stored 9"
+2 reference, object: "method size m"
+2 reference, string: 3
+2 reference, no value: 0
+2 reference, key assigned later: "stored"
+2 reference, default argument: "stored 4"
+2 reference to a closure: 6
+2 reference to a closure, untyped: 7
+2 reference to a closure, code hash: 15
+2 reference to a closure, closure variable: 9
+2 reference to a closure, callref variable: 9
+2 reference to a call reference, callref variable: "stored 4"
+2 reference to a closure, auto variable: "10 stored 6"
+2 reference to a closure, hash: 12
+2 reference to a closure, hash of both: "13 stored 9 stored 10"
+2 reference to a closure, list: "16 stored 12"
+2 reference to a closure, kept: "kept!"
+2 reference, declared hash, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 reference, declared code hash, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 reference, member, no value: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 reference, *hash, no value: 0
+2 reference, no value, assigned: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 reference, no value, in a list: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 reference, no value, argument: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 call, no value, assigned: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 call, no value, in a list: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 call, no value, argument: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 call, no value, operand: REFERENCE-CALL-ERROR: expression does not evaluate to a call reference (evaluated to type 'nothing')
+2 string parameter: 3
+2 list parameter: 3
+2 int parameter: 1
+2 *hash<auto> without a value: 0
+2 string size: 4
+2 string type: "string"
+2 string keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <string>::keys() has been defined
+2 list size: 2
+2 list type: "list"
+2 list keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <list>::keys() has been defined
+2 float size: 0
+2 float type: "float"
+2 float keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <float>::keys() has been defined
+2 number size: 0
+2 number type: "number"
+2 number keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <number>::keys() has been defined
+2 bool size: 0
+2 bool type: "bool"
+2 bool keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <bool>::keys() has been defined
+2 binary size: 2
+2 binary type: "binary"
+2 binary keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <binary>::keys() has been defined
+2 date size: 0
+2 date type: "date"
+2 date keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <date>::keys() has been defined
+2 nothing size: 0
+2 nothing type: "nothing"
+2 nothing keys: []
+2 NULL size: 0
+2 NULL type: "NULL"
+2 NULL keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <NULL>::keys() has been defined
+2 call reference size: 0
+2 call reference type: "call reference"
+2 call reference keys: PSEUDO-METHOD-DOES-NOT-EXIST: no pseudo method <call reference>::keys() has been defined
+top level: "stored 1" "stored 2" 1 1
+background: "stored 7"
+background operator: "called in the background"
+background operator, untyped: "called in the background"
+background reference: "stored"
+background reference to the method: 3
+default argument: "stored 3"
+default argument without the key: REFERENCE-CALL-ERROR

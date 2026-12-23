@@ -1163,6 +1163,13 @@ QoreValue ParseObjectMethodReferenceNode::evalImpl(RuntimeConfig& rc, bool& need
 }
 
 QoreValue ParseObjectMethodReferenceNode::makeReference(QoreValue val, ExceptionSink* xsink) const {
+    if (brace_call) {
+        return qore_make_brace_call_target(loc, val, method.c_str(), xsink);
+    }
+    if (brace_ref && qore_brace_reference_is_to_hash_code(val, brace_ref_hash)) {
+        return qore_make_hash_code_reference(val, method.c_str(), xsink);
+    }
+
     QoreObject* o = val.getType() == NT_OBJECT ? val.get<QoreObject>() : nullptr;
     if (!o) {
         // issue #995: a reference to a pseudo-method of the value, as a call of the method is a call of it
@@ -1287,6 +1294,13 @@ static int check_call_reference_domain(const QoreProgramLocation* loc, QoreParse
 }
 
 int ParseObjectMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    if (brace_call) {
+        // part of a call, which records the use of code; what is called is known when the value is known
+        parse_context.typeInfo = nullptr;
+        int err = parse_init_value(exp, parse_context);
+        parse_context.typeInfo = nullptr;
+        return err;
+    }
     // a call reference in an expression that may not use user code is recorded (qore#9207)
     parse_context.recordUserCode("creates a call reference");
     parse_context.typeInfo = nullptr;
@@ -1294,6 +1308,15 @@ int ParseObjectMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseConte
     const QoreTypeInfo* argTypeInfo = parse_context.typeInfo;
 
     if (QoreTypeInfo::hasType(argTypeInfo)) {
+        // \x{"name"}() is \x.name() for a value that is not a hash (qore#9710)
+        if (brace_ref && !QoreTypeInfo::parseAccepts(hashTypeInfo, argTypeInfo)) {
+            brace_ref = false;
+        }
+        // as in QoreDotEvalOperatorNode::parseInitBraceCall()
+        if (brace_ref) {
+            const QoreTypeInfo* src = QoreTypeInfo::getTypeParameterSourceType(argTypeInfo);
+            brace_ref_hash = qore_type_is_hash(src ? src : argTypeInfo);
+        }
         if (objectTypeInfo && argTypeInfo && !QoreTypeInfo::parseAccepts(objectTypeInfo, argTypeInfo)) {
             // issue #995: a value that is not an object gives a reference to a pseudo-method of its type, as a call
             // of the method calls it; the type must have the pseudo-method, as for a call
@@ -1391,7 +1414,7 @@ int ParseObjectMethodReferenceNode::parseInitImpl(QoreValue& val, QoreParseConte
         }
     }
 
-    parse_context.typeInfo = callReferenceTypeInfo;
+    parse_context.typeInfo = getTypeInfo();
     return err;
 }
 
@@ -1840,16 +1863,66 @@ QoreValue qore_make_pseudo_method_reference(const QoreProgramLocation* loc, Qore
     // made, as for a method that an object's class does not have; a hash can hold code with the name, which a direct
     // call calls
     bool hash_member = false;
-    if (val.getType() == NT_HASH) {
-        hash_member = check_call_ref(val.getInternalNode(), method) != nullptr;
-    } else if (val.getType() == NT_WEAKREF_HASH) {
-        ReferenceHolder<QoreHashNode> h(val.get<WeakHashReferenceNode>()->lock(), xsink);
-        hash_member = check_call_ref(*h, method) != nullptr;
+    if (!pseudo_classes_hash_has_method(method)) {
+        if (val.getType() == NT_HASH) {
+            hash_member = check_call_ref(val.getInternalNode(), method) != nullptr;
+        } else if (val.getType() == NT_WEAKREF_HASH) {
+            ReferenceHolder<QoreHashNode> h(val.get<WeakHashReferenceNode>()->lock(), xsink);
+            hash_member = check_call_ref(*h, method) != nullptr;
+        }
     }
     if (!hash_member && pseudo_classes_check_method(val, method, xsink)) {
         return QoreValue();
     }
     return new RunTimePseudoMethodReferenceNode(loc, val, method);
+}
+
+//! returns the value under the key in a hash or weakly referenced hash, with a reference for the caller
+static QoreValue get_hash_element(QoreValue val, const char* key, ExceptionSink* xsink) {
+    if (val.getType() == NT_HASH) {
+        return val.get<const QoreHashNode>()->getKeyValue(key).refSelf();
+    }
+    assert(val.getType() == NT_WEAKREF_HASH);
+    ReferenceHolder<QoreHashNode> h(val.get<WeakHashReferenceNode>()->lock(), xsink);
+    return h->getKeyValue(key).refSelf();
+}
+
+QoreValue qore_make_hash_code_reference(QoreValue val, const char* method, ExceptionSink* xsink) {
+    assert(pseudo_classes_hash_has_method(method));
+    ValueHolder code(val.isNothing() ? QoreValue() : get_hash_element(val, method, xsink), xsink);
+    if (code->getType() != NT_RUNTIME_CLOSURE && code->getType() != NT_FUNCREF) {
+        qore_raise_not_call_reference(xsink, nullptr, *code);
+        return QoreValue();
+    }
+    return code.release();
+}
+
+QoreValue qore_make_brace_call_target(const QoreProgramLocation* loc, QoreValue val, const char* method,
+        ExceptionSink* xsink) {
+    assert(pseudo_classes_hash_has_method(method));
+    QoreObject* o;
+    switch (val.getType()) {
+        case NT_HASH:
+        case NT_WEAKREF_HASH:
+            return get_hash_element(val, method, xsink);
+
+        case NT_OBJECT:
+            o = val.get<QoreObject>();
+            break;
+
+        case NT_WEAKREF:
+            o = val.get<WeakReferenceNode>()->get();
+            break;
+
+        default:
+            return qore_make_pseudo_method_reference(loc, val, method, xsink);
+    }
+    // the call looks the method up by name as a direct call does, also a private method, a member with code, a
+    // pseudo-method and methodGate(), and raises the exceptions of a direct call
+    const QoreClass* oc = o->getClass();
+    ClassAccess access = Public;
+    bool missing = !oc->findMethod(method, access) && !oc->findStaticMethod(method, access);
+    return new RunTimeObjectMethodReferenceNode(loc, o, method, missing);
 }
 
 RunTimePseudoMethodReferenceNode::RunTimePseudoMethodReferenceNode(const QoreProgramLocation* loc, QoreValue n_val,
@@ -1874,6 +1947,9 @@ bool RunTimePseudoMethodReferenceNode::derefImpl(ExceptionSink* xsink) {
 
 const ResolvedCallReferenceNode* RunTimePseudoMethodReferenceNode::getHashMember(
         ReferenceHolder<QoreHashNode>& hash_holder) const {
+    if (pseudo_classes_hash_has_method(method.c_str())) {
+        return nullptr;
+    }
     const AbstractQoreNode* ref = nullptr;
     if (val.getType() == NT_HASH) {
         ref = check_call_ref(val.getInternalNode(), method.c_str());
