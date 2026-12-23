@@ -2004,8 +2004,8 @@ void QoreIRLowering::emitCatchCloseForThrow(const QoreProgramLocation* loc) {
     closes it after the code in it that it leaves: the handlers and locals of the blocks in it, and its other
     statements with exception paths of their own.  It is not free: each statement of the catch block that can raise
     gets an exception edge to it, and the exit itself is code of its own, in an exception region of the frame too.  A
-    catch block whose statements are all simple ones, with no blocks, locals or handlers that an exception leaves, has
-    none: a throw, rethrow or assertion in it closes it, after releasing its catch variable, before it raises the
+    catch block whose statements are all simple ones, with no throw, assertion, blocks, locals or handlers, has
+    none: a rethrow in it closes it, after releasing its catch variable, before it raises the
     exception (catchScopesClosedByThrow()).  When a call raises an exception in it (or it runs a thread_exit), the
     exception path of an enclosing block (see lowerStatementBlock()), the landing pad of an enclosing try statement
     or another catch block's exit block releases its catch variable and closes it; with none of them, where the
@@ -2028,13 +2028,8 @@ static bool qore_ir_catch_block_needs_exit(const StatementBlock* block, bool all
         if (!stmt) {
             continue;
         }
-        // In debug IR where the debugger can dismiss a throw or rethrow (qore#9400), the throw/rethrow has a
-        // fallthrough continuation (throw.dismiss).  Closing the catch block inline before raising would release the
-        // catch variable while the catch body can still resume, and fallthrough would emit a duplicate CatchCleanup.
-        // Routing the throw/rethrow through a catch exit block closes the catch scope once on real unwind and leaves
-        // both the catch variable and catch scope intact on dismissal.
-        if (allow_throw_dismissal
-                && (dynamic_cast<const ThrowStatement*>(stmt) || dynamic_cast<const RethrowStatement*>(stmt))) {
+        // A debugger can dismiss a rethrow, so the catch must remain open until real unwind (#9400).
+        if (allow_throw_dismissal && dynamic_cast<const RethrowStatement*>(stmt)) {
             return true;
         }
         if (auto* debug_stmt = dynamic_cast<const DebugStatement*>(stmt)) {
@@ -2045,10 +2040,12 @@ static bool qore_ir_catch_block_needs_exit(const StatementBlock* block, bool all
             }
             continue;
         }
+        // Throw and assert need an exit block even without a debugger. Raise the new exception before
+        // releasing the old exception's argument, whose destructor can itself throw (#9735).
         if (!dynamic_cast<const ExpressionStatement*>(stmt) && !dynamic_cast<const ReturnStatement*>(stmt)
-                && !dynamic_cast<const ThrowStatement*>(stmt) && !dynamic_cast<const RethrowStatement*>(stmt)
+                && !dynamic_cast<const RethrowStatement*>(stmt)
                 && !dynamic_cast<const BreakStatement*>(stmt) && !dynamic_cast<const ContinueStatement*>(stmt)
-                && !dynamic_cast<const ThreadExitStatement*>(stmt) && !dynamic_cast<const AssertStatement*>(stmt)) {
+                && !dynamic_cast<const ThreadExitStatement*>(stmt)) {
             return true;
         }
     }
@@ -4002,10 +3999,18 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
     QoreIRValue state = init_inst->result;
 
     StatementBlock* code = context_stmt->code;
+    // Destroying the context releases its data.  Give a destructor exception to the handler outside the
+    // context, after its own cleanup region has ended (#9735).
+    auto destroy_context = [&]() {
+        builder.createContextDestroy(state, stmt->loc);
+        if (auto* target = getCurrentExceptionTarget()) {
+            builder.createCheckException(stmt->loc)->exception_target = target;
+        }
+    };
     if (!code) {
         // No body: still destroy to pop the thread-local stack frame
         // (Context ctor pushed itself even when there's nothing to run).
-        builder.createContextDestroy(state, stmt->loc);
+        destroy_context();
         return true;
     }
 
@@ -4139,13 +4144,13 @@ bool QoreIRLowering::lowerContextStatement(const ContextStatement* context_stmt,
     // Break handler: exit try scope, destroy, merge.
     builder.setBlock(break_handler_block);
     builder.createScopeExit(try_scope_id, false);
-    builder.createContextDestroy(state, stmt->loc);
+    destroy_context();
     builder.createBranch(merge_block);
 
     // Normal exit: exit try scope, destroy, merge.
     builder.setBlock(exit_normal_block);
     builder.createScopeExit(try_scope_id, false);
-    builder.createContextDestroy(state, stmt->loc);
+    destroy_context();
     builder.createBranch(merge_block);
 
     // Catch: landingpad, destroy, rethrow.
@@ -4803,7 +4808,13 @@ bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string
         // and delete the caught exception.  This only runs on the catch path's
         // fallthrough to merge.  Rethrow handles its own cleanup.
         // Return/throw/break/continue from catch emit their own CatchCleanup.
-        builder.createCatchCleanup(stmt->loc);
+        // The caught exception and its information can both hold the argument.  Release the last reference
+        // here, before leaving the enclosing try, and check after both releases (#9735).
+        auto* cleanup = builder.createCatchCleanup(stmt->loc);
+        if (try_outer_target) {
+            builder.getFunction()->catch_cleanup_results[cleanup] = catch_inst->result.id;
+            builder.createCheckException(stmt->loc)->exception_target = try_outer_target;
+        }
         builder.createBranch(merge_block);
     }
     if (catch_exit_block) {
@@ -6981,6 +6992,9 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                 // Destroy the Context frame (pops thread-local stack + frees).
                 // Fires on return-through-body for native `context` loops.
                 builder.createContextDestroy(entry.context_state, entry.loc);
+                if (!is_error && entry.outer_exception_target) {
+                    builder.createCheckException(entry.loc)->exception_target = entry.outer_exception_target;
+                }
                 break;
             }
             case BlockCleanupEntry::HandlerBarrier:
@@ -6996,6 +7010,9 @@ bool QoreIRLowering::emitBlockCleanups(size_t target_depth, std::string& error, 
                     QoreIRInstruction* cleanup = builder.createCatchCleanup(entry.loc);
                     if (entry.catch_result_id) {
                         builder.getFunction()->catch_cleanup_results[cleanup] = entry.catch_result_id;
+                    }
+                    if (!is_error && entry.try_outer_target) {
+                        builder.createCheckException(entry.loc)->exception_target = entry.try_outer_target;
                     }
                 }
                 break;

@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.20
+%requires SqlUtil >= 3.23
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.24";
+    version = "1.25";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -313,6 +313,16 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_25 PgsqlSqlUtilBase v1.25
+    - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
+      as in a single-row operation (<a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
+    - a schema alignment reads the catalog for all the objects of the schema description at once on PostgreSQL 9.6 and
+      later instead of with many queries for each table (see @ref sqlutil_align_catalog); the module requires SqlUtil
+      3.23 or later (<a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
+    - the check constraints of a table are read in the order of their names, so an alignment drops them in this order;
+      before, the server chose the order (<a href="https://github.com/qoretechnologies/qore/issues/9714">issue
+      9714</a>)
 
     @section pgsqlsqlutilbasev1_24 PgsqlSqlUtilBase v1.24
     - aligning a table whose description declares a unique index and a primary key or unique constraint that uses it
@@ -822,9 +832,475 @@ public class PgsqlNumberDataType inherits SqlUtil::AbstractNumericDataType {
     @since %PgsqlSqlUtilBase 1.9
 */
 public string sub get_pgsql_default_schema(AbstractDatasource ds) {
+    *PgsqlAlignCatalog catalog = pgsql_get_align_catalog(ds);
+    return catalog ? catalog.getDefaultSchema() : pgsql_read_default_schema(ds);
+}
+
+# reads the schema that get_pgsql_default_schema() returns
+string sub pgsql_read_default_schema(AbstractDatasource ds) {
     # current_schema() returns NULL when search_path names no existing schema
     *string schema = ds.selectRow("select current_schema() as \"schema\"").schema;
     return schema ?? "public";
+}
+
+# returns the catalog reader of the schema alignment that runs in the calling thread on the datasource, if any
+*PgsqlAlignCatalog sub pgsql_get_align_catalog(AbstractDatasource ds) {
+    *AbstractAlignCatalog catalog = sqlutil_get_align_catalog(ds);
+    return catalog instanceof PgsqlAlignCatalog ? cast<PgsqlAlignCatalog>(catalog) : NOTHING;
+}
+
+# runs a catalog query for one object as AbstractDatasource::select() does; a schema alignment that runs in the thread
+# answers it from one query for all the objects of its description (see PgsqlAlignCatalog)
+/* the kind is the kind of the object: "table", "sequence", "view", "type", "function", "function_args", "procedure" or
+   "procedure_args"; the fields give what each "%v" of the query is, in their order: "schema" and "name" (as in the
+   catalog), "sql_name" (the name for SQL, always written as "%v::regclass") or "args" (the arguments of a routine); the
+   query has no other argument
+*/
+*hash<auto> sub pgsql_catalog_select(AbstractDatasource ds, string kind, list<string> fields, string sql,
+        list<auto> args) {
+    @assert(fields.size() == args.size());
+    *PgsqlAlignCatalog catalog = pgsql_get_align_catalog(ds);
+    return catalog ? catalog.select(kind, fields, sql, args) : pgsql_select(ds, sql, args);
+}
+
+# runs a catalog query for one object as AbstractDatasource::selectRow() does; see pgsql_catalog_select()
+*hash<auto> sub pgsql_catalog_select_row(AbstractDatasource ds, string kind, list<string> fields, string sql,
+        list<auto> args) {
+    @assert(fields.size() == args.size());
+    *PgsqlAlignCatalog catalog = pgsql_get_align_catalog(ds);
+    return catalog ? catalog.selectRow(kind, fields, sql, args) : pgsql_select_row(ds, sql, args);
+}
+
+# calls AbstractDatasource::select() with the arguments in the list
+/* not AbstractDatasource::vselect(), as a subclass of a datasource can implement or override select() alone
+*/
+*hash<auto> sub pgsql_select(AbstractDatasource ds, string sql, list<auto> args) {
+    return call_object_method_args(ds, "select", (sql,) + args);
+}
+
+# calls AbstractDatasource::selectRow() with the arguments in the list; see pgsql_select()
+*hash<auto> sub pgsql_select_row(AbstractDatasource ds, string sql, list<auto> args) {
+    return call_object_method_args(ds, "selectRow", (sql,) + args);
+}
+
+# the names of an object of a schema description, as the catalog queries take them
+hashdecl PgsqlCatalogKey {
+    # the schema in the catalog
+    string schema;
+    # the name in the catalog
+    string name;
+    # the name for SQL as PgsqlTable::getSqlName() returns it
+    *string sql_name;
+    # the arguments of a routine as getRoutineIntern() compares them
+    *string args;
+}
+
+# the objects of a schema description of one kind
+hashdecl PgsqlCatalogObjects {
+    # the names
+    list<hash<PgsqlCatalogKey>> objects;
+    # the key of each object: the values of a query's fields; see PgsqlAlignCatalog::getIndexKey()
+    list<string> key_list;
+    # the position in "objects" and "key_list" of each object, by its key
+    hash<string, int> index;
+}
+
+# the rows of a catalog query for the objects of a schema description
+class PgsqlCatalogDataSet {
+    public {
+        # the value of AbstractAlignCatalog::changes that the other members are for
+        int change;
+        # the number of objects that the first statement reads
+        int first_size;
+        # the number of statements, also of a single read in place of the first one
+        int reads = 0;
+        # the results of select() by the keys of the objects; a position can change with the default schema
+        hash<string, hash<auto>> rows = {};
+        # the keys of the objects that were read, also of those without a result, which are read alone
+        hash<string, bool> tried = {};
+        # the keys of the objects that were requested
+        hash<string, bool> used = {};
+        # the position of the last object requested, if it is known, and the number of requests in a row up to it that
+        # each were for an earlier object than the one before; both are kept after a change
+        *int last_pos;
+        int descents = 0;
+    }
+
+    constructor(int change, int first_size) {
+        self.change = change;
+        self.first_size = first_size;
+    }
+
+    # notes a request for the object at the position
+    request(int pos) {
+        if (exists last_pos && pos != last_pos) {
+            descents = pos < last_pos ? descents + 1 : 0;
+        }
+        last_pos = pos;
+    }
+
+    # returns True if the objects are requested in the reverse order: a single step back is also what a foreign
+    # constraint on a table that comes earlier makes
+    bool isReverse() {
+        return descents > 1;
+    }
+}
+
+# reads the catalog for all the objects of a schema description at once (qore#9714)
+/* Each query for one object stays as it is: the first request for it runs it for all the objects of the description in
+   one statement (a lateral join with the list of their names), which gives the same rows in the same order for each
+   object, and the other objects are answered from the result.  An object that is not in the description, or that a
+   query that needs it (one with a regclass) did not find, is read alone, so that it gives the same rows or raises the
+   same error.
+
+   When the database can have changed, everything is dropped (see AbstractAlignCatalog), and the query is run for the
+   next objects of the description only: first for as many as were requested between two changes when the query was last
+   used, then, while requests go on without another change, for more objects each time (see read()).  So an alignment
+   that changes a table every few tables needs about one statement for each query and change, without reading the whole
+   description after each of them: the objects read stay in proportion to those requested.  Each such statement takes
+   the place of the single read that it is run for.  Only a few statements can be added to what the single reads take:
+   the default schema, once, which the names of the description need, for requests that do not need it themselves; the
+   encoding of the database, once, for a name that is not in ASCII; and the single reads of the objects that cannot be
+   read with the others.
+*/
+class PgsqlAlignCatalog inherits SqlUtil::AbstractAlignCatalog {
+    private:internal {
+        # the number of objects that one statement reads; it has at most five arguments for each of them, and PostgreSQL
+        # allows 65535
+        const MaxKeys = 1000;
+
+        # the definition of a function in the queries for routines, as the column "hdr"
+        const FunctionDef = "pg_catalog.pg_get_functiondef(p.oid)";
+
+        # the names of the description by kind, as given
+        hash<string, list<string>> names;
+
+        # the number of default schemas for which the resolved names are kept
+        const MaxDefaultSchemas = 4;
+
+        # the names of the description resolved for the queries, by kind and fields, and then by the default schema that
+        # they were resolved with, or an empty string if every name has a schema
+        hash<string, hash<string, hash<PgsqlCatalogObjects>>> resolved = {};
+
+        # the data sets, by kind and query
+        hash<string, PgsqlCatalogDataSet> sets = {};
+
+        # the default schema, and the value of "changes" that it is for
+        *string default_schema;
+        int default_schema_change = -1;
+
+        # if the server has what the queries for all objects need (to_regclass() with a text argument: PostgreSQL 9.6);
+        # found out for the first request, as creating the object must not open the connection
+        *bool bulk_supported;
+
+        # if the connection and the database take all characters; found out for the first name that is not in ASCII
+        *bool unicode_supported;
+    }
+
+    constructor(AbstractDatasource ds, hash<string, list<string>> names) : AbstractAlignCatalog(ds) {
+        self.names = names;
+    }
+
+    # returns the default schema of the connection, read once after each change
+    string getDefaultSchema() {
+        if (default_schema_change != changes) {
+            default_schema = pgsql_read_default_schema(ds);
+            default_schema_change = changes;
+        }
+        return default_schema;
+    }
+
+    # see pgsql_catalog_select()
+    *hash<auto> select(string kind, list<string> fields, string sql, list<auto> args) {
+        return read(kind, fields, sql, args) ?? pgsql_select(ds, sql, args);
+    }
+
+    # see pgsql_catalog_select_row()
+    *hash<auto> selectRow(string kind, list<string> fields, string sql, list<auto> args) {
+        *hash<auto> h = read(kind, fields, sql, args);
+        if (!h) {
+            return pgsql_select_row(ds, sql, args);
+        }
+        switch (h.firstValue().size()) {
+            case 0: return;
+            case 1: return map {$1.key: $1.value[0]}, h.pairIterator();
+        }
+        # more than one row is an error, which the single read raises
+        return pgsql_select_row(ds, sql, args);
+    }
+
+    # returns the rows of the query for one object, or NOTHING if they must be read alone
+    private:internal *hash<auto> read(string kind, list<string> fields, string sql, list<auto> args) {
+        if (!exists bulk_supported) {
+            bulk_supported = pgsql_get_server_version_num(ds) >= 90600;
+        }
+        if (!bulk_supported) {
+            return;
+        }
+        # an object alone is read alone
+        if (names{kind}.size() < 2) {
+            return;
+        }
+        string id = kind + ":" + sql;
+        *PgsqlCatalogDataSet set = sets{id};
+        if (!set || set.change != changes) {
+            # nothing has changed yet: the whole description is read; after a change, as many objects as were requested
+            # between two changes when the query was last used
+            PgsqlCatalogDataSet new_set(changes, changes ? max(set ? set.used.size() : 0, 1) : MaxKeys);
+            if (set) {
+                new_set.last_pos = set.last_pos;
+                new_set.descents = set.descents;
+            }
+            sets{id} = set = new_set;
+        }
+        string key = PgsqlAlignCatalog::getIndexKey(args);
+        # an object that is read alone needs no names of other objects
+        if (!set.reads && set.first_size == 1) {
+            ++set.reads;
+            set.used{key} = True;
+            return;
+        }
+        hash<PgsqlCatalogObjects> objects = getObjects(kind, fields);
+        if (!objects.index.hasKey(key)) {
+            return;
+        }
+        int pos = objects.index{key};
+        set.request(pos);
+        if (!set.tried{key}) {
+            # after the first statement: four objects, and four more for each request that the statements before
+            # answered in addition to those that they were run for; an object that was read alone and is requested again
+            # takes a second statement, so there can be as many statements as objects requested
+            int size = set.reads
+                ? max(set.first_size, 4 * max(1, 1 + set.used.size() - set.reads))
+                : set.first_size;
+            list<int> positions = PgsqlAlignCatalog::getNextPositions(objects.key_list, pos, set.tried,
+                min(size, MaxKeys), set.isReverse());
+            hash<string, hash<auto>> rows = readObjects(fields, sql, objects.objects, positions);
+            set.rows += map {objects.key_list[$1.key.toInt()]: $1.value}, rows.pairIterator();
+            set.tried += map {objects.key_list[$1]: True}, positions;
+            ++set.reads;
+        }
+        set.used{key} = True;
+        return set.rows{key};
+    }
+
+    # returns up to "size" positions in the list of keys whose objects were not read: "pos", which was not read, and the
+    # next ones, going on with the start of the list after its end, as the objects can be requested in any order (the
+    # rename maps have one of their own, and foreign constraints name tables that come later); if "reverse" is True, the
+    # previous ones, going on with the end of the list
+    private:internal static list<int> getNextPositions(list<string> key_list, int pos, hash<string, bool> tried,
+            int size, bool reverse) {
+        list<int> rv = ();
+        int count = key_list.size();
+        for (int i = 0; i < count && rv.size() < size; ++i) {
+            int next = (reverse ? pos + count - i : pos + i) % count;
+            if (!tried{key_list[next]}) {
+                rv += next;
+            }
+        }
+        return rv;
+    }
+
+    # returns the default schema to resolve the names of the description with: the last one that was read, which a
+    # change can have replaced.  An object is only ever looked up with the schema that it was read with, so names in
+    # another schema than the current one are read for nothing, but never give a wrong result; a request for a name
+    # without a schema reads the current one first
+    private:internal string getLastDefaultSchema() {
+        return default_schema ?? getDefaultSchema();
+    }
+
+    # returns the objects of the kind in the description; the lists for the last default schemas are kept, as an
+    # sql_callback can change the default schema back and forth
+    private:internal hash<PgsqlCatalogObjects> getObjects(string kind, list<string> fields) {
+        string id = kind + ":" + (foldl $1 + "," + $2, fields);
+        *hash<string, hash<PgsqlCatalogObjects>> lists = resolved{id};
+        if (lists) {
+            # the default schema is read only if a name needs it
+            *hash<PgsqlCatalogObjects> rv = lists{""} ?? lists{getLastDefaultSchema()};
+            if (rv) {
+                return rv;
+            }
+            if (lists.size() >= MaxDefaultSchemas) {
+                remove resolved{id}{lists.firstKey()};
+            }
+        }
+        list<hash<PgsqlCatalogKey>> objects = ();
+        list<string> key_list = ();
+        hash<string, int> index = {};
+        *string used_schema;
+        foreach string nname in (names{kind}) {
+            *hash<PgsqlCatalogKey> key = getKey(kind, nname, \used_schema);
+            if (!key) {
+                continue;
+            }
+            string ik = PgsqlAlignCatalog::getIndexKey((map key{$1}, fields));
+            if (!index.hasKey(ik)) {
+                index{ik} = objects.size();
+                objects += key;
+                key_list += ik;
+            }
+        }
+        return resolved{id}{used_schema ?? ""} = <PgsqlCatalogObjects>{
+            "objects": objects,
+            "key_list": key_list,
+            "index": index,
+        };
+    }
+
+    # returns the names of an object of the description, or NOTHING if it is not looked up in the catalog; sets
+    # "used_schema" to the default schema if the name has no schema
+    private:internal *hash<PgsqlCatalogKey> getKey(string kind, string nname, reference<*string> used_schema) {
+        # a name that is not valid is left out: the alignment raises its error if and when it comes to the object; so is
+        # a name that the server may have to refuse because its encoding does not have the characters
+        bool ascii;
+        try {
+            ascii = nname =~ /^[\x01-\x7f]*$/;
+        } catch (hash<ExceptionInfo> ex) {
+            # the string is not valid in its encoding
+            return;
+        }
+        if (!ascii && !isUnicodeSupported()) {
+            return;
+        }
+        if (kind =~ /^(?:function|procedure)/) {
+            *hash<PgsqlRoutineName> rn;
+            try {
+                rn = pgsql_parse_routine_name(nname);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!rn || (kind =~ /_args$/ ? !exists rn.args : exists rn.args)) {
+                return;
+            }
+            return <PgsqlCatalogKey>{
+                "schema": rn.schema ?? (used_schema = getLastDefaultSchema()),
+                "name": rn.name,
+                "args": rn.args,
+            };
+        }
+        hash<PgsqlObjectName> on;
+        try {
+            on = pgsql_parse_object_name(nname);
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        if (on.name == "") {
+            return;
+        }
+        string schema = on.schema ?? (used_schema = getLastDefaultSchema());
+        *string sql_name;
+        if (kind == "table") {
+            # the server reads a schema that is not quoted in lower case, which is not the schema that the other queries
+            # take, and whose privileges readObjects() checks
+            if (on.sql_schema && on.sql_schema =~ /^[^"]*[A-Z]/) {
+                return;
+            }
+            try {
+                sql_name = pgsql_get_sql_table_name(on.sql_schema, schema, on.sql_name);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+        }
+        return <PgsqlCatalogKey>{
+            "schema": schema,
+            "name": on.name,
+            "sql_name": sql_name,
+        };
+    }
+
+    # returns True if every character can be in a name that is sent to the server
+    private:internal bool isUnicodeSupported() {
+        if (!exists unicode_supported) {
+            unicode_supported = ds.getDBEncoding() =~ /^utf-?8$/i
+                && ds.selectRow("select pg_catalog.getdatabaseencoding() as \"encoding\"").encoding == "UTF8";
+        }
+        return unicode_supported;
+    }
+
+    # returns the key of an object in the index of a data set: each value with its length, so that no two lists of
+    # values have the same key
+    private:internal static string getIndexKey(list<auto> values) {
+        return foldl $1 + $2, (map sprintf("%d:%s", $1.length(), $1), values);
+    }
+
+    # runs the query for the objects at the given positions and returns the rows of each object found, by its position
+    private:internal hash<string, hash<auto>> readObjects(list<string> fields, string sql,
+            list<hash<PgsqlCatalogKey>> objects, list<int> positions) {
+        # the columns of the list of names, and the query with them in place of its arguments
+        list<string> cols = keys ({"schema": True} + (map {$1: True}, fields));
+        bool regclass = False;
+        string query = "";
+        int start = 0;
+        foreach string field in (fields) {
+            int end = sql.find("%v", start);
+            @assert(end >= 0);
+            query += sql.substr(start, end - start);
+            start = end + 2;
+            if (field == "sql_name") {
+                # a name that is not found gives no rows here and is read alone
+                @assert(sql.substr(start, "::regclass".length()) == "::regclass");
+                start += "::regclass".length();
+                query += "qore_k.k_regclass";
+                regclass = True;
+            } else {
+                query += "qore_k.k_" + field;
+            }
+        }
+        query += sql.substr(start);
+        @assert(query.find("%v") < 0);
+
+        string row = "(%v::int" + (foldl $1 + $2, (map ", %v::text", cols)) + ")";
+        list<auto> args = ();
+        foreach int pos in (positions) {
+            hash<PgsqlCatalogKey> key = objects[pos];
+            args += pos;
+            map args += key{$1}, cols;
+        }
+        # an object in a schema on which the role has no USAGE privilege, or that does not exist, is not in the list, so
+        # that it is read alone if it is read: to_regclass() and a cast to regclass raise an error for such a schema,
+        # which would fail the statement for every other object; "offset 0" keeps the server from running the query for
+        # an object before it drops the object from the list
+        string key_sql = "(select qore_k.*"
+            + (regclass ? ", pg_catalog.to_regclass(qore_k.k_sql_name) as k_regclass" : "")
+            + " from (values " + (foldl $1 + ", " + $2, (map row, positions)) + ") as qore_k (k_pos"
+            + (foldl $1 + $2, (map ", k_" + $1, cols)) + ") where exists (select 1 from pg_catalog.pg_namespace qore_n "
+            "where qore_n.nspname = qore_k.k_schema and pg_catalog.has_schema_privilege(qore_n.oid, 'USAGE')) "
+            "offset 0) as qore_k";
+        # the objects that must be read alone: the tables that do not exist, for a query that needs them to, and the
+        # aggregates, for which pg_get_functiondef() raises an error
+        string missing_sql = regclass ? "qore_k.k_regclass is null" : "false";
+        if (query.find(FunctionDef) >= 0) {
+            query = replace(query, FunctionDef, "case when not exists (select 1 from pg_catalog.pg_aggregate qore_a "
+                "where qore_a.aggfnoid::pg_catalog.oid = p.oid) then " + FunctionDef + " end");
+            missing_sql += " or (qore_r.qore_row_pos is not null and qore_r.hdr is null)";
+        }
+        *hash<auto> qh = pgsql_select(ds, "select qore_k.k_pos as qore_key_pos, (" + missing_sql + ") as "
+            "qore_key_missing, qore_r.* from " + key_sql + " "
+            "left join lateral (select row_number() over () as qore_row_pos, qore_q.* from (" + query + ") qore_q) qore_r "
+            "on true order by qore_k.k_pos, qore_r.qore_row_pos", args);
+
+        list<auto> found = remove qh.qore_key_pos ?? ();
+        list<auto> missing = remove qh.qore_key_missing ?? ();
+        list<auto> row_positions = remove qh.qore_row_pos ?? ();
+        hash<string, hash<auto>> rv = {};
+        int size = found.size();
+        start = 0;
+        while (start < size) {
+            int pos = found[start];
+            int end = start;
+            while (end + 1 < size && found[end + 1] == pos) {
+                ++end;
+            }
+            if (!(foldl $1 || $2, missing[start .. end])) {
+                # the join gives one row without a position for an object that the query gives no row for
+                rv{pos} = row_positions[start].val()
+                    ? (map {$1.key: $1.value[start .. end]}, qh.pairIterator())
+                    : (map {$1: ()}, keys qh);
+            }
+            start = end + 1;
+        }
+        return rv;
+    }
 }
 
 # returns the server version of a connection as a number that compares as PostgreSQL's server_version_num (ex:
@@ -1031,6 +1507,13 @@ string sub pgsql_get_sql_schema(string sql_schema) {
     return pgsql_is_quoted_identifier(sql_schema) ? sql_schema : pgsql_get_sql_identifier(sql_schema);
 }
 
+# returns the name of a table for SQL with its schema: the schema as the name of the table gives it, or else the schema
+# in the catalog, quoted if it needs quotes
+string sub pgsql_get_sql_table_name(*string sql_schema, string schema, string name) {
+    return (sql_schema ? pgsql_get_sql_schema(sql_schema) : pgsql_quote_identifier(schema)) + "."
+        + (pgsql_is_quoted_identifier(name) ? name : pgsql_get_sql_identifier(name));
+}
+
 # returns a string literal with the name of a relation, as nextval() and currval() take it, which read the name as
 # SQL names the relation; a backslash in the name is given in an escape string, which reads it the same way whatever
 # the value of standard_conforming_strings
@@ -1085,6 +1568,51 @@ hashdecl PgsqlObjectName {
     string name;
     # the name as given, quoted if it is quoted
     string sql_name;
+}
+
+# the name of a routine in the form "name", "name(args)", "schema.name" or "schema.name(args)"
+hashdecl PgsqlRoutineName {
+    # the schema in the catalog, if the name has one
+    *string schema;
+    # the name in the catalog
+    string name;
+    # the name as given, quoted if it is quoted, without its schema and arguments
+    string sql_name;
+    # the arguments as pg_get_function_identity_arguments() gives them without the default mode, if the name has an
+    # argument list
+    *string args;
+}
+
+# returns the parts of the name of a routine, or NOTHING if the name is followed by anything but an argument list
+/* @throw FUNCTION-ERROR the argument list has no end
+*/
+*hash<PgsqlRoutineName> sub pgsql_parse_routine_name(string name) {
+    hash<PgsqlObjectName> on = pgsql_parse_object_name(name);
+    # the function name, double-quoted or up to an argument list, and any argument list; a "(" in a quoted name
+    # is part of the name
+    *list<*string> fl = (on.sql_name =~ x/^("(?:[^"]|"")*+"|[^"(]+)(.*)$/s);
+    if (!fl || (fl[1] && fl[1] !~ /^\(/)) {
+        return;
+    }
+    hash<PgsqlRoutineName> rv({
+        "schema": on.schema,
+        "name": pgsql_unquote_identifier(fl[0]),
+        "sql_name": fl[0],
+    });
+    if (fl[1]) {
+        string nc = fl[1];
+        string args = PgsqlDatabase::getFunctionArgs("FUNCTION-ERROR", \nc) ?? "";
+        # replace common type names with verbose type names as stored in PostgreSQL
+        if (args) {
+            foreach hash<auto> h in (PgsqlTable::PgsqlNameMap.pairIterator()) {
+                args = regex_subst(args, " " + h.value + "(,|$)", " " + h.key + "$1", RE_Caseless|RE_Global);
+            }
+            # remove " in " in argument list since it's the default and not returned by pg_get_function_identity_arguments()
+            args =~ s/ in / /ig;
+        }
+        rv.args = args;
+    }
+    return rv;
 }
 
 # returns the schema and name of an object name in the form "name" or "schema.name"
@@ -4087,6 +4615,9 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
         #! PostgreSQL's SQL type name for an array bind, including numeric or temporal precision
         *string array_bind_type;
 
+        #! Input type for an array of domains or a domain over an array
+        *string domain_array_input;
+
         #! A number constant read from the server: its value without the quotes of a negative number, and its type
         const NumberConstantRegex = "^'?([^':]*)'?::(smallint|integer|bigint|numeric|real|double precision)$";
 
@@ -5243,13 +5774,14 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         # a name without a schema is looked up in current_schema(), as for tables; matching on the name alone
         # merged the attributes of the types of that name in every schema
         hash<PgsqlObjectName> on = pgsql_parse_object_name(name);
-        *hash qh = ds.select("select attname, pg_catalog.format_type(a.atttypid, a.atttypmod) type_def, "
+        *hash qh = pgsql_catalog_select(ds, "type", ("name", "schema"),
+            "select attname, pg_catalog.format_type(a.atttypid, a.atttypmod) type_def, "
             + pgsql_base_type_sql_expr("pt") + " as base_type_def "
             "from pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
             "join pg_catalog.pg_attribute a on a.attrelid = c.oid "
             "join pg_catalog.pg_type pt on pt.oid = a.atttypid "
             "where relkind = 'c' AND a.attnum > 0 AND NOT a.attisdropped and relname = %v "
-            "and n.nspname = %v order by attnum", on.name, on.schema ?? get_pgsql_default_schema(ds));
+            "and n.nspname = %v order by attnum", (on.name, on.schema ?? get_pgsql_default_schema(ds)));
         if (!qh.attname)
             return;
         name = on.sql_name;
@@ -5304,11 +5836,13 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         string match = "where c.relkind = 'S' and c.relname = %v and n.nspname = %v";
         *hash<auto> row;
         if (pgsql_get_server_version_num(ds) >= 100000) {
-            row = ds.selectRow("select s.seqstart as start, s.seqincrement as increment, s.seqmax as max, "
+            row = pgsql_catalog_select_row(ds, "sequence", ("name", "schema"),
+                "select s.seqstart as start, s.seqincrement as increment, s.seqmax as max, "
                 "s.seqmin as min, s.seqcycle as cycle, pg_catalog.format_type(s.seqtypid, null) as data_type, "
-                + owner + catalog + "join pg_catalog.pg_sequence s on s.seqrelid = c.oid " + match, on.name, schema);
+                + owner + catalog + "join pg_catalog.pg_sequence s on s.seqrelid = c.oid " + match, (on.name, schema));
         } else {
-            row = ds.selectRow("select 'bigint' as data_type, " + owner + catalog + match, on.name, schema);
+            row = pgsql_catalog_select_row(ds, "sequence", ("name", "schema"),
+                "select 'bigint' as data_type, " + owner + catalog + match, (on.name, schema));
             if (!row) {
                 return;
             }
@@ -5343,16 +5877,18 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
     private *AbstractView getViewImpl(string name) {
         hash<PgsqlObjectName> on = pgsql_parse_object_name(name);
 
-        *hash<auto> row = ds.selectRow("select * from pg_views where schemaname = %v and viewname = %v",
-            on.schema ?? get_pgsql_default_schema(ds), on.name);
+        *hash<auto> row = pgsql_catalog_select_row(ds, "view", ("schema", "name"),
+            "select * from pg_views where schemaname = %v and viewname = %v",
+            (on.schema ?? get_pgsql_default_schema(ds), on.name));
         if (!row)
             return;
 
         PgsqlView v(on.sql_name, row.definition, row.schemaname, row.viewowner);
         # issue #1427: the comment of the view
-        v.comment = ds.selectRow("select pg_catalog.obj_description(c.oid, 'pg_class') as c from pg_catalog.pg_class c "
+        v.comment = pgsql_catalog_select_row(ds, "view", ("schema", "name"),
+            "select pg_catalog.obj_description(c.oid, 'pg_class') as c from pg_catalog.pg_class c "
             "join pg_catalog.pg_namespace n on n.oid = c.relnamespace where n.nspname = %v and c.relname = %v",
-            row.schemaname, on.name).c;
+            (row.schemaname, on.name)).c;
         return v;
     }
 
@@ -5516,32 +6052,31 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
         # a name without a schema is looked up in the schema the connection resolves unqualified names in, as for
         # tables, views and sequences; matching on the function name alone found the functions of every schema,
         # so the same function in two schemas was reported as two matches, or the other schema's was described
-        hash<PgsqlObjectName> on = pgsql_parse_object_name(name);
-        string schema = on.schema ?? get_pgsql_default_schema(ds);
-        # the function name, double-quoted or up to an argument list, and any argument list; a "(" in a quoted name
-        # is part of the name
-        *list<*string> fl = (on.sql_name =~ x/^("(?:[^"]|"")*+"|[^"(]+)(.*)$/s);
+        *hash<PgsqlRoutineName> rn = pgsql_parse_routine_name(name);
         # a name followed by anything but an argument list names no function
-        if (!fl || (fl[1] && fl[1] !~ /^\(/)) {
+        if (!rn) {
             return;
         }
+        string schema = rn.schema ?? get_pgsql_default_schema(ds);
         # the function name as given and in the catalog
-        string sql_fname = fl[0];
-        name = pgsql_unquote_identifier(sql_fname);
+        string sql_fname = rn.sql_name;
+        name = rn.name;
+        string kind = procedure ? "procedure" : "function";
 
         *hash qh;
         # the replacement of the argument mode is an escape string (E'\\1'), which is the backreference \1 whatever
         # the value of standard_conforming_strings; with it off, '\1' is the control character 0x01
         # try to find a unique function without arguments
-        if (!fl[1]) {
-            qh = ds.select("select p.proname, t1.typname return_type, a.rolname procedure_owner, l.lanname lang, "
+        if (!exists rn.args) {
+            qh = pgsql_catalog_select(ds, kind, ("name", "schema"),
+                "select p.proname, t1.typname return_type, a.rolname procedure_owner, l.lanname lang, "
                 "prosrc body, pg_catalog.pg_get_functiondef(p.oid) hdr, "
                 "regexp_replace(pg_catalog.pg_get_function_identity_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') args, "
                 "case provolatile when 'i' then 'IMMUTABLE' when 's' then 'STABLE' when 'v' then 'VOLATILE' end stability "
                 "from pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
                 "left join pg_type t1 on p.prorettype = t1.oid left join pg_roles a on p.proowner = a.oid "
                 "left join pg_language l on p.prolang = l.oid where p.proname = %v and n.nspname = %v"
-                + kind_cond, name, schema);
+                + kind_cond, (name, schema));
             if (!qh.proname)
                 return;
             if (qh.proname.size() > 1)
@@ -5552,19 +6087,8 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
             # assign first row to qh
             context (qh) qh = %%;
         } else {
-            string nc = fl[1];
-            *string args = PgsqlDatabase::getFunctionArgs("FUNCTION-ERROR", \nc);
-            nc = name;
-            # replace common type names with verbose type names as stored in PostgreSQL
-            if (args) {
-                foreach hash<auto> h in (PgsqlTable::PgsqlNameMap.pairIterator()) {
-                    args = regex_subst(args, " " + h.value + "(,|$)", " " + h.key + "$1", RE_Caseless|RE_Global);
-                }
-                # remove " in " in argument list since it's the default and not returned by pg_get_function_identity_arguments()
-                args =~ s/ in / /ig;
-            }
-
-            qh = ds.selectRow("select p.proname, t1.typname return_type, a.rolname procedure_owner, l.lanname "
+            qh = pgsql_catalog_select_row(ds, kind + "_args", ("name", "schema", "args"),
+                "select p.proname, t1.typname return_type, a.rolname procedure_owner, l.lanname "
                 "lang, prosrc body, pg_catalog.pg_get_functiondef(p.oid) hdr, "
                 "regexp_replace(pg_catalog.pg_get_function_identity_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') args, "
                 "case provolatile when 'i' then "
@@ -5573,7 +6097,7 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
                 "left join pg_type t1 on p.prorettype = t1.oid left join pg_roles a on p.proowner = a.oid "
                 "left join pg_language l on p.prolang = l.oid where p.proname = %v and n.nspname = %v and "
                 "regexp_replace(pg_catalog.pg_get_function_identity_arguments(p.oid), '(^|, )IN ', E'\\\\1', 'g') = %v"
-                + kind_cond, nc, schema, args);
+                + kind_cond, (name, schema, rn.args));
             if (!qh)
                 return;
         }
@@ -5921,6 +6445,46 @@ public class PgsqlDatabase inherits SqlUtil::AbstractDatabase {
             };
         }
         return attr_plans;
+    }
+
+    # the catalog is read for all the objects of the description at once (qore#9714)
+    private *AbstractAlignCatalog getAlignCatalogImpl(hash<auto> schema_hash) {
+        # the names of each kind; a value of another type than the description needs is an error that the alignment
+        # raises, so it is only left out here
+        hash<string, hash<string, bool>> names = {
+            "table": {},
+            "sequence": {},
+            "view": {},
+            "type": {},
+            "function": {},
+            "procedure": {},
+        };
+        hash<auto> desc = getDescriptionSection(schema_hash);
+        foreach string kind in (keys names) {
+            hash<auto> objects = getDescriptionSection(desc{kind + "s"});
+            # only the objects that are described are listed, not the old names of the rename maps nor the tables that only
+            # foreign constraints name: the alignment reads less of them than of the objects that it aligns, so a query
+            # for all objects could fail for something that the alignment does not read
+            names{kind} = map {$1: True}, keys objects;
+        }
+        hash<string, list<string>> l = map {$1.key: keys $1.value}, names.pairIterator();
+        # the queries for a routine with and without arguments differ, and each takes its names of the list
+        l.function_args = l."function";
+        l.procedure_args = l.procedure;
+        return new PgsqlAlignCatalog(ds, l);
+    }
+
+    # returns a part of a schema description with the values for this driver, or an empty hash if it is not a hash
+    private:internal hash<auto> getDescriptionSection(auto section) {
+        if (section.typeCode() != NT_HASH) {
+            return {};
+        }
+        hash<auto> rv = {} + section;
+        if (rv.driver.typeCode() == NT_HASH) {
+            hash<auto> driver = remove rv.driver;
+            map rv += driver{$1}, getDriverOptionKeys(), driver{$1}.typeCode() == NT_HASH;
+        }
+        return rv;
     }
 
     private list getAlignSqlImpl(hash schema_hash, *hash opt) {
@@ -7408,13 +7972,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         *Tables template = opts.template;
         if (exists on.schema) {
             schema = on.schema;
-        } else if (template) {
-            # the key identifies the connection; dsdesc, the masked description, does not (issue #6988)
-            schema = template.getConnectionValue("PgsqlSqlUtilBase default schema "
-                + AbstractSqlUtilBase::makeDatasourceKey(nds),
-                string sub () { return get_pgsql_default_schema(nds); });
         } else {
-            schema = get_pgsql_default_schema(nds);
+            schema = PgsqlTable::getDefaultSchema(nds, template);
         }
         sql_schema = on.sql_schema;
         # the name for SQL, quoted if it is quoted; getRelationName() gives the name in the catalog
@@ -7426,8 +7985,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             resolveTemporaryTableSchema(name_unqualified);
 
             # get table info
-            *hash<auto> row = ds.selectRow("select * from pg_tables where schemaname = %v and tablename = %v",
-                schema, getRelationName());
+            *hash<auto> row = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+                "select * from pg_tables where schemaname = %v and tablename = %v", (schema, getRelationName()));
             tablespace = row.tablespace ? row.tablespace : NOTHING;
         }
     }
@@ -7493,6 +8052,39 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return (row ? row.schemaname : get_pgsql_default_schema(ds)) == schema;
     }
 
+    #! Returns @ref True if the given name of the target of a foreign constraint is this table (see SqlUtil::AbstractTable::isForeignConstraintTarget())
+    /** The names are compared as the constructor resolves them: a name must be the table's name in the catalog, and a
+        name without a schema is in the default schema (see get_pgsql_default_schema())
+
+        @param table the name of the target table of a foreign constraint
+        @param cache a table cache of the connection from which the default schema is taken
+        @param ignore_case ignored: two tables can have names that differ only in case
+
+        @return @ref True if \a table is this table
+
+        @since %PgsqlSqlUtilBase 1.25
+    */
+    private bool isForeignConstraintTargetImpl(string table, *SqlUtil::Tables cache, bool ignore_case) {
+        hash<PgsqlObjectName> on = pgsql_parse_object_name(table);
+        if (on.name != getRelationName()) {
+            return False;
+        }
+        if (exists on.schema) {
+            return on.schema == schema || (on.schema == "pg_temp" && schema =~ /^pg_temp_[0-9]+$/);
+        }
+        return name_unqualified || getDefaultSchema(ds, cache) == schema;
+    }
+
+    # returns the default schema of the connection, from the given table cache, if any, which reads it once
+    private:internal static string getDefaultSchema(AbstractDatasource ds, *SqlUtil::Tables cache) {
+        if (!cache) {
+            return get_pgsql_default_schema(ds);
+        }
+        # the key identifies the connection; dsdesc, the masked description, does not (issue #6988)
+        return cache.getConnectionValue("PgsqlSqlUtilBase default schema "
+            + AbstractSqlUtilBase::makeDatasourceKey(ds), string sub () { return get_pgsql_default_schema(ds); });
+    }
+
     #! returns the data tablespace name for the table or @ref nothing if none is known
     *string getTablespaceName() {
         return tablespace;
@@ -7530,6 +8122,61 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     #! Native UNNEST binds use the pgsql driver's typed array protocol, not JDBC batch binds.
     private bool hasPgsqlArrayBind() {
         return ds.getDriverName() == "pgsql" && hasArrayBind();
+    }
+
+    #! Returns a placeholder that checks domain modifiers even when a value is used as a key
+    private:internal static string getArrayPlaceholder(PgsqlColumn col) {
+        # An explicit array-to-array cast applies an explicit cast to every element, which can truncate
+        # a domain's value. PostgreSQL's array input function checks each domain on the original text
+        # and produces the exact array type required by the equality operator.
+        # For a domain over an array, cast to the underlying array. The assignment to the domain
+        # must apply the element length, otherwise even a text-to-domain cast can truncate.
+        return col.domain_array_input ? "%v::pg_catalog.text::" + getBindCastType(col.domain_array_input)
+            : "%v::" + getBindCastType(col.array_bind_type);
+    }
+
+    private:internal {
+        #! Casts for common built-ins whose SQL type and modifiers are separate in column metadata
+        # Avoid formatting a type with its length and then parsing it back in every bulk statement.
+        # Other types, including extension types with modifiers, use getBindCastType().
+        const BulkCastTypes = {
+            "integer": "integer", "smallint": "smallint", "bigint": "bigint", "boolean": "boolean",
+            "double precision": "double precision", "real": "real", "text": "text", "bytea": "bytea",
+            "varchar": "varchar", "character varying": "character varying", "numeric": "numeric",
+            "decimal": "decimal", "char": "pg_catalog.bpchar", "character": "pg_catalog.bpchar",
+            "bpchar": "pg_catalog.bpchar", "bit": "pg_catalog.bit", "varbit": "varbit", "bit varying": "bit varying",
+            "date": "date", "timestamp": "timestamp", "timestamptz": "timestamptz", "time": "time", "timetz": "timetz",
+            "timestamp with time zone": "timestamp with time zone",
+            "timestamp without time zone": "timestamp without time zone",
+            "time with time zone": "time with time zone", "time without time zone": "time without time zone",
+            "interval": "interval", "uuid": "uuid", "json": "json", "jsonb": "jsonb",
+        };
+    }
+
+    #! Casts of UNNEST elements and array values must leave length and precision checks to assignment
+    private static string getBindCastType(string ntype) {
+        # An explicit cast to varchar(n), char(n) or bit(n) silently truncates. Bare char and bit
+        # default to length one, even for arrays. The catalog spellings have no default length and
+        # keep the column's comparison operator and index (including bpchar's trailing blank rules).
+        if (ntype.endsWith("[]")) {
+            # Keep numeric and temporal precision for select-first upsert comparisons.
+            switch (ntype) {
+                case "character[]": return "pg_catalog.bpchar[]";
+                case "bit[]": return "pg_catalog.bit[]";
+            }
+            return ntype;
+        }
+        if (ntype =~ /^(?:char|character|bpchar)(?:\s*\(\s*\d+\s*\))?$/i) {
+            return "pg_catalog.bpchar";
+        }
+        if (ntype =~ /^bit(?:\s*\(\s*\d+\s*\))?$/i) {
+            return "pg_catalog.bit";
+        }
+        # Preserve time zone qualifiers, domain names and extension types with their own modifiers.
+        if (ntype =~ /^(?:varchar|(?:char|character|bit) varying|varbit|numeric|decimal|timestamp|timestamptz|time|timetz|interval)\s*\(/i) {
+            ntype =~ s/\s*\(\s*\d+(?:\s*,\s*-?\d+)?\s*\)//;
+        }
+        return ntype;
     }
 
     #! transforms bind arguments for bulk DML operations with UNNEST
@@ -7675,8 +8322,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             getColumnsUnlocked();
         }
 
-        # separate insert operator columns from regular columns
-        hash<auto> regular_cols;
+        # Collect only the operators. Regular values are read directly from the row below.
         hash<auto> iop_cols;
         *hash<auto> im;
 
@@ -7701,7 +8347,6 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                         getDesc(), DataProvider::AbstractDataProvider::getErrorName(i.key), columns.keys());
                 }
-                regular_cols{i.key} = v;
             }
         }
 
@@ -7758,7 +8403,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 *AbstractColumn col = columns{i.key};
                 string ntype = col ? col.getNativeTypeString() : "text";
                 # cast individual elements to the target type in SELECT
-                select_exprs += sprintf("u.c%d::%s", unnest_col_idx, ntype);
+                select_exprs += sprintf("u.c%d::%s", unnest_col_idx,
+                    BulkCastTypes{col.native_type} ?? getBindCastType(ntype));
                 # use plain %v; the bind hash carries the explicit array type via ^pgtype^
                 unnest_args += "%v";
                 # create typed array bind hash so driver knows the exact PostgreSQL array type
@@ -7796,7 +8442,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     private string getColumnValuePlaceholder(string column) {
         *PgsqlColumn c = columns{column};
         if (c && c.array_bind_type && ds.getDriverName() == "pgsql") {
-            return "%v::" + c.array_bind_type;
+            return getArrayPlaceholder(c);
         }
         if (c && JsonTypes{c.native_type}) {
             return "%v::" + c.native_type;
@@ -7922,7 +8568,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
-            string ntype = col.getNativeTypeString();
+            string ntype = BulkCastTypes{col.native_type} ?? getBindCastType(col.getNativeTypeString());
             # cast individual elements to the target type in SELECT
             string alias = sprintf("c%d", unnest_idx);
             unnest_aliases += alias;
@@ -8016,9 +8662,39 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         };
     }
 
+    #! UNNEST flattens array values, so bind each row through update() to keep its array wrappers
+    private:internal code<int(hash<auto>, hash<auto>)> getArrayColumnUpdateClosure(hash<auto> example_set,
+            hash<auto> example_cond) {
+        list<string> array_set_keys = keys example_set;
+        list<string> array_cond_keys = keys example_cond;
+        return int sub (hash<auto> set_data, hash<auto> cond_data) {
+            checkBulkUpdateKeys("set", set_data, array_set_keys);
+            checkBulkUpdateKeys("condition", cond_data, array_cond_keys);
+            if (!isBulkInsertRow(set_data) && !isBulkInsertRow(cond_data)) {
+                return self.update(set_data, cond_data);
+            }
+            int size = set_data.firstValue().size();
+            foreach auto vals in (set_data.values() + cond_data.values()) {
+                if (vals.typeCode() != NT_LIST || vals.size() != size) {
+                    throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
+                }
+            }
+            int count = 0;
+            for (int idx = 0; idx < size; ++idx) {
+                hash<auto> row = map {$1.key: $1.value[idx]}, set_data.pairIterator();
+                hash<auto> cond = map {$1.key: $1.value[idx]}, cond_data.pairIterator();
+                count += self.update(row, cond);
+            }
+            return count;
+        };
+    }
+
     #! Returns a closure for performing bulk update operations using UNNEST
     /** Generates an efficient UPDATE ... FROM (SELECT unnest(...)) WHERE ... statement that processes
-        all rows in a single SQL execution.
+        all rows in a single SQL execution. Rows with PostgreSQL array columns are updated individually
+        so that the elements of each array stay together. For a bulk update, supply one array per row
+        for each array column. If a later row is rejected, earlier updates remain in the transaction
+        until you roll it back.
 
         @param example_set an example single-row hash of SET column values
         @param example_cond an example single-row hash of WHERE condition values
@@ -8059,10 +8735,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
+            string ntype = col.native_type;
+            if (ntype == "ARRAY") {
+                return getArrayColumnUpdateClosure(example_set, example_cond);
+            }
             string alias = sprintf("s%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias, col.getNativeTypeString());
+            set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias,
+                BulkCastTypes{ntype} ?? getBindCastType(col.getNativeTypeString()));
             ++idx;
         }
 
@@ -8075,10 +8756,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
+            string ntype = col.native_type;
+            if (ntype == "ARRAY") {
+                return getArrayColumnUpdateClosure(example_set, example_cond);
+            }
             string alias = sprintf("c%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            where_clauses += sprintf("t.%s = dq.%s::%s", getColumnSqlName(k), alias, col.getNativeTypeString());
+            where_clauses += sprintf("t.%s = dq.%s::%s", getColumnSqlName(k), alias,
+                BulkCastTypes{ntype} ?? getBindCastType(col.getNativeTypeString()));
             ++idx;
         }
 
@@ -8280,7 +8966,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             *PgsqlColumn col = getWhereColumnIntern(info, column_name, cprefix);
             if (col && col.array_bind_type) {
                 push info.args, bindArrayValue(arg);
-                return cn + " = %v::" + col.array_bind_type;
+                return cn + " = " + getArrayPlaceholder(col);
             }
         }
     }
@@ -8416,6 +9102,46 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         throw "UPSERT-ERROR", sprintf("%s: invalid upsert code: %d", getDesc(), upsert_strategy);
     }
 
+    #! Upsert and delete_others lookups must not shorten a key made of domain values
+    private string getKeyCastExpr(string expr, string type) {
+        if (ds.getDriverName() == "pgsql") {
+            foreach PgsqlColumn col in (columns.iterator()) {
+                if (col.domain_array_input && col.array_bind_type == type) {
+                    return expr + "::pg_catalog.text::" + getBindCastType(col.domain_array_input);
+                }
+            }
+        }
+        return AbstractTable::getKeyCastExpr(expr, type);
+    }
+
+    #! Select-first cannot return the OID of an array of domains to the pgsql driver
+    private string getUpsertSelectSql(hash<auto> row, Columns cols, reference<list<string>> updc,
+            *hash<auto> opt, *hash<string, string> compare_sql) {
+        string sql = AbstractTable::getUpsertSelectSql(row, cols, \updc, opt, compare_sql);
+        if (ds.getDriverName() != "pgsql") {
+            return sql;
+        }
+        foreach string key in (updc ? updc : cols.keys()) {
+            *PgsqlColumn col = columns{key};
+            if (col && col.domain_array_input) {
+                if (!updc) {
+                    return "select 1 from (" + sql + ") as existing_row";
+                }
+                # Compare the canonical output of the stored and converted arrays. Keep the aliases
+                # and the types of other columns used by AbstractTable::getUpsertSelectFirst().
+                list<string> projections = map domainProjection($1, "stored" + string($#)), updc;
+                projections += map domainProjection($1, "input" + string($#)), compare_sql.keys();
+                return "select " + projections.join(", ") + " from (" + sql + ") as existing_row";
+            }
+        }
+        return sql;
+    }
+
+    private:internal string domainProjection(string key, string name) {
+        *PgsqlColumn col = columns{key};
+        return col && col.domain_array_input ? name + "::pg_catalog.text as " + name : name;
+    }
+
     #! Returns True if the server supports atomic upsert/merge operations
     bool hasAtomicUpsert() {
         if (exists has_atomic_merge) {
@@ -8537,8 +9263,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (recursive_cte) {
             return pgsql_get_sql_identifier(name);
         }
-        return (sql_schema ? pgsql_get_sql_schema(sql_schema) : pgsql_quote_identifier(schema)) + "."
-            + (pgsql_is_quoted_identifier(name) ? name : pgsql_get_sql_identifier(name));
+        return pgsql_get_sql_table_name(sql_schema, schema, name);
     }
 
     #! Returns @ref nothing: PostgreSQL supports recursive queries (see @ref select_option_recursive)
@@ -8611,16 +9336,18 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # note: only the relations that listTablesImpl() lists are tables: ordinary ('r'), partitioned ('p') and
         # foreign ('f') tables; a materialized view ('m') was opened as a table as well, so a writable table object
         # was returned for it; materialized views are listed by PgsqlDatabase::listMaterializedViews()
-        *hash<auto> qh = ds.selectRow("select 1 as v from pg_catalog.pg_class c "
+        *hash<auto> qh = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+            "select 1 as v from pg_catalog.pg_class c "
             "join pg_catalog.pg_namespace n on (n.oid = c.relnamespace) where n.nspname = %v and "
-            "c.relname = %v and c.relkind in ('r', 'p', 'f')", schema, getRelationName());
+            "c.relname = %v and c.relkind in ('r', 'p', 'f')", (schema, getRelationName()));
         if (qh) {
             return inDb = True;
         }
         if (resolveTemporaryTableSchema(True)) {
-            qh = ds.selectRow("select 1 as v from pg_catalog.pg_class c "
+            qh = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+                "select 1 as v from pg_catalog.pg_class c "
                 "join pg_catalog.pg_namespace n on (n.oid = c.relnamespace) where n.nspname = %v and "
-                "c.relname = %v and c.relkind in ('r', 'p', 'f')", schema, getRelationName());
+                "c.relname = %v and c.relkind in ('r', 'p', 'f')", (schema, getRelationName()));
             if (qh) {
                 return inDb = True;
             }
@@ -8635,11 +9362,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             return False;
         }
 
-        *hash<auto> row = ds.selectRow(
+        *hash<auto> row = pgsql_catalog_select_row(ds, "table", ("name",),
             "select n.nspname schemaname from pg_catalog.pg_class c "
             "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
             "where c.relname = %v and c.relkind in ('r', 'p') "
-            "and c.relnamespace = pg_catalog.pg_my_temp_schema()", getRelationName());
+            "and c.relnamespace = pg_catalog.pg_my_temp_schema()", (getRelationName(),));
         if (!row) {
             return False;
         }
@@ -8654,7 +9381,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         with the expressions of information_schema.columns
     */
     private *hash<auto> describeMaterializedViewIntern() {
-        return ds.select("select a.attname as column_name, "
+        return pgsql_catalog_select(ds, "table", ("schema", "name"),
+            "select a.attname as column_name, "
             "case when t.typtype = 'd' then "
             "case when bt.typelem <> 0 and bt.typlen = -1 then 'ARRAY' "
             "when nbt.nspname = 'pg_catalog' then pg_catalog.format_type(t.typbasetype, null) "
@@ -8665,6 +9393,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "coalesce(bt.typname, t.typname) as udt_name, pg_catalog.format_type(a.atttypid, "
             "case when t.typname in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
             "then a.atttypmod end) as bind_type, "
+            "case when t.typtype = 'd' then pg_catalog.format_type(t.typbasetype, null) "
+            "when exists (select 1 from pg_catalog.pg_type e where e.oid = t.typelem and e.typtype = 'd') "
+            "then pg_catalog.format_type(t.oid, null) end as domain_array_input, "
             "information_schema._pg_char_max_length(information_schema._pg_truetypid(a.*, t.*), "
             "information_schema._pg_truetypmod(a.*, t.*)) as character_maximum_length, "
             "information_schema._pg_char_octet_length(information_schema._pg_truetypid(a.*, t.*), "
@@ -8689,7 +9420,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "left join pg_catalog.pg_attrdef ad on (ad.adrelid = a.attrelid and ad.adnum = a.attnum) "
             "left join pg_catalog.pg_description pgd on (pgd.objoid = c.oid and pgd.objsubid = a.attnum) "
             "where c.relkind = 'm' and n.nspname = %v and c.relname = %v and a.attnum > 0 "
-            "and not a.attisdropped order by a.attnum", schema, getRelationName());
+            "and not a.attisdropped order by a.attnum", (schema, getRelationName()));
     }
 
     #! returns the types that the "delete_others" upsert option converts the values of numeric, date and time key columns to (issue #6635)
@@ -8735,7 +9466,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         string identity_join = pg10
             ? "left join pg_catalog.pg_sequence seq on seq.seqrelid = owned.oid "
             : "";
-        *hash<auto> qh = ds.select("select column_name, data_type, c.udt_name, " + identity_fields
+        *hash<auto> qh = pgsql_catalog_select(ds, "table", ("schema", "name"),
+            "select column_name, data_type, c.udt_name, " + identity_fields
             + "case when c.column_default = 'nextval(' || quote_literal(owned.oid::regclass::text) || '::regclass)' "
             "then owned.oid::regclass::text end as serial_sequence, "
             "character_maximum_length, "
@@ -8743,6 +9475,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "pa.atttypmod, case when c.data_type = 'ARRAY' then pg_catalog.format_type(pa.atttypid, "
             "case when c.udt_name in ('_numeric','_timestamp','_timestamptz','_time','_timetz','_interval') "
             "then pa.atttypmod end) end as bind_type, is_nullable, "
+            "case when c.data_type = 'ARRAY' then (select pg_catalog.format_type("
+            "case when a.typtype = 'd' then a.typbasetype else a.oid end, null) from pg_catalog.pg_type a "
+            "left join pg_catalog.pg_type e on e.oid = a.typelem where a.oid = pa.atttypid "
+            "and (a.typtype = 'd' or e.typtype = 'd')) "
+            "end as domain_array_input, "
             "column_default, description, " + pgsql_base_type_sql_expr("pt") + " as base_type_def "
             "from information_schema.columns c "
             "join (select rc.oid as relid, rn.nspname as schemaname, rc.relname as relname "
@@ -8754,8 +9491,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "left join pg_catalog.pg_type pt on pt.oid = pa.atttypid "
             "left join pg_catalog.pg_class owned on owned.oid = "
             "pg_get_serial_sequence(quote_ident(c.table_schema) || '.' || quote_ident(c.table_name), c.column_name)::regclass "
-            + identity_join + "where table_schema = %v and table_name = %v order by ordinal_position", schema,
-            getRelationName());
+            + identity_join + "where table_schema = %v and table_name = %v order by ordinal_position",
+            (schema, getRelationName()));
         if (!qh.column_name) {
             # information_schema.columns has no columns of a materialized view (relkind 'm'), so they are read from
             # pg_catalog with the expressions that information_schema.columns uses for the other relations
@@ -8823,6 +9560,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             }
             if (row.data_type == "ARRAY") {
                 c.array_bind_type = row.bind_type;
+                c.domain_array_input = row.domain_array_input;
             }
             if (row.identity_generation.val() || row.serial_sequence.val()) {
                 if (!pg10) {
@@ -8842,7 +9580,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private PgsqlPrimaryKey getPrimaryKeyImpl() {
         # get primary key description
-        *hash<auto> qh = ds.select("select c1.relname index_name, a.attname, "
+        *hash<auto> qh = pgsql_catalog_select(ds, "table", ("sql_name",),
+            "select c1.relname index_name, a.attname, "
             "pg_catalog.pg_get_indexdef(a.attrelid, a.attnum, TRUE) AS column_name, "
             "pg_catalog.format_type(a.atttypid, a.atttypmod), ts.spcname tablespace "
             "from pg_catalog.pg_class c "
@@ -8851,7 +9590,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "join pg_catalog.pg_class c1 on (c1.oid = i.indexrelid) "
             "left join pg_catalog.pg_tablespace ts on (ts.oid = c1.reltablespace) "
             "where c.oid = %v::regclass and i.indisprimary and i.indisvalid and not a.attisdropped "
-            "order by a.attnum", getSqlName());
+            "order by a.attnum", (getSqlName(),));
         if (!qh.index_name) {
             return new PgsqlPrimaryKey();
         }
@@ -8878,7 +9617,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # pgvector access methods (ivfflat / hnsw) round-trip correctly through align / diff.
         # Exclude primary key and unique constraint backing indexes directly via pg_catalog so index
         # discovery does not depend on whether primaryKey or constraints were loaded first (qore#9377).
-        *hash<auto> qh = ds.select("SELECT i.relname index_name, d.indisunique, "
+        *hash<auto> qh = pgsql_catalog_select(ds, "table", ("schema", "name"),
+            "SELECT i.relname index_name, d.indisunique, "
             "pg_catalog.pg_get_indexdef(i.oid, a.attnum, false) column_name, ts.spcname tablespace, "
             "am.amname access_method, pg_catalog.pg_get_indexdef(i.oid, 0, false) indexdef, "
             "pg_catalog.pg_get_expr(d.indpred, d.indrelid, false) predicate, "
@@ -8898,7 +9638,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "and t.relname = %v and not d.indisprimary "
             "and not exists (select 1 from pg_catalog.pg_constraint c "
             "where c.conrelid = t.oid and c.conindid = d.indexrelid and c.contype in ('p', 'u')) "
-            "ORDER BY i.relname, a.attnum", schema, getRelationName());
+            "ORDER BY i.relname, a.attnum", (schema, getRelationName()));
 
         if (qh.index_name) {
             hash<auto> ih;
@@ -9145,7 +9885,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 "and pcon.conrelid = con1.conrelid) "
             : "";
         # get foreign referential constraints
-        *hash<auto> qh = ds.select("select constraint_name, condeferrable, condeferred, confdeltype, confupdtype, "
+        *hash<auto> qh = pgsql_catalog_select(ds, "table", ("name", "schema"),
+            "select constraint_name, condeferrable, condeferred, confdeltype, confupdtype, "
             "att2.attname source_column, ns.nspname \"schema\", cl.relname target_table, "
             "att.attname target_column from (select con1.conname constraint_name, con1.condeferrable, "
             "con1.condeferred, con1.confdeltype, con1.confupdtype, "
@@ -9156,7 +9897,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "att.attrelid = con.confrelid and att.attnum = con.child join pg_class cl on cl.oid = con.confrelid "
             "join pg_attribute att2 on att2.attrelid = con.conrelid and att2.attnum = con.parent "
             "join pg_namespace ns on cl.relnamespace = ns.oid "
-            "order by con.constraint_name, con.rn", getRelationName(), schema);
+            "order by con.constraint_name, con.rn", (getRelationName(), schema));
         if (qh.constraint_name) {
             hash<auto> ch;
             # a target is reported unqualified only when this connection resolves an unqualified name to
@@ -9214,11 +9955,13 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (version >= 180000) {
             reason += "when not c.conenforced then 'NOT ENFORCED' ";
         }
-        *hash qh = ds.select("select c.conname as constraint_name, pg_catalog.pg_get_constraintdef(c.oid) as consrc, "
+        *hash qh = pgsql_catalog_select(ds, "table", ("schema", "name"),
+            "select c.conname as constraint_name, pg_catalog.pg_get_constraintdef(c.oid) as consrc, "
             "pg_catalog.pg_get_expr(c.conbin, c.conrelid, true) as expression, " + reason + "end as preserve_reason, a.attname as column_name from pg_catalog.pg_constraint c "
             "join pg_catalog.pg_class t on c.conrelid = t.oid join pg_catalog.pg_namespace n on n.oid = t.relnamespace "
             "left join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey) "
-            "where c.contype = 'c' and n.nspname = %v and t.relname = %v", schema, getRelationName());
+            "where c.contype = 'c' and n.nspname = %v and t.relname = %v order by c.conname, a.attnum",
+            (schema, getRelationName()));
         hash rv;
         foreach hash<auto> row in (qh.contextIterator()) {
             reference<PgsqlCheckConstraint> ck = \rv{row.constraint_name};
@@ -9235,7 +9978,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         # get unique constraints directly from pg_catalog.pg_constraint so tablespace metadata is
         # populated without depending on getIndexesImpl() load order (qore#9377)
-        qh = ds.select("select c.conname as constraint_name, a.attname as column_name, ts.spcname as tablespace "
+        qh = pgsql_catalog_select(ds, "table", ("schema", "name"),
+            "select c.conname as constraint_name, a.attname as column_name, ts.spcname as tablespace "
             "from pg_catalog.pg_constraint c "
             "join pg_catalog.pg_class t on (c.conrelid = t.oid) "
             "join pg_catalog.pg_namespace n on (n.oid = t.relnamespace) "
@@ -9244,7 +9988,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "left join pg_catalog.pg_class ci on (ci.oid = c.conindid) "
             "left join pg_catalog.pg_tablespace ts on (ts.oid = ci.reltablespace) "
             "where c.contype = 'u' and n.nspname = %v and t.relname = %v and not a.attisdropped "
-            "order by c.conname, pos.i", schema, getRelationName());
+            "order by c.conname, pos.i", (schema, getRelationName()));
         delete rv;
         foreach hash<auto> row in (qh.contextIterator()) {
             reference<PgsqlUniqueConstraint> ch = \rv{row.constraint_name};
@@ -9259,6 +10003,24 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         map c.add($1.key, $1.value), rv.pairIterator();
 
         return c;
+    }
+
+    # returns the columns of each trigger of the table that has a column list, in the order of the list
+    private:internal hash<string, list<string>> getTriggerColumns() {
+        *hash<auto> qh = pgsql_catalog_select(ds, "table", ("sql_name",),
+            "select ta.tgname as trigger_name, a.attname from (select t.tgrelid, t.tgname, t.tgattr, "
+            "pg_catalog.generate_subscripts(t.tgattr, 1) as pos from pg_catalog.pg_trigger t "
+            "where t.tgrelid = %v::regclass) ta "
+            "join pg_catalog.pg_attribute a on a.attrelid = ta.tgrelid and a.attnum = ta.tgattr[ta.pos] "
+            "order by ta.tgname, ta.pos", (getSqlName(),));
+        hash<string, list<string>> rv = {};
+        context (qh) {
+            if (!rv{%trigger_name}) {
+                rv{%trigger_name} = ();
+            }
+            rv{%trigger_name} += %attname;
+        }
+        return rv;
     }
 
     private Triggers getTriggersImpl() {
@@ -9278,7 +10040,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # DELETE (8), and UPDATE (16) (information_schema.triggers omits TRUNCATE; qore#8790), and so REFERENCING
         # transition tables (tgoldtable/tgnewtable) and WHEN conditions (tgqual via pg_get_triggerdef) are preserved
         # (qore#8824)
-        *hash<auto> qh = ds.select("select tg.tgname as trigger_name, tg.tgtype::integer as tgtype, "
+        *hash<auto> qh = pgsql_catalog_select(ds, "table", ("sql_name",),
+            "select tg.tgname as trigger_name, tg.tgtype::integer as tgtype, "
             + (filter_clones
                 ? "tg.tgparentid::bigint as tgparentid, "
                     "case when tg.tgparentid <> 0 then "
@@ -9295,7 +10058,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             + "pg_catalog.pg_get_triggerdef(tg.oid) as triggerdef "
             "from pg_catalog.pg_trigger tg "
             "where tg.tgrelid = %v::regclass and not tg.tgisinternal "
-            "order by tg.tgname", getSqlName());
+            "order by tg.tgname", (getSqlName(),));
 
         # map trigger name -> the function it executes, as the trigger names it: PostgreSQL names the function
         # without its schema when the search_path resolves the name to it, otherwise with its schema, and quotes
@@ -9303,6 +10066,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         # arguments are string literals, which can have any character
         hash<string, string> tfh;
         hash<string, string> cloned_tfh;
+        # the column lists of the table's triggers, read for the first UPDATE trigger
+        *hash<string, list<string>> trigger_columns;
         foreach hash<auto> row in (qh.contextIterator()) {
             bool is_clone = filter_clones && row.tgparentid != 0;
             hash<string, *string> tail = pgsql_extract_trigger_tail(row.triggerdef, boolean(row.has_when));
@@ -9330,13 +10095,12 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 # issue #3466: get any column restrictions, in the order of the trigger's column list; a trigger name
                 # is unique only on its table, so the trigger is read from this table (qore#8775); only UPDATE takes a
                 # column list and each column identifier is quoted as needed (qore#8790)
-                *hash<auto> cols = ds.select("select a.attname from (select t.tgrelid, t.tgattr, "
-                    "pg_catalog.generate_subscripts(t.tgattr, 1) as pos from pg_catalog.pg_trigger t "
-                    "where t.tgrelid = %v::regclass and t.tgname = %v) ta "
-                    "join pg_catalog.pg_attribute a on a.attrelid = ta.tgrelid and a.attnum = ta.tgattr[ta.pos] "
-                    "order by ta.pos", getSqlName(), row.trigger_name);
-                if (cols.attname) {
-                    ev += " of " + (foldl $1 + ", " + $2, (map pgsql_quote_identifier($1), cols.attname));
+                if (!exists trigger_columns) {
+                    trigger_columns = getTriggerColumns();
+                }
+                *list<string> cols = trigger_columns{row.trigger_name};
+                if (cols) {
+                    ev += " of " + (foldl $1 + ", " + $2, (map pgsql_quote_identifier($1), cols));
                 }
                 events += ev;
             }
@@ -9422,7 +10186,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             # the functions that the table's triggers execute; matching on the function names alone found the
             # functions of those names in every schema and with any arguments, and proname::regproc raised an error
             # for a name with more than one function on the search_path
-            qh = ds.select("select tg.tgname as trigger_name, n.nspname as schema, p.proname, "
+            qh = pgsql_catalog_select(ds, "table", ("schema", "name"),
+                "select tg.tgname as trigger_name, n.nspname as schema, p.proname, "
                 "t1.typname return_type, a.rolname procedure_owner, "
                 "l.lanname lang, prosrc body, pg_catalog.pg_get_functiondef(p.oid) hdr, "
                 "pg_catalog.pg_get_function_arguments(p.oid) args, "
@@ -9434,7 +10199,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 "join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
                 "left join pg_type t1 on p.prorettype = t1.oid "
                 "left join pg_roles a on p.proowner = a.oid left join pg_language l on p.prolang = l.oid "
-                "where cn.nspname = %v and c.relname = %v and not tg.tgisinternal", schema, getRelationName());
+                "where cn.nspname = %v and c.relname = %v and not tg.tgisinternal", (schema, getRelationName()));
             hash<string, hash<auto>> trigger_functions = map {$1.trigger_name: $1}, qh.contextIterator();
 
             # create trigger function map; a trigger function is named as the trigger names it, so that the SQL
@@ -9710,7 +10475,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     #! Reads the comment of the table
     private *string getCommentImpl() {
-        return ds.selectRow("select pg_catalog.obj_description(%v::regclass, 'pg_class') as c", getSqlName()).c;
+        return pgsql_catalog_select_row(ds, "table", ("sql_name",),
+            "select pg_catalog.obj_description(%v::regclass, 'pg_class') as c", (getSqlName(),)).c;
     }
 
     #! Returns the SQL that sets or removes the comment of the table
@@ -10378,14 +11144,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private *hash<PartitionStrategy> getPgPartitionStrategyForRelation(string table_schema, string table_name,
             bool include_subpartition) {
-        *hash<auto> row = ds.selectRow("select case pt.partstrat when 'r' then 'range' when 'l' then 'list' "
+        *hash<auto> row = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+            "select case pt.partstrat when 'r' then 'range' when 'l' then 'list' "
             "when 'h' then 'hash' else pt.partstrat::text end "
             "method, string_agg(a.attname, ',' order by k.ord) columns from pg_catalog.pg_partitioned_table pt "
             "join pg_catalog.pg_class c on c.oid = pt.partrelid "
             "join pg_catalog.pg_namespace n on n.oid = c.relnamespace "
             "join unnest(pt.partattrs) with ordinality as k(attnum, ord) on true "
             "join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum = k.attnum "
-            "where n.nspname = %v and c.relname = %v group by pt.partstrat", table_schema, table_name);
+            "where n.nspname = %v and c.relname = %v group by pt.partstrat", (table_schema, table_name));
         if (!row) {
             return;
         }
@@ -10396,27 +11163,28 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "columns": cols,
         });
         if (include_subpartition) {
-            *hash<auto> child = ds.selectRow("select cn.nspname as schema, c.relname as relation_name "
+            *hash<auto> child = pgsql_catalog_select_row(ds, "table", ("schema", "name"),
+                "select cn.nspname as schema, c.relname as relation_name "
                 "from pg_catalog.pg_inherits i "
                 "join pg_catalog.pg_class p on p.oid = i.inhparent "
                 "join pg_catalog.pg_namespace pn on pn.oid = p.relnamespace "
                 "join pg_catalog.pg_class c on c.oid = i.inhrelid "
                 "join pg_catalog.pg_namespace cn on cn.oid = c.relnamespace "
                 "join pg_catalog.pg_partitioned_table cpt on cpt.partrelid = c.oid "
-                "where pn.nspname = %v and p.relname = %v order by i.inhseqno limit 1", table_schema,
-                table_name);
+                "where pn.nspname = %v and p.relname = %v order by i.inhseqno limit 1", (table_schema, table_name));
             if (child) {
                 # The portable recursive model declares one child strategy for every direct partition.  PostgreSQL
                 # permits native hierarchies where only some children are partitioned or their strategies differ;
                 # do not silently reverse such a hierarchy into a materially different portable description.
-                *hash<auto> child_rows = ds.select("select cn.nspname as schema, c.relname as relation_name, "
+                *hash<auto> child_rows = pgsql_catalog_select(ds, "table", ("schema", "name"),
+                    "select cn.nspname as schema, c.relname as relation_name, "
                     "cpt.partrelid is not null as is_partitioned from pg_catalog.pg_inherits i "
                     "join pg_catalog.pg_class p on p.oid = i.inhparent "
                     "join pg_catalog.pg_namespace pn on pn.oid = p.relnamespace "
                     "join pg_catalog.pg_class c on c.oid = i.inhrelid "
                     "join pg_catalog.pg_namespace cn on cn.oid = c.relnamespace "
                     "left join pg_catalog.pg_partitioned_table cpt on cpt.partrelid = c.oid "
-                    "where pn.nspname = %v and p.relname = %v order by i.inhseqno", table_schema, table_name);
+                    "where pn.nspname = %v and p.relname = %v order by i.inhseqno", (table_schema, table_name));
                 list<hash<auto>> partitioned_children = ();
                 bool has_leaf;
                 foreach hash<auto> child_row in (child_rows.contextIterator()) {
@@ -10469,7 +11237,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
         getServerVersion();
         string pending_expr = server_version_major >= 14 ? "i.inhdetachpending" : "false";
-        *hash<auto> qh = ds.select("select cn.nspname as schema, c.relname as relation_name, "
+        *hash<auto> qh = pgsql_catalog_select(ds, "table", ("schema", "name"),
+            "select cn.nspname as schema, c.relname as relation_name, "
             "pg_catalog.pg_get_expr(c.relpartbound, c.oid, true) as bound_sql, " + pending_expr
             + " as detach_pending, greatest(c.reltuples, 0)::bigint as estimated_row_count, "
             "pg_catalog.pg_total_relation_size(c.oid) as size_bytes, "
@@ -10479,8 +11248,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "join pg_catalog.pg_namespace pn on pn.oid = p.relnamespace "
             "join pg_catalog.pg_class c on c.oid = i.inhrelid "
             "join pg_catalog.pg_namespace cn on cn.oid = c.relnamespace "
-            "where pn.nspname = %v and p.relname = %v order by i.inhseqno, cn.nspname, c.relname", table_schema,
-            table_name);
+            "where pn.nspname = %v and p.relname = %v order by i.inhseqno, cn.nspname, c.relname",
+            (table_schema, table_name));
 
         # build the partition list in the catalog (inhseqno) order first
         list<hash<PartitionInfo>> all = ();

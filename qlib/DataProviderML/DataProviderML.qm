@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.11
+%requires(reexport) DataProvider >= 3.27
 %requires ml
 %requires json
 
@@ -73,7 +73,8 @@ module DataProviderML {
         });
 
         # register isolation-forest action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/isolation-forest",
             "action": "isolation-forest",
@@ -104,10 +105,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register dbscan-clustering action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/dbscan-clustering",
             "action": "dbscan-clustering",
@@ -139,10 +140,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register kmeans-clustering action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/kmeans-clustering",
             "action": "kmeans-clustering",
@@ -175,10 +176,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register pca action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/pca",
             "action": "pca",
@@ -209,10 +210,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register holt-winters action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/holt-winters",
             "action": "holt-winters",
@@ -246,10 +247,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register linear-regression action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/linear-regression",
             "action": "linear-regression",
@@ -284,10 +285,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register lof action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/lof",
             "action": "lof",
@@ -317,10 +318,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register gmm action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/gmm",
             "action": "gmm",
@@ -353,11 +354,11 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register onnx-model action (only when ONNX Runtime is available)
         if (ML::ml_get_capabilities().has_onnx) {
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push action_batch, <DataProviderActionInfo>{
                 "app": MLApp::AppName,
                 "path": "/onnx-model",
                 "action": "onnx-model",
@@ -398,11 +399,11 @@ module DataProviderML {
                         "loc": "constructor",
                     }
                 ),
-            });
+            };
         }
 
         # register registry-model action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/registry-model",
             "action": "registry-model",
@@ -441,10 +442,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register seasonal-decomposition action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/seasonal-decomposition",
             "action": "seasonal-decomposition",
@@ -476,10 +477,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register standard-scaler action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/standard-scaler",
             "action": "standard-scaler",
@@ -514,10 +515,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register min-max-scaler action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/min-max-scaler",
             "action": "min-max-scaler",
@@ -558,10 +559,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register imputer action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/imputer",
             "action": "imputer",
@@ -602,10 +603,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register classification-metrics action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/classification-metrics",
             "action": "classification-metrics",
@@ -638,10 +639,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register regression-metrics action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/regression-metrics",
             "action": "regression-metrics",
@@ -673,10 +674,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register clustering-metrics action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/clustering-metrics",
             "action": "clustering-metrics",
@@ -707,10 +708,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register logistic-regression action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/logistic-regression",
             "action": "logistic-regression",
@@ -746,10 +747,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register knn-classification action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/knn-classification",
             "action": "knn-classification",
@@ -783,10 +784,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register knn-regression action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/knn-regression",
             "action": "knn-regression",
@@ -818,10 +819,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register decision-tree-classification action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/decision-tree-classification",
             "action": "decision-tree-classification",
@@ -855,10 +856,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register decision-tree-regression action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/decision-tree-regression",
             "action": "decision-tree-regression",
@@ -889,10 +890,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register random-forest-classification action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/random-forest-classification",
             "action": "random-forest-classification",
@@ -926,10 +927,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register random-forest-regression action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/random-forest-regression",
             "action": "random-forest-regression",
@@ -960,10 +961,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register gbt-classification action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/gbt-classification",
             "action": "gbt-classification",
@@ -996,10 +997,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register gbt-regression action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/gbt-regression",
             "action": "gbt-regression",
@@ -1031,10 +1032,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register rolling-stats action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/rolling-stats",
             "action": "rolling-stats",
@@ -1066,10 +1067,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register ewma action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/ewma",
             "action": "ewma",
@@ -1097,10 +1098,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register data-profile action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/data-profile",
             "action": "data-profile",
@@ -1130,10 +1131,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register schema-validation action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/schema-validation",
             "action": "schema-validation",
@@ -1172,10 +1173,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register text-normalize action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/text-normalize",
             "action": "text-normalize",
@@ -1197,10 +1198,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register tokenize action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/tokenize",
             "action": "tokenize",
@@ -1232,10 +1233,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register chunk-text action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/chunk-text",
             "action": "chunk-text",
@@ -1269,10 +1270,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register embed-text action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/embed-text",
             "action": "embed-text",
@@ -1312,10 +1313,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register extract-structured action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/extract-structured",
             "action": "extract-structured",
@@ -1348,10 +1349,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register rerank-text action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/rerank-text",
             "action": "rerank-text",
@@ -1392,10 +1393,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register semantic-chunk-text action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/semantic-chunk-text",
             "action": "semantic-chunk-text",
@@ -1437,10 +1438,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register guardrail-filter action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/guardrail-filter",
             "action": "guardrail-filter",
@@ -1462,10 +1463,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register guardrail-transform action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/guardrail-transform",
             "action": "guardrail-transform",
@@ -1490,13 +1491,13 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register document-ocr action (unified interface for all document formats)
         # Note: the lower-level ocr and pdf-ocr processors remain available for
         # programmatic use but are not registered as actions — users should use
         # document-ocr which handles all formats automatically
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/document-ocr",
             "action": "document-ocr",
@@ -1538,10 +1539,10 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
 
         # register vision-extraction action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": MLApp::AppName,
             "path": "/vision-extraction",
             "action": "vision-extraction",
@@ -1577,7 +1578,8 @@ module DataProviderML {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

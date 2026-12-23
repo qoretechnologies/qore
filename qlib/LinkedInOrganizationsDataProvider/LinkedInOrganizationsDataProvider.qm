@@ -30,7 +30,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires LinkedInRestClient
 %requires RestClientIo
 
@@ -99,7 +99,8 @@ module LinkedInOrganizationsDataProvider {
 
         # --- Identity Actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-current-member",
             "action": "get-current-member",
@@ -113,11 +114,11 @@ module LinkedInOrganizationsDataProvider {
             "mutates_state": False,
             "groups": ("Identity",),
             "output_type": LinkedInGetCurrentMemberDataProvider::ResponseType,
-        });
+        };
 
         # --- Organization Actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-organizations",
             "action": "list-organizations",
@@ -131,9 +132,9 @@ module LinkedInOrganizationsDataProvider {
             "mutates_state": False,
             "groups": ("Organizations",),
             "output_type": LinkedInListOrganizationsDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-organization",
             "action": "get-organization",
@@ -151,11 +152,11 @@ module LinkedInOrganizationsDataProvider {
                 }
             ),
             "output_type": LinkedInGetOrganizationDataProvider::ResponseType,
-        });
+        };
 
         # --- Content Actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-posts",
             "action": "list-posts",
@@ -183,9 +184,9 @@ module LinkedInOrganizationsDataProvider {
                 LinkedInListPostsRequestDataType::Fields{"view_context",}
             ),
             "output_type": LinkedInListPostsDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-post",
             "action": "get-post",
@@ -207,11 +208,11 @@ module LinkedInOrganizationsDataProvider {
                 LinkedInGetOrgPostRequestDataType::Fields{"view_context",}
             ),
             "output_type": LinkedInGetOrgPostDataProvider::ResponseType,
-        });
+        };
 
         # --- Engagement Actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-comments",
             "action": "list-comments",
@@ -235,9 +236,9 @@ module LinkedInOrganizationsDataProvider {
                 }
             ),
             "output_type": LinkedInListCommentsDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-reactions",
             "action": "list-reactions",
@@ -267,9 +268,9 @@ module LinkedInOrganizationsDataProvider {
                 }
             ),
             "output_type": LinkedInListReactionsDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-social-metadata",
             "action": "get-social-metadata",
@@ -290,11 +291,11 @@ module LinkedInOrganizationsDataProvider {
                 }
             ),
             "output_type": LinkedInGetSocialMetadataDataProvider::ResponseType,
-        });
+        };
 
         # --- Audience Actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-followers",
             "action": "list-followers",
@@ -318,9 +319,9 @@ module LinkedInOrganizationsDataProvider {
                 }
             ),
             "output_type": LinkedInListFollowersDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/list-following",
             "action": "list-following",
@@ -341,11 +342,11 @@ module LinkedInOrganizationsDataProvider {
                 }
             ),
             "output_type": LinkedInListFollowingDataProvider::ResponseType,
-        });
+        };
 
         # --- Analytics Actions ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-follower-statistics",
             "action": "get-follower-statistics",
@@ -371,9 +372,9 @@ module LinkedInOrganizationsDataProvider {
                 }
             ),
             "output_type": LinkedInGetFollowerStatisticsDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/get-visitor-statistics",
             "action": "get-visitor-statistics",
@@ -403,11 +404,11 @@ module LinkedInOrganizationsDataProvider {
                 LinkedInGetVisitorStatisticsRequestDataType::Fields{"source_type",}
             ),
             "output_type": LinkedInGetVisitorStatisticsDataProvider::ResponseType,
-        });
+        };
 
         # --- Events ---
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": LinkedInOrganizationsDataProvider::AppName,
             "path": "/events/" + LinkedInOrganizationsDataProvider::EVENT_NEW_POST,
             "action": LinkedInOrganizationsDataProvider::EVENT_NEW_POST,
@@ -429,7 +430,8 @@ module LinkedInOrganizationsDataProvider {
                     - (keys LinkedInOrganizationsDataProviderBase::ConstructorOptions),
                 {"loc": "constructor"},
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

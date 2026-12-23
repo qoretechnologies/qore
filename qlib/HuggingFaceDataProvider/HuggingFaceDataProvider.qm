@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) HuggingFaceRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -74,7 +74,8 @@ module HuggingFaceDataProvider {
         # ---- Models actions ----
 
         # register list-models action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/models/list",
             "action": "list-models",
@@ -93,10 +94,10 @@ module HuggingFaceDataProvider {
                 HuggingFaceModelListRequestDataType::Fields - ("search", "author", "pipeline_tag")
             ),
             "output_type": HuggingFaceModelListDataProvider::ResponseType,
-        });
+        };
 
         # register get-model action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/models/get",
             "action": "get-model",
@@ -113,10 +114,10 @@ module HuggingFaceDataProvider {
                 }
             ),
             "output_type": HuggingFaceModelGetDataProvider::ResponseType,
-        });
+        };
 
         # register create-model action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/models/create",
             "action": "create-model",
@@ -136,10 +137,10 @@ module HuggingFaceDataProvider {
                 }
             ),
             "output_type": HuggingFaceModelCreateDataProvider::ResponseType,
-        });
+        };
 
         # register update-model action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/models/update",
             "action": "update-model",
@@ -161,10 +162,10 @@ module HuggingFaceDataProvider {
                 HuggingFaceModelUpdateRequestDataType::Fields - ("repo_id", "visibility", "gated")
             ),
             "output_type": HuggingFaceModelUpdateDataProvider::ResponseType,
-        });
+        };
 
         # register delete-model action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/models/delete",
             "action": "delete-model",
@@ -180,12 +181,12 @@ module HuggingFaceDataProvider {
                 }
             ),
             "output_type": HuggingFaceModelDeleteDataProvider::ResponseType,
-        });
+        };
 
         # ---- Datasets actions ----
 
         # register list-datasets action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/datasets/list",
             "action": "list-datasets",
@@ -204,10 +205,10 @@ module HuggingFaceDataProvider {
                 HuggingFaceListRequestDataType::Fields - ("search", "author")
             ),
             "output_type": HuggingFaceDatasetListDataProvider::ResponseType,
-        });
+        };
 
         # register get-dataset action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/datasets/get",
             "action": "get-dataset",
@@ -224,10 +225,10 @@ module HuggingFaceDataProvider {
                 }
             ),
             "output_type": HuggingFaceDatasetGetDataProvider::ResponseType,
-        });
+        };
 
         # register create-dataset action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/datasets/create",
             "action": "create-dataset",
@@ -247,10 +248,10 @@ module HuggingFaceDataProvider {
                 }
             ),
             "output_type": HuggingFaceDatasetCreateDataProvider::ResponseType,
-        });
+        };
 
         # register update-dataset action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/datasets/update",
             "action": "update-dataset",
@@ -272,10 +273,10 @@ module HuggingFaceDataProvider {
                 HuggingFaceDatasetUpdateRequestDataType::Fields - ("repo_id", "visibility", "gated")
             ),
             "output_type": HuggingFaceDatasetUpdateDataProvider::ResponseType,
-        });
+        };
 
         # register delete-dataset action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/datasets/delete",
             "action": "delete-dataset",
@@ -291,12 +292,12 @@ module HuggingFaceDataProvider {
                 }
             ),
             "output_type": HuggingFaceDatasetDeleteDataProvider::ResponseType,
-        });
+        };
 
         # ---- Spaces actions ----
 
         # register list-spaces action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/spaces/list",
             "action": "list-spaces",
@@ -315,10 +316,10 @@ module HuggingFaceDataProvider {
                 HuggingFaceSpaceListRequestDataType::Fields - ("search", "author")
             ),
             "output_type": HuggingFaceSpaceListDataProvider::ResponseType,
-        });
+        };
 
         # register get-space action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/spaces/get",
             "action": "get-space",
@@ -335,10 +336,10 @@ module HuggingFaceDataProvider {
                 }
             ),
             "output_type": HuggingFaceSpaceGetDataProvider::ResponseType,
-        });
+        };
 
         # register create-space action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/spaces/create",
             "action": "create-space",
@@ -360,10 +361,10 @@ module HuggingFaceDataProvider {
                 HuggingFaceSpaceCreateRequestDataType::Fields - ("name", "space_sdk", "space_hardware")
             ),
             "output_type": HuggingFaceSpaceCreateDataProvider::ResponseType,
-        });
+        };
 
         # register update-space action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/spaces/update",
             "action": "update-space",
@@ -385,10 +386,10 @@ module HuggingFaceDataProvider {
                 HuggingFaceSpaceUpdateRequestDataType::Fields - ("repo_id", "visibility", "gated")
             ),
             "output_type": HuggingFaceSpaceUpdateDataProvider::ResponseType,
-        });
+        };
 
         # register delete-space action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/spaces/delete",
             "action": "delete-space",
@@ -404,12 +405,12 @@ module HuggingFaceDataProvider {
                 }
             ),
             "output_type": HuggingFaceSpaceDeleteDataProvider::ResponseType,
-        });
+        };
 
         # ---- Inference actions ----
 
         # register chat-completions action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": HuggingFaceDataProvider::AppName,
             "path": "/inference/chat-completions",
             "action": "chat-completions",
@@ -440,7 +441,8 @@ module HuggingFaceDataProvider {
                 )
             ),
             "output_type": HuggingFaceChatCompletionsDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 

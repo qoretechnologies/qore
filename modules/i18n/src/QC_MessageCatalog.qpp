@@ -1268,6 +1268,21 @@ private:
     }
 };
 
+// loads the catalog at an index of a list of native catalogs; returns 0 for OK, -1 if an exception was raised.  The
+// declared type of the elements does not make every element a hash: an element can be a weak reference to a hash, and
+// QoreValue::get() does not check the type of the value (qore#9705)
+static int load_native_catalog(QoreMessageCatalog& catalog, const QoreListNode* native_catalogs, size_t i,
+        ExceptionSink* xsink) {
+    ValueHolder value(native_catalogs->retrieveEntry(i).resolveIndirectRef(), xsink);
+    if (value->getType() != NT_HASH) {
+        xsink->raiseException("I18N-CATALOG-ERROR", "the catalog at index %zu must be a hash; got type '%s' instead", i,
+            value->getFullTypeName());
+        return -1;
+    }
+    catalog.loadCatalog(value->get<const QoreHashNode>(), xsink);
+    return *xsink ? -1 : 0;
+}
+
 //! Message catalog for locale-aware text lookup and simple placeholder formatting.
 /** The class stores an immutable, schema-versioned native catalog passed as Qore data or loaded from UTF-8 JSON
     catalog files. File-loading constructors are tagged with the \c FILESYSTEM functional domain.
@@ -1391,7 +1406,7 @@ MessageCatalog::constructor(string path, *hash<auto> opts) [dom=FILESYSTEM] {
 
     @param native_catalogs list of schema-versioned native catalog hashes
 
-    @throw I18N-CATALOG-ERROR if any catalog schema or placeholders are invalid
+    @throw I18N-CATALOG-ERROR if an element is not a hash, or any catalog schema or placeholders are invalid
 */
 MessageCatalog::constructor(list<hash<auto>> native_catalogs) {
     std::unique_ptr<QoreMessageCatalog> holder(new QoreMessageCatalog());
@@ -1399,9 +1414,7 @@ MessageCatalog::constructor(list<hash<auto>> native_catalogs) {
         if (i && !(i % 100) && qore_check_cancel(xsink, "loading i18n catalog layers")) {
             return;
         }
-        QoreValue value = native_catalogs->retrieveEntry(i);
-        holder->loadCatalog(value.get<const QoreHashNode>(), xsink);
-        if (*xsink) {
+        if (load_native_catalog(*holder, native_catalogs, i, xsink)) {
             return;
         }
     }
@@ -1488,7 +1501,7 @@ MessageCatalog::constructor(list<string> paths, *hash<auto> opts) [dom=FILESYSTE
         \c "disjoint_layers" rejects a message id that a later layer defines again with different content instead of
         letting the later layer override it; see @ref i18ncatalogslayers
 
-    @throw I18N-CATALOG-ERROR if any catalog schema or placeholders are invalid
+    @throw I18N-CATALOG-ERROR if an element is not a hash, or any catalog schema or placeholders are invalid
     @throw I18N-CATALOG-CONFLICT if \c "disjoint_layers" is set and a message id is defined again with different
         content; the exception \c arg is a hash with \c locale, \c id, and \c layers (the zero-based indexes of the
         two layers in load order)
@@ -1503,9 +1516,7 @@ MessageCatalog::constructor(list<hash<auto>> native_catalogs, *hash<auto> opts) 
         if (i && !(i % 100) && qore_check_cancel(xsink, "loading i18n catalog layers")) {
             return;
         }
-        QoreValue value = native_catalogs->retrieveEntry(i);
-        holder->loadCatalog(value.get<const QoreHashNode>(), xsink);
-        if (*xsink) {
+        if (load_native_catalog(*holder, native_catalogs, i, xsink)) {
             return;
         }
     }

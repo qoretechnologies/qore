@@ -83,9 +83,8 @@ module JinaDataProvider {
                 }
                 push batch, action;
             }
-            DataProviderActionCatalog::registerActions(batch);
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": JinaDataProvider::AppName,
                 "action": "read-url",
                 "billing": <DataProviderBillingInfo>{"unit": "token"},
@@ -103,9 +102,9 @@ module JinaDataProvider {
                 "groups": ("Reader",),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(JinaReaderRequestDataType::Fields),
                 "output_type": JinaReaderResponseDataType,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": JinaDataProvider::AppName,
                 "action": "search-web",
                 "billing": <DataProviderBillingInfo>{"unit": "token"},
@@ -118,9 +117,9 @@ module JinaDataProvider {
                 "groups": ("Search",),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(JinaSearchRequestDataType::Fields),
                 "output_type": JinaSearchResponseDataType,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": JinaDataProvider::AppName,
                 "action": "segment-text",
                 "path": "/segment-text",
@@ -132,9 +131,9 @@ module JinaDataProvider {
                 "groups": ("Text Processing",),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(JinaSegmentRequestDataType::Fields),
                 "output_type": JinaSegmentResponseDataType,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": JinaDataProvider::AppName,
                 "action": "chat",
                 "path": "/chat",
@@ -146,9 +145,9 @@ module JinaDataProvider {
                 "groups": ("Vision",),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(JinaChatRequestDataType::Fields),
                 "output_type": JinaChatResponseDataType,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": JinaDataProvider::AppName,
                 "action": "deep-search",
                 "path": "/deep-search",
@@ -160,9 +159,9 @@ module JinaDataProvider {
                 "groups": ("Search",),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(JinaDeepSearchRequestDataType::Fields),
                 "output_type": JinaChatResponseDataType,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": JinaDataProvider::AppName,
                 "action": "download-batch-output",
                 "path": "/download-batch-output",
@@ -174,9 +173,9 @@ module JinaDataProvider {
                 "groups": ("Batch Embeddings",),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(JinaBatchDownloadRequestDataType::Fields),
                 "output_type": JinaBatchDownloadResponseDataType::instance(),
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": JinaDataProvider::AppName,
                 "action": "download-batch-errors",
                 "path": "/download-batch-errors",
@@ -188,7 +187,8 @@ module JinaDataProvider {
                 "groups": ("Batch Embeddings",),
                 "options": DataProviderActionCatalog::getActionOptionFromFields(JinaBatchDownloadRequestDataType::Fields),
                 "output_type": JinaBatchDownloadResponseDataType::instance(),
-            });
+            };
+            DataProviderActionCatalog::registerActions(batch);
         });
     };
 }

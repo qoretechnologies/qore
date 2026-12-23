@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the fixture in a child process that sets its own --exec-mode
+# test-platform: macos - the exception paths of the native code that the JIT makes for implicit contexts
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ImplicitContextExceptionLongFunctionTest
+
+#! issue #9786: an exception that leaves a long function from a loop restores the caller's implicit element
+/** The IR of a function records the implicit arguments and elements that an exception leaving the function restores
+    at each of its instructions.  The fixture calls functions of more than 100 instructions whose map, foreach,
+    select, find and foldl loops raise an exception from their bodies, from a foreach and from a map of the caller,
+    and checks that the caller's \c $# and \c $1 are its own after each call, in every execution mode and on the IR
+    tier.
+
+    implicit-context-exception-long-function.q is written by gen-fixture.py (the functions are padded to more than 100
+    instructions); the AST interpreter's output must be the expected one, and every other mode must give the same.
+*/
+class ImplicitContextExceptionLongFunctionTest inherits QUnit::Test {
+    public {
+        #! the loops of the callees
+        const Kinds = ("foreach", "map", "select", "find", "foldl");
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("implicit context exception long function", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/implicit-context-exception-long-function.q";
+
+        addTestCase("AST interpreter", \astTest());
+        addTestCase("execution modes", \modesTest());
+        set_return_value(main());
+    }
+
+    #! the output that every mode must give
+    static list<string> expected() {
+        list<string> rv = ();
+        foreach string kind in (Kinds) {
+            # the call of the find loop raises its exception at once, as its data is a constant
+            rv += sprintf("%s first: %s", kind, kind == "find" ? "MY-ERROR" : "none");
+            foreach int i in ((0, 1, 2)) {
+                rv += sprintf("%s element %d: MY-ERROR %d %d OK", kind, i, i, i);
+            }
+            foreach int i in ((1, 2, 3)) {
+                rv += sprintf("%s argument %d: MY-ERROR %d %d OK", kind, i, i, i);
+            }
+        }
+        return rv;
+    }
+
+    #! checks the output of the AST interpreter
+    private astTest() {
+        assertEq(expected(), (select ast().split("\n"), $1));
+    }
+
+    #! runs the fixture in every execution mode and on the IR tier
+    private modesTest() {
+        string exp = ast();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(exp, ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode,
+                script)), mode);
+        }
+        assertEq(exp, ExecModeHarness::run_ir_tier_stdout(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+            script)), ExecModeHarness::IRTierName);
+    }
+
+    #! returns the output of the fixture with the AST interpreter
+    private string ast() {
+        return ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, script));
+    }
+}

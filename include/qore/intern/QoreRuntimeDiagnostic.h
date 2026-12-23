@@ -65,4 +65,10 @@ DLLLOCAL void qore_raise_deleted_object(ExceptionSink* xsink, const char* fmt, .
 //! tagging the exception with \a obj for identity checks (qore#9112)
 DLLLOCAL void qore_raise_deleted_object_for(ExceptionSink* xsink, const QoreObject* obj, const char* fmt, ...);
 
+//! Records that the thread raises an error for a deleted object (qore_raise_deleted_object_for())
+/** For qore_object_ops::execMemberNotificationImpl(), which takes the error back if the object was destroyed after its
+    last reference had been released (qore#9791)
+*/
+DLLLOCAL void qore_note_deleted_object_error(const QoreObject* obj);
+
 #endif

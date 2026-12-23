@@ -36,8 +36,8 @@
           "message": "Розташування вхідного файлу"
         },
         "app.Q3N2.action.cmVhZA.option.cGF0aA.desc": {
-          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)",
-          "message": "Розташування даних CSV; конфліктує з `stream` та `data`; визначається викликом [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094)"
+          "source": "The location of the CSV data; conflicts with `stream` and `data`; resolved with a call to [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
+          "message": "Розташування даних CSV; конфліктує з `stream` та `data`; визначається викликом [FileLocationHandler::getBinaryStreamFromLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a29c2338efc901a6b8f24542505e2a094). У локальних шляхах `file://` функція `Util::substitute_env_vars()` підставляє значення змінних середовища (`$VAR`, `${VAR}`, `$(VAR)`). Невизначена змінна замінюється порожнім рядком. Синтаксису екранування для `$` немає."
         },
         "app.Q3N2.action.cmVhZA.option.aGVhZGVyX25hbWVz.display_name": {
           "source": "Automatically detect headers",
@@ -1028,8 +1028,8 @@
           "message": "Куди записувати вихідний файл CSV"
         },
         "app.Q3N2.action.d3JpdGU.option.cGF0aA.desc": {
-          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)",
-          "message": "Розташування для вихідного файлу даних CSV; взаємовиключне з \"stream\"; вихідне розташування обробляється викликом [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9)"
+          "source": "The location for the output CSV data file; mutually exclusive with \"stream\"; the output location is handled by a call to [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9); for local `file://` locations, environment variables (`$VAR`, `${VAR}`, `$(VAR)`) are substituted with `Util::substitute_env_vars()`, where an undefined variable becomes an empty string and `$` has no escape syntax",
+          "message": "Розташування для вихідного файлу даних CSV; взаємовиключне з \"stream\"; вихідне розташування обробляється викликом [FileLocationHandler::getOutputStreamForLocation()](https://qoretechnologies.com/manual/qorus/current/qore/modules/FileLocationHandler/html/class_file_location_handler_1_1_file_location_handler.html#a9d1ca411ea23126280b9d2e4b4b3ede9). У локальних шляхах `file://` функція `Util::substitute_env_vars()` підставляє значення змінних середовища (`$VAR`, `${VAR}`, `$(VAR)`). Невизначена змінна замінюється порожнім рядком. Синтаксису екранування для `$` немає."
         },
         "app.Q3N2.action.d3JpdGU.option.c3RyZWFt.display_name": {
           "source": "Output stream",

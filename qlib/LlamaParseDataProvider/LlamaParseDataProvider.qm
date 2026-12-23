@@ -96,9 +96,8 @@ module LlamaParseDataProvider {
                 }
                 push batch, action;
             }
-            DataProviderActionCatalog::registerActions(batch);
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": LlamaParseDataProvider::AppName,
                 "path": "/" + LlamaParseUploadFileDataProvider::ProviderName,
                 "action": "upload-file",
@@ -124,9 +123,9 @@ module LlamaParseDataProvider {
                     )
                 ),
                 "output_type": LlamaParseUploadFileDataProvider::ResponseType,
-            });
+            };
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": LlamaParseDataProvider::AppName,
                 "path": "/parse-document",
                 "action": "parse-document",
@@ -157,7 +156,8 @@ module LlamaParseDataProvider {
                     )
                 ),
                 "output_type": LlamaParseDocumentDataProvider::ResponseType,
-            });
+            };
+            DataProviderActionCatalog::registerActions(batch);
         });
     };
 }

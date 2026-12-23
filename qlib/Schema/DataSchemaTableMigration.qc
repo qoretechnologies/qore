@@ -399,7 +399,7 @@ public hash<auto> sub inspect_alignment(Qore::SQL::AbstractDatasource ds,
         if (current) {
             managed_present += spec.name;
         }
-        if (!current || !column_type_compatible(current, spec)
+        if (!current || !column_type_compatible(current, spec, ds.getDriverName())
                 || (spec.notnull ?? False).toBool()
                     && !(current.notnull ?? False).toBool()) {
             columns_match = False;
@@ -493,7 +493,31 @@ public int sub execute(Qore::SQL::AbstractDatasource ds, hash<auto> raw,
 #! Executes a reviewed additive migration and returns bounded verification.
 /** This function has the same execution and exception contract as
     @ref execute(), but returns aggregate row accounting and exact schema
-    verification without exposing any row value.
+    verification without exposing any row value. The final scan compares
+    each stored target with the conversion of its source. SQL NULL is
+    distinct from zero, false and the empty string.
+
+    The canonical type determines the conversion for every mapping label.
+    Integer text must contain signed or unsigned decimal digits in the
+    signed 64-bit range. Numbers and floats also accept a decimal point
+    and a signed or unsigned decimal exponent. Whitespace, non-finite
+    values and underflow to zero are invalid. Boolean text accepts 0, 1,
+    true and false (case insensitive). Dates accept absolute dates and
+    YYYY-MM-DD, optionally followed by T or a space, HH:mm:SS, up to six
+    fractional digits and an optional Z or numeric offset (+HH:mm or -HH:mm).
+    Binary columns require binary data.
+
+    An earlier migration can have left NULL in a nullable target for a
+    zero, false or empty source. Check the retained legacy column against
+    the target before retrying. For example, for integer text in legacy
+    mapped to amount, the following query finds rows with a missing zero
+    in PostgreSQL (including signed zero and leading zeros).
+    @code{.sql}
+    SELECT id, legacy FROM payments WHERE amount IS NULL AND legacy ~ '^[+-]?0+$';
+    @endcode
+    These active rows have no quarantine copy. If the source has since
+    changed, the original value can only be established from history or a
+    backup. A NULL target alone does not establish that a migration ran.
 
     @param ds target datasource
     @param raw reviewed contract
@@ -585,7 +609,8 @@ public hash<auto> sub execute_with_report(
 
     hash<auto> applied = empty_table_initialization
         ? {"updated": 0, "quarantined": 0}
-        : scan(table, conversion_columns(live_columns, contract, cursor),
+        # Read newly added columns too. They can already hold NULL or a database default.
+        : scan(table, conversion_columns(column_definitions, contract, cursor),
             cursor, contract,
             specs, True, quarantine, verbose);
     changes += applied.updated + applied.quarantined;
@@ -733,7 +758,7 @@ hash<auto> sub prepare_target(Qore::SQL::AbstractDatasource ds,
         column_definitions{spec.name} =
             column_definition(contract.table, spec);
         if (live_columns{spec.name}) {
-            if (!column_type_compatible(live_columns{spec.name}, spec)) {
+            if (!column_type_compatible(live_columns{spec.name}, spec, ds.getDriverName())) {
                 throw "DATA-SCHEMA-TABLE-MIGRATION-PREFLIGHT-ERROR", sprintf(
                     "canonical column %y has live type %y, which is not "
                         "compatible with reviewed type %y",
@@ -816,7 +841,7 @@ hash<auto> sub prepare_target(Qore::SQL::AbstractDatasource ds,
 hash<auto> sub scan(SqlUtil::AbstractTable table,
         list<string> selected_columns, string cursor, hash<auto> contract,
         hash<string, hash<auto>> specs, bool apply,
-        *SqlUtil::AbstractTable quarantine, int verbose) {
+        *SqlUtil::AbstractTable quarantine, int verbose, bool verify = False) {
     int rows = 0;
     int invalid = 0;
     int updated = 0;
@@ -854,6 +879,13 @@ hash<auto> sub scan(SqlUtil::AbstractTable table,
                 hash<auto> conversion = convert_row(row, contract, specs);
                 if (!conversion.valid.toBool()) {
                     ++invalid;
+                } else if (verify) {
+                    foreach hash<auto> pair in (as_hash(conversion.values).pairIterator()) {
+                        if (!same_value(row{pair.key}, pair.value, table.getDriverName() == "sqlite3")) {
+                            throw "DATA-SCHEMA-TABLE-MIGRATION-VALIDATION-ERROR", sprintf(
+                                "stored value of canonical column %y differs from its conversion", pair.key);
+                        }
+                    }
                 }
             }
         }
@@ -982,7 +1014,7 @@ hash<auto> sub apply_page_attempt(SqlUtil::AbstractTable table,
             hash<auto> changes = {};
             foreach hash<auto> pair in (
                     as_hash(converted.values).pairIterator()) {
-                if (row{pair.key} != pair.value) {
+                if (!same_value(row{pair.key}, pair.value, table.getDriverName() == "sqlite3")) {
                     changes{pair.key} = pair.value;
                 }
             }
@@ -1028,51 +1060,114 @@ hash<auto> sub convert_row(hash<auto> row, hash<auto> contract,
     };
 }
 
+# The drivers can return another representation of the same value. Never
+# coerce a missing column or SQL NULL to zero, False or the empty string.
+bool sub same_value(auto stored, auto expected, bool sqlite) {
+    if (stored === expected) {
+        return True;
+    }
+    int actual = stored.typeCode();
+    int target = expected.typeCode();
+    if (target == NT_NULL || actual == NT_NULL || actual == NT_NOTHING) {
+        return False;
+    }
+    if (inlist(target, (NT_INT, NT_NUMBER, NT_FLOAT))
+            && inlist(actual, (NT_INT, NT_NUMBER, NT_FLOAT))) {
+        return stored == expected;
+    }
+    if (sqlite) {
+        if (target == NT_BOOLEAN && actual == NT_INT) {
+            return stored === expected.toInt();
+        }
+        if (actual == NT_STRING && (target == NT_DATE || target == NT_NUMBER)) {
+            bool valid = False;
+            auto decoded = convert_value(stored, {"type": target == NT_DATE ? "date" : "number"}, \valid);
+            return valid && decoded == expected;
+        }
+    }
+    return False;
+}
+
 auto sub convert_value(auto value, hash<auto> spec,
         reference<bool> valid) {
-    if (!is_present(value)) {
+    int t = value.typeCode();
+    if (t == NT_NULL || t == NT_NOTHING) {
         valid = !spec.notnull.toBool();
         return NULL;
     }
+    valid = False;
     try {
         switch (spec.type) {
             case "date": {
-                *date converted = cast<*date>(value);
-                valid = exists converted;
-                return valid ? converted : NULL;
+                if (t == NT_DATE) {
+                    valid = value.absolute();
+                    return value;
+                }
+                if (t != NT_STRING || value !~ /\A(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:0[0-9]|1[0-3]):[0-5][0-9]|[+-]14:00)?)?\z/) {
+                    return NULL;
+                }
+                date converted = date(value);
+                valid = True;
+                return converted;
             }
-            case "number": {
-                *number converted = cast<*number>(value);
-                valid = exists converted;
-                return valid ? converted : NULL;
-            }
+            case "number":
+            case "float":
             case "int": {
-                *int converted = cast<*int>(value);
-                valid = exists converted;
-                return valid ? converted : NULL;
-            }
-            case "float": {
-                *float converted = cast<*float>(value);
-                valid = exists converted;
-                return valid ? converted : NULL;
+                if (t == NT_STRING) {
+                    if (spec.type == "int") {
+                        if (value !~ /\A[+-]?[0-9]+\z/) {
+                            return NULL;
+                        }
+                    } else if (value !~ /\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z/) {
+                        return NULL;
+                    }
+                } else if (!inlist(t, (NT_INT, NT_FLOAT, NT_NUMBER, NT_BOOLEAN))) {
+                    return NULL;
+                }
+                number n = value.toNumber();
+                if (n.nanp() || n.infp()) {
+                    return NULL;
+                }
+                # A nonzero significand can underflow even a number.
+                if (t == NT_STRING && n == 0n && value =~ /\A[+-]?[0.]*[1-9]/) {
+                    return NULL;
+                }
+                if (spec.type == "int") {
+                    int i = n.toInt();
+                    valid = n == i;
+                    return i;
+                }
+                if (spec.type == "float") {
+                    float f = value.toFloat();
+                    valid = !f.nanp() && !f.infp() && (f != 0.0 || n == 0n);
+                    return f;
+                }
+                valid = True;
+                return n;
             }
             case "bool": {
-                *bool converted = cast<*bool>(value);
-                valid = exists converted;
-                return valid ? converted : NULL;
+                if (t == NT_STRING) {
+                    string s = value.lwr();
+                    valid = inlist(s, ("true", "false", "0", "1"));
+                    return s == "true" || s == "1";
+                }
+                valid = inlist(t, (NT_BOOLEAN, NT_INT, NT_FLOAT, NT_NUMBER))
+                    && (value == 0 || value == 1);
+                return value.toBool();
             }
             case "string": {
                 string converted = value.toString();
                 valid = !spec.size || converted.size() <= int(spec.size);
-                return valid ? converted : NULL;
+                return converted;
             }
+            case "binary":
+                valid = t == NT_BINARY;
+                return value;
         }
-        valid = True;
-        return value;
     } catch (hash<ExceptionInfo> ex) {
         valid = False;
-        return NULL;
     }
+    return NULL;
 }
 
 hash<auto> sub inspect_quarantine_table(Qore::SQL::AbstractDatasource ds,
@@ -1125,7 +1220,7 @@ list<auto> sub verify_result(Qore::SQL::AbstractDatasource ds,
     foreach string name in (sort(keys specs)) {
         hash<auto> spec = specs{name};
         hash<auto> live = as_hash(columns{name});
-        if (!live || !column_type_compatible(live, spec)
+        if (!live || !column_type_compatible(live, spec, ds.getDriverName())
                 || (spec.missing_live.toBool() && spec.notnull.toBool()
                     && !(live.notnull ?? False).toBool())) {
             throw "DATA-SCHEMA-TABLE-MIGRATION-VALIDATION-ERROR", sprintf(
@@ -1181,7 +1276,7 @@ list<auto> sub verify_result(Qore::SQL::AbstractDatasource ds,
         }
         hash<auto> profile = scan(table,
             conversion_columns(columns, contract, cursor), cursor, contract,
-            specs, False, NOTHING, 0);
+            specs, False, NOTHING, 0, True);
         if (profile.invalid || profile.rows != active_count) {
             throw "DATA-SCHEMA-TABLE-MIGRATION-VALIDATION-ERROR", sprintf(
                 "active-row validation failed after migration: rows=%d "
@@ -1324,7 +1419,7 @@ string sub physical_column_type(hash<auto> spec) {
             "type %y", spec.name, spec.type);
 }
 
-bool sub column_type_compatible(hash<auto> live, hash<auto> reviewed) {
+bool sub column_type_compatible(hash<auto> live, hash<auto> reviewed, string driver) {
     auto raw_type = live.qore_type ?? live.native_type;
     if (!raw_type.val()) {
         return False;
@@ -1337,7 +1432,11 @@ bool sub column_type_compatible(hash<auto> live, hash<auto> reviewed) {
         # same rule at both executor preflight and post-migration verification
         # so an approved plan cannot pass evidence analysis and then fail on
         # the unchanged existing column.
+        # Sqlite3SqlUtil maps these logical types to integer and text.
         return live_type == reviewed_type
+            || (driver == "sqlite3" && ((reviewed_type == "bool" && live_type == "int")
+                || (reviewed_type == "date" && live_type == "string")
+                || (reviewed_type == "number" && live_type == "string")))
             || (reviewed_type == "number" && live_type == "int");
     } catch (hash<ExceptionInfo> ex) {
         return False;

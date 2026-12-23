@@ -126,7 +126,9 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     as the location can hold user information.
 
     Any other location string is a local file path for the \c "file://" handler, also one that has a \c "://"
-    after another character, such as a \c "/" or a space.  A Windows path such as \c "c:\\dir\\file" or
+    after another character, such as a \c "/" or a space.  Local \c "file://" paths undergo environment variable
+    substitution via @ref Util::substitute_env_vars() (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>), where an undefined
+    variable becomes an empty string and \c $ has no escape syntax.  A Windows path such as \c "c:\\dir\\file" or
     \c "c:/dir/file" is a file path as well, but a drive letter followed by a doubled slash, as in
     \c "c://dir/file", is a scheme-shaped prefix and is refused as the unknown scheme \c "c" (as in earlier
     releases); write such a path with a single slash or with a \c "file://" prefix.

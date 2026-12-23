@@ -25,7 +25,7 @@
 # minimum qore version
 %requires qore >= 2.0
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ImapClient
 %requires MailMessage
 %requires Mime
@@ -70,7 +70,8 @@ module ImapClientDataProvider {
             "groups": (DataProvider::AppGroup::Email,),
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/search",
             "action": "search",
@@ -86,9 +87,9 @@ module ImapClientDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapSearchRequestDataType::Fields),
             "output_type": ImapSearchResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/get-message",
             "action": "get-message",
@@ -106,9 +107,9 @@ module ImapClientDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapGetMessageRequestDataType::Fields),
             "output_type": ImapMessageResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/get-attachment",
             "action": "get-attachment",
@@ -123,9 +124,9 @@ module ImapClientDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapGetAttachmentRequestDataType::Fields),
             "output_type": ImapAttachmentResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/list-mailboxes",
             "action": "list-mailboxes",
@@ -139,9 +140,9 @@ module ImapClientDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapListMailboxesRequestDataType::Fields),
             "output_type": ImapListMailboxesResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/set-flags",
             "action": "set-flags",
@@ -155,9 +156,9 @@ module ImapClientDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapSetFlagsRequestDataType::Fields),
             "output_type": ImapMessageSetResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/move-messages",
             "action": "move-messages",
@@ -171,9 +172,9 @@ module ImapClientDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapMoveMessagesRequestDataType::Fields),
             "output_type": ImapMessageSetResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/append-message",
             "action": "append-message",
@@ -186,9 +187,9 @@ module ImapClientDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ImapAppendRequestDataType::Fields),
             "output_type": ImapAppendResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/watch",
             "action": "watch",
@@ -211,9 +212,9 @@ module ImapClientDataProvider {
                 ImapMessageWatchDataProvider::WatchOptions - keys
                     ImapClientDataProviderBase::ConstructorOptions),
             "output_type": ImapMessageEventType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ImapClientDataProvider::AppName,
             "path": "/watch-attachment",
             "action": "watch-attachment",
@@ -236,7 +237,8 @@ module ImapClientDataProvider {
                 ImapAttachmentWatchDataProvider::AttachmentWatchOptions - keys
                     ImapClientDataProviderBase::ConstructorOptions),
             "output_type": ImapAttachmentEventType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

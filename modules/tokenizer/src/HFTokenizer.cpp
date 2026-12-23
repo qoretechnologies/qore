@@ -100,7 +100,10 @@ QoreHFTokenizer::QoreHFTokenizer(const QoreHashNode* config, ExceptionSink* xsin
     if (at_list) {
         ConstListIterator li(at_list);
         while (li.next()) {
-            const QoreHashNode* at = li.getValue().get<const QoreHashNode>();
+            const QoreHashNode* at;
+            if (getElementHash(li.getValue(), li.index(), "added_tokens[", "]", ConfigWhere, at, xsink)) {
+                return;
+            }
             if (!at) {
                 continue;
             }
@@ -1567,8 +1570,14 @@ QoreListNode* QoreHFTokenizer::decodeBatch(const QoreListNode* batch,
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
     ConstListIterator li(batch);
     while (li.next()) {
-        const QoreListNode* ids = li.getValue().get<const QoreListNode>();
+        const QoreListNode* ids = safeGetList(li.getValue());
         if (!ids) {
+            if (!li.getValue().isNullOrNothing()) {
+                xsink->raiseException("TOKENIZER-ERROR", "HFTokenizer::decodeBatch(): the element at index " QLLD
+                    " must be a list of token IDs; got type '%s' instead", (int64)li.index(),
+                    li.getValue().getFullTypeName());
+                return nullptr;
+            }
             rv->push(new QoreStringNode(""), xsink);
             continue;
         }
@@ -1981,7 +1990,11 @@ int chatRender(const ChatNodes& nodes, const ChatContext& ctx, const std::string
                     if (i && !(i % 100) && qore_check_cancel(ctx.xsink, "applying chat template")) {
                         return -1;
                     }
-                    const QoreHashNode* msg = ctx.messages->retrieveEntry(i).get<const QoreHashNode>();
+                    const QoreHashNode* msg;
+                    if (getElementHash(ctx.messages->retrieveEntry(i), i, "the message at index ", "",
+                            "HFTokenizer::applyChatTemplate()", msg, ctx.xsink)) {
+                        return -1;
+                    }
                     if (!msg) {
                         continue;
                     }
@@ -2035,7 +2048,11 @@ QoreStringNode* QoreHFTokenizer::applyChatTemplate(const QoreListNode* messages,
             if (i && !(i % 100) && qore_check_cancel(xsink, "applying chat template")) {
                 return nullptr;
             }
-            const QoreHashNode* msg = messages->retrieveEntry(i).get<const QoreHashNode>();
+            const QoreHashNode* msg;
+            if (getElementHash(messages->retrieveEntry(i), i, "the message at index ", "",
+                    "HFTokenizer::applyChatTemplate()", msg, xsink)) {
+                return nullptr;
+            }
             if (!msg) {
                 continue;
             }

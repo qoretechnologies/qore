@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.9";
+    version = "1.10";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,18 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_10 Version 1.10
+    - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
+      building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
+    - the token signer of a client also gets the \c url of the token request, and can return no value, so that the
+      request is sent without the header; see
+      @ref RestClientIo::RestClientIo::setAltTokenSigner() "RestClientIo::setAltTokenSigner()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - the error of a refused token request, or of a token response with an unknown content type, also in a ping, no
+      longer shows the signature of the client's token signer when the token endpoint returns it; the error of another
+      response that cannot be used can still quote its body or the names of its keys
+      (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection restclientio_v1_9 Version 1.9
     - a client no longer sets the base path of its options in its schema validator, which can be shared or published
@@ -4963,10 +4975,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
                 string body_str = mime_get_form_urlencoded_string(login);
-                auth_hdr{alt_token_signer_header} = alt_token_signer({
+                *string signature = alt_token_signer({
                     "method": "POST", "path": req_path,
+                    "url": RestClient::RestClient::getTokenRequestUrl(base_url_str, token_url_str),
                     "body": body_str, "hdr": auth_hdr,
                 });
+                if (exists signature) {
+                    auth_hdr{alt_token_signer_header} = signature;
+                }
             }
 
             # Serialize body as form-urlencoded
@@ -6697,8 +6713,15 @@ rest.addSensitiveHeaders("Qorus-Token");
             for sandboxed code, sets or clears it only on a client that its sandbox created.  A copy of a lent client
             belongs to no sandbox, so such code gives a signer to a client that it creates itself.
 
-            @param signer the signer callback; receives a hash with \c method, \c path, \c body, and \c hdr keys
+            @param signer the signer callback; receives a hash with \c method, \c url, \c path, \c body, and \c hdr
+            keys, where \c url is the URL that this request is sent to, without a user name or a password, and returns
+            the value of the header, or no value to send the request without the header; see
+            @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
             @param signer_header the header name for the signature
+
+            @note Any code that can use the client, also a borrower of it, can read the header and the signature of its
+            token requests (@ref startOAuth2PollRefreshToken() returns them) and send them to another server, so a
+            signature must be valid only for its \c url and \c body and for a short time
 
             @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
         */
@@ -7073,14 +7096,20 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
 
             # Include signed request header if necessary (for proxy-based token requests)
+            *string signed_header;
             if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
                 string body_str = mime_get_form_urlencoded_string(login);
-                hdr{alt_token_signer_header} = alt_token_signer({
+                *string signature = alt_token_signer({
                     "method": "POST",
+                    "url": RestClient::RestClient::getTokenRequestUrl(base_url, token_url),
                     "path": req_path,
                     "body": body_str,
                     "hdr": hdr,
                 });
+                if (exists signature) {
+                    signed_header = alt_token_signer_header;
+                    hdr{signed_header} = signature;
+                }
             }
 
             # Serialize body as form-urlencoded
@@ -7134,15 +7163,12 @@ rest.addSensitiveHeaders("Qorus-Token");
                 # credentials and the secrets of the form: the client secret, refresh token, password, authorization
                 # code or client assertion) and response URL credentials from the error body and headers (qore#8885,
                 # qore#9536)
-                *hash<string, bool> sens = getSensitiveHeaderSet();
-                *hash<string, bool> val_hdrs = getRedactedValueHeaderSet();
-                list<auto> form_secrets = RestClient::RestDiagnostics::getSecretFieldValues(login);
                 throw "OAUTH2-ERROR",
                     sprintf("OAuth2 token request failed with HTTP %d", raw.status_code),
-                    {"status_code": raw.status_code,
-                        "body": RestClient::RestDiagnostics::redact(resp_body, hdr, sens, val_hdrs, form_secrets),
-                        "headers": RestClient::RestDiagnostics::redact(raw.headers, hdr, sens, val_hdrs,
-                            form_secrets)};
+                    {"status_code": raw.status_code} + redactTokenResponse({
+                        "body": resp_body,
+                        "headers": raw.headers,
+                    }, hdr, signed_header, login);
             }
 
             # Parse response body
@@ -7165,7 +7191,26 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
             }
             throw "OAUTH2-ERROR", sprintf("Cannot parse OAuth2 token response with content-type %y",
-                raw.headers."content-type");
+                redactTokenResponse(raw.headers."content-type", hdr, signed_header, login));
+        }
+
+        #! Returns a value of the response to a token request without the secrets of the request, for an error
+        /** @param value the value, which the token endpoint gave
+            @param hdr the headers of the request
+            @param signed_header the name of the header with the signature of the request, if it was signed; the token
+            endpoint can return the signature (qore#9686)
+            @param login the form of the request
+
+            @return the value with the credentials of the request redacted
+        */
+        private:internal auto redactTokenResponse(auto value, *hash<auto> hdr, *string signed_header,
+                *hash<auto> login) {
+            *hash<string, bool> sens = getSensitiveHeaderSet();
+            if (signed_header) {
+                sens{signed_header.lwr()} = True;
+            }
+            return RestClient::RestDiagnostics::redact(value, hdr, sens, getRedactedValueHeaderSet(),
+                RestClient::RestDiagnostics::getSecretFieldValues(login));
         }
 
         #! Builds login parameters for an OAuth2 token request
@@ -7675,8 +7720,14 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (opts.logger instanceof LoggerInterface) {
                 mgr_opts.logger = cast<LoggerInterface>(opts.logger);
             }
-            if (opts.proxy) {
-                mgr_opts.proxy_url = opts.proxy;
+            if (exists opts.proxy) {
+                if (opts.proxy.typeCode() != NT_STRING) {
+                    throw "HTTPCLIENT-OPTION-ERROR", sprintf("option 'proxy' must be a string; got type %y",
+                        opts.proxy.type());
+                }
+                if (opts.proxy.val()) {
+                    mgr_opts.proxy_url = opts.proxy;
+                }
             }
             if (exists opts.max_redirects) {
                 mgr_opts.max_redirects = opts.max_redirects;
@@ -10317,11 +10368,12 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             oauth2_req.headers, oauth2_req.body, oauth2_notifier);
         oauth2_future = result.future;
         oauth2_operation = result.operation;
-        delete oauth2_req;
     }
 
     #! Parses the OAuth2 token refresh response and stores the new token
     private processOAuth2RefreshResult() {
+        # the request, for the redaction of its secrets in an error
+        *hash<auto> req = remove oauth2_req;
         hash<auto> resp;
         try {
             resp = oauth2_future.get();
@@ -10343,6 +10395,11 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         # finished dispatching onComplete and released its ref.
         remove oauth2_operation;
         delete oauth2_notifier;
+        # the token endpoint can return the signature or a secret of the request in the content type, which an error
+        # shows; the client of the request declares the header of the signature sensitive (qore#9686)
+        auto shown_type = RestClient::RestDiagnostics::redact(
+            oauth2_rcio.getSafeDiagnostic(resp.headers."content-type", req.headers), NOTHING, NOTHING, NOTHING,
+            RestClient::RestDiagnostics::getSecretFieldValues(mime_parse_form_urlencoded_string(req.body ?? "")));
         delete oauth2_rcio;
 
         int status_code = resp.status_code.toInt();
@@ -10363,7 +10420,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 default:
                     throw "REST-PING-ERROR",
                         sprintf("cannot parse OAuth2 token response with Content-Type: %y",
-                            content_type);
+                            shown_type);
             }
             rcio.updateOAuth2Token(parsed_body);
         } else {

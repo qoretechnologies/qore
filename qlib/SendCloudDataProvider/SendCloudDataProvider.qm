@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) SendCloudRestClient >= 1.1
 %requires json
 %requires Logger >= 1.3
@@ -80,7 +80,8 @@ module SendCloudDataProvider {
         # ========== PARCEL ACTIONS ==========
 
         # List Parcels
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/parcels",
             "action": "list-parcels",
@@ -141,10 +142,10 @@ module SendCloudDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get Parcel
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/get-parcel",
             "action": "get-parcel",
@@ -157,10 +158,10 @@ module SendCloudDataProvider {
             "data_provider_info": SendCloudGetParcelDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return SendCloudGetParcelDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(SendCloudGetParcelRequestDataType::Fields),
-        });
+        };
 
         # Create Parcel
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/create-parcel",
             "action": "create-parcel",
@@ -177,10 +178,10 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudParcelCreateRequestDataType::Fields),
-        });
+        };
 
         # Update Parcel
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/update-parcel",
             "action": "update-parcel",
@@ -196,10 +197,10 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudParcelUpdateRequestDataType::Fields),
-        });
+        };
 
         # Cancel Parcel
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/cancel-parcel",
             "action": "cancel-parcel",
@@ -215,10 +216,10 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudCancelParcelRequestDataType::Fields),
-        });
+        };
 
         # Get Parcel Label
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/get-parcel-label",
             "action": "get-parcel-label",
@@ -235,10 +236,10 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudGetParcelLabelRequestDataType::Fields),
-        });
+        };
 
         # Get Parcel Documents
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/get-parcel-documents",
             "action": "get-parcel-documents",
@@ -255,12 +256,12 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudGetParcelDocumentsRequestDataType::Fields),
-        });
+        };
 
         # ========== SHIPPING METHOD ACTIONS ==========
 
         # List Shipping Methods
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/shipping-methods",
             "action": "list-shipping-methods",
@@ -318,12 +319,12 @@ module SendCloudDataProvider {
                     "type": AbstractDataProviderTypeMap."*bool",
                 },
             },
-        });
+        };
 
         # ========== SENDER ADDRESS ACTIONS ==========
 
         # List Sender Addresses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/sender-addresses",
             "action": "list-sender-addresses",
@@ -337,12 +338,12 @@ module SendCloudDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("SenderAddressList", new SendCloudSenderAddressDataType(), True);
             },
-        });
+        };
 
         # ========== USER ACTIONS ==========
 
         # List Users
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/users",
             "action": "list-users",
@@ -356,10 +357,10 @@ module SendCloudDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("UserList", new SendCloudUserDataType(), True);
             },
-        });
+        };
 
         # Get User
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/get-user",
             "action": "get-user",
@@ -373,12 +374,12 @@ module SendCloudDataProvider {
             # no `options`: SendCloudGetUserRequestDataType.Fields is empty, so
             # getActionOptionFromFields() would return NOTHING and reject the registration
             "get_output_type": AbstractDataProviderType sub () { return SendCloudGetUserDataProvider::ResponseType; },
-        });
+        };
 
         # ========== SERVICE POINT ACTIONS ==========
 
         # List Service Points
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/service-points",
             "action": "list-service-points",
@@ -434,10 +435,10 @@ module SendCloudDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Search Service Points
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/search-service-points",
             "action": "search-service-points",
@@ -454,12 +455,12 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudSearchServicePointsRequestDataType::Fields),
-        });
+        };
 
         # ========== RETURN ACTIONS ==========
 
         # List Returns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/returns",
             "action": "list-returns",
@@ -515,10 +516,10 @@ module SendCloudDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/get-return",
             "action": "get-return",
@@ -534,10 +535,10 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudGetReturnRequestDataType::Fields),
-        });
+        };
 
         # Create Return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/create-return",
             "action": "create-return",
@@ -554,10 +555,10 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudReturnCreateRequestDataType::Fields),
-        });
+        };
 
         # Update Return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/update-return",
             "action": "update-return",
@@ -572,10 +573,10 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudReturnUpdateRequestDataType::Fields),
-        });
+        };
 
         # Cancel Return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/cancel-return",
             "action": "cancel-return",
@@ -590,12 +591,12 @@ module SendCloudDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SendCloudCancelReturnRequestDataType::Fields),
-        });
+        };
 
         # ========== BRAND ACTIONS ==========
 
         # List Brands
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/brands",
             "action": "list-brands",
@@ -609,12 +610,12 @@ module SendCloudDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("BrandList", new SendCloudBrandDataType(), True);
             },
-        });
+        };
 
         # ========== TRIGGER ACTIONS (EVENTS) ==========
 
         # Parcel Status Changed Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/events/parcel-status-changed",
             "action": EVENT_PARCEL_STATUS_CHANGED,
@@ -627,10 +628,10 @@ module SendCloudDataProvider {
             "action_val": EVENT_PARCEL_STATUS_CHANGED,
             "data_provider_info": SendCloudWatchParcelStatusChangedDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SendCloudParcelDataType(); },
-        });
+        };
 
         # Return Updated Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SendCloudDataProvider::AppName,
             "path": "/events/return-updated",
             "action": EVENT_RETURN_UPDATED,
@@ -643,7 +644,8 @@ module SendCloudDataProvider {
             "action_val": EVENT_RETURN_UPDATED,
             "data_provider_info": SendCloudWatchReturnUpdatedDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new SendCloudReturnDataType(); },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

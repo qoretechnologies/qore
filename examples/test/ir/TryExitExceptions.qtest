@@ -1,0 +1,234 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT exception handling and debugger IR
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class TryExitExceptionsTest
+
+#! Check the handler reached when the last statement of a try releases an object (#9735).
+class TryExitExceptionsTest inherits QUnit::Test {
+    private {
+        string qore_bin = executablePath(TestInterpreter::qore_interpreter());
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        TmpDir tmp("qore-try-exit-");
+        string probe = tmp.path + "/probe.q";
+        # Each body ends a try. A second catch at the call site records an exception that escaped.
+        const Cases = {
+            "catch": "try { cb(); } catch (hash<ExceptionInfo> ex) {}",
+            "mutex": "try { throw \"X\", \"d\", locked_mutex(); } catch (hash<ExceptionInfo> ex) {}",
+            "rwlock": "try { throw \"X\", \"d\", locked_rwlock(); } catch (hash<ExceptionInfo> ex) {}",
+            "gate": "try { throw \"X\", \"d\", locked_gate(); } catch (hash<ExceptionInfo> ex) {}",
+            "bare": "try { cb(); } catch () {}",
+            "tail": "try { cb(); } catch (hash<ExceptionInfo> ex) {} printf(\"tail \");",
+            "local": "D d();",
+            "block": "if (True) { D d(); }",
+            "foreach": "foreach D d in ((new D(),)) { }",
+            "context": "context ({\"x\": (new D(),)}) { }",
+            "exit": "on_exit { throw \"EXIT\"; }",
+            "success": "on_success { throw \"SUCCESS\"; }",
+            "finally": "on_error { printf(\"error \"); } on_exit { throw \"EXIT\"; }",
+            "nested": "try { try { cb(); } catch (hash<ExceptionInfo> ex) {} } catch (hash<ExceptionInfo> inner) { printf(\"inner=%s \", inner.err); }",
+            "return": "try { cb(); } catch (hash<ExceptionInfo> ex) { return; }",
+            "break": "while (True) { try { cb(); } catch (hash<ExceptionInfo> ex) { break; } }",
+            "continue": "for (int i = 0; i < 1; ++i) { try { cb(); } catch (hash<ExceptionInfo> ex) { continue; } }",
+            "catch_local": "try { cb(); } catch (hash<ExceptionInfo> ex) { D d(); }",
+            "catch_exit": "try { cb(); } catch (hash<ExceptionInfo> ex) { on_exit { printf(\"exit \"); } }",
+            "catch_success": "try { cb(); } catch (hash<ExceptionInfo> ex) { on_success { printf(\"success \"); } }",
+            "catch_assert": "try { cb(); } catch (hash<ExceptionInfo> ex) { @assert(False); }",
+            "catch_call": "try { cb(); } catch (hash<ExceptionInfo> ex) { raise_call(); }",
+            "catch_operator": "try { cb(); } catch (hash<ExceptionInfo> ex) { printf(\"%d\", 3 / zero()); }",
+            "catch_return_expr": "try { cb(); } catch (hash<ExceptionInfo> ex) { return raise_call(); }",
+            "catch_nested_throw": "try { cb(); } catch (hash<ExceptionInfo> ex) { try { raise_call(); } catch (hash<ExceptionInfo> inner) { throw \"INNER\"; } }",
+            "catch_handler": "try { cb(); } catch (hash<ExceptionInfo> ex) { on_exit { throw \"EXIT\"; } }",
+            "catch_success_raise": "try { cb(); } catch (hash<ExceptionInfo> ex) { on_success { raise_call(); } }",
+            "catch_error_raise": "try { cb(); } catch (hash<ExceptionInfo> ex) { on_error { throw \"SECOND\"; } throw \"PRIMARY\"; }",
+            "catch_context_init": "try { cb(); } catch (hash<ExceptionInfo> ex) { context (raise_call()) { } }",
+            "catch_context_body": "try { cb(); } catch (hash<ExceptionInfo> ex) { context ({\"x\": (1,)}) { raise_call(); } }",
+            "catch_throw_expr": "try { cb(); } catch (hash<ExceptionInfo> ex) { throw \"NEW\", raise_call(); }",
+            "catch_rethrow_args": "try { cb(); } catch (hash<ExceptionInfo> ex) { rethrow \"NEW\", \"desc\"; }",
+            "catch_assert_expr": "try { cb(); } catch (hash<ExceptionInfo> ex) { @assert(raise_call()); }",
+            "catch_throw": "try { cb(); } catch (hash<ExceptionInfo> ex) { throw \"OTHER\"; }",
+            "catch_rethrow": "try { cb(); } catch (hash<ExceptionInfo> ex) { rethrow; }",
+            "outer_local": "D d(); try { cb(); } catch (hash<ExceptionInfo> ex) {}",
+            "outer_exit": "on_exit { printf(\"exit \"); } try { cb(); } catch (hash<ExceptionInfo> ex) {}",
+            "outer_error": "on_error { printf(\"error \"); } try { cb(); } catch (hash<ExceptionInfo> ex) {}",
+            "outer_success": "on_success { printf(\"success \"); } try { cb(); } catch (hash<ExceptionInfo> ex) {}",
+            "catch_break": "while (True) { try { try { cb(); } catch (hash<ExceptionInfo> ex) { break; } } catch (hash<ExceptionInfo> inner) { printf(\"inner=%s \",inner.err); break; } }",
+            "local_return": "D d(); return;",
+            "local_break": "while (True) { D d(); break; }",
+            "catch_return_val": "try { cb(); } catch (hash<ExceptionInfo> ex) { return 1; }",
+            "context_break": "context ({\"x\": (new D(),)}) { break; }",
+            "context_return": "context ({\"x\": (new D(),)}) { return; }",
+            "foreach_return": "foreach D d in ((new D(),)) { return; }",
+        };
+        *string ast_out;
+        const Debugger = "
+class StepDebugger inherits DebugProgram {
+    public { int steps = 0; }
+    onAttach(ProgramControl pgm, reference rs, reference rts) { rs = DebugStep; }
+    onDetach(ProgramControl pgm, reference rs, reference rts) { rs = DebugDetach; }
+    onStep(ProgramControl pgm, int blk, *int sid, *int bid, reference flow, reference rs, reference rts) {
+        rs = DebugStep;
+        if (sid) {
+            ++steps;
+        }
+    }
+    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) { rs = DebugStep; }
+    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+    onException(ProgramControl pgm, int sid, hash<auto> ex, reference dismiss, reference rs, reference rts) {}
+    onExit(ProgramControl pgm, int sid, reference rv, reference rs, reference rts) {}
+}
+StepDebugger dbg();
+ProgramControl pc = ProgramControl::getProgram();
+Counter done(1);
+background sub () {
+    on_exit done.dec();
+    if (ARGV[0] == \"debug\") {
+        dbg.addProgram(pc);
+    }
+    on_exit if (ARGV[0] == \"debug\") {
+        dbg.removeProgram(pc);
+    }
+";
+    }
+
+    constructor() : Test("try exit exceptions", "1.0", \ARGV) {
+        addTestCase("AST selects the expected handlers", \astReference());
+        addTestCase("compiled modes match AST", \sourceModes());
+        addTestCase("qcc executables match AST", \compiled());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        string code = "%modern\n%allow-debugger\n"
+            + "class D { destructor() { throw \"DTOR\", \"raised\"; } }\n"
+            + "int sub zero() { return 0; }\n"
+            + "auto sub raise_call() { throw \"CALL\"; }\n"
+            + "auto sub locked_mutex() { Mutex m(); m.lock(); return m; }\n"
+            + "auto sub locked_rwlock() { RWLock m(); m.writeLock(); return m; }\n"
+            + "auto sub locked_gate() { Gate m(); m.enter(); return m; }\n"
+            + "sub cb() { throw \"CB\", \"x\", new D(); }\n";
+        string calls;
+        foreach string name in (keys Cases) {
+            code += ((name == "catch_return_val" || name == "catch_return_expr") ? "*int " : "") + "sub f_" + name + "() {\n"
+                + "    try { " + Cases{name} + " }\n"
+                + "    catch (hash<ExceptionInfo> outer) { printf(\"caught=%s \", outer.err); }\n"
+                + "    printf(\"after \");\n}\n";
+            calls += "    printf(\"" + name + " \");\n"
+                + "    try { f_" + name + "(); }\n"
+                + "    catch (hash<ExceptionInfo> caller) { printf(\"escaped=%s \", caller.err); }\n"
+                + "    printf(\"\\n\");\n";
+        }
+        File f();
+        f.open2(probe, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(code + Debugger + calls + "}();\ndone.waitForZero();\n"
+            + "if (ARGV[0] == \"debug\" && !dbg.steps) { throw \"NO-STEPS\"; }\n");
+        f.close();
+    }
+
+    astReference() {
+        # Most bodies throw only when D is released. These also log handler order or a competing exception.
+        hash<string, string> special = {
+            "mutex": "caught=LOCK-ERROR after",
+            "rwlock": "caught=LOCK-ERROR after",
+            "gate": "caught=LOCK-ERROR after",
+            "exit": "caught=EXIT after",
+            "success": "caught=SUCCESS after",
+            "finally": "error caught=EXIT after",
+            "nested": "inner=DTOR after",
+            "catch_exit": "exit caught=DTOR after",
+            "catch_success": "success caught=DTOR after",
+            "catch_assert": "caught=ASSERTION-ERROR after",
+            "catch_call": "caught=CALL after",
+            "catch_operator": "caught=DIVISION-BY-ZERO after",
+            "catch_return_expr": "caught=CALL after",
+            "catch_nested_throw": "caught=INNER after",
+            "catch_handler": "caught=EXIT after",
+            "catch_success_raise": "caught=CALL after",
+            "catch_error_raise": "caught=PRIMARY after",
+            "catch_context_init": "caught=CALL after",
+            "catch_context_body": "caught=CALL after",
+            "catch_throw_expr": "caught=CALL after",
+            "catch_rethrow_args": "caught=NEW escaped=DTOR",
+            "catch_assert_expr": "caught=CALL after",
+            "catch_throw": "caught=OTHER after",
+            "catch_rethrow": "caught=CB escaped=DTOR",
+            "outer_exit": "exit caught=DTOR after",
+            "outer_error": "error caught=DTOR after",
+            "catch_break": "inner=DTOR after",
+        };
+        string expected;
+        foreach string name in (keys Cases) {
+            expected += name + " " + (special{name} ?? "caught=DTOR after") + " \n";
+        }
+        assertEq(expected, getAst());
+    }
+
+    sourceModes() {
+        string expected = getAst();
+        assertEq(expected, run((qore_bin, "-b", "--enable-debug", "--exec-mode=ir", probe, "debug")), "debugger");
+        foreach string mode in ("ir", "jit") {
+            assertEq(expected, run(("QORE_JIT_SYNC_COMPILE=1", qore_bin, "-b", "--enable-debug", "--exec-mode=" + mode,
+                probe)), mode);
+        }
+        assertEq(expected, run(("QORE_JIT_SYNC_COMPILE=1", "QORE_IR_THRESHOLD=1", "QORE_JIT_THRESHOLD=1", qore_bin,
+            "-b", "--enable-debug", "--exec-mode=tiered", probe)), "tiered");
+    }
+
+    compiled() {
+        string expected = getAst();
+        foreach string level in ("-O0", "-O3") {
+            TmpDir dir("qore-try-exit-exe-");
+            string exe = dir.path + "/probe";
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
+            run((qcc_bin, level, "-g", "--parse-option=enable-debug", "-o", exe, probe));
+            assertEq(expected, run((exe, "-b", "--enable-debug")), "qcc " + level);
+            assertEq(expected, run((exe, "-b", "--enable-debug", "debug")), "debugger " + level);
+        }
+    }
+
+    private string getAst() {
+        if (!exists ast_out) {
+            ast_out = run((qore_bin, "-b", "--enable-debug", "--exec-mode=ast", probe));
+        }
+        return ast_out;
+    }
+
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+
+    private static string executablePath(string name) {
+        if (name.regex("/")) {
+            return realpath(name);
+        }
+        foreach string directory in (split(":", ENV.PATH ?? "")) {
+            string path = (directory ? directory : ".") + "/" + name;
+            if (is_executable(path)) {
+                return realpath(path);
+            }
+        }
+        throw "TEST-SETUP-ERROR", "cannot locate Qore executable " + name;
+    }
+
+    #! runs a command; one that runs qore with an execution mode runs through ExecModeHarness
+    private string run(list<string> args) {
+        string command = "env LD_LIBRARY_PATH=" + quote(lib_dir) + " QORE_LIBDIR=" + quote(lib_dir) + " "
+            + (map quote($1), args).join(" ");
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        if (r.mode) {
+            ExecModeHarness::check_native(r);
+        }
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+}

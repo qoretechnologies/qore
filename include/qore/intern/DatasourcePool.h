@@ -339,6 +339,9 @@ protected:
     //! the name of the connection that the pool was created for, set once (qore#7016)
     QoreDsConnectionName connection_name;
 
+    //! the pool in the failed commits of the threads, which its connections share (qore#9799)
+    const qore_ds_identity_t identity = std::make_shared<const char>('\0');
+
     bool valid;
     //! true once the mutation context of the configuration is shared with the connections of the pool, with the pool
     //! lock held (getOrCreateMutationContext()); the registration walk creates the context without sharing it

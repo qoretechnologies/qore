@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A ProtobufSchema definition with a value of the wrong type is refused with the location of the value (qore#9697).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires protobuf
+
+%exec-class ProtobufSchemaDefinitionTypesTest
+
+class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
+    public {
+        #! values that are neither a hash nor a list
+        const Scalars = {
+            "string": "a string that is not stored inline",
+            "short string": "abc",
+            "int": 1,
+            "float": 1.5,
+            "number": 1.5n,
+            "bool": True,
+            "date": 2026-12-22,
+            "binary": <0102>,
+        };
+        const Field = {"name": "a", "type": "int32", "number": 1};
+    }
+
+    constructor() : QUnit::Test("ProtobufSchema definition types", "1.0", \ARGV) {
+        addTestCase("hashes", \testHashes());
+        addTestCase("lists", \testLists());
+        addTestCase("descriptors", \testDescriptors());
+        addTestCase("missing values", \testMissing());
+        addTestCase("valid definition", \testValid());
+        addTestCase("nesting", \testNesting());
+        addTestCase("one exception", \testOneException());
+        set_return_value(main());
+    }
+
+    #! returns a pattern that matches only the text: assertThrows() takes a regular expression
+    static string exact(string s) {
+        foreach string c in ("\\", "(", ")", "[", "]", "{", "}", ".", "*", "+", "?", "^", "$", "|") {
+            s = replace(s, c, "\\" + c);
+        }
+        return "^" + s + "$";
+    }
+
+    #! returns the definition of a message with the given number of message levels
+    static hash<auto> nested(int levels, hash<auto> innermost = {}) {
+        hash<auto> msg = innermost;
+        while (--levels > 0) {
+            msg = {"nested_messages": {"N": msg}};
+        }
+        return {"messages": {"M": msg}};
+    }
+
+    testNesting() {
+        # protobuf 3.21 accepts 31 levels; at least 10 must work with every version
+        ProtobufSchema s(nested(10));
+        assertEq("M" + strmul(".N", 9), s.messageSchema("M" + strmul(".N", 9)).name);
+        # the error gives the whole location also in a deep message
+        string path = "messages.M" + strmul(".nested_messages.N", 31) + ".fields";
+        assertThrows("PROTOBUF-SCHEMA-ERROR", exact(sprintf("'%s' must be a list; got type 'integer' instead", path)),
+            sub () { ProtobufSchema s1(nested(32, {"fields": 1})); });
+        # without a limit, a deep definition exhausted the stack, and the locations needed memory in proportion to the
+        # square of the depth
+        string desc = "message 'messages.M" + strmul(".nested_messages.N", 32) + "' is nested more than 32 levels deep";
+        try {
+            ProtobufSchema s1(nested(32));
+        } catch (hash<ExceptionInfo> ex) {
+            # protobuf can refuse fewer levels
+            assertNeq(desc, ex.desc, "32 levels");
+        }
+        foreach int levels in (33, 8000, 60000) {
+            hash<auto> def = nested(levels);
+            assertThrows("PROTOBUF-SCHEMA-ERROR", exact(desc),
+                sub () { ProtobufSchema s1(def); }, NOTHING, sprintf("%d levels", levels));
+        }
+    }
+
+    testOneException() {
+        # the first value of the wrong type ends the constructor
+        try {
+            ProtobufSchema s({"enums": {"A": 1, "B": 2}});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("'enums.A' must be a hash; got type 'integer' instead", ex.desc);
+            assertEq(NOTHING, ex.next);
+        }
+    }
+
+    #! asserts that the definition made with each value of the wrong type is refused with the location
+    assertRefused(string path, string type, code<hash<auto>(auto)> make) {
+        hash<auto> values = Scalars + (type == "hash" ? {"list": (1, 2)} : {"hash": {"x": 1}});
+        foreach hash<auto> i in (values.pairIterator()) {
+            hash<auto> def = make(i.value);
+            string desc = sprintf("'%s' must be a %s; got type '%s' instead", path, type, i.value.fullType());
+            assertThrows("PROTOBUF-SCHEMA-ERROR", exact(desc), sub () { ProtobufSchema s(def); }, NOTHING,
+                sprintf("%s: %s", path, i.key));
+        }
+    }
+
+    testHashes() {
+        assertRefused("messages", "hash", hash<auto> sub (auto v) { return {"messages": v}; });
+        assertRefused("messages.M", "hash", hash<auto> sub (auto v) { return {"messages": {"M": v}}; });
+        assertRefused("messages.M.fields[1]", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"fields": (Field, v)}}}; });
+        assertRefused("messages.M.fields[0].options", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"fields": (Field + {"options": v},)}}}; });
+        assertRefused("messages.M.oneofs", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"oneofs": v}}}; });
+        assertRefused("messages.M.oneofs.o", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"oneofs": {"o": v}}}}; });
+        assertRefused("messages.M.oneofs.o.fields[1]", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"oneofs": {"o": {"fields": (Field, v)}}}}}; });
+        # the type of a field is looked up in the enums of the message before the enums are processed
+        assertRefused("messages.M.enums", "hash", hash<auto> sub (auto v) {
+            return {"messages": {"M": {"fields": ({"name": "e", "type": "E", "number": 1},), "enums": v}}};
+        });
+        assertRefused("messages.M.enums.E", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"enums": {"E": v}}}}; });
+        assertRefused("messages.M.enums.E.values", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"enums": {"E": {"values": v}}}}}; });
+        assertRefused("messages.M.nested_messages", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"nested_messages": v}}}; });
+        assertRefused("messages.M.nested_messages.N", "hash",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"nested_messages": {"N": v}}}}; });
+        assertRefused("enums", "hash", hash<auto> sub (auto v) { return {"enums": v}; });
+        assertRefused("enums.E", "hash", hash<auto> sub (auto v) { return {"enums": {"E": v}}; });
+        assertRefused("enums.E.values", "hash", hash<auto> sub (auto v) { return {"enums": {"E": {"values": v}}}; });
+        assertRefused("services", "hash", hash<auto> sub (auto v) { return {"services": v}; });
+        assertRefused("services.S", "hash", hash<auto> sub (auto v) { return {"services": {"S": v}}; });
+        assertRefused("services.S.methods[0]", "hash",
+            hash<auto> sub (auto v) { return {"services": {"S": {"methods": (v,)}}}; });
+    }
+
+    testLists() {
+        assertRefused("messages.M.fields", "list",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"fields": v}}}; });
+        assertRefused("messages.M.nested_messages.N.fields", "list",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"nested_messages": {"N": {"fields": v}}}}}; });
+        assertRefused("messages.M.oneofs.o.fields", "list",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"oneofs": {"o": {"fields": v}}}}}; });
+        assertRefused("services.S.methods", "list",
+            hash<auto> sub (auto v) { return {"services": {"S": {"methods": v}}}; });
+    }
+
+    testDescriptors() {
+        # the declared type of the parameter refuses other elements before the module gets the list
+        list<auto> args = ("abc",);
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { create_object_args("ProtobufSchema", (args,)); });
+        ProtobufSchema schema({"messages": {"M": {"fields": (Field,)}}});
+        ProtobufSchema copy(schema.serializeFileDescriptors());
+        assertEq({"a": 7}, copy.decode("M", schema.encode("M", {"a": 7})));
+    }
+
+    testMissing() {
+        # a definition without a value is an empty one, but a field needs its definition
+        foreach auto v in (NOTHING, NULL) {
+            ProtobufSchema schema({"messages": {"M": v}, "enums": v, "services": {"S": v}});
+            assertEq(("M",), schema.messageTypes(), v.fullType());
+            assertEq({}, schema.decode("M", schema.encode("M", {})), v.fullType());
+            schema = new ProtobufSchema({"messages": {"M": {"fields": v, "oneofs": v, "enums": v,
+                "nested_messages": {"N": v}}}, "services": v});
+            assertEq({}, schema.decode("M", schema.encode("M", {})), v.fullType());
+            assertThrows("PROTOBUF-SCHEMA-ERROR", exact("field definition at index 0 must be a hash"),
+                sub () { ProtobufSchema s({"messages": {"M": {"fields": (v,)}}}); }, NOTHING, v.fullType());
+        }
+    }
+
+    testValid() {
+        ProtobufSchema schema({
+            "package": "p",
+            "enums": {"Top": {"values": {"T0": 0, "T1": 1}}},
+            "messages": {
+                "M": {
+                    "fields": (
+                        {"name": "e", "type": "E", "number": 1},
+                        {"name": "n", "type": "N", "number": 2},
+                        {"name": "r", "type": "int32", "number": 3, "label": "repeated", "options": {"packed": True}},
+                    ),
+                    "enums": {"E": {"values": {"ZERO": 0, "ONE": 1}}},
+                    "oneofs": {"o": {"fields": ({"name": "s", "type": "string", "number": 4},)}},
+                    "nested_messages": {"N": {"fields": (Field,)}},
+                },
+            },
+            "services": {"S": {"methods": ({"name": "Call", "input_type": "M", "output_type": "M"},)}},
+        });
+        hash<auto> msg = {"e": 1, "n": {"a": 5}, "r": (1, 2), "s": "x"};
+        assertEq(msg, schema.decode("p.M", schema.encode("p.M", msg)));
+        assertEq(1, schema.services().size());
+    }
+}

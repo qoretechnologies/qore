@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) TavilyRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -82,7 +82,8 @@ module TavilyDataProvider {
             "groups": (DataProvider::AppGroup::AiLlm, DataProvider::AppGroup::WebAutomation,),
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": TavilyDataProvider::AppName,
             "path": "/search",
             "action": "search",
@@ -119,9 +120,9 @@ module TavilyDataProvider {
                 )
             ),
             "output_type": TavilySearchDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TavilyDataProvider::AppName,
             "path": "/extract",
             "action": "extract",
@@ -153,9 +154,9 @@ module TavilyDataProvider {
                 )
             ),
             "output_type": TavilyExtractDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TavilyDataProvider::AppName,
             "path": "/crawl",
             "action": "crawl",
@@ -188,9 +189,9 @@ module TavilyDataProvider {
                 )
             ),
             "output_type": TavilyCrawlDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TavilyDataProvider::AppName,
             "path": "/map",
             "action": "map",
@@ -220,9 +221,9 @@ module TavilyDataProvider {
                 )
             ),
             "output_type": TavilyMapDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TavilyDataProvider::AppName,
             "path": "/research",
             "action": "research",
@@ -252,9 +253,9 @@ module TavilyDataProvider {
                 TavilyResearchRequestDataType::Fields - ("input", "model", "output_length",)
             ),
             "output_type": TavilyResearchDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TavilyDataProvider::AppName,
             "path": "/get-research",
             "action": "get-research",
@@ -274,9 +275,9 @@ module TavilyDataProvider {
                 }
             ),
             "output_type": TavilyGetResearchDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TavilyDataProvider::AppName,
             "path": "/usage",
             "action": "usage",
@@ -294,9 +295,9 @@ module TavilyDataProvider {
                 TavilyUsageRequestDataType::Fields
             ),
             "output_type": TavilyUsageDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": TavilyDataProvider::AppName,
             "path": "/logs",
             "action": "logs",
@@ -319,7 +320,8 @@ module TavilyDataProvider {
                 TavilyLogsRequestDataType::Fields - ("limit", "endpoints",)
             ),
             "output_type": TavilyLogsDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

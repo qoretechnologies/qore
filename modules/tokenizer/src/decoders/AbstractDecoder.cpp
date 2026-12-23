@@ -33,7 +33,7 @@ std::string AbstractDecoder::decode(std::vector<std::string> tokens) const {
 }
 
 std::unique_ptr<AbstractDecoder> AbstractDecoder::fromConfig(
-        const QoreHashNode* config, ExceptionSink* xsink) {
+        const QoreHashNode* config, ExceptionSink* xsink, unsigned depth) {
     if (!config) {
         xsink->raiseException("TOKENIZER-DECODER-ERROR", "decoder config is null");
         return nullptr;
@@ -81,7 +81,7 @@ std::unique_ptr<AbstractDecoder> AbstractDecoder::fromConfig(
     } else if (type == "Replace") {
         return std::make_unique<ReplaceDecoder>(config, xsink);
     } else if (type == "Sequence") {
-        return std::make_unique<SequenceDecoder>(config, xsink);
+        return std::make_unique<SequenceDecoder>(config, xsink, depth);
     } else {
         xsink->raiseException("TOKENIZER-DECODER-ERROR",
             "unknown decoder type '%s'", type.c_str());

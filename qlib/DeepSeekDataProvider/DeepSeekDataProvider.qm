@@ -69,40 +69,42 @@ module DeepSeekDataProvider {
             "groups": (DataProvider::AppGroup::AiLlm,),
         });
 
-        # register chat-completion action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
-            "app": DeepSeekDataProvider::AppName,
-            "path": "/chat-completion",
-            "action": "chat-completion",
-            "billing": <DataProviderBillingInfo>{"unit": "token"},
-            "display_name": "Chat completion",
-            "short_desc": "Generate a chat completion from a DeepSeek model",
-            "desc": "Generate answers, analyze images, or call functions from a conversation history.\n\n"
-                "Use `thinking` to control reasoning and `response_format` for JSON output. "
-                "For JSON mode, also instruct the model to produce JSON. "
-                "Prefix messages and strict tools automatically use the beta endpoint.",
-            "action_code": DPAT_API,
-            "mutates_state": False,
-            "groups": ("Chat",),
-            "options": DataProviderActionCatalog::getActionOptionFromFields(
-                DeepSeekChatCompletionRequestDataType::Fields{"messages", "model",}, {
-                    "preselected": True,
-                    "required": True,
-                }
-            ) + DataProviderActionCatalog::getActionOptionFromFields(
-                DeepSeekChatCompletionRequestDataType::Fields{
-                    "temperature", "max_tokens",
-                }, {
-                    "preselected": True,
-                }
-            ) + DataProviderActionCatalog::getActionOptionFromFields(
-                DeepSeekChatCompletionRequestDataType::Fields - (
-                    "messages", "model", "temperature", "max_tokens", "stream",
-                )
-            ),
-            "output_type": DeepSeekChatCompletionDataProvider::ResponseType,
-        });
-        DeepSeekActions::registerActions();
+        # register chat-completion and REST actions in one batch
+        list<hash<DataProviderActionInfo>> batch = (
+            <DataProviderActionInfo>{
+                "app": DeepSeekDataProvider::AppName,
+                "path": "/chat-completion",
+                "action": "chat-completion",
+                "billing": <DataProviderBillingInfo>{"unit": "token"},
+                "display_name": "Chat completion",
+                "short_desc": "Generate a chat completion from a DeepSeek model",
+                "desc": "Generate answers, analyze images, or call functions from a conversation history.\n\n"
+                    "Use `thinking` to control reasoning and `response_format` for JSON output. "
+                    "For JSON mode, also instruct the model to produce JSON. "
+                    "Prefix messages and strict tools automatically use the beta endpoint.",
+                "action_code": DPAT_API,
+                "mutates_state": False,
+                "groups": ("Chat",),
+                "options": DataProviderActionCatalog::getActionOptionFromFields(
+                    DeepSeekChatCompletionRequestDataType::Fields{"messages", "model",}, {
+                        "preselected": True,
+                        "required": True,
+                    }
+                ) + DataProviderActionCatalog::getActionOptionFromFields(
+                    DeepSeekChatCompletionRequestDataType::Fields{
+                        "temperature", "max_tokens",
+                    }, {
+                        "preselected": True,
+                    }
+                ) + DataProviderActionCatalog::getActionOptionFromFields(
+                    DeepSeekChatCompletionRequestDataType::Fields - (
+                        "messages", "model", "temperature", "max_tokens", "stream",
+                    )
+                ),
+                "output_type": DeepSeekChatCompletionDataProvider::ResponseType,
+            },
+        ) + DeepSeekActions::getActionInfoList();
+        DataProviderActionCatalog::registerActions(batch);
     };
 }
 

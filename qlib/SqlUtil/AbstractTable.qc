@@ -2140,7 +2140,7 @@ list<auto> changes = source_table.getAlignSql(target);
         }
 
         # add current table to cache
-        opt.table_cache.add(name, self);
+        opt.table_cache.addTemplate(name, self);
 
         list<string> drv = getDriverOptionKeys();
 
@@ -3848,7 +3848,7 @@ printf("%s;\n", sql);
     }
 
     private Columns getReferencedTableColumnsUnlocked(string table, *Tables cache, string err = "FOREIGN-CONSTRAINT-ERROR") {
-        if (table == name) {
+        if (isForeignConstraintTarget(table, cache)) {
             getColumnsUnlocked();
             return columns;
         }
@@ -9334,6 +9334,65 @@ string sql = table.getSelectSql(sh, \args);
         @since %SqlUtil 3.11.0
     */
     private *string getOwnTableSchemaName() {
+    }
+
+    #! Returns @ref True if a foreign constraint of a table on this connection that names its target so references this table
+    /** A name with a schema is this table's name only with its schema, and a name without one only if the table is in
+        the schema in which the connection finds such a name: a table \c "s.t" is not the target \c "t" of a foreign
+        constraint, unless \c "s" is the default schema (qore#9725).  This needs a driver that knows the default schema
+        (PostgreSQL and Oracle); with any other driver a name without a schema is this table's name whatever its schema,
+        as MySQL gives the targets of foreign constraints without their schemas, and SQL Server those in the schema of
+        the constraint's table.
+
+        @param table the name of the target table of a foreign constraint
+        @param cache a table cache of the connection from which a value of the connection is taken that is needed for
+        the check, so that it is read once for all the tables of the cache
+        @param ignore_case @ref True to accept a name that differs only in case from this table's; ignored by a driver
+        that always compares the names as the database does (PostgreSQL)
+
+        @return @ref True if \a table is this table
+
+        @since %SqlUtil 3.23.0
+    */
+    bool isForeignConstraintTarget(string table, *Tables cache, bool ignore_case = False) {
+        return isForeignConstraintTargetImpl(table, cache, ignore_case);
+    }
+
+    #! Returns @ref True if the given name of the target of a foreign constraint is this table; see isForeignConstraintTarget()
+    /** The default implementation compares the names, with the schemas that getOwnTableSchemaName() and
+        getDefaultTableSchemaName() return, whose case is ignored
+
+        @param table the name of the target table of a foreign constraint
+        @param cache a table cache of the connection from which values of the connection can be taken
+        @param ignore_case @ref True to accept a name that differs only in case from this table's
+
+        @return @ref True if \a table is this table
+
+        @since %SqlUtil 3.23.0
+    */
+    private bool isForeignConstraintTargetImpl(string table, *Tables cache, bool ignore_case) {
+        string own = ignore_case ? name.lwr() : name;
+        *string schema = getOwnTableSchemaName();
+        if ((ignore_case ? table.lwr() : table) == own) {
+            *string default_schema = exists schema ? getDefaultTableSchemaName() : NOTHING;
+            return !exists default_schema || default_schema.lwr() == schema.lwr();
+        }
+        if (!exists schema) {
+            return False;
+        }
+        *list<*string> l = (table =~ x/^(\w+)\.(.+)$/);
+        return l && (ignore_case ? l[1].lwr() : l[1]) == own && l[0].lwr() == schema.lwr();
+    }
+
+    #! Returns the name of the schema in which the connection finds a table whose name is given without a schema, if any
+    /** The default implementation returns @ref nothing: a name without a schema is then this table's name whatever its
+        schema (see isForeignConstraintTarget())
+
+        @return the name of the default schema of the connection, or @ref nothing if it is not known
+
+        @since %SqlUtil 3.23.0
+    */
+    private *string getDefaultTableSchemaName() {
     }
 
     private ensureColumnsForDpql() {
@@ -15703,7 +15762,7 @@ list<auto> l = table.getAlignSql(table2);
                 if (!foreignConstraints.hasKey(c.getName())) {
                     # add constraint to table, after the table that it references is aligned in a schema alignment
                     if (!opt.foreign_constraint_alignment
-                        || !opt.foreign_constraint_alignment.deferAdd(name, getSqlName(), c)) {
+                        || !opt.foreign_constraint_alignment.deferAdd(self, getSqlName(), c)) {
                         l += AbstractDatabase::doCallback(opt, c.getCreateSql(getSqlName(), opt),
                             AbstractDatabase::AC_Add, "foreign constraint", c.getName(), name);
                     }
@@ -15714,7 +15773,7 @@ list<auto> l = table.getAlignSql(table2);
                     # add new constraint to table, after the table that it references is aligned in a schema
                     # alignment
                     if (!opt.foreign_constraint_alignment
-                        || !opt.foreign_constraint_alignment.deferAdd(name, getSqlName(), c)) {
+                        || !opt.foreign_constraint_alignment.deferAdd(self, getSqlName(), c)) {
                         l += AbstractDatabase::doCallback(opt, c.getCreateSql(getSqlName(), opt),
                             AbstractDatabase::AC_Add, "foreign constraint", c.getName(), name);
                     }
@@ -15945,14 +16004,14 @@ list<auto> l = table.getAlignSql(table2);
         # the table's own foreign constraints that reference the key or index: its alignment adds them again
         if (foreignConstraints) {
             list<string> names = map $1.getName(), foreignConstraints.iterator(),
-                SchemaForeignConstraintAlignment::references($1, name, columns);
+                SchemaForeignConstraintAlignment::references($1, self, columns);
             foreach string fk_name in (names) {
                 l += AbstractDatabase::doCallback(opt, foreignConstraints{fk_name}.getDropSql(getSqlName()),
                     AbstractDatabase::AC_Drop, "foreign constraint", fk_name, name);
                 foreignConstraints.take(fk_name);
             }
         }
-        l += fka.getDropReferencingSql(name, columns, opt);
+        l += fka.getDropReferencingSql(self, columns, opt);
         return l;
     }
 
@@ -17190,7 +17249,7 @@ on_exit printf("SQL> %s\n", sql);
         list<auto> l = ();
         foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
             # in a schema alignment, a foreign constraint is added after the table that it references is aligned
-            if (opt.foreign_constraint_alignment && opt.foreign_constraint_alignment.deferAdd(name, name, fk)) {
+            if (opt.foreign_constraint_alignment && opt.foreign_constraint_alignment.deferAdd(self, name, fk)) {
                 continue;
             }
             l += AbstractDatabase::doCallback(opt, fk.getCreateSql(getSqlTableName(), opt), AbstractDatabase::AC_Add,

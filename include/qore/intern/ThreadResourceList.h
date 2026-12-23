@@ -53,6 +53,26 @@ private:
     trset_t trset;
     crmap_t crmap;
 
+    //! The resources that a purge has taken out of the list and not cleaned up yet
+    /** A purge releases the resources that the list had when it started; those that their cleanup sets meanwhile stay
+        in the list for the next purge.  The resources taken out are still the list's: set(), check() and remove() find
+        them.  A purge that the cleanup runs (a Program deleted in a cleanup routine, for example) has a snapshot of
+        its own, linked to that of the purge that runs it, and takes the resources that it purges out of that one too.
+    */
+    struct PurgeSnapshot {
+        trset_t trset;
+        crmap_t crmap;
+        PurgeSnapshot* prev;
+    };
+
+    //! the snapshot of the innermost purge that runs, or nullptr
+    PurgeSnapshot* snapshot = nullptr;
+
+    //! Returns the snapshot that holds \a atr, or nullptr
+    DLLLOCAL PurgeSnapshot* findSnapshot(AbstractThreadResource* atr) const;
+    //! Returns the snapshot that holds \a rcr, or nullptr
+    DLLLOCAL PurgeSnapshot* findSnapshot(const ResolvedCallReferenceNode* rcr) const;
+
 public:
     ThreadResourceList* prev;
 
@@ -62,26 +82,40 @@ public:
     DLLLOCAL ~ThreadResourceList() {
         assert(trset.empty());
         assert(crmap.empty());
+        assert(!snapshot);
     }
 
     DLLLOCAL void set(AbstractThreadResource* atr);
     DLLLOCAL void set(const ResolvedCallReferenceNode* rcr, const QoreValue arg);
 
     DLLLOCAL bool check(AbstractThreadResource* atr) const;
+    DLLLOCAL bool check(const ResolvedCallReferenceNode* rcr) const;
 
     // returns 0 if removed, -1 if not found
     DLLLOCAL int remove(AbstractThreadResource* atr);
     // returns 0 if removed, -1 if not found
     DLLLOCAL int remove(const ResolvedCallReferenceNode* rcr, ExceptionSink* xsink);
 
-    DLLLOCAL void purge(ExceptionSink* xsink);
+    //! Purges all the resources of the list; see below
+    DLLLOCAL bool purge(ExceptionSink* xsink);
 
-    // purge thread resources tied to a particular Program (that's being destroyed)
-    // returns: -1 if there are still thread resources left, 0 = all thread resources purged
-    DLLLOCAL void purge(const QoreProgram* pgm, ExceptionSink* xsink);
+    //! Purges the resources of the list, or those of \a pgm (a Program that is deleted)
+    /** Cleans up the resources that the list holds when it is called, including those that the purges that run it have
+        not cleaned up yet; those that their cleanup sets stay in the list (see PurgeSnapshot), so that the caller must
+        purge until there is nothing left.
 
+        @return true if there was a resource to clean up, false if not (no code was run then)
+    */
+    DLLLOCAL bool purge(const QoreProgram* pgm, ExceptionSink* xsink);
+
+    //! Returns true if the list holds no resource of either kind, apart from those that a running purge has taken
     DLLLOCAL bool empty() const {
-        return trset.empty();
+        return trset.empty() && crmap.empty();
+    }
+
+    //! Returns true while a purge of the list runs: the list cannot be deleted then
+    DLLLOCAL bool isPurging() const {
+        return snapshot;
     }
 };
 

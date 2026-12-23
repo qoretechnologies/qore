@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) DeelRestClient
 %requires Logger >= 1.5
 
@@ -75,7 +75,8 @@ module DeelDataProvider {
         # ========== CONTRACT ACTIONS ==========
 
         # Create a Contract
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/contracts/create",
             "action": "create-contract",
@@ -180,10 +181,10 @@ module DeelDataProvider {
                     "desc": "The date the contract ends (YYYY-MM-DD format), if applicable",
                 },
             },
-        });
+        };
 
         # Terminate a Contract
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/contracts/terminate",
             "action": "terminate-contract",
@@ -218,10 +219,10 @@ module DeelDataProvider {
                     "example_value": "2026-03-31",
                 },
             },
-        });
+        };
 
         # Sign a Contract
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/contracts/sign",
             "action": "sign-contract",
@@ -241,10 +242,10 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the contract to sign",
                 },
             },
-        });
+        };
 
         # Search Contracts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/contracts",
             "action": "search-contracts",
@@ -305,10 +306,10 @@ module DeelDataProvider {
                     "desc": "Number of results to skip (for manual pagination)",
                 },
             },
-        });
+        };
 
         # Get a Contract
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/contracts",
             "action": "get-contract",
@@ -327,10 +328,10 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the contract",
                 },
             },
-        });
+        };
 
         # Update a Contract
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/contracts/update",
             "action": "update-contract",
@@ -377,12 +378,12 @@ module DeelDataProvider {
                     "example_value": "Senior Software Engineer",
                 },
             },
-        });
+        };
 
         # ========== TIMESHEET ACTIONS ==========
 
         # Submit a Timesheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/timesheets/submit",
             "action": "submit-timesheet",
@@ -425,10 +426,10 @@ module DeelDataProvider {
                     "example_value": "Developed new API endpoints",
                 },
             },
-        });
+        };
 
         # Update a Timesheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/timesheets/update",
             "action": "update-timesheet",
@@ -461,10 +462,10 @@ module DeelDataProvider {
                     "desc": "The updated description of the work performed",
                 },
             },
-        });
+        };
 
         # Approve a Timesheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/timesheets/approve",
             "action": "approve-timesheet",
@@ -484,10 +485,10 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the timesheet entry to approve",
                 },
             },
-        });
+        };
 
         # Reject a Timesheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/timesheets/reject",
             "action": "reject-timesheet",
@@ -514,10 +515,10 @@ module DeelDataProvider {
                     "example_value": "Incorrect hours reported",
                 },
             },
-        });
+        };
 
         # Search Timesheets
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/timesheets",
             "action": "search-timesheets",
@@ -582,10 +583,10 @@ module DeelDataProvider {
                     "desc": "Number of results to skip (for manual pagination)",
                 },
             },
-        });
+        };
 
         # Get a Timesheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/timesheets",
             "action": "get-timesheet",
@@ -604,10 +605,10 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the timesheet entry",
                 },
             },
-        });
+        };
 
         # Delete a Timesheet
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/timesheets/delete",
             "action": "delete-timesheet",
@@ -627,12 +628,12 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the timesheet entry to delete",
                 },
             },
-        });
+        };
 
         # ========== INVOICE ADJUSTMENT ACTIONS ==========
 
         # Create an Invoice Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/adjustments/create",
             "action": "create-invoice-adjustment",
@@ -698,10 +699,10 @@ module DeelDataProvider {
                     "example_value": "Bonus for exceptional performance",
                 },
             },
-        });
+        };
 
         # Update an Invoice Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/adjustments/update",
             "action": "update-invoice-adjustment",
@@ -734,10 +735,10 @@ module DeelDataProvider {
                     "desc": "The updated explanation for this invoice adjustment",
                 },
             },
-        });
+        };
 
         # Review an Invoice Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/adjustments/review",
             "action": "review-invoice-adjustment",
@@ -768,10 +769,10 @@ module DeelDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Search Invoice Adjustments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/adjustments",
             "action": "search-invoice-adjustments",
@@ -825,10 +826,10 @@ module DeelDataProvider {
                     "desc": "Number of results to skip (for manual pagination)",
                 },
             },
-        });
+        };
 
         # Get an Invoice Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/adjustments",
             "action": "get-invoice-adjustment",
@@ -847,10 +848,10 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the invoice adjustment",
                 },
             },
-        });
+        };
 
         # Delete an Invoice Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/adjustments/delete",
             "action": "delete-invoice-adjustment",
@@ -870,12 +871,12 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the invoice adjustment to delete",
                 },
             },
-        });
+        };
 
         # ========== WORKER ACTIONS ==========
 
         # Create a Worker
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/workers/create",
             "action": "create-worker",
@@ -946,10 +947,10 @@ module DeelDataProvider {
                     "example_value": "+1-555-123-4567",
                 },
             },
-        });
+        };
 
         # Update a Worker
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/workers/update",
             "action": "update-worker",
@@ -999,10 +1000,10 @@ module DeelDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Search Workers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/workers",
             "action": "search-workers",
@@ -1051,10 +1052,10 @@ module DeelDataProvider {
                     "desc": "Number of results to skip (for manual pagination)",
                 },
             },
-        });
+        };
 
         # Get a Worker
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/workers",
             "action": "get-worker",
@@ -1073,12 +1074,12 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the worker",
                 },
             },
-        });
+        };
 
         # ========== TIME-OFF ACTIONS ==========
 
         # Create a Time-Off Request
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/time-off/create-request",
             "action": "create-time-off-request",
@@ -1129,10 +1130,10 @@ module DeelDataProvider {
                     "example_value": "Family vacation",
                 },
             },
-        });
+        };
 
         # Search Time-Off Types
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/time-off",
             "action": "search-time-off-types",
@@ -1159,12 +1160,12 @@ module DeelDataProvider {
                 },
                 # Note: no "offset" option — time-off uses cursor-based pagination, not offset
             },
-        });
+        };
 
         # ========== LEGAL ENTITY ACTIONS ==========
 
         # List Legal Entities
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/legal-entities",
             "action": "list-legal-entities",
@@ -1188,12 +1189,12 @@ module DeelDataProvider {
                     "desc": "Number of results to skip (for manual pagination)",
                 },
             },
-        });
+        };
 
         # ========== INVOICE ACTIONS ==========
 
         # Search Invoices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/invoices",
             "action": "search-invoices",
@@ -1257,10 +1258,10 @@ module DeelDataProvider {
                     "desc": "Number of results to skip (for manual pagination)",
                 },
             },
-        });
+        };
 
         # Get an Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/invoices",
             "action": "get-invoice",
@@ -1279,10 +1280,10 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the invoice",
                 },
             },
-        });
+        };
 
         # Approve a Time-Off Request
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/time-off/approve-request",
             "action": "approve-time-off-request",
@@ -1302,10 +1303,10 @@ module DeelDataProvider {
                     "desc": "The unique identifier of the time-off request to approve",
                 },
             },
-        });
+        };
 
         # Reject a Time-Off Request
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/time-off/reject-request",
             "action": "reject-time-off-request",
@@ -1331,12 +1332,12 @@ module DeelDataProvider {
                     "desc": "An explanation for why the time-off request was rejected",
                 },
             },
-        });
+        };
 
         # ========== TRIGGER / EVENT ACTIONS ==========
 
         # Contract Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_CONTRACT_CREATED,
             "action": EVENT_CONTRACT_CREATED,
@@ -1363,10 +1364,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Contract Status Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_CONTRACT_STATUS_UPDATED,
             "action": EVENT_CONTRACT_STATUS_UPDATED,
@@ -1393,10 +1394,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Contract Terminated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_CONTRACT_TERMINATED,
             "action": EVENT_CONTRACT_TERMINATED,
@@ -1423,10 +1424,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Invoice Adjustment Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_ADJUSTMENT_CREATED,
             "action": EVENT_ADJUSTMENT_CREATED,
@@ -1453,10 +1454,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Invoice Adjustment Reviewed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_ADJUSTMENT_REVIEWED,
             "action": EVENT_ADJUSTMENT_REVIEWED,
@@ -1483,10 +1484,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Timesheet Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_TIMESHEET_CREATED,
             "action": EVENT_TIMESHEET_CREATED,
@@ -1513,10 +1514,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Timesheet Reviewed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_TIMESHEET_REVIEWED,
             "action": EVENT_TIMESHEET_REVIEWED,
@@ -1543,10 +1544,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Time-Off Request Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_TIME_OFF_CREATED,
             "action": EVENT_TIME_OFF_CREATED,
@@ -1573,10 +1574,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Time-Off Request Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_TIME_OFF_UPDATED,
             "action": EVENT_TIME_OFF_UPDATED,
@@ -1603,10 +1604,10 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
 
         # Time-Off Request Reviewed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeelDataProvider::AppName,
             "path": "/events/" + EVENT_TIME_OFF_REVIEWED,
             "action": EVENT_TIME_OFF_REVIEWED,
@@ -1633,7 +1634,8 @@ module DeelDataProvider {
                         "If not set, polling starts from the current time.",
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

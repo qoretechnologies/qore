@@ -15,7 +15,10 @@ using namespace QoreTokenizer;
 
 namespace QoreTokenizer {
 
-SequenceNormalizer::SequenceNormalizer(const QoreHashNode* config, ExceptionSink* xsink) {
+SequenceNormalizer::SequenceNormalizer(const QoreHashNode* config, ExceptionSink* xsink, unsigned depth) {
+    if (checkSequenceDepth(depth, "TOKENIZER-NORMALIZER-ERROR", "normalizer", xsink)) {
+        return;
+    }
     if (!config) {
         xsink->raiseException("TOKENIZER-NORMALIZER-ERROR",
             "SequenceNormalizer config is null");
@@ -41,7 +44,7 @@ SequenceNormalizer::SequenceNormalizer(const QoreHashNode* config, ExceptionSink
             return;
         }
 
-        auto norm = AbstractNormalizer::fromConfig(norm_config, xsink);
+        auto norm = AbstractNormalizer::fromConfig(norm_config, xsink, depth + 1);
         if (*xsink) {
             return;
         }

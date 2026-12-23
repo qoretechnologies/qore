@@ -983,6 +983,13 @@ Properties this gives the contract:
 - **Nothing is lost.** The flag, the reason string, and the scope program ID are untouched, so
   the first cancellation point after the depth returns to zero raises `THREAD-CANCELLED` (or
   `PROGRAM-INTERRUPTED`) with the original diagnostics.
+- **The end of a transaction uses it.** `qore_ds_private::rollbackServer()` calls the
+  driver with delivery deferred, as a refused rollback would leave the transaction open on a connection that somebody
+  else uses next; a driver that cannot roll back in two calls has its connection closed (qore#9799).  So is
+  the start of the transaction that `Datasource::rollback()` needs when there is none.  These are the deferrals around
+  remote I/O, so a driver must limit how long it waits for the server in both calls while
+  `qore_is_cancel_deferred()` returns `true`.  A commit is not deferred: a driver may refuse it before it sends
+  anything, and the transaction is then rolled back.
 - **Observation is unaffected.** `thread_cancelled()` / `qore_is_thread_cancel_requested()` do
   not consult the depth, so cleanup code can still see that its caller was cancelled.
 - **No atomics.** Only the owning thread reads or writes the counter.

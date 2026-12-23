@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestSchemaActions
+%requires DataProvider
+%requires reflection
+%requires KlaviyoDataProvider
+%requires BitbucketDataProvider
+%requires XeroDataProvider
+
+%exec-class CodecBatchRegistrationTest
+
+our code fixed_cb;
+our int seq;
+
+string sub new_codec_name(string tag) {
+    return sprintf("q8974-%s-%d-%d", tag, getpid(), ++seq);
+}
+
+hash<RestSchemaWireCodecInfo> sub make_codec(string name, *code to_wire, *AbstractDataProviderType type) {
+    hash<RestSchemaWireCodecInfo> rv = RestSchemaActionCodecs::getCodecEx(RestSchemaActionCodecs::BooleanString);
+    rv.name = name;
+    rv.to_wire = to_wire ?? fixed_cb;
+    rv.from_wire = fixed_cb;
+    if (type) {
+        rv.type = type;
+    }
+    return rv;
+}
+
+class CodecBatchRegistrationTest inherits QUnit::Test {
+    public {
+        const TenantSource = "%requires RestSchemaActions
+
+string sub run(code c) {
+    try {
+        c();
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+string sub registerCleanBatch(list<string> names) {
+    list<hash<RestSchemaWireCodecInfo>> batch = map make_codec($1), names;
+    return run(sub () { RestSchemaActionCodecs::registerCodecs(batch); });
+}
+
+string sub registerMixedTenantBatch(string clean_name, string bad_name) {
+    code own_cb = SandboxManager::callDetached(sub () { return string sub (auto v) { return 'tenant'; }; });
+    list<hash<RestSchemaWireCodecInfo>> batch = (
+        make_codec(clean_name),
+        make_codec(bad_name, own_cb),
+    );
+    return run(sub () { RestSchemaActionCodecs::registerCodecs(batch); });
+}
+
+string sub registerEmptyBatch() {
+    list<hash<RestSchemaWireCodecInfo>> empty = ();
+    return run(sub () { RestSchemaActionCodecs::registerCodecs(empty); });
+}
+";
+    }
+
+    constructor() : QUnit::Test("CodecBatchRegistrationTest", "1.0", \ARGV) {
+        fixed_cb = string sub (auto v) { return "host"; };
+        addTestCase("empty list is a no-op", \emptyListTest());
+        addTestCase("batch registers and publishes multiple codecs in one pass", \batchPublishTest());
+        addTestCase("duplicate codec name in one batch keeps the last entry", \duplicateNameTest());
+        addTestCase("empty name in batch rejects atomically without partial publish", \atomicValidationTest());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("busy object in batch rejects atomically and succeeds on retry", \atomicBusyRollbackTest());
+        }
+        addTestCase("sandboxed and governed callers obey batch publication rules", \sandboxRefusalTest());
+        addTestCase("Xero, Klaviyo and Bitbucket register codecs in one batch", \providerCodecBatchesTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager makeManager(bool trusted, *string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(trusted);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    private static Program makeTenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("make_codec");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "codec-batch-tenant");
+        return p;
+    }
+
+    emptyListTest() {
+        list<string> before = sort(RestSchemaActionCodecs::getCodecNames());
+        list<hash<RestSchemaWireCodecInfo>> empty = ();
+%ifdef QoreDebug
+        dbg_publication_walk_count(True);
+%endif
+        RestSchemaActionCodecs::registerCodecs(empty);
+%ifdef QoreDebug
+        int walks = dbg_publication_walk_count(False);
+        assertEq(0, walks, "empty registerCodecs() triggers 0 publication walks");
+%endif
+        assertEq(before, sort(RestSchemaActionCodecs::getCodecNames()),
+            "empty registerCodecs() leaves registered codecs unchanged");
+    }
+
+    batchPublishTest() {
+        string n1 = new_codec_name("b1");
+        string n2 = new_codec_name("b2");
+        string n3 = new_codec_name("b3");
+        on_exit {
+            RestSchemaActionCodecs::deregisterCodec(n1);
+            RestSchemaActionCodecs::deregisterCodec(n2);
+            RestSchemaActionCodecs::deregisterCodec(n3);
+        }
+
+        HashDataType shared_leaf("q8974-shared-leaf");
+        QoreDataField leaf_field("v", "v", Reflection::StringType);
+        shared_leaf.addField(leaf_field);
+
+        HashDataType t1("q8974-t1");
+        t1.addField(new QoreDataField("leaf", "leaf", shared_leaf));
+        HashDataType t2("q8974-t2");
+        t2.addField(new QoreDataField("leaf", "leaf", shared_leaf));
+        HashDataType t3("q8974-t3");
+        t3.addField(new QoreDataField("leaf", "leaf", shared_leaf));
+
+        list<hash<RestSchemaWireCodecInfo>> batch = (
+            make_codec(n1, NOTHING, t1),
+            make_codec(n2, NOTHING, t2),
+            make_codec(n3, NOTHING, t3),
+        );
+
+%ifdef QoreDebug
+        dbg_publication_walk_count(True);
+%endif
+        RestSchemaActionCodecs::registerCodecs(batch);
+%ifdef QoreDebug
+        int walks = dbg_publication_walk_count(False);
+        assertTrue(walks > 0 && walks <= 2,
+            sprintf("expected <= 2 publication walks for 3 batched codecs, got %d", walks));
+%endif
+
+        assertEq("q8974-t1", RestSchemaActionCodecs::getCodecEx(n1).type.getName());
+        assertEq("q8974-t2", RestSchemaActionCodecs::getCodecEx(n2).type.getName());
+        assertEq("q8974-t3", RestSchemaActionCodecs::getCodecEx(n3).type.getName());
+        assertTrue(SandboxManager::isSharedObject(t1), "t1 published");
+        assertTrue(SandboxManager::isSharedObject(t2), "t2 published");
+        assertTrue(SandboxManager::isSharedObject(t3), "t3 published");
+        assertTrue(SandboxManager::isSharedObject(shared_leaf), "shared leaf published");
+        assertTrue(SandboxManager::isSharedObject(leaf_field), "shared leaf field published");
+    }
+
+    duplicateNameTest() {
+        string name = new_codec_name("dup");
+        on_exit RestSchemaActionCodecs::deregisterCodec(name);
+
+        HashDataType first_type("q8974-first");
+        HashDataType second_type("q8974-second");
+        RestSchemaActionCodecs::registerCodecs((
+            make_codec(name, string sub (auto v) { return "first"; }, first_type),
+            make_codec(name, string sub (auto v) { return "second"; }, second_type),
+        ));
+        hash<RestSchemaWireCodecInfo> reg = RestSchemaActionCodecs::getCodecEx(name);
+        assertEq("q8974-second", reg.type.getName(), "last duplicate wins");
+        assertEq("second", reg.to_wire(1), "last duplicate converter active");
+        assertTrue(SandboxManager::isSharedObject(second_type), "winning duplicate type is published");
+    }
+
+    atomicValidationTest() {
+        string valid_name = new_codec_name("valid");
+        on_exit RestSchemaActionCodecs::deregisterCodec(valid_name);
+
+        HashDataType valid_type("q8974-valid");
+        hash<RestSchemaWireCodecInfo> invalid = make_codec(valid_name);
+        invalid.name = "";
+
+        assertThrows("REST-SCHEMA-CODEC-ERROR", "empty name", \RestSchemaActionCodecs::registerCodecs(),
+            ((make_codec(valid_name, NOTHING, valid_type), invalid),));
+        assertNothing(RestSchemaActionCodecs::getCodec(valid_name),
+            "earlier valid codec is not registered when a later entry has an empty name");
+        assertFalse(SandboxManager::isSharedObject(valid_type),
+            "earlier valid codec type is not published on validation error");
+    }
+
+    atomicBusyRollbackTest() {
+        string n1 = new_codec_name("busy1");
+        string n2 = new_codec_name("busy2");
+        on_exit {
+            RestSchemaActionCodecs::deregisterCodec(n1);
+            RestSchemaActionCodecs::deregisterCodec(n2);
+        }
+
+        # Pre-register an existing codec under n1 so we also verify existing entries stay intact on busy rollback
+        HashDataType original("q8974-busy-orig");
+        RestSchemaActionCodecs::registerCodec(make_codec(n1, NOTHING, original));
+        assertEq("q8974-busy-orig", RestSchemaActionCodecs::getCodecEx(n1).type.getName());
+
+        HashDataType t1("q8974-busy-t1");
+        HashDataType t2("q8974-busy-t2");
+        list<hash<RestSchemaWireCodecInfo>> batch = (
+            make_codec(n1, NOTHING, t1),
+            make_codec(n2, NOTHING, t2),
+        );
+
+        {
+            Counter held(1);
+            Counter release(1);
+            int tid = background sub () {
+                call_function("dbg_with_object_storage_locked", t2, sub () {
+                    held.dec();
+                    release.waitForZero(30s);
+                });
+            }();
+            on_exit {
+                release.dec();
+                thread_join(tid);
+            }
+            assertEq(0, held.waitForZero(30s), "fixture holds storage lock on second codec type");
+            assertThrows("SANDBOX-REGISTRATION-BUSY", \RestSchemaActionCodecs::registerCodecs(), (batch,));
+            assertEq("q8974-busy-orig", RestSchemaActionCodecs::getCodecEx(n1).type.getName(),
+                "pre-existing first codec remains intact while second is busy");
+            assertNothing(RestSchemaActionCodecs::getCodec(n2), "second codec not registered while busy");
+            assertFalse(SandboxManager::isSharedObject(t1), "first codec type not left shared after busy rollback");
+            assertFalse(SandboxManager::isSharedObject(t2), "second codec type not left shared after busy rollback");
+        }
+
+        RestSchemaActionCodecs::registerCodecs(batch);
+        assertEq("q8974-busy-t1", RestSchemaActionCodecs::getCodecEx(n1).type.getName(), "retry replaced first codec");
+        assertEq("q8974-busy-t2", RestSchemaActionCodecs::getCodecEx(n2).type.getName(), "retry registered second codec");
+    }
+
+    sandboxRefusalTest() {
+        # 1. Trusted governed Program: clean batch succeeds
+        Program trusted = makeTenant(makeManager(True));
+        string c1 = new_codec_name("gov1");
+        string c2 = new_codec_name("gov2");
+        on_exit {
+            RestSchemaActionCodecs::deregisterCodec(c1);
+            RestSchemaActionCodecs::deregisterCodec(c2);
+        }
+        assertEq("registered", trusted.callFunction("registerCleanBatch", (c1, c2)));
+        assertEq("host", RestSchemaActionCodecs::getCodecEx(c1).to_wire(1));
+        assertEq("host", RestSchemaActionCodecs::getCodecEx(c2).to_wire(1));
+
+        # 2. Trusted governed Program: mixed batch (clean + tenant closure) fails atomically
+        string m1 = new_codec_name("mix1");
+        string m2 = new_codec_name("mix2");
+        on_exit {
+            RestSchemaActionCodecs::deregisterCodec(m1);
+            RestSchemaActionCodecs::deregisterCodec(m2);
+        }
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED",
+            trusted.callFunction("registerMixedTenantBatch", m1, m2));
+        assertNothing(RestSchemaActionCodecs::getCodec(m1), "clean codec not registered when sibling has tenant code");
+        assertNothing(RestSchemaActionCodecs::getCodec(m2), "tenant-code codec not registered");
+
+        # 3. Restricted Program: clean batch refused; empty batch is a no-op
+        Program restricted = makeTenant(makeManager(False));
+        string r1 = new_codec_name("res1");
+        string r2 = new_codec_name("res2");
+        on_exit {
+            RestSchemaActionCodecs::deregisterCodec(r1);
+            RestSchemaActionCodecs::deregisterCodec(r2);
+        }
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED",
+            restricted.callFunction("registerCleanBatch", (r1, r2)));
+        assertNothing(RestSchemaActionCodecs::getCodec(r1));
+        assertNothing(RestSchemaActionCodecs::getCodec(r2));
+        assertEq("registered", restricted.callFunction("registerEmptyBatch"),
+            "empty registerCodecs() is a no-op for restricted caller");
+
+        # 4. Isolation-domain Program: clean batch refused; empty batch is a no-op
+        Program domain = makeTenant(makeManager(True, "q8974-codec-domain"));
+        string d1 = new_codec_name("dom1");
+        string d2 = new_codec_name("dom2");
+        on_exit {
+            RestSchemaActionCodecs::deregisterCodec(d1);
+            RestSchemaActionCodecs::deregisterCodec(d2);
+        }
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED",
+            domain.callFunction("registerCleanBatch", (d1, d2)));
+        assertNothing(RestSchemaActionCodecs::getCodec(d1));
+        assertNothing(RestSchemaActionCodecs::getCodec(d2));
+        assertEq("registered", domain.callFunction("registerEmptyBatch"),
+            "empty registerCodecs() is a no-op for isolation-domain caller");
+    }
+
+    providerCodecBatchesTest() {
+        # Klaviyo: 6 codecs registered in one batch (was 6 registerCodec() calls = 12 walks, now <= 2 walks)
+        list<string> klaviyo_names = sort((KlaviyoCodecs::Sort,) + keys KlaviyoCodecs::FilterSpecs);
+        assertEq(6, klaviyo_names.size(), "Klaviyo defines 6 codecs");
+        {
+            on_exit KlaviyoCodecs::register();
+            map RestSchemaActionCodecs::deregisterCodec($1), klaviyo_names;
+            map assertNothing(RestSchemaActionCodecs::getCodec($1), "deregistered " + $1), klaviyo_names;
+%ifdef QoreDebug
+            dbg_publication_walk_count(True);
+%endif
+            KlaviyoCodecs::register();
+%ifdef QoreDebug
+            int walks = dbg_publication_walk_count(False);
+            assertTrue(walks > 0 && walks <= 2,
+                sprintf("expected <= 2 publication walks for KlaviyoCodecs::register() (6 codecs), got %d", walks));
+%endif
+            foreach string name in (klaviyo_names) {
+                hash<RestSchemaWireCodecInfo> c = RestSchemaActionCodecs::getCodecEx(name);
+                assertEq(name, c.name, "Klaviyo codec registered: " + name);
+                assertTrue(exists c.type, "Klaviyo codec has type: " + name);
+                assertTrue(SandboxManager::isSharedObject(c.type), "Klaviyo codec type is shared: " + name);
+            }
+            # Repeat call when all codecs are already registered performs 0 walks
+%ifdef QoreDebug
+            dbg_publication_walk_count(True);
+%endif
+            KlaviyoCodecs::register();
+%ifdef QoreDebug
+            assertEq(0, dbg_publication_walk_count(False), "idempotent KlaviyoCodecs::register() takes 0 walks");
+%endif
+        }
+
+        # Bitbucket: 2 codecs registered in one batch (was 2 registerCodec() calls = 4 walks, now <= 2 walks)
+        list<string> bb_names = sort(keys BitbucketCodecs::Codecs);
+        assertEq(2, bb_names.size(), "Bitbucket defines 2 codecs");
+        {
+            on_exit BitbucketCodecs::register();
+            map RestSchemaActionCodecs::deregisterCodec($1), bb_names;
+%ifdef QoreDebug
+            dbg_publication_walk_count(True);
+%endif
+            BitbucketCodecs::register();
+%ifdef QoreDebug
+            int walks = dbg_publication_walk_count(False);
+            assertTrue(walks > 0 && walks <= 2,
+                sprintf("expected <= 2 publication walks for BitbucketCodecs::register() (2 codecs), got %d", walks));
+%endif
+            foreach string name in (bb_names) {
+                hash<RestSchemaWireCodecInfo> c = RestSchemaActionCodecs::getCodecEx(name);
+                assertEq(name, c.name, "Bitbucket codec registered: " + name);
+            }
+            assertEq({"branch": {"name": "main"}},
+                RestSchemaActionCodecs::getCodecEx(BitbucketCodecs::BranchRef).to_wire("main"));
+            assertEq("main",
+                RestSchemaActionCodecs::getCodecEx(BitbucketCodecs::BranchRef).from_wire({"branch": {"name": "main"}}));
+%ifdef QoreDebug
+            dbg_publication_walk_count(True);
+%endif
+            BitbucketCodecs::register();
+%ifdef QoreDebug
+            assertEq(0, dbg_publication_walk_count(False), "idempotent BitbucketCodecs::register() takes 0 walks");
+%endif
+        }
+
+        # Xero: 1 codec registered through registerCodecs() (<= 2 walks)
+        list<string> xero_names = sort(keys XeroCodecs::Codecs);
+        assertEq(1, xero_names.size(), "Xero defines 1 codec");
+        {
+            on_exit XeroCodecs::register();
+            map RestSchemaActionCodecs::deregisterCodec($1), xero_names;
+%ifdef QoreDebug
+            dbg_publication_walk_count(True);
+%endif
+            XeroCodecs::register();
+%ifdef QoreDebug
+            int walks = dbg_publication_walk_count(False);
+            assertTrue(walks > 0 && walks <= 2,
+                sprintf("expected <= 2 publication walks for XeroCodecs::register() (1 codec), got %d", walks));
+%endif
+            hash<RestSchemaWireCodecInfo> c = RestSchemaActionCodecs::getCodecEx(XeroCodecs::QueryDate);
+            assertEq(XeroCodecs::QueryDate, c.name, "Xero codec registered");
+            assertEq("2026-03-15", c.to_wire(2026-03-15));
+            assertEq(2026-03-15, c.from_wire("2026-03-15"));
+%ifdef QoreDebug
+            dbg_publication_walk_count(True);
+%endif
+            XeroCodecs::register();
+%ifdef QoreDebug
+            assertEq(0, dbg_publication_walk_count(False), "idempotent XeroCodecs::register() takes 0 walks");
+%endif
+        }
+    }
+}

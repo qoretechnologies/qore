@@ -4296,6 +4296,13 @@ struct qore_httpclient_priv : public QoreReferenceCounter {
         if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
+        // a non-empty proxy value that names no host (ex: "/path", "http:///path", "abc/def", "?a=1", "   ") must
+        // fail closed rather than leaving proxy_connection empty and connecting directly (qore#9707)
+        if (!next.has_url() || std::all_of(next.host.begin(), next.host.end(),
+                [](unsigned char c) { return qore_isspace(c); })) {
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL has no host");
+            return -1;
+        }
 
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
@@ -5686,9 +5693,15 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         http_priv->default_port = HTTPCLIENT_DEFAULT_PORT;
     }
 
-    // check if proxy is true
+    // check proxy option: NOTHING/NULL means no proxy; any non-string is rejected without showing its value;
+    // an empty string "" keeps its released behaviour (HTTP-CLIENT-URL-ERROR) (qore#9707)
     n = opts->getKeyValue("proxy");
-    if (n.getType() == NT_STRING) {
+    if (!n.isNullOrNothing()) {
+        if (n.getType() != NT_STRING) {
+            xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "expecting a string as the value for the \"proxy\" "
+                "key in the options hash; got type \"%s\" instead", n.getTypeName());
+            return -1;
+        }
         // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
         // bytes would be read as a host name holding the user information, which the errors of the connection give;
         // a URL in an encoding whose ASCII characters are ASCII bytes is parsed as bytes, as in release 2.2.1

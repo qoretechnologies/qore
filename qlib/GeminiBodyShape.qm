@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) QoreLlmTypes
+%requires(reexport) QoreLlmTypes >= 1.2
 %requires(reexport) RestClientIo
 
 %requires json
@@ -249,7 +249,14 @@ try {
 */
 /** @page geminibodyshaperelnotes Release Notes
 
+    @section geminibodyshape_1_2 GeminiBodyShape v1.2
+    - propagated \c stop_reason in \c complete(), mapped \c BLOCKLIST, \c PROHIBITED_CONTENT, \c SPII, and
+      \c IMAGE_SAFETY to \c "content_filter", avoided hiding non-normal finish reasons behind \c "tool_use" in
+      \c chat() (dropping malformed/truncated tool calls), returned @ref nothing from \c finishReasonToOpenAi() when
+      absent, and required \c QoreLlmTypes >= 1.2
+      (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
 
+    @section geminibodyshape_1_1 GeminiBodyShape v1.1
     Gemini and Vertex AI streaming calls now report an incomplete response when the stream ends without
     a model completion or safety-block verdict. Partial output is no longer reported as a successful completion.
 
@@ -2338,15 +2345,18 @@ public hash<QoreLlmUtils::ChatResponse> sub parseChatResponse(hash<auto> body, *
         }
     }
 
+    string mapped_stop = (!cand.finishReason.val() && body.promptFeedback.blockReason.val())
+        ? "content_filter"
+        : GeminiBodyShape::mapFinishReason(cand.finishReason);
+    hash<auto> resolved = QoreLlmUtils::AbstractLlmProvider::resolveTerminalToolCalls(mapped_stop, tool_calls);
+    mapped_stop = resolved.stop_reason ?? "end_turn";
+    tool_calls = resolved.tool_calls;
+
     return <QoreLlmUtils::ChatResponse>{
         "id": body.responseId ?? body.id,
         "model": body.model,
         # a blocked prompt has no candidates
-        "stop_reason": tool_calls
-            ? "tool_use"
-            : (!cand.finishReason.val() && body.promptFeedback.blockReason.val())
-                ? "content_filter"
-                : GeminiBodyShape::mapFinishReason(cand.finishReason),
+        "stop_reason": mapped_stop,
         "content": text_parts ? text_parts.join("") : NOTHING,
         "tool_calls": tool_calls,
         "usage": GeminiBodyShape::normalizeUsage(body.usageMetadata, cache_requested),
@@ -2477,6 +2487,10 @@ public string sub mapFinishReason(*string reason) {
             return "max_tokens";
         case "SAFETY":
         case "RECITATION":
+        case "BLOCKLIST":
+        case "PROHIBITED_CONTENT":
+        case "SPII":
+        case "IMAGE_SAFETY":
             return "content_filter";
         default:
             return reason ?? "end_turn";
@@ -2484,7 +2498,11 @@ public string sub mapFinishReason(*string reason) {
 }
 
 #! Maps Gemini \c finishReason values to OpenAI \c finish_reason values
-public string sub finishReasonToOpenAi(*string reason) {
+/** Returns @ref NOTHING if the provider omitted a finish reason (qore#9675). */
+public *string sub finishReasonToOpenAi(*string reason) {
+    if (!reason.val()) {
+        return NOTHING;
+    }
     switch (reason) {
         case "STOP":
             return "stop";
@@ -2492,9 +2510,13 @@ public string sub finishReasonToOpenAi(*string reason) {
             return "length";
         case "SAFETY":
         case "RECITATION":
+        case "BLOCKLIST":
+        case "PROHIBITED_CONTENT":
+        case "SPII":
+        case "IMAGE_SAFETY":
             return "content_filter";
         default:
-            return reason ?? "stop";
+            return reason;
     }
 }
 
@@ -2737,9 +2759,14 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
             <QoreLlmUtils::ChatMessage>{"role": "user", "content": user_prompt},
         ), NOTHING, output_schema, opts).body;
         hash<auto> resp = postGenerate(body, opts);
+        *string raw_finish = resp.body.candidates[0].finishReason;
+        *string stop_reason = raw_finish.val()
+            ? GeminiBodyShape::mapFinishReason(raw_finish)
+            : (resp.body.promptFeedback.blockReason.val() ? "content_filter" : NOTHING);
         return <QoreLlmUtils::LlmCompletionResult>{
             "content": GeminiBodyShape::extractText(resp.body),
             "usage": GeminiBodyShape::normalizeUsage(resp.body.usageMetadata, exists body.cachedContent),
+            "stop_reason": stop_reason,
         };
     }
 
@@ -3053,8 +3080,9 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         }
         *string finish_reason = raw.candidates[0].finishReason;
         if (finish_reason.val()) {
-            state.finish_reason = state.tool_calls
-                ? "tool_calls" : GeminiBodyShape::finishReasonToOpenAi(finish_reason);
+            # Map the wire reason directly; AbstractLlmProvider::resolveTerminalToolCalls() decides tool-call
+            # promotion vs suppression at stream finalization regardless of frame layout (qore#9675)
+            state.finish_reason = GeminiBodyShape::finishReasonToOpenAi(finish_reason);
         } else if (raw.promptFeedback.blockReason.val()) {
             # the prompt was blocked, so no candidate was generated
             state.finish_reason = "content_filter";

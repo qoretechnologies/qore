@@ -24,7 +24,7 @@
 
 %requires qore >= 2.0
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FileLocationHandler
 %requires json
 %requires Util
@@ -129,7 +129,8 @@ namespace Priv {
         });
 
         # Register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": JsonFileDataProvider::AppName,
             "path": "/",
             "action": "read",
@@ -157,8 +158,8 @@ namespace Priv {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": JsonFileDataProvider::AppName,
             "path": "/",
             "action": "read-data",
@@ -187,8 +188,8 @@ namespace Priv {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": JsonFileDataProvider::AppName,
             "path": "/",
             "action": "write",
@@ -214,8 +215,8 @@ namespace Priv {
                     "loc": "constructor",
                 }
             ),
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": JsonFileDataProvider::AppName,
             "path": "/",
             "action": "write-data",
@@ -239,6 +240,7 @@ namespace Priv {
                     "loc": "constructor",
                 }
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     }
 }

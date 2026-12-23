@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FreshBooksRestClient
 %requires json
 %requires Logger >= 1.5
@@ -76,7 +76,8 @@ module FreshBooksDataProvider {
         # ========== CLIENT ACTIONS ==========
 
         # Create Client
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/create-client",
             "action": "create-client",
@@ -161,10 +162,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksClientDataType(),
-        });
+        };
 
         # Update Client
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/update-client",
             "action": "update-client",
@@ -247,10 +248,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksClientDataType(),
-        });
+        };
 
         # Search Clients
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/clients",
             "action": "search-clients",
@@ -292,10 +293,10 @@ module FreshBooksDataProvider {
                     "desc": "Maximum number of results to return (max 100)",
                 },
             },
-        });
+        };
 
         # Get Client
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/clients",
             "action": "get-client",
@@ -322,10 +323,10 @@ module FreshBooksDataProvider {
                     "ref_data": "clients",
                 },
             },
-        });
+        };
 
         # Delete Client
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/delete-client",
             "action": "delete-client",
@@ -353,12 +354,12 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksClientDataType(),
-        });
+        };
 
         # ========== SERVICE ACTIONS ==========
 
         # Create Service
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/create-service",
             "action": "create-service",
@@ -392,10 +393,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksServiceDataType(),
-        });
+        };
 
         # Update Service
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/update-service",
             "action": "update-service",
@@ -433,10 +434,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksServiceDataType(),
-        });
+        };
 
         # Search Services
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/services",
             "action": "search-services",
@@ -465,10 +466,10 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Service
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/services",
             "action": "get-service",
@@ -495,10 +496,10 @@ module FreshBooksDataProvider {
                     "ref_data": "services",
                 },
             },
-        });
+        };
 
         # Delete Service
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/delete-service",
             "action": "delete-service",
@@ -526,12 +527,12 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksServiceDataType(),
-        });
+        };
 
         # ========== ESTIMATE ACTIONS ==========
 
         # Create Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/create-estimate",
             "action": "create-estimate",
@@ -599,10 +600,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksEstimateDataType(),
-        });
+        };
 
         # Search Estimates
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/estimates",
             "action": "search-estimates",
@@ -642,10 +643,10 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/estimates",
             "action": "get-estimate",
@@ -672,10 +673,10 @@ module FreshBooksDataProvider {
                     "ref_data": "estimates",
                 },
             },
-        });
+        };
 
         # Update Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/update-estimate",
             "action": "update-estimate",
@@ -741,10 +742,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksEstimateDataType(),
-        });
+        };
 
         # Delete Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/delete-estimate",
             "action": "delete-estimate",
@@ -772,12 +773,12 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksEstimateDataType(),
-        });
+        };
 
         # ========== EXPENSE ACTIONS ==========
 
         # Create Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/create-expense",
             "action": "create-expense",
@@ -848,10 +849,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksExpenseDataType(),
-        });
+        };
 
         # Update Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/update-expense",
             "action": "update-expense",
@@ -923,10 +924,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksExpenseDataType(),
-        });
+        };
 
         # Delete Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/delete-expense",
             "action": "delete-expense",
@@ -954,10 +955,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksExpenseDataType(),
-        });
+        };
 
         # Get Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/expenses",
             "action": "get-expense",
@@ -984,10 +985,10 @@ module FreshBooksDataProvider {
                     "ref_data": "expenses",
                 },
             },
-        });
+        };
 
         # Search Expenses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/expenses",
             "action": "search-expenses",
@@ -1027,12 +1028,12 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== INVOICE ACTIONS ==========
 
         # Create Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/create-invoice",
             "action": "create-invoice",
@@ -1113,10 +1114,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksInvoiceDataType(),
-        });
+        };
 
         # Update Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/update-invoice",
             "action": "update-invoice",
@@ -1198,10 +1199,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksInvoiceDataType(),
-        });
+        };
 
         # Search Invoices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/invoices",
             "action": "search-invoices",
@@ -1241,10 +1242,10 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/invoices",
             "action": "get-invoice",
@@ -1271,10 +1272,10 @@ module FreshBooksDataProvider {
                     "ref_data": "invoices",
                 },
             },
-        });
+        };
 
         # Delete Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/delete-invoice",
             "action": "delete-invoice",
@@ -1302,12 +1303,12 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksInvoiceDataType(),
-        });
+        };
 
         # ========== ITEM ACTIONS ==========
 
         # Create Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/create-item",
             "action": "create-item",
@@ -1371,10 +1372,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksItemDataType(),
-        });
+        };
 
         # Update Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/update-item",
             "action": "update-item",
@@ -1443,10 +1444,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksItemDataType(),
-        });
+        };
 
         # Search Items
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/items",
             "action": "search-items",
@@ -1475,10 +1476,10 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/items",
             "action": "get-item",
@@ -1505,10 +1506,10 @@ module FreshBooksDataProvider {
                     "ref_data": "items",
                 },
             },
-        });
+        };
 
         # Delete Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/delete-item",
             "action": "delete-item",
@@ -1536,12 +1537,12 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksItemDataType(),
-        });
+        };
 
         # ========== PAYMENT ACTIONS ==========
 
         # Create Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/create-payment",
             "action": "create-payment",
@@ -1603,10 +1604,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksPaymentDataType(),
-        });
+        };
 
         # Update Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/update-payment",
             "action": "update-payment",
@@ -1665,10 +1666,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksPaymentDataType(),
-        });
+        };
 
         # Delete Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/delete-payment",
             "action": "delete-payment",
@@ -1696,10 +1697,10 @@ module FreshBooksDataProvider {
                 },
             },
             "output_type": new FreshBooksPaymentDataType(),
-        });
+        };
 
         # Search Payments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/payments",
             "action": "search-payments",
@@ -1734,10 +1735,10 @@ module FreshBooksDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Get Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/payments",
             "action": "get-payment",
@@ -1764,12 +1765,12 @@ module FreshBooksDataProvider {
                     "ref_data": "payments",
                 },
             },
-        });
+        };
 
         # ========== TRIGGER ACTIONS ==========
 
         # Invoice Created Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/events/invoice-created",
             "action": EVENT_INVOICE_CREATED,
@@ -1796,10 +1797,10 @@ module FreshBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Payment Created Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/events/payment-created",
             "action": EVENT_PAYMENT_CREATED,
@@ -1826,10 +1827,10 @@ module FreshBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Client Created Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/events/client-created",
             "action": EVENT_CLIENT_CREATED,
@@ -1856,10 +1857,10 @@ module FreshBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Expense Created Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/events/expense-created",
             "action": EVENT_EXPENSE_CREATED,
@@ -1886,10 +1887,10 @@ module FreshBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Estimate Created Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": FreshBooksDataProvider::AppName,
             "path": "/events/estimate-created",
             "action": EVENT_ESTIMATE_CREATED,
@@ -1916,7 +1917,8 @@ module FreshBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

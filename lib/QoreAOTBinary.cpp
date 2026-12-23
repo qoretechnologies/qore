@@ -23954,6 +23954,18 @@ static bool readDependencySection(const QoreAOTBinaryReader& reader, QoreAOTSect
     return true;
 }
 
+void serializeModuleVersions(QoreAOTBinaryWriter& writer, const std::vector<std::string>& specs) {
+    if (!specs.empty()) {
+        serializeDependencySection(writer, QoreAOTSectionType::MODULE_VERSIONS, specs);
+    }
+}
+
+bool readModuleVersions(const QoreAOTBinaryReader& reader, std::vector<std::string>& specs, std::string& error) {
+    bool present;
+    return readDependencySection(reader, QoreAOTSectionType::MODULE_VERSIONS, "MODULE_VERSIONS", specs,
+        present, error);
+}
+
 bool readDependencies(const QoreAOTBinaryReader& reader, std::vector<std::string>& dependencies,
         std::string& error) {
     bool present = false;

@@ -35,7 +35,7 @@
 %requires(reexport) WebSocketUtil >= 1.6
 %requires Util >= 1.0
 %requires(reexport) ConnectionProvider >= 3.10
-%requires(reexport) DataProvider >= 3.3
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) Logger >= 1.5
 %requires AsyncSocketIo
 %requires ProducerClose
@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.12";
+    version = "2.13";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -78,7 +78,8 @@ module WebSocketClient {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": WebSocketClient::AppName,
             "path": "/",
             "action": "msg-received",
@@ -88,9 +89,9 @@ module WebSocketClient {
             "action_code": DPAT_EVENT,
             "action_val": EVENT_WS_DATA,
             "output_type": WebSocketClientEventDataType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WebSocketClient::AppName,
             "path": "/",
             "action": "send-msg-data",
@@ -105,9 +106,9 @@ module WebSocketClient {
                     "required": True,
                 }
             ),
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WebSocketClient::AppName,
             "path": "/",
             "action": "send-msg-raw",
@@ -122,7 +123,8 @@ module WebSocketClient {
                     "required": True,
                 }
             ),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 
@@ -428,6 +430,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_13 v2.13
+    - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
+      building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
 
     @section wsc_v2_12 v2.12
     - @ref WebSocketClient::WebSocketClient::setAsyncApiValidator() "WebSocketClient::setAsyncApiValidator()" and
@@ -7121,8 +7127,14 @@ ws.setEventQueue();
                 && !http_opts.ssl_verify_cert) {
             mgr_opts.accept_all_certs = True;
         }
-        if (http_opts.proxy) {
-            mgr_opts.proxy_url = http_opts.proxy;
+        if (exists http_opts.proxy) {
+            if (http_opts.proxy.typeCode() != NT_STRING) {
+                throw "HTTPCLIENT-OPTION-ERROR", sprintf("option 'proxy' must be a string; got type %y",
+                    http_opts.proxy.type());
+            }
+            if (http_opts.proxy.val()) {
+                mgr_opts.proxy_url = http_opts.proxy;
+            }
         }
         if (http_opts.connect_timeout) {
             mgr_opts.connect_timeout = http_opts.connect_timeout;

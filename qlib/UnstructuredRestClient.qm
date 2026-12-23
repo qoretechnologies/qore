@@ -28,6 +28,7 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.14
 %requires(reexport) RestClientIo
+%requires HttpClientIo >= 1.10
 %requires(reexport) ConnectionProvider >= 3.1
 %requires QoreRagTypes
 %requires QoreAsyncJobUtils
@@ -36,7 +37,7 @@
 %requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Unstructured.io document-partitioning REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -70,20 +71,18 @@ module UnstructuredRestClient {
 
     @par Choosing the URL
 
-    An Unstructured API key is issued for exactly one deployment and is
-    rejected with a <tt>401</tt> by all the others, and no Unstructured API
-    reports which deployment a key belongs to.  A key sent to the wrong
+    An Unstructured API key is issued for one deployment, and no Unstructured
+    API reports which deployment a key belongs to.  A key sent to the wrong
     deployment is reported as <tt>API key is invalid</tt> and one of the wrong
     shape entirely as <tt>API key is malformed</tt>, so an authentication error
-    here usually means the URL is wrong rather than the key.
+    can mean that the URL is wrong rather than the key.
 
     The default is <tt>https://api.transform.unstructured.io</tt>, Unstructured's
-    current deployment.  A connection does not have to be configured for
-    an account on the older <tt>https://api.unstructuredapp.io</tt> deployment:
-    @ref UnstructuredRestClient::UnstructuredRestConnection "UnstructuredRestConnection"
-    tries the alternatives when the configured deployment rejects the key
-    and moves itself to whichever one accepts it — see
-    @ref UnstructuredRestClient::UnstructuredRestConnection::KnownApiUrls "KnownApiUrls".
+    current deployment.  Documents of this deployment and of the older
+    <tt>https://api.unstructuredapp.io</tt> are parsed by the same Transform API,
+    so for them the URL only selects the host of the Platform API (see below):
+    configure the older URL for an account of that deployment that uses the
+    Platform API.
     Self-hosted deployments are configured by URL as usual and are never
     moved, as there is nowhere else to try.  Connections use the
     <tt>unstructured://</tt> scheme for HTTPS (including Unstructured's
@@ -104,26 +103,45 @@ module UnstructuredRestClient {
     derives the Platform host from the configured partition host and
     returns an
     @ref UnstructuredRestClient::UnstructuredPlatformRestClientIo "UnstructuredPlatformRestClientIo"
-    that carries the same API key and the <tt>/api/v1</tt> base path — including
-    when the connection has moved itself to another deployment.  A
+    that carries the same API key and the <tt>/api/v1</tt> base path.  A
     deployment whose Platform host cannot be derived (a self-hosted one,
     say) is configured explicitly with the <tt>platform_url</tt> connection
     option.
 
-    @par Submission shapes
+    @section unstructuredtransformparse Parsing documents and managing jobs
 
-    The v1 client supports two submission shapes via the
-    <tt>/general</tt> endpoint:
+    @ref UnstructuredRestClient::UnstructuredRestClientIo::parseData() "parseData()" sends a document or an
+    uploaded file ID to <tt>POST /api/v2/parse</tt>. It returns Markdown by default, or typed elements with
+    <tt>output=elements</tt>. An optional schema adds structured extraction. The result can include the
+    source file and its expiry, page count, warnings and failed or degraded pages.
 
-    - <tt>partitionFile(filename, content_type, body)</tt> — multipart upload
-      of arbitrary binary content (PDF, docx, etc.)
-    - <tt>partitionText(text, *options)</tt> — synthesizes a <tt>text/plain</tt>
-      multipart upload from a string (useful when the caller has
-      already extracted text from elsewhere)
+    On hosted deployments in @ref UnstructuredRestClient::UnstructuredRestClientBase::TransformUrlMap
+    "TransformUrlMap", @ref UnstructuredRestClient::UnstructuredRestClientIo::partition() "partition()",
+    <tt>partitionFile()</tt> and <tt>partitionText()</tt> request elements through Transform and return the
+    element list. Strategy <tt>auto</tt> selects the balanced profile and <tt>hi_res</tt> selects best.
+    The <tt>coordinates</tt> and <tt>pdf_infer_table_structure</tt> flags request coordinates and table HTML.
+    The content type sets the upload MIME type. Other partition options raise
+    <tt>UNSTRUCTURED-INVALID-REQUEST</tt>. Self-hosted deployments continue to receive multipart uploads
+    with their partition options at <tt>POST /general/v0/general</tt>.
 
-    Both delegate to the same low-level
-    @ref UnstructuredRestClient::UnstructuredRestClientIo::partition()
-    multipart helper.
+    Transform accepts BMP, DOCX, HEIC, HTML, JPEG/JPG, MD, PDF, PNG, PPTX, TIFF and TXT (as of December 2026),
+    so <tt>partitionText()</tt> and the Unstructured chunker can submit plain text. It answers any other type,
+    such as email and CSV, with HTTP 415 (<tt>UNSTRUCTURED-UNSUPPORTED-FILE-TYPE</tt>), whose message lists the
+    types that it accepts.  For what sandboxed code can do with a hosted client that was lent to it, see
+    @ref UnstructuredRestClient::UnstructuredRestClientIo::getTransformUrl() "getTransformUrl()".
+    Transform takes the type from the extension of the document's name: a name without one gets the extension of the document's MIME type or of the type recognized in its first bytes, and
+    <tt>partitionText()</tt> names text by its \c content_type (text of an unknown type is sent as TXT).
+
+    Both parse and extract wait for accepted jobs. After a timeout, use the exception argument's
+    <tt>job_id</tt> with <tt>getJob()</tt> for one status check or <tt>waitJob()</tt> to resume polling.
+    <tt>deleteJob()</tt> requests asynchronous deletion of a terminal job and <tt>deleteUpload()</tt>
+    removes an uploaded source. Both return the HTTP status. A nonterminal job raises
+    <tt>UNSTRUCTURED-JOB-CONFLICT</tt>. Expired parses and results raise <tt>UNSTRUCTURED-PARSE-EXPIRED</tt>
+    and <tt>UNSTRUCTURED-EXTRACT-RESULT-EXPIRED</tt> respectively. HTTP 413 raises
+    <tt>UNSTRUCTURED-FILE-TOO-LARGE</tt>. HTTP 422 distinguishes <tt>UNSTRUCTURED-COULD-NOT-PARSE</tt>,
+    <tt>UNSTRUCTURED-DOCUMENT-UNREADABLE</tt> and <tt>UNSTRUCTURED-DOCUMENT-ENCRYPTED</tt>. On submission,
+    HTTP 503 raises <tt>UNSTRUCTURED-SERVICE-UNAVAILABLE</tt> with the server's <tt>Retry-After</tt> header
+    in <tt>retry_after</tt> when supplied.
 
     @par Extracting structured data
 
@@ -177,6 +195,15 @@ printf("%y\n", result.extracted_data[0].data);
     variables.
 
     @section UnstructuredRestClientRelnotes Release Notes
+
+    @subsection UnstructuredRestClientv1_4 UnstructuredRestClient v1.4
+    - hosted deployments parse documents with the Transform API, also in the \c partition methods, and the ping of a
+      hosted connection lists jobs instead of submitting a document; added \c parseData(), \c getJob(), \c waitJob(),
+      \c deleteJob() and \c deleteUpload(), and methods that also return the page count (see
+      @ref unstructuredtransformparse; <a href="https://github.com/qoretechnologies/qore/issues/9257">issue 9257</a>)
+    - sandboxed code can parse documents and extract data with a hosted client or connection, also one that was lent
+      to it, and ping such a connection (see @ref UnstructuredRestClient::UnstructuredRestClientIo::getTransformUrl()
+      "getTransformUrl()"; <a href="https://github.com/qoretechnologies/qore/issues/9737">issue 9737</a>)
 
     @subsection UnstructuredRestClientv1_3 UnstructuredRestClient v1.3
     - \c UnstructuredRestClientIo::setSleeper() and
@@ -238,6 +265,77 @@ string sub normalize_endpoint_url(string url) {
     return sprintf("%s://%s%s%s%s", scheme, userinfo, host, port ? ":" + port : "", path);
 }
 
+#! The creator proof for the Transform host that the class pairs with the URL of a hosted deployment (qore#9737)
+/** Not public, so that only the classes of this module can create or use one.  The host is taken only from
+    @ref UnstructuredRestClientBase::TransformUrlMap "TransformUrlMap", never from an option.  It is not added to the
+    proof of the client or connection for its own URL, as that one also decides which target restricted code may give
+    them; this one is used only for the requests that the class itself makes to Transform.
+*/
+class TransformProof {
+    private:internal {
+        HttpClientIo::HttpClientCreatorProof proof;
+        #! The URL that the client or connection was created with
+        string url;
+        #! The Transform URL that the class pairs with it
+        string transform_url;
+    }
+
+    private:internal constructor(HttpClientIo::HttpClientCreatorProof proof, string url, string transform_url) {
+        self.proof = proof;
+        self.url = url;
+        self.transform_url = transform_url;
+    }
+
+    #! Returns the proof for the calling code
+    /** @param url the URL that the client or connection is created with
+        @param opts its options, of which the proxy and the CA certificate locations are bound
+
+        @return the proof, or nothing if the URL is not of a hosted deployment or the caller may not have a proof
+    */
+    static *TransformProof get(*string url, *hash<auto> opts) {
+        if (!url.val()) {
+            return;
+        }
+        *string transform_url = UnstructuredRestClientBase::TransformUrlMap{
+            UnstructuredRestClient::normalize_endpoint_url(url)
+        };
+        if (!transform_url) {
+            return;
+        }
+        # "auto!": a literal hash would otherwise be narrowed to the type of its values
+        hash<auto!> proof_opts = {};
+        foreach string opt in (("proxy", "ssl_ca_file", "ssl_ca_path")) {
+            if (opts{opt}.typeCode() == NT_STRING && opts{opt} !== "") {
+                proof_opts{opt} = opts{opt};
+            }
+        }
+        *HttpClientIo::HttpClientCreatorProof proof =
+            HttpClientIo::HttpClientCreatorProof::tryGet(transform_url, proof_opts);
+        return proof ? new TransformProof(proof, url, transform_url) : NOTHING;
+    }
+
+    #! Returns True if the given URL is the one that the client or connection was created with
+    bool isFor(string url) {
+        return url == self.url;
+    }
+
+    #! Returns True if the given Transform URL is the one that the class pairs with that URL
+    bool isForTransform(string url) {
+        return url == transform_url;
+    }
+
+    #! Grants the proof to the client that the calling method creates for the Transform URL
+    HttpClientIo::HttpClientCreatorProofGrant grantNext() {
+        return proof.grantNext();
+    }
+}
+
+#! The proof that UnstructuredRestConnection::getAsync() gives to the client that it created on the thread
+/** \c client: the client, \c proof: the proof.  Not public: the client takes its proof from here and not as an argument,
+    whose type would prove nothing, as code can declare a class that is compatible with TransformProof (qore#9737)
+*/
+thread_local *hash<auto> transform_proof_handover;
+
 public class UnstructuredRestClientBase {
     public {
         #! Default Unstructured partition API URL
@@ -252,14 +350,14 @@ public class UnstructuredRestClientBase {
             "url": DefaultUrl,
         };
 
-        #! The default Transform API URL, which serves the extract API
+        #! The default Transform API URL
         /** @since %UnstructuredRestClient 1.0
         */
         const DefaultTransformUrl = "https://transform.unstructured.io";
 
         #! Maps a partition API URL to the Transform API URL of the same account
-        /** Unstructured serves its extract API from a host of its own; a URL that is not listed here (a
-            self-hosted deployment or a test double) serves the extract API itself, unless the client's
+        /** Unstructured serves its Transform API from a host of its own; a URL that is not listed here (a
+            self-hosted deployment or a test double) serves the Transform API itself, unless the client's
             \c transform_url option names another URL.
 
             @since %UnstructuredRestClient 1.0
@@ -294,7 +392,7 @@ public class UnstructuredRestClientBase {
         @since %UnstructuredRestClient 1.0
     */
     static string getTransformUrlFor(string url) {
-        string base = UnstructuredRestClientBase::normalizeTransportUrl(url);
+        string base = UnstructuredRestClient::normalize_endpoint_url(url);
         base =~ s/\/+$//;
         return TransformUrlMap{base} ?? base;
     }
@@ -330,13 +428,35 @@ public class UnstructuredRestClient inherits RestClient::RestClient, Unstructure
 
 #! REST client for Unstructured.io using multiplexed HTTP connections (async)
 /** Provides <tt>partition()</tt> (multipart-aware), <tt>partitionFile()</tt>, and
-    <tt>partitionText()</tt> helpers that wrap the
-    <tt>POST /general/v0/general</tt> endpoint.
+    <tt>partitionText()</tt> helpers for @ref unstructuredtransformparse "hosted and self-hosted parsing".
 */
 public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, UnstructuredRestClientBase {
     public {
         #! File name used for the multipart part synthesized by @ref partitionText()
         const TextFilename = "input.txt";
+
+        #! The file name extensions of the types of documents that Transform parses, by MIME type
+        /** Transform takes the type of a document from the extension of its name, so a document whose name has none is
+            sent with the extension of its type
+
+            @since %UnstructuredRestClient 1.4
+        */
+        const DocumentTypeExtensions = {
+            "application/pdf": "pdf",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+            "application/xhtml+xml": "html",
+            "image/bmp": "bmp",
+            "image/heic": "heic",
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/tiff": "tiff",
+            "text/csv": "csv",
+            "text/html": "html",
+            "text/markdown": "md",
+            "text/plain": "txt",
+            "text/x-markdown": "md",
+        };
 
         #! The path of the Transform extract API, relative to the Transform API URL
         /** @since %UnstructuredRestClient 1.0
@@ -386,17 +506,17 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         */
         const ExtractTransientPollCodes = (500, 502, 503, 504);
 
-        #! The extraction profiles that the extract API accepts
+        #! The extraction profiles that the Transform API accepts
         /** @since %UnstructuredRestClient 1.0
         */
         const ExtractProfiles = ("balanced", "best");
 
-        #! The largest document that the extract API accepts in a multipart upload, in bytes
+        #! The largest document that the Transform API accepts in a multipart upload, in bytes
         /** @since %UnstructuredRestClient 1.0
         */
         const ExtractMaxFileSize = 100 * 1024 * 1024;
 
-        #! The largest schema and prompt that the extract API accepts, in bytes each
+        #! The largest schema and prompt that the Transform API accepts, in bytes each
         /** @since %UnstructuredRestClient 1.0
         */
         const ExtractMaxTextSize = 1024 * 1024;
@@ -433,6 +553,13 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         *code<date()> clock;
     }
 
+    private:internal {
+        #! The proof of the client's creator for the Transform host of its hosted deployment (qore#9737)
+        /** Used only by transformClient(), for restricted code
+        */
+        transient *TransformProof transform_proof;
+    }
+
     #! Creates the client
     /** @param opts the options of @ref RestClientIo::RestClientIo "RestClientIo" and in addition:
         - \c apikey: the Unstructured API key, sent as the <tt>unstructured-api-key</tt> header
@@ -444,6 +571,10 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
             : RestClientIo(UnstructuredRestClientBase::getOptions(opts), shared_mgr) {
         if (opts.transform_url.val()) {
             transform_url = UnstructuredRestClientBase::normalizeTransportUrl(opts.transform_url);
+        }
+        # a client that is given a shared manager takes no proof, as in RestClientIo
+        if (!shared_mgr) {
+            transform_proof = TransformProof::get(getUrl(), opts);
         }
     }
 
@@ -458,8 +589,28 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         rv.transform_url = transform_url;
         rv.sleeper = sleeper;
         rv.clock = clock;
+        # the copy for the same URL is the same client; one for another URL has no proof for Transform
+        if (transform_proof && transform_proof.isFor(rv.getUrl())) {
+            rv.transform_proof = transform_proof;
+        }
         return rv;
     }
+
+    #! @cond nodoc
+    #! Takes the proof of the connection that created this client, if the client has the connection's URL (qore#9737)
+    /** Called by @ref UnstructuredRestConnection::getAsync() on the finished client, with the proof in
+        transform_proof_handover, which no other code can set
+    */
+    takeTransformProof() {
+        if (!transform_proof_handover || transform_proof_handover.client != self) {
+            throw "PERMISSION-DENIED", "only the connection that created the client gives it a proof";
+        }
+        TransformProof proof = transform_proof_handover.proof;
+        if (proof.isFor(getUrl())) {
+            transform_proof = proof;
+        }
+    }
+    #! @endcond
 
     #! Sets the sleeper that @ref extractData() waits with between polls (test seam)
     /** Set it before the client is shared between threads.
@@ -491,7 +642,20 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
     }
 
     #! Returns the URL of the Transform API that serves @ref extractData()
-    /** @return the \c transform_url option if it was given, otherwise the URL paired with the client's URL in
+    /** Requests to a Transform API with another origin than the client's URL are made with a copy of the client for that
+        origin (see @ref RestClientIo::RestClientIo::copyForOtherOrigin() "copyForOtherOrigin()").  For code
+        in a sandbox, and for code restricted from the \c NETWORK functional domain that was lent the client, they are
+        made only if the client was created without a shared connection manager for a deployment in
+        @ref UnstructuredRestClientBase::TransformUrlMap "TransformUrlMap", still has the URL that it was created with,
+        and uses the Transform URL that is listed there; the network policy of the sandbox applies.  Otherwise the
+        client reaches only the origin of its own URL for such code, and parsing, extraction and jobs are refused with
+        \c PERMISSION-DENIED, also with an object of a subclass, and in a call that an object of code restricted from
+        \c NETWORK makes, such as a child data provider that this code created from a lent one.  The same applies to the
+        clients of a lent connection.  Such a request uses the options that the client was created with, without a
+        schema validator, and not a token or headers that were set later; each call opens a connection of its own (see
+        <a href="https://github.com/qoretechnologies/qore/issues/9737">issue 9737</a>).
+
+        @return the \c transform_url option if it was given, otherwise the URL paired with the client's URL in
         @ref UnstructuredRestClientBase::TransformUrlMap "TransformUrlMap", or the client's own URL
 
         @since %UnstructuredRestClient 1.0
@@ -538,7 +702,7 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @throw UNSTRUCTURED-INVALID-REQUEST the server rejected the request (any other HTTP 400)
         @throw UNSTRUCTURED-INSUFFICIENT-BALANCE the account's balance does not cover the extraction (HTTP 402)
         @throw UNSTRUCTURED-QUOTA-EXCEEDED the account's quota is exhausted (HTTP 403 \c quota_exceeded)
-        @throw UNSTRUCTURED-EXTRACT-FAILED the extraction job failed or was cancelled
+        @throw UNSTRUCTURED-EXTRACT-FAILED the Transform job failed or was cancelled
         @throw UNSTRUCTURED-EXTRACT-TIMEOUT \c max_wait expired; when the job was accepted, the exception's
         argument has its \c job_id and \c poll_url, and \c last_error when the last poll failed transiently
         @throw UNSTRUCTURED-EXTRACT-RESULT-EXPIRED a poll of the accepted job was answered with HTTP 410: the result
@@ -572,47 +736,163 @@ printf("%y\n", result.extracted_data[0].data);
         @since %UnstructuredRestClient 1.0
     */
     hash<auto> extractData(hash<auto> request, *hash<auto> options) {
-        hash<auto> prepared = UnstructuredRestClientIo::prepareExtractRequest(request);
+        return runTransform(UnstructuredRestClientIo::prepareExtractRequest(request), options);
+    }
+
+    #! Parses a document with the Transform API, optionally extracting a schema in the same request
+    /** Supply either \c file_data (binary or string) with an optional \c filename or a previously uploaded
+        \c file_id. The optional \c output is \c markdown (default) or \c elements. Only elements accept
+        \c include, a list of \c coordinates and/or \c table_html. Other options are \c profile (balanced or
+        best), \c schema, \c prompt and \c advanced_options (a JSON object).
+        Uses the same time limits, cancellation and exception contract as @ref extractData().
+        Returns the result with its source, metadata, warnings and page failures when present. For an accepted
+        job, \c job_id identifies the job even when the parse result has a different \c id.
+    */
+    hash<auto> parseData(hash<auto> request, *hash<auto> options) {
+        return runTransform(UnstructuredRestClientIo::prepareParseRequest(request), options);
+    }
+
+    #! Reads an accepted job once, including its status and result or error
+    hash<auto> getJob(string job_id) {
+        string path = UnstructuredRestClientIo::resourcePath("jobs", job_id);
+        return transformClient().extractRequest("GET", <RestClient::RestRequestTarget>{"path": path},
+            NOTHING, NOTHING, get_duration_milliseconds(DefaultExtractMaxWait),
+            {"job_id": job_id, "poll_url": path}).body;
+    }
+
+    #! Resumes a parse or extraction by ID without submitting the document again
+    /** The options \c max_wait and \c poll_interval have the same meaning as in @ref extractData(). */
+    hash<auto> waitJob(string job_id, *hash<auto> options) {
+        return runTransform({"job_id": job_id, "path": UnstructuredRestClientIo::resourcePath("jobs", job_id)},
+            options);
+    }
+
+    #! Requests asynchronous deletion of a terminal job and returns the HTTP status (202 when accepted)
+    int deleteJob(string job_id) {
+        return transformClient().extractRequest("DELETE", <RestClient::RestRequestTarget>{
+            "path": UnstructuredRestClientIo::resourcePath("jobs", job_id)}, NOTHING, NOTHING,
+            get_duration_milliseconds(DefaultExtractMaxWait), NOTHING).status_code;
+    }
+
+    #! Deletes an uploaded file before expiry and returns the HTTP status
+    int deleteUpload(string file_id) {
+        return transformClient().extractRequest("DELETE", <RestClient::RestRequestTarget>{
+            "path": UnstructuredRestClientIo::resourcePath("upload", file_id)}, NOTHING, NOTHING,
+            get_duration_milliseconds(DefaultExtractMaxWait), NOTHING).status_code;
+    }
+
+    private static string resourcePath(string resource, string id) {
+        if (id !~ /\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\z/) {
+            throw "UNSTRUCTURED-INVALID-REQUEST", "expected a single nonempty Transform resource ID";
+        }
+        return "/api/v2/" + resource + "/" + id;
+    }
+
+    #! True for known hosted deployments. An explicit extraction URL alone does not change self-hosted partitioning.
+    bool isHosted() {
+        return exists UnstructuredRestClientBase::TransformUrlMap{UnstructuredRestClient::normalize_endpoint_url(
+            getUrl())};
+    }
+
+    #! Checks access to Transform without uploading or processing a document
+    pingTransform() {
+        transformClient().extractRequest("GET", <RestClient::RestRequestTarget>{"path": "/api/v2/jobs?limit=1"},
+            NOTHING, NOTHING, get_duration_milliseconds(DefaultExtractMaxWait), NOTHING);
+    }
+
+    private UnstructuredRestClientIo transformClient() {
+        string url = getTransformUrl();
+        if (url == getUrl()) {
+            return self;
+        }
+        if (useTransformProof(url)) {
+            return boundTransformClient(url);
+        }
+        # Do not carry TLS opt-outs or client certificates across origins (qore#9124).
+        return cast<UnstructuredRestClientIo>(copyForOtherOrigin(url));
+    }
+
+    #! Returns True if a request to Transform is made for restricted code with the proof of the client's creator
+    /** That is if the calling code is sandboxed, or was lent the client and is restricted from the \c NETWORK
+        functional domain, and the client is still at the URL that it was created with, and the
+        Transform URL is the one that the class pairs with that URL.  In any other case the client is copied for the
+        Transform URL, and the copy is bound to the origin of this client's URL for such code, so it is refused.  That
+        includes an object of a subclass, whose methods the client made here would not have (qore#9737).
+    */
+    private:internal bool useTransformProof(string url) {
+        if (!transform_proof || !transform_proof.isFor(getUrl()) || !transform_proof.isForTransform(url)
+                || Class::getClass(self).getPathName() != "UnstructuredRestClient::UnstructuredRestClientIo") {
+            return False;
+        }
+        # code that a connection manager can bind to the proof of its creator; the manager of a client that sandboxed
+        # code created itself is bound too
+        return SandboxManager::isLentToRestricted(DOM_NETWORK) || SandboxManager::isRestricted();
+    }
+
+    #! Returns the client for the requests to Transform of restricted code
+    /** It is the creator's, with a connection manager of its own that is bound to the Transform host for such code,
+        and is not given to that code
+    */
+    private:internal UnstructuredRestClientIo boundTransformClient(string url) {
+        # the TLS options that apply only to the origin of this client are not used for another one (qore#9124)
+        # nor is a schema validator: code that was lent the client or its connection can give it one, which would
+        # choose the path of the requests, and the Transform requests have no schema
+        hash<auto!> opts = getConstructorOptions() - RestClient::ServiceTlsOptions - ("ssl_cert_path", "ssl_cert_data",
+            "ssl_cert_der", "ssl_key_path", "ssl_key_data", "ssl_key_der", "ssl_key_password")
+            - ("validator", "swagger", "openapi3", "swagger_base_path", "swagger_lax_parsing", "validator_base_path")
+            + getTlsOptionsForUrl(url) + {
+                "url": url,
+                "skip_login": True,
+                # what the client masks in its diagnostics is masked there too
+                "url_path_mask_source": self,
+            };
+        # taken by the client that is created here
+        HttpClientIo::HttpClientCreatorProofGrant grant = transform_proof.grantNext();
+        UnstructuredRestClientIo rv(opts);
+        rv.sleeper = sleeper;
+        rv.clock = clock;
+        return rv;
+    }
+
+    private hash<auto> runTransform(hash<auto> prepared, *hash<auto> options) {
         timeout max_wait = options.max_wait ?? DefaultExtractMaxWait;
         timeout poll_interval = options.poll_interval ?? DefaultExtractPollInterval;
         if (max_wait <= 0 || poll_interval <= 0) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("'max_wait' and 'poll_interval' must be positive; got "
                 "max_wait: %y, poll_interval: %y", max_wait, poll_interval);
         }
-        string url = getTransformUrl();
-        UnstructuredRestClientIo client = url == getUrl()
-            ? self
-            # the Transform API can be another origin, whose server is verified without the TLS opt-out, pin and client
-            # certificate of this client (qore#9124)
-            : cast<UnstructuredRestClientIo>(copyForOtherOrigin(url));
-        return client.extractIntern(prepared, max_wait, poll_interval);
+        return transformClient().transformIntern(prepared, max_wait, poll_interval);
     }
 
-    #! Submits a prepared extraction and waits for its result
-    private hash<auto> extractIntern(hash<auto> prepared, int max_wait_ms, int poll_ms) {
+    private hash<auto> transformIntern(hash<auto> prepared, int max_wait_ms, int poll_ms) {
         code<date()> now = clock ?? \Qore::now_us();
         date deadline = now() + milliseconds(max_wait_ms);
         code<int()> remaining = int sub () { return get_duration_milliseconds(deadline - now()); };
 
-        # ask the server to answer before the bound expires, leaving the time to upload the document and to
-        # receive the answer; it answers a longer extraction with 202
-        int prefer_wait = UnstructuredRestClientIo::getExtractPreferWait(max_wait_ms, prepared.body.size());
-        hash<auto> hdr = prepared.hdr + {"Prefer": sprintf("wait=%d", prefer_wait)};
-        hash<RestClient::RestResponseInfo> resp = extractRequest("POST",
-            <RestClient::RestRequestTarget>{"path": ExtractPath}, prepared.body, hdr, remaining(), NOTHING);
-        if (resp.status_code != 202) {
-            return UnstructuredRestClientIo::checkExtractResult(resp.body, NOTHING);
-        }
+        *string job_id = prepared.job_id;
+        *string location = prepared.path;
+        if (!exists job_id) {
+            # ask the server to answer before the bound expires, leaving the time to upload the document and to
+            # receive the answer; it answers a longer extraction with 202
+            int prefer_wait = UnstructuredRestClientIo::getExtractPreferWait(max_wait_ms, prepared.body.size());
+            hash<auto> hdr = prepared.hdr + {"Prefer": sprintf("wait=%d", prefer_wait)};
+            hash<RestClient::RestResponseInfo> resp = extractRequest("POST",
+                <RestClient::RestRequestTarget>{"path": prepared.path ?? ExtractPath}, prepared.body, hdr,
+                remaining(), NOTHING);
+            if (resp.status_code != 202) {
+                return UnstructuredRestClientIo::checkTransformResult(resp.body, NOTHING, prepared.output);
+            }
 
-        # the job was accepted: poll its location, which is kept whole (qore#8146)
-        *string location = resp.headers.location ?? resp.headers.Location;
-        if (!location.val() && resp.body.typeCode() == NT_HASH && resp.body.poll_url.typeCode() == NT_STRING) {
-            location = resp.body.poll_url;
-        }
-        *string job_id = resp.body.typeCode() == NT_HASH ? resp.body.id : NOTHING;
-        if (!location.val()) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", "the extract API accepted the job but gave no location to poll it "
-                "at", {"job_id": job_id};
+            # the job was accepted: poll its location, which is kept whole (qore#8146)
+            location = resp.headers.location ?? resp.headers.Location;
+            if (!location.val() && resp.body.typeCode() == NT_HASH && resp.body.poll_url.typeCode() == NT_STRING) {
+                location = resp.body.poll_url;
+            }
+            job_id = resp.body.typeCode() == NT_HASH ? resp.body.id : NOTHING;
+            if (!location.val()) {
+                throw "UNSTRUCTURED-EXTRACT-ERROR", "Transform accepted the job without a poll location",
+                    {"job_id": job_id};
+            }
         }
         hash<RestClient::RestRequestTarget> target = getExtractPollTarget(location);
         hash<auto!> job_info = {"job_id": job_id, "poll_url": location};
@@ -626,7 +906,7 @@ printf("%y\n", result.extracted_data[0].data);
             hash<auto> sub (string poll_url) {
                 int left = remaining();
                 if (left <= 0) {
-                    throw "UNSTRUCTURED-EXTRACT-TIMEOUT", "the bound of the extraction expired";
+                    throw "UNSTRUCTURED-EXTRACT-TIMEOUT", "the Transform request bound expired";
                 }
                 hash<RestClient::RestResponseInfo> r;
                 try {
@@ -648,7 +928,7 @@ printf("%y\n", result.extracted_data[0].data);
                         "pending": True};
                 }
                 if (r.body.typeCode() != NT_HASH || r.body.status.typeCode() != NT_STRING) {
-                    throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extraction job's location answered with an "
+                    throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform job's location answered with an "
                         "unexpected body: %y", r.body), job_info;
                 }
                 if (!inlist(r.body.status, ExtractPendingStatuses)) {
@@ -672,7 +952,7 @@ printf("%y\n", result.extracted_data[0].data);
         try {
             int left = remaining();
             if (left <= 0) {
-                throw "UNSTRUCTURED-EXTRACT-TIMEOUT", "the bound of the extraction expired";
+                throw "UNSTRUCTURED-EXTRACT-TIMEOUT", "the Transform request bound expired";
             }
             final_status = poller.poll(location, left, poll_ms);
         } catch (hash<ExceptionInfo> ex) {
@@ -684,7 +964,7 @@ printf("%y\n", result.extracted_data[0].data);
             if (terminal_status) {
                 final_status = terminal_status;
             } else {
-                throw ex.err, sprintf("the extraction did not complete within %y; job %y may still be running at "
+                throw ex.err, sprintf("the Transform request timed out after %y; job %y may still be running at "
                     "%y%s", milliseconds(max_wait_ms), job_id, UnstructuredRestClient::get_diagnostic_url(location),
                     last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
                     job_info + {
@@ -695,16 +975,31 @@ printf("%y\n", result.extracted_data[0].data);
         }
         if (inlist(final_status.status, ExtractFailedStatuses)) {
             *hash<auto> err = final_status.error.typeCode() == NT_HASH ? final_status.error : NOTHING;
-            throw "UNSTRUCTURED-EXTRACT-FAILED", sprintf("the extraction job %s%s", final_status.status,
+            throw "UNSTRUCTURED-EXTRACT-FAILED", sprintf("the Transform job %s%s", final_status.status,
                 err ? sprintf(": %s: %s", err.code ?? "error", err.message ?? "") : ""),
                 job_info + {"status": final_status.status, "error": err};
         }
         # a job's result is the result envelope; a location that returns the envelope itself is accepted as well
-        auto result = exists final_status.extracted_data ? final_status : final_status.result;
+        auto result = exists final_status.extracted_data || exists final_status.elements || exists final_status.markdown
+            ? final_status : final_status.result;
+        if (result.typeCode() == NT_HASH) {
+            # A parse result can have an ID of its own. Preserve it separately from the accepted job.
+            if (exists job_id) {
+                result.job_id = job_id;
+                if (!exists result.id) {
+                    result.id = job_id;
+                }
+            }
+            foreach string key in (("source", "metadata", "page_count", "warnings", "failed_pages", "degraded_pages")) {
+                if (!exists result{key} && exists final_status{key}) {
+                    result{key} = final_status{key};
+                }
+            }
+        }
         if (result.typeCode() == NT_HASH && !exists result.status) {
             result.status = final_status.status;
         }
-        return UnstructuredRestClientIo::checkExtractResult(result, job_info);
+        return UnstructuredRestClientIo::checkTransformResult(result, job_info, prepared.output);
     }
 
     #! Makes one request of an extraction with a bound, and maps its errors
@@ -723,7 +1018,7 @@ printf("%y\n", result.extracted_data[0].data);
             hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr, int timeout_ms,
             *hash<auto> job_info) {
         if (timeout_ms <= 0) {
-            throw "UNSTRUCTURED-EXTRACT-TIMEOUT", "the bound of the extraction expired", job_info;
+            throw "UNSTRUCTURED-EXTRACT-TIMEOUT", "the Transform request bound expired", job_info;
         }
         RestClientIo::RestFuture future = restDoRequestAsyncTarget(method, target, body, hdr, True, timeout_ms);
         try {
@@ -737,7 +1032,7 @@ printf("%y\n", result.extracted_data[0].data);
             switch (ex.err) {
                 case "FUTURE-TIMEOUT":
                 case "HTTPCLIENT-TIMEOUT":
-                    throw "UNSTRUCTURED-EXTRACT-TIMEOUT", sprintf("the extraction request %s %s did not complete "
+                    throw "UNSTRUCTURED-EXTRACT-TIMEOUT", sprintf("the Transform request %s %s did not complete "
                         "within its bound of %dms (%s: %s)", method,
                         UnstructuredRestClient::get_diagnostic_url(target.path), timeout_ms, ex.err, ex.desc),
                         job_info;
@@ -753,7 +1048,7 @@ printf("%y\n", result.extracted_data[0].data);
                 default:
                     # once the job is accepted, every error says which job it is, so that it can be followed
                     if (job_info) {
-                        throw "UNSTRUCTURED-EXTRACT-POLL-ERROR", sprintf("polling the extraction job %y at %y "
+                        throw "UNSTRUCTURED-EXTRACT-POLL-ERROR", sprintf("polling the Transform job %y at %y "
                             "failed: %s: %s", job_info.job_id,
                             UnstructuredRestClient::get_diagnostic_url(job_info.poll_url), ex.err, ex.desc),
                             job_info + {"error": ex.err, "transient": False};
@@ -763,7 +1058,7 @@ printf("%y\n", result.extracted_data[0].data);
         }
     }
 
-    #! Maps an error response of the extract API to an exception of its own
+    #! Maps an error response of the Transform API to an exception of its own
     /** The Transform API answers an error with a flat <tt>{"code": ..., "message": ...}</tt> body.  An error of
         the submission that has no exception of its own returns, and the caller rethrows it unchanged; every error
         of a job poll is mapped, and its exception's argument has the job's \c job_id and \c poll_url.
@@ -796,6 +1091,31 @@ printf("%y\n", result.extracted_data[0].data);
                     ? "UNSTRUCTURED-INVALID-SCHEMA"
                     : "UNSTRUCTURED-INVALID-REQUEST";
                 break;
+            case 409:
+                err = code == "parse_expired" ? "UNSTRUCTURED-PARSE-EXPIRED" : "UNSTRUCTURED-JOB-CONFLICT";
+                break;
+            case 410:
+                err = "UNSTRUCTURED-EXTRACT-RESULT-EXPIRED";
+                break;
+            case 413:
+                err = "UNSTRUCTURED-FILE-TOO-LARGE";
+                break;
+            case 415:
+                err = "UNSTRUCTURED-UNSUPPORTED-FILE-TYPE";
+                break;
+            case 422:
+                switch (code) {
+                    case "could_not_parse": err = "UNSTRUCTURED-COULD-NOT-PARSE"; break;
+                    case "document_unreadable": err = "UNSTRUCTURED-DOCUMENT-UNREADABLE"; break;
+                    case "document_encrypted": err = "UNSTRUCTURED-DOCUMENT-ENCRYPTED"; break;
+                    default: err = "UNSTRUCTURED-INVALID-REQUEST";
+                }
+                break;
+            case 503:
+                if (!job_info) {
+                    err = "UNSTRUCTURED-SERVICE-UNAVAILABLE";
+                }
+                break;
             case 402:
                 err = "UNSTRUCTURED-INSUFFICIENT-BALANCE";
                 break;
@@ -807,12 +1127,8 @@ printf("%y\n", result.extracted_data[0].data);
         }
         bool is_transient = False;
         if (!err && job_info) {
-            if (status_code == 410) {
-                err = "UNSTRUCTURED-EXTRACT-RESULT-EXPIRED";
-            } else {
-                err = "UNSTRUCTURED-EXTRACT-POLL-ERROR";
-                is_transient = inlist(status_code, ExtractTransientPollCodes);
-            }
+            err = "UNSTRUCTURED-EXTRACT-POLL-ERROR";
+            is_transient = inlist(status_code, ExtractTransientPollCodes);
         }
         if (!err) {
             return;
@@ -824,14 +1140,17 @@ printf("%y\n", result.extracted_data[0].data);
             "message": message,
             "body": body,
         };
+        if (status_code == 503 && exarg.headers.typeCode() == NT_HASH) {
+            arg.retry_after = exarg.headers."retry-after" ?? exarg.headers."Retry-After";
+        }
         if (err == "UNSTRUCTURED-EXTRACT-POLL-ERROR") {
             arg."transient" = is_transient;
         }
-        throw err, sprintf("the Unstructured extract API answered HTTP %d%s%s", status_code,
+        throw err, sprintf("the Unstructured Transform API answered HTTP %d%s%s", status_code,
             code ? sprintf(" %s", code) : "", message ? sprintf(": %s", message) : ""), arg;
     }
 
-    #! Returns the request target of a job location that the extract API returned
+    #! Returns the request target of a job location that the Transform API returned
     /** The location is kept whole, query included.  A relative location is resolved against the Transform API's
         origin; an absolute one must have the same origin as the Transform API, as the API key is sent with it.
 
@@ -846,13 +1165,13 @@ printf("%y\n", result.extracted_data[0].data);
         string link = location;
         link =~ s/#.*$//;
         if (link =~ /[\r\n\\]/) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a malformed job location: %y",
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API returned a malformed job location: %y",
                 UnstructuredRestClient::get_diagnostic_url(location));
         }
         *list<*string> parts = (link =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/([^\/?]*)(.*)$/);
         if (!parts) {
             if (link =~ /^\/\//) {
-                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a malformed job location: "
+                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API returned a malformed job location: "
                     "%y", UnstructuredRestClient::get_diagnostic_url(location));
             }
             # a path relative to the extract endpoint, or a complete path
@@ -869,7 +1188,7 @@ printf("%y\n", result.extracted_data[0].data);
         }
         if (UnstructuredRestClientIo::getOrigin(parts[0], parts[1])
                 != UnstructuredRestClientIo::getUrlOrigin(getUrl())) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a job location on another origin "
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API returned a job location on another origin "
                 "than the Transform API (%y); it is not polled, as the API key would be sent there",
                 UnstructuredRestClient::get_diagnostic_url(location));
         }
@@ -904,7 +1223,7 @@ printf("%y\n", result.extracted_data[0].data);
     */
     private static string getOrigin(string scheme, string authority) {
         if (authority =~ /@/) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", "the extract API returned a job location with credentials";
+            throw "UNSTRUCTURED-EXTRACT-ERROR", "the Transform API returned a job location with credentials";
         }
         string s = scheme.lwr();
         string a = authority.lwr();
@@ -914,12 +1233,17 @@ printf("%y\n", result.extracted_data[0].data);
         return s + "://" + a;
     }
 
-    #! Checks and returns the result envelope of an extraction
-    private static hash<auto> checkExtractResult(auto result, *hash<auto> job_info) {
+    #! Checks and returns a Transform result envelope
+    private static hash<auto> checkTransformResult(auto result, *hash<auto> job_info, *string output) {
         if (result.typeCode() != NT_HASH || (exists result.extracted_data
                 && result.extracted_data.typeCode() != NT_LIST)) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned an unexpected result: %y", result),
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API returned an unexpected result: %y", result),
                 job_info;
+        }
+        if (output == "elements" ? result.elements.typeCode() != NT_LIST
+                : output == "markdown" && result.markdown.typeCode() != NT_STRING) {
+            throw "UNSTRUCTURED-EXTRACT-ERROR", "Transform did not return the requested parse output",
+                job_info ?? {"job_id": result.job_id ?? result.id};
         }
         return result;
     }
@@ -953,7 +1277,7 @@ printf("%y\n", result.extracted_data[0].data);
                 request.prompt.type());
         }
         if (request.prompt.val() && request.prompt.size() > ExtractMaxTextSize) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("'prompt' is %d bytes long; the extract API accepts at most "
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("'prompt' is %d bytes long; the Transform API accepts at most "
                 "%d", request.prompt.size(), ExtractMaxTextSize);
         }
         if (exists request.profile && !inlist(request.profile, ExtractProfiles)) {
@@ -982,6 +1306,58 @@ printf("%y\n", result.extracted_data[0].data);
             };
         }
 
+        return UnstructuredRestClientIo::documentRequest(request, schema_json);
+    }
+
+    #! Validates and serializes a Transform parse request without sending it
+    static hash<auto> prepareParseRequest(hash<auto> request) {
+        hash<string, bool> known = map {$1: True}, ("file_data", "filename", "file_id", "output", "profile",
+            "include", "schema", "prompt", "advanced_options", "content_type");
+        foreach string key in (keys request) {
+            if (!known{key}) {
+                throw "UNSTRUCTURED-INVALID-REQUEST", sprintf("unknown parse request field '%s'", key);
+            }
+        }
+        foreach string key in (("filename", "file_id", "output", "profile", "prompt", "content_type")) {
+            if (exists request{key} && request{key}.typeCode() != NT_STRING) {
+                throw "UNSTRUCTURED-INVALID-REQUEST", sprintf("'%s' must be a string", key);
+            }
+        }
+        if ((exists request.file_data) == (exists request.file_id)
+                || (exists request.file_id && !request.file_id.val())) {
+            throw "UNSTRUCTURED-INVALID-REQUEST", "give exactly one of file_data or file_id";
+        }
+        if (exists request.profile && !inlist(request.profile, ExtractProfiles)) {
+            throw "UNSTRUCTURED-INVALID-REQUEST", "profile must be balanced or best";
+        }
+        if (exists request.file_id && exists request.content_type) {
+            throw "UNSTRUCTURED-INVALID-REQUEST", "content_type applies only to file_data";
+        }
+        if (exists request.prompt && request.prompt.size() > ExtractMaxTextSize) {
+            throw "UNSTRUCTURED-INVALID-REQUEST", "prompt exceeds the Transform size limit";
+        }
+        string output = request.output ?? "markdown";
+        if (!inlist(output, ("markdown", "elements"))) {
+            throw "UNSTRUCTURED-INVALID-REQUEST", "output must be markdown or elements";
+        }
+        string path = "/api/v2/parse";
+        if (exists request.include) {
+            if (output != "elements" || request.include.typeCode() != NT_LIST) {
+                throw "UNSTRUCTURED-INVALID-REQUEST", "include requires a list and output=elements";
+            }
+            foreach auto field in (request.include) {
+                if (field.typeCode() != NT_STRING || !inlist(field, ("coordinates", "table_html"))) {
+                    throw "UNSTRUCTURED-INVALID-REQUEST", "include accepts coordinates and table_html";
+                }
+                path += (path.find("?") < 0 ? "?" : "&") + "include=" + field;
+            }
+        }
+        *string schema = exists request.schema ? UnstructuredRestClientIo::getExtractSchemaJson(request.schema)
+            : NOTHING;
+        return UnstructuredRestClientIo::documentRequest(request, schema, output) + {"path": path, "output": output};
+    }
+
+    private static hash<auto> documentRequest(hash<auto> request, *string schema_json, *string output) {
         Mime::MultiPartFormDataMessage msg();
         if (exists request.file_data) {
             if (request.file_data.typeCode() != NT_BINARY && request.file_data.typeCode() != NT_STRING) {
@@ -989,20 +1365,39 @@ printf("%y\n", result.extracted_data[0].data);
                     request.file_data.type());
             }
             if (request.file_data.size() > ExtractMaxFileSize) {
-                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the document is %d bytes long; the extract API accepts "
+                throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the document is %d bytes long; the Transform API accepts "
                     "at most %d", request.file_data.size(), ExtractMaxFileSize);
             }
-            string filename = request.filename.val()
+            string filename = UnstructuredRestClientIo::getDocumentFilename(request.filename.val()
                 ? request.filename
-                : UnstructuredRestClientIo::getExtractFilename(request.file_data);
-            msg.addPart(request.file_data, "input", filename, get_mime_type_from_ext(filename, MimeTypeOctetStream));
+                : DefaultExtractFilename, request.content_type, request.file_data);
+            if (output) {
+                msg.addPart(filename, "filename");
+            }
+            msg.addPart(request.file_data, "input", filename,
+                request.content_type ?? get_mime_type_from_ext(filename, MimeTypeOctetStream));
         } else {
             msg.addPart(request.file_id, "file_id");
             if (request.filename.val()) {
                 msg.addPart(request.filename, "filename");
             }
         }
-        msg.addPart(schema_json, "schema");
+        if (output) {
+            msg.addPart(output, "output");
+            if (exists request.advanced_options) {
+                if (request.advanced_options.typeCode() != NT_HASH) {
+                    throw "UNSTRUCTURED-INVALID-REQUEST", "advanced_options must be a JSON object";
+                }
+                string advanced = make_json(request.advanced_options);
+                if (advanced.size() > 4096) {
+                    throw "UNSTRUCTURED-INVALID-REQUEST", "advanced_options exceeds 4096 bytes";
+                }
+                msg.addPart(advanced, "advanced_options");
+            }
+        }
+        if (exists schema_json) {
+            msg.addPart(schema_json, "schema");
+        }
         if (request.prompt.val()) {
             msg.addPart(request.prompt, "prompt");
         }
@@ -1069,7 +1464,7 @@ printf("%y\n", result.extracted_data[0].data);
                     "or as a JSON string; got type %y", schema.type());
         }
         if (rv.size() > ExtractMaxTextSize) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("'schema' is %d bytes long as JSON; the extract API accepts "
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("'schema' is %d bytes long as JSON; the Transform API accepts "
                 "at most %d", rv.size(), ExtractMaxTextSize);
         }
         return rv;
@@ -1119,6 +1514,54 @@ printf("%y\n", result.extracted_data[0].data);
     */
     list<hash<auto>> partition(string filename, string content_type, data body,
             *hash<auto> options) {
+        return partitionWithInfo(filename, content_type, body, options).elements;
+    }
+
+    #! Returns the elements and the page count when reported by the service
+    /** A hosted deployment also gives \c source, whose \c file_id can be used to delete the document before it expires
+        (see @ref deleteUpload())
+    */
+    hash<auto> partitionWithInfo(string filename, string content_type, data body, *hash<auto> options) {
+        if (isHosted()) {
+            hash<auto!> request = {
+                "file_data": body,
+                "filename": filename,
+                "content_type": content_type,
+                "output": "elements",
+            };
+            foreach string key in (keys options) {
+                if (exists options{key}
+                        && !inlist(key, ("strategy", "coordinates", "pdf_infer_table_structure", "content_type"))) {
+                    throw "UNSTRUCTURED-INVALID-REQUEST", sprintf("Transform does not support partition option '%s'",
+                        key);
+                }
+            }
+            if (exists options.content_type) {
+                request.content_type = options.content_type;
+            }
+            if (exists options.strategy) {
+                if (!inlist(options.strategy, ("auto", "hi_res"))) {
+                    throw "UNSTRUCTURED-INVALID-REQUEST", "Transform supports only 'auto' and 'hi_res' strategies";
+                }
+                request.profile = options.strategy == "auto" ? "balanced" : "best";
+            }
+            list<string> include;
+            if (options.coordinates) {
+                include += "coordinates";
+            }
+            if (options.pdf_infer_table_structure) {
+                include += "table_html";
+            }
+            if (include) {
+                request.include = include;
+            }
+            hash<auto> result = parseData(request);
+            return {
+                "elements": result.elements,
+                "page_count": result.metadata.page_count ?? result.page_count,
+                "source": result.source,
+            };
+        }
         Mime::MultiPartFormDataMessage msg();
         msg.addPart(body, "files", filename, content_type);
         if (options) {
@@ -1138,13 +1581,15 @@ printf("%y\n", result.extracted_data[0].data);
         # restDoRawRequest(); restPost() would hand it to the client's data serializer, which
         # base64-encodes a binary body into a quoted JSON/YAML string and destroys the message
         hash<auto> resp = restDoRawRequest("POST", "/general/v0/general", mi.body, mi.hdr);
+        auto count = resp.headers."x-num-pages" ?? resp.headers."X-Num-Pages";
+        *int pages = exists count && count.toString() =~ /^\d+$/ ? int(count) : NOTHING;
         # Unstructured returns the elt_list directly as the body (a list of hashes)
         if (resp.body.typeCode() == NT_LIST) {
-            return cast<list<hash<auto>>>(resp.body);
+            return {"elements": resp.body, "page_count": pages};
         }
         # Some Unstructured deployments wrap in {elt_list: [...]}
-        if (resp.body.elt_list && resp.body.elt_list.typeCode() == NT_LIST) {
-            return cast<list<hash<auto>>>(resp.body.elt_list);
+        if (resp.body.elt_list.typeCode() == NT_LIST) {
+            return {"elements": resp.body.elt_list, "page_count": pages};
         }
         throw "UNSTRUCTURED-ERROR",
             sprintf("unexpected /general response shape: %y", resp.body),
@@ -1160,7 +1605,42 @@ printf("%y\n", result.extracted_data[0].data);
         @return list of element hashes
     */
     list<hash<auto>> partitionText(string text, *hash<auto> options) {
-        return partition(TextFilename, options.content_type ?? MimeTypeText, text, options);
+        return partition(getTextFilename(options.content_type), options.content_type ?? MimeTypeText, text, options);
+    }
+
+    #! Partitions text and reports the page count when available
+    hash<auto> partitionTextWithInfo(string text, *hash<auto> options) {
+        return partitionWithInfo(getTextFilename(options.content_type), options.content_type ?? MimeTypeText, text,
+            options);
+    }
+
+    #! Returns the name that text of the given MIME type is sent with
+    /** Text of a type that is not in @ref DocumentTypeExtensions is sent as plain text
+    */
+    private string getTextFilename(*string content_type) {
+        *string ext = isHosted() ? UnstructuredRestClientIo::getTypeExtension(content_type) : NOTHING;
+        return ext ? "input." + ext : TextFilename;
+    }
+
+    #! Returns the extension for a MIME type, which can have parameters, or @ref nothing for an unknown one
+    private static *string getTypeExtension(*string content_type) {
+        return content_type.val()
+            ? DocumentTypeExtensions{trim((content_type =~ x/^([^;]*)/)[0]).lwr()}
+            : NOTHING;
+    }
+
+    #! Returns the name to send a document with to Transform: a name without an extension gets that of its type
+    /** The type is that of \a content_type or, if it is unknown, the one recognized in the document's first bytes (see
+        @ref getExtractFilename()); if neither is known, the name is returned as it is
+    */
+    private static string getDocumentFilename(string filename, *string content_type, data body) {
+        # digits alone are no extension, as in "Report v1.2"
+        if (filename =~ /\.[0-9]*[A-Za-z][A-Za-z0-9]*$/) {
+            return filename;
+        }
+        *string ext = UnstructuredRestClientIo::getTypeExtension(content_type)
+            ?? (UnstructuredRestClientIo::getExtractFilename(body) =~ x/\.([a-z]+)$/)[0];
+        return ext ? filename + "." + ext : filename;
     }
 
     #! Partitions a file on disk (reads the file, then calls @ref partition())
@@ -1292,10 +1772,9 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         const DefaultUrl = "unstructured://api.transform.unstructured.io";
 
         #! Every known public Unstructured partition API deployment, in probe order
-        /** An API key is issued for exactly one deployment and is rejected with a \c 401 by all
-            the others, and no Unstructured API reports which deployment a key belongs to, so the
-            only way to identify it is to try each one; @ref pingImpl() does that when the
-            configured deployment rejects the key.
+        /** The documents of all of them are parsed by the same Transform host (see
+            @ref UnstructuredRestClientBase::TransformUrlMap "TransformUrlMap"), so @ref pingImpl() cannot tell which
+            of them an API key belongs to; the URL selects the host of the Platform API.
 
             Self-hosted deployments are not listed here: their URLs are unknowable, and a
             self-hosted connection that fails to authenticate has nowhere else to be tried.
@@ -1365,17 +1844,54 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
             "required_options": "apikey",
         });
 
-        #! Filename sent for the empty document submitted by the default ping
+        #! Filename sent for the empty document submitted by the self-hosted ping
         const PingFilename = "ping.txt";
+    }
+
+    private:internal {
+        #! The proof of the connection's creator for the Transform host of its hosted deployment (qore#9737)
+        transient *TransformProof transform_proof;
     }
 
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
             : RestConnection(name, description, url, attributes, options) {
+        setTransformProof();
     }
 
     constructor(hash<auto> config, *hash<auto> attr)
             : RestConnection(config + (exists config.url ? {} : {"url": DefaultUrl}), attr) {
+        setTransformProof();
+    }
+
+    #! Assigns the members of the class after deserialization: the deserializing code is the connection's creator
+    private:internal deserializeMembers(hash<auto> members) {
+        self += members;
+        setTransformProof();
+    }
+
+    #! Takes the proof of the connection's creator for the Transform host of its hosted deployment (qore#9737)
+    private:internal setTransformProof() {
+        transform_proof = TransformProof::get(real_url, opts);
+    }
+
+    #! Returns the async client of the connection
+    /** As @ref ConnectionProvider::AbstractConnection::getAsync() "AbstractConnection::getAsync()"; the client that is
+        created for restricted code that was lent the connection also takes the proof of the connection's creator for
+        the Transform host, if the client has the URL that the creator gave the connection (qore#9737)
+    */
+    object getAsync(bool connect = True, *hash<auto> rtopts) {
+        object rv = RestConnection::getAsync(connect, rtopts);
+        # given to the finished client only, and not granted to the thread while the client is created: the borrower can
+        # change the public URL members of the connection meanwhile, and a client that it gets for the Transform host
+        # must not take the proof
+        if (transform_proof && isRestrictedBorrower() && rv instanceof UnstructuredRestClientIo) {
+            *hash<auto> saved = transform_proof_handover;
+            on_exit transform_proof_handover = saved;
+            transform_proof_handover = {"client": rv, "proof": transform_proof};
+            cast<UnstructuredRestClientIo>(rv).takeTransformProof();
+        }
+        return rv;
     }
 
     string getType() {
@@ -1429,16 +1945,15 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         features{CF_UPDATE_OPTIONS} = True;
     }
 
-    #! Pings the server by submitting an empty document to the partition endpoint
-    /** Unstructured's partition API exposes no authenticated \c GET endpoint: \c "GET healthcheck"
-        is served without credentials, so pinging it reports success even when the API key is
-        invalid or missing.  Posting a \c files part with no content instead returns an empty
-        element list when the key is valid and \c 401 when it is not, so the credentials are
-        actually verified; no document content is submitted, so no partitioning work is done.
+    #! Checks access to the configured deployment
+    /** Hosted connections list at most one job with <tt>GET /api/v2/jobs?limit=1</tt> on the paired
+        Transform host. This submits no document and incurs no processing charge. Self-hosted connections
+        send an empty document to the partition endpoint to check authentication.
 
-        When the configured deployment is one of @ref KnownApiUrls and rejects the key, the other
-        deployments in @ref KnownApiUrls are tried, and the connection moves to whichever one
-        accepts it; see @ref adoptWorkingApiUrl().  Connections configured for any other (e.g.,
+        When the configured deployment is one of the known ones (see @ref getKnownApiUrls()) and rejects the key,
+        the others are tried, and the connection moves to whichever one accepts it, except those that the same
+        Transform host serves, as all of @ref KnownApiUrls are; the ping therefore does not tell which of these an
+        account belongs to; see @ref adoptWorkingApiUrl().  Connections configured for any other (e.g.,
         self-hosted) URL are never retried against or moved to another deployment.
 
         Set both the \c ping_method and \c ping_path options to use the standard
@@ -1509,13 +2024,17 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         return KnownApiUrls;
     }
 
-    #! Submits an empty document to verify that the server accepts the API key
+    #! Lists jobs on hosted deployments and partitions an empty document on self-hosted servers
     /** @param client the client to submit with
 
         @throw REST-RESPONSE-ERROR the server rejected the request
     */
     private static pingApi(UnstructuredRestClientIo client) {
-        client.partition(PingFilename, MimeTypeText, "");
+        if (client.isHosted()) {
+            client.pingTransform();
+        } else {
+            client.partition(PingFilename, MimeTypeText, "");
+        }
     }
 
     #! Returns @ref True if the exception is the server rejecting the API key
@@ -1576,6 +2095,12 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
             string candidate_norm = UnstructuredRestConnection::normalizeEndpointUrl(candidate_url);
             if (candidate_norm == current_norm) {
                 is_known = True;
+                continue;
+            }
+            # Transform has already rejected the key: a deployment that is served by the same Transform host cannot
+            # accept it (qore#9257)
+            if (client.isHosted() && UnstructuredRestClientBase::getTransformUrlFor(candidate_url)
+                    == UnstructuredRestClientBase::getTransformUrlFor(client.getUrl())) {
                 continue;
             }
             candidates += {

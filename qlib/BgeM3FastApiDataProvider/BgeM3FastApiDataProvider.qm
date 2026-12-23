@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.11
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) BgeM3RestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -68,7 +68,8 @@ module BgeM3FastApiDataProvider {
         });
 
         # register create-embeddings action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": BgeM3FastApiDataProvider::AppName,
             "path": "/create-embeddings",
             "action": "create-embeddings",
@@ -102,10 +103,10 @@ module BgeM3FastApiDataProvider {
                 )
             ),
             "output_type": BgeM3FastApiEmbeddingsDataProvider::ResponseType,
-        });
+        };
 
         # register health action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BgeM3FastApiDataProvider::AppName,
             "path": "/health",
             "action": "health",
@@ -119,10 +120,10 @@ module BgeM3FastApiDataProvider {
             "groups": ("Admin",),
             "options": {},
             "output_type": BgeM3FastApiHealthDataProvider::ResponseType,
-        });
+        };
 
         # register metrics action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BgeM3FastApiDataProvider::AppName,
             "path": "/metrics",
             "action": "metrics",
@@ -137,7 +138,8 @@ module BgeM3FastApiDataProvider {
             "groups": ("Admin",),
             "options": {},
             "output_type": BgeM3FastApiMetricsDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

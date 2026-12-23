@@ -165,7 +165,8 @@ public:
     }
 
     //! drops the member notifications added, for a store that is made again, which adds them again (qore#7391)
-    /** Notifications that a lock handoff pinned are kept: they hold references that are released with them
+    /** Those noted before a lock handoff are kept, as the store that is made again does not add them again.  The
+        weak references to the receivers are released when the lock has been released
     */
     DLLLOCAL static void dropMemberNotificationsImpl(AutoVLock* b);
     DLLLOCAL void dropMemberNotifications() {

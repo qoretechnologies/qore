@@ -115,7 +115,8 @@ module GoogleDocumentAiDataProvider {
                 DataProviderActionCatalog::registerActions(batch);
             }
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            list<hash<DataProviderActionInfo>> batch = ();
+            push batch, <DataProviderActionInfo>{
                 "app": GoogleDocumentAiDataProvider::AppName,
                 "path": "/process-document",
                 "action": "process-document",
@@ -138,8 +139,8 @@ module GoogleDocumentAiDataProvider {
                 "options": DataProviderActionCatalog::getActionOptionFromFields(
                     GoogleDocumentAiProcessDocumentDataProvider::requestType().getFields()),
                 "output_type": GoogleDocumentAiProcessDocumentDataProvider::responseType(),
-            });
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            };
+            push batch, <DataProviderActionInfo>{
                 "app": GoogleDocumentAiDataProvider::AppName, "path": "/wait-for-operation", "action": "wait-for-operation",
                 "billing": <DataProviderBillingInfo>{"model": "included"},
                 "display_name": "Wait for operation", "short_desc": "Wait for a job and return its complete final outcome",
@@ -150,7 +151,8 @@ module GoogleDocumentAiDataProvider {
                 "options": DataProviderActionCatalog::getActionOptionFromFields(
                     GoogleDocumentAiWaitOperationDataProvider::requestType().getFields()),
                 "output_type": GoogleDocumentAiWaitOperationDataProvider::responseType(),
-            });
+            };
+            DataProviderActionCatalog::registerActions(batch);
         });
     };
 }

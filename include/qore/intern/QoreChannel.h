@@ -34,6 +34,7 @@
 
 #include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QoreConsumeHook.h"
+#include "qore/intern/qore_thread_intern.h"
 #include <qore/Qore.h>
 #include <qore/QoreCondition.h>
 #include <qore/QoreReferenceCounter.h>
@@ -119,6 +120,7 @@ public:
 
         if (cap == 0) {
             // Unbuffered: synchronous handoff — two-phase with deferred notification
+            uint64_t handoff;
             // Phase 1: Wait for slot to be empty, place value, notify external waiters
             {
                 WaiterNotifyHelper wnh;
@@ -130,9 +132,13 @@ public:
                     return -1;
                 }
 
+                // Each handoff wakes all contenders. Keep the original timeout across those wake-ups.
+                QoreWaitDeadline deadline(timeout_ms);
                 ++send_waiting;
                 while (unbuffered_has_value && !deleted && !closed) {
-                    int rc = send_cond.waitWithInterrupt(&lck, cond_timeout, xsink);
+                    int64 remaining = deadline.active() ? deadline.remainingMs() : -1;
+                    int rc = remaining ? send_cond.waitWithInterrupt(&lck, remaining, xsink)
+                        : QORE_COND_RESULT_TIMEOUT;
                     if (rc == QORE_COND_RESULT_INTERRUPTED) {
                         --send_waiting;
                         val.discard(xsink);
@@ -162,6 +168,7 @@ public:
                     return -1;
                 }
 
+                handoff = handoffs_completed;
                 unbuffered_value = val;
                 unbuffered_has_value = true;
                 recv_cond.signal();
@@ -172,13 +179,11 @@ public:
             // Phase 2: Wait for receiver to take the value (infinite wait — handoff must complete)
             {
                 AutoLocker al(&lck);
-                while (unbuffered_has_value && !deleted) {
+                // Another sender can refill the slot before we reacquire the lock (qore#9769).
+                while (handoffs_completed == handoff && !deleted) {
                     int rc = send_cond.waitWithInterrupt(&lck, -1, xsink);
                     if (rc == QORE_COND_RESULT_INTERRUPTED) {
                         return -1;
-                    }
-                    if (deleted || !unbuffered_has_value) {
-                        break;
                     }
                 }
 
@@ -294,7 +299,7 @@ public:
             if (consume_hook) {
                 cn.set(consume_hook, consume_hook->measure(rv));
             }
-            send_cond.signal();
+            completeHandoff();
             wnh.addAll(external_waiters);
             return rv;
         }
@@ -384,7 +389,7 @@ public:
                 if (consume_hook) {
                     cn.set(consume_hook, consume_hook->measure(rv));
                 }
-                send_cond.signal();
+                completeHandoff();
                 wnh.addAll(external_waiters);
                 has_value = true;
                 return rv;
@@ -650,7 +655,15 @@ private:
     int send_waiting;
     int recv_waiting;
 
+    // Called with lck held after recv() or tryRecv() empties the unbuffered slot. The sender
+    // awaiting acknowledgement and the senders waiting for space share the same condition.
+    DLLLOCAL void completeHandoff() {
+        ++handoffs_completed;
+        send_cond.broadcast();
+    }
+
     // Unbuffered mode
+    uint64_t handoffs_completed = 0;
     QoreValue unbuffered_value;
     bool unbuffered_has_value = false;
 

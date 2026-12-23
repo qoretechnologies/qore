@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreBufferNodePrivate.h"
 #include <qore/QoreEmbedding.h>
+#include "qore/intern/QoreSandboxPollOps.h"
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreDebugProgram.h>
 #include <qore/QoreSocketObject.h>
@@ -2178,7 +2179,7 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         return new QoreStringNode(m ? m : "(none)");
     };
     auto created = [&owner]() -> QoreStringNode* {
-        std::unique_ptr<QoreBuiltinClass> qc(new QoreBuiltinClass("DbgOwnerProbe", "::DbgOwnerProbe"));
+        QoreClassHolder qc(new QoreBuiltinClass("DbgOwnerProbe", "::DbgOwnerProbe"));
         return owner(*qc);
     };
     // the owner of an enum, which takes it as a class does (qore#8948)
@@ -2217,12 +2218,12 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         rv->setKeyValue("after_exception", created(), xsink);
         // a method created with its class has the owner of the class
         {
-            std::unique_ptr<QoreBuiltinClass> mc(new QoreBuiltinClass("DbgOwnerMethods", "::DbgOwnerMethods"));
+            QoreClassHolder mc(new QoreBuiltinClass("DbgOwnerMethods", "::DbgOwnerMethods"));
             // the name is not given as a literal: the class is never published, so the method is not a builtin that
             // Qore code can call (qore/misc/debug-builtin-guards.qtest takes the methods added by name in this file
             // for the debug builtins)
             static const char* probe_name = "dbgOwnerProbe";
-            mc->addMethod(probe_name, dbg_owner_probe_method);
+            static_cast<QoreClass*>(mc)->addMethod(probe_name, dbg_owner_probe_method);
             // the class is never initialized, so the method is found by iterating its methods (findMethod() finds
             // only the methods of an initialized class)
             const QoreMethod* m = nullptr;
@@ -2282,7 +2283,7 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
             rv->setKeyValue("unregistered_thread", new QoreStringNode(done ? "ok" : "not run"), xsink);
         }
         // a copy of a class keeps the owner of the class that it copies
-        std::unique_ptr<QoreBuiltinClass> src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
+        QoreClassHolder src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
         QoreEnumDeclHolder enum_src(new QoreEnumDecl("DbgOwnerEnumSource", "::DbgOwnerEnumSource", bigIntTypeInfo));
         {
             QoreClassOwnerModuleHelper other("dbg-other");
@@ -38215,6 +38216,104 @@ static QoreValue f_dbg_sandbox_network_lease_clock_advance(const QoreListNode* p
     return qore_dbg_sandbox_network_lease_clock_advance(us);
 }
 
+//! Returns the number of OS threads counted against a sandbox that have not been joined yet (qore#9437)
+/** Counts the threads that ended and are not joined yet too, so that a test shows that a start is counted until its
+    thread is joined, and against which sandbox a pool of module code is counted
+*/
+static QoreValue f_dbg_sandbox_os_threads(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    return static_cast<int64>(qore_sandbox_manager_ops(*sm).getOsThreadCount());
+}
+
+//! Counts an OS thread against a sandbox without waiting, like the start of a pool worker (qore#9437)
+/** @return True if the sandbox's thread limit allowed it (a count to be released with
+    dbg_sandbox_os_thread_release()), False if threads that have not been joined yet fill the limit
+*/
+static QoreValue f_dbg_sandbox_os_thread_try_charge(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    return qore_sandbox_manager_ops(*sm).tryChargeOsThread();
+}
+
+//! Counts an OS thread against a sandbox, waiting while threads that have not been joined yet fill its limit
+static QoreValue f_dbg_sandbox_os_thread_charge(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    qore_sandbox_manager_ops(*sm).chargeOsThread(xsink);
+    return QoreValue();
+}
+
+//! Stops counting an OS thread that dbg_sandbox_os_thread_try_charge() or dbg_sandbox_os_thread_charge() counted
+static QoreValue f_dbg_sandbox_os_thread_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    if (!qore_sandbox_manager_ops(*sm).getOsThreadCount()) {
+        xsink->raiseException("DBG-SANDBOX-ERROR", "no OS thread is counted against the sandbox");
+        return QoreValue();
+    }
+    qore_sandbox_manager_ops(*sm).releaseOsThread();
+    return QoreValue();
+}
+
+//! Waits until at least a number of thread starts wait for the OS threads of a sandbox to be joined, or a timeout has
+//! passed; returns False on timeout
+/** The wait is on the start that begins to wait, not a poll */
+static QoreValue f_dbg_sandbox_os_thread_wait_waiters(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_sandbox_manager_ops::waitOsThreadWaitersImpl(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)),
+        HARD_QORE_VALUE_INT(params, 1));
+}
+
+//! Makes the allocation of the n-th entry of the OS thread counts that the next charges get fail (qore#9437)
+/** One entry is got for each member of a composition that a charge counts against, else one for the sandbox, counted
+    from 1; 0 disarms it.  The charge then raises \c MEMORY-ALLOCATION-ERROR and counts nothing
+*/
+static QoreValue f_dbg_sandbox_os_thread_fail_entry(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 n = HARD_QORE_VALUE_INT(params, 0);
+    if (n < 0 || n > INT_MAX) {
+        xsink->raiseException("DBG-SANDBOX-ERROR", "the entry must be between 0 and %d (got " QLLD ")", INT_MAX, n);
+        return QoreValue();
+    }
+    qore_sandbox_manager_ops::dbgFailOsThreadEntryImpl(static_cast<int>(n));
+    return QoreValue();
+}
+
+//! Waits until at most a number of OS threads are counted against a sandbox, or a timeout has passed
+/** The wait is on the release of a count, not a poll.  @return the number counted when the wait ended */
+static QoreValue f_dbg_sandbox_os_thread_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* smobj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSandboxManager> sm(static_cast<QoreSandboxManager*>(
+        smobj->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!sm) {
+        return QoreValue();
+    }
+    int64 max_count = HARD_QORE_VALUE_INT(params, 1);
+    int64 timeout_ms = HARD_QORE_VALUE_INT(params, 2);
+    return static_cast<int64>(qore_sandbox_manager_ops(*sm).waitOsThreadCount(static_cast<int>(max_count),
+        timeout_ms));
+}
+
 //! Returns the accesses of published sandbox rule sets by the checks since the process started (qore#8727)
 /** Returns a hash with \c checked (the accesses) and \c unprotected (those made outside a read section of the rules,
     each of which is an error), so that a test that drives a check shows that the check reads the rules in a read
@@ -60595,6 +60694,27 @@ static QoreValue f_dbg_wait_thread_finish_held(const QoreListNode* params, Runti
     return qore_dbg_wait_thread_finish_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
 }
 
+//! Holds the thread reaper for up to the given milliseconds where it is about to release the OS-thread count of the
+//! next thread that it has joined (qore#9437)
+static QoreValue f_dbg_hold_next_reaper_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_next_reaper_release(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Waits until the reaper is held by dbg_hold_next_reaper_release(); returns False on timeout (qore#9437)
+static QoreValue f_dbg_wait_reaper_release_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_reaper_release_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
+//! Releases the reaper held by dbg_hold_next_reaper_release() (qore#9437)
+static QoreValue f_dbg_release_reaper_release_hold(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_release_reaper_release_hold();
+    return QoreValue();
+}
+
 //! Releases a thread held by dbg_hold_next_thread_tls_exit() (qore#6433)
 static QoreValue f_dbg_release_thread_finish_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -61667,17 +61787,12 @@ static QoreValue f_dbg_mutation_guard_count(const QoreListNode* params, RuntimeC
 }
 
 //! Sets the code that the next builtin method of the calling thread that stores values in an object runs once, after
-//! it checked them and before it stores them (tests, qore#6948)
+//! it checked them and before it stores them (tests, qore#6948); with the second argument true, before it records
+//! them on the pin of the object (qore#9569)
 static QoreValue f_dbg_registered_store_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
-    qore_dbg_set_registered_store_hook(hook ? hook->refRefSelf() : nullptr);
+    qore_dbg_set_registered_store_hook(hook ? hook->refRefSelf() : nullptr, get_param_value(params, 1).getAsBool());
     return QoreValue();
-}
-
-//! Returns the number of marking walks that wait for the store of a builtin method now (tests, qore#6948)
-static QoreValue f_dbg_registered_store_pin_waiters(const QoreListNode* params, RuntimeConfig& rc,
-        ExceptionSink* xsink) {
-    return qore_registered_store_pin_waiters();
 }
 
 //! Returns the index of the entry of the pin table of an object (tests, qore#9569)
@@ -63940,6 +64055,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_thread_finish_hold", f_dbg_release_thread_finish_hold, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_next_reaper_release", f_dbg_hold_next_reaper_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_wait_reaper_release_held", f_dbg_wait_reaper_release_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_reaper_release_hold", f_dbg_release_reaper_release_hold, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_wait_thread_reapers_named", f_dbg_wait_thread_reapers_named, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_counter_at_most", f_dbg_wait_thread_counter_at_most, QCF_NO_FLAGS,
@@ -64050,9 +64171,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_mutation_guard_count", f_dbg_mutation_guard_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "ds");
     qns.addBuiltinVariant("dbg_registered_store_hook", f_dbg_registered_store_hook, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
-    qns.addBuiltinVariant("dbg_registered_store_pin_waiters", f_dbg_registered_store_pin_waiters, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook",
+        boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "before_record");
     qns.addBuiltinVariant("dbg_registered_store_stripe", f_dbg_registered_store_stripe, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
     qns.addBuiltinVariant("dbg_registration_second_walk_hook", f_dbg_registration_second_walk_hook, QCF_NO_FLAGS,
@@ -65623,6 +65743,22 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "us");
     qns.addBuiltinVariant("dbg_sandbox_rule_read_stats", f_dbg_sandbox_rule_read_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_sandbox_os_threads", f_dbg_sandbox_os_threads, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
+    qns.addBuiltinVariant("dbg_sandbox_os_thread_try_charge", f_dbg_sandbox_os_thread_try_charge, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
+    qns.addBuiltinVariant("dbg_sandbox_os_thread_charge", f_dbg_sandbox_os_thread_charge, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
+    qns.addBuiltinVariant("dbg_sandbox_os_thread_wait_waiters", f_dbg_sandbox_os_thread_wait_waiters,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_sandbox_os_thread_release", f_dbg_sandbox_os_thread_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
+    qns.addBuiltinVariant("dbg_sandbox_os_thread_fail_entry", f_dbg_sandbox_os_thread_fail_entry, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_sandbox_os_thread_wait", f_dbg_sandbox_os_thread_wait, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 3, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "max_count", bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,

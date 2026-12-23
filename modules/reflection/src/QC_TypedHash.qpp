@@ -1030,7 +1030,9 @@ hash<auto> row = th.doCast({"id": 1, "label": "x"});
       same fields and label; a value of one of them is not assignable to a typed hash declared in source, even if
       that has the same name and members, and is not assignable to another runtime typed hash either
     - a @ref Qore::Reflection::Type "Type" object is accepted as the type of a field as it is: a Type object can only
-      be obtained by code that was allowed to look up the type, so holding one is the permission to use it
+      be obtained by code that was allowed to look up the type, so holding one is the permission to use it; the
+      values given for the member are converted to the type as in an assignment, which can run the member initializers
+      of the @ref hashdecl "hashdecls" that the type contains (see @ref sandbox_hashdecl_initializers)
     - the typed hash is unnamed and belongs to no module, also if it is created while a module is loaded: its name is
       the label (\c "<runtime>" without one), getPathName() returns \c "$runtime::" and the label, which names no
       declaration and cannot be resolved with TypedHash::forName(), getModuleName() returns @ref nothing,

@@ -36,13 +36,13 @@
 %requires Logger >= 1.6
 %requires(reexport) RestSchemaValidator >= 2.10
 %requires(reexport) RestClientIo >= 1.9
-%requires(reexport) Swagger
+%requires(reexport) Swagger >= 2.14
 %requires(reexport) OpenApi3 >= 1.4
 
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,9 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_7 RestSchemaDataProvider v2.7
+    - Swagger form requests now send arrays using the same collection formats as query parameters (qore#9681).
 
     @subsection restschemamdataprovider_v2_6 RestSchemaDataProvider v2.6
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider::setConsumes() "RestSchemaRequestDataProvider::setConsumes()"

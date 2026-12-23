@@ -666,6 +666,9 @@ public hashdecl OneRecordClientOptions {
     #! Static bearer token (alternative to OAuth)
     *string bearerToken;
 
+    #! Proxy URL for connecting through an HTTP/HTTPS proxy (qore#9722)
+    *string proxy;
+
     /*  The TLS client options of the client (qore#9130), with the names and the values of
         @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions", checked with
         @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()" when the client is

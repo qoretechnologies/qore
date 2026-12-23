@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ZohoInventoryRestClient
 %requires json
 %requires Logger >= 1.5
@@ -76,7 +76,8 @@ module ZohoInventoryDataProvider {
         # ========== CONTACT ACTIONS ==========
 
         # Search Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -129,10 +130,10 @@ module ZohoInventoryDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Create Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-contact",
             "action": "create-contact",
@@ -194,10 +195,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryContactDataType(),
-        });
+        };
 
         # Get Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-contact",
             "action": "get-contact",
@@ -226,10 +227,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryContactDataType(),
-        });
+        };
 
         # Update Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-contact",
             "action": "update-contact",
@@ -292,10 +293,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryContactDataType(),
-        });
+        };
 
         # Delete Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-contact",
             "action": "delete-contact",
@@ -323,10 +324,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # Mark Contact Active/Inactive
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/mark-contact-active",
             "action": "mark-contact-active",
@@ -361,12 +362,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== CONTACT PERSON ACTIONS ==========
 
         # List Contact Persons
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/contactpersons",
             "action": "list-contact-persons",
@@ -393,10 +394,10 @@ module ZohoInventoryDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # Create Contact Person
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-contact-person",
             "action": "create-contact-person",
@@ -450,10 +451,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryContactPersonDataType(),
-        });
+        };
 
         # Get Contact Person
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-contact-person",
             "action": "get-contact-person",
@@ -481,10 +482,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryContactPersonDataType(),
-        });
+        };
 
         # Update Contact Person
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-contact-person",
             "action": "update-contact-person",
@@ -536,10 +537,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryContactPersonDataType(),
-        });
+        };
 
         # Delete Contact Person
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-contact-person",
             "action": "delete-contact-person",
@@ -566,10 +567,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # Mark Contact Person Primary
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/mark-contact-person-primary",
             "action": "mark-contact-person-primary",
@@ -596,12 +597,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== ITEM ACTIONS ==========
 
         # List Items
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/items",
             "action": "list-items",
@@ -642,10 +643,10 @@ module ZohoInventoryDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Create Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-item",
             "action": "create-item",
@@ -724,10 +725,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryItemDataType(),
-        });
+        };
 
         # Get Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-item",
             "action": "get-item",
@@ -756,10 +757,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryItemDataType(),
-        });
+        };
 
         # Update Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-item",
             "action": "update-item",
@@ -817,10 +818,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryItemDataType(),
-        });
+        };
 
         # Mark Item Active/Inactive
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/mark-item-active",
             "action": "mark-item-active",
@@ -854,10 +855,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # Delete Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-item",
             "action": "delete-item",
@@ -885,12 +886,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== ITEM GROUP ACTIONS ==========
 
         # List Item Groups
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/itemgroups",
             "action": "list-item-groups",
@@ -914,10 +915,10 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Create Item Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-item-group",
             "action": "create-item-group",
@@ -970,10 +971,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryItemGroupDataType(),
-        });
+        };
 
         # Get Item Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-item-group",
             "action": "get-item-group",
@@ -1002,10 +1003,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryItemGroupDataType(),
-        });
+        };
 
         # Update Item Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-item-group",
             "action": "update-item-group",
@@ -1063,10 +1064,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryItemGroupDataType(),
-        });
+        };
 
         # Delete Item Group
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-item-group",
             "action": "delete-item-group",
@@ -1094,12 +1095,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== ITEM ADJUSTMENT ACTIONS ==========
 
         # List Item Adjustments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/inventoryadjustments",
             "action": "list-item-adjustments",
@@ -1118,10 +1119,10 @@ module ZohoInventoryDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # Create Item Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-item-adjustment",
             "action": "create-item-adjustment",
@@ -1181,10 +1182,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryItemAdjustmentDataType(),
-        });
+        };
 
         # Get Item Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-item-adjustment",
             "action": "get-item-adjustment",
@@ -1213,10 +1214,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryItemAdjustmentDataType(),
-        });
+        };
 
         # Delete Item Adjustment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-item-adjustment",
             "action": "delete-item-adjustment",
@@ -1244,12 +1245,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== PACKAGE ACTIONS ==========
 
         # List Packages
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/packages",
             "action": "list-packages",
@@ -1279,10 +1280,10 @@ module ZohoInventoryDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Create Package
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-package",
             "action": "create-package",
@@ -1333,10 +1334,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryPackageDataType(),
-        });
+        };
 
         # Get Package
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-package",
             "action": "get-package",
@@ -1365,10 +1366,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryPackageDataType(),
-        });
+        };
 
         # Update Package
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-package",
             "action": "update-package",
@@ -1411,10 +1412,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryPackageDataType(),
-        });
+        };
 
         # Delete Package
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-package",
             "action": "delete-package",
@@ -1442,12 +1443,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== PURCHASE ORDER ACTIONS ==========
 
         # List Purchase Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/purchaseorders",
             "action": "list-purchase-orders",
@@ -1486,10 +1487,10 @@ module ZohoInventoryDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Create Purchase Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-purchase-order",
             "action": "create-purchase-order",
@@ -1548,10 +1549,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryPurchaseOrderDataType(),
-        });
+        };
 
         # Get Purchase Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-purchase-order",
             "action": "get-purchase-order",
@@ -1580,10 +1581,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryPurchaseOrderDataType(),
-        });
+        };
 
         # Update Purchase Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-purchase-order",
             "action": "update-purchase-order",
@@ -1642,10 +1643,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryPurchaseOrderDataType(),
-        });
+        };
 
         # Delete Purchase Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-purchase-order",
             "action": "delete-purchase-order",
@@ -1673,12 +1674,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== SALES ORDER ACTIONS ==========
 
         # List Sales Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/salesorders",
             "action": "list-sales-orders",
@@ -1716,10 +1717,10 @@ module ZohoInventoryDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Create Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-sales-order",
             "action": "create-sales-order",
@@ -1783,10 +1784,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventorySalesOrderDataType(),
-        });
+        };
 
         # Get Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-sales-order",
             "action": "get-sales-order",
@@ -1815,10 +1816,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventorySalesOrderDataType(),
-        });
+        };
 
         # Update Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-sales-order",
             "action": "update-sales-order",
@@ -1882,10 +1883,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventorySalesOrderDataType(),
-        });
+        };
 
         # Delete Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-sales-order",
             "action": "delete-sales-order",
@@ -1913,12 +1914,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== INVOICE ACTIONS ==========
 
         # List Invoices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/invoices",
             "action": "list-invoices",
@@ -1965,10 +1966,10 @@ module ZohoInventoryDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Create Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-invoice",
             "action": "create-invoice",
@@ -2049,10 +2050,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryInvoiceDataType(),
-        });
+        };
 
         # Get Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-invoice",
             "action": "get-invoice",
@@ -2081,10 +2082,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryInvoiceDataType(),
-        });
+        };
 
         # Update Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-invoice",
             "action": "update-invoice",
@@ -2158,10 +2159,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryInvoiceDataType(),
-        });
+        };
 
         # Delete Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-invoice",
             "action": "delete-invoice",
@@ -2189,12 +2190,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== SHIPMENT ORDER ACTIONS ==========
 
         # List Shipment Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/shipmentorders",
             "action": "list-shipment-orders",
@@ -2226,10 +2227,10 @@ module ZohoInventoryDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Create Shipment Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/create-shipment-order",
             "action": "create-shipment-order",
@@ -2297,10 +2298,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryShipmentOrderDataType(),
-        });
+        };
 
         # Get Shipment Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/get-shipment-order",
             "action": "get-shipment-order",
@@ -2329,10 +2330,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryShipmentOrderDataType(),
-        });
+        };
 
         # Update Shipment Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/update-shipment-order",
             "action": "update-shipment-order",
@@ -2390,10 +2391,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryShipmentOrderDataType(),
-        });
+        };
 
         # Delete Shipment Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/delete-shipment-order",
             "action": "delete-shipment-order",
@@ -2421,10 +2422,10 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # Mark Shipment Delivered
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/mark-shipment-delivered",
             "action": "mark-shipment-delivered",
@@ -2452,12 +2453,12 @@ module ZohoInventoryDataProvider {
                 },
             },
             "output_type": new ZohoInventoryDeleteResponseDataType(),
-        });
+        };
 
         # ========== TRIGGER ACTIONS (POLLING) ==========
 
         # New Contact Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/events/new-contact",
             "action": EVENT_NEW_CONTACT,
@@ -2483,10 +2484,10 @@ module ZohoInventoryDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Invoice Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/events/new-invoice",
             "action": EVENT_NEW_INVOICE,
@@ -2512,10 +2513,10 @@ module ZohoInventoryDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Item Adjustment Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/events/new-item-adjustment",
             "action": EVENT_NEW_ITEM_ADJUSTMENT,
@@ -2541,10 +2542,10 @@ module ZohoInventoryDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Item Group Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/events/new-item-group",
             "action": EVENT_NEW_ITEM_GROUP,
@@ -2570,10 +2571,10 @@ module ZohoInventoryDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Item Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/events/new-item",
             "action": EVENT_NEW_ITEM,
@@ -2599,10 +2600,10 @@ module ZohoInventoryDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Package Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/events/new-package",
             "action": EVENT_NEW_PACKAGE,
@@ -2628,10 +2629,10 @@ module ZohoInventoryDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Purchase Order Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/events/new-purchase-order",
             "action": EVENT_NEW_PURCHASE_ORDER,
@@ -2657,10 +2658,10 @@ module ZohoInventoryDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Sales Order Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoInventoryDataProvider::AppName,
             "path": "/events/new-sales-order",
             "action": EVENT_NEW_SALES_ORDER,
@@ -2686,7 +2687,8 @@ module ZohoInventoryDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

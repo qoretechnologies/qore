@@ -228,14 +228,18 @@ public class KlaviyoCodecs {
     */
     static register() {
         AutoLock al(lck);
-        # registered in the module's initialization; a later call registers only a codec that trusted code removed
-        # since, as the registry is process-wide and refuses sandboxed callers
+        # registered in the module's initialization in one batch (qore#8974); a later call registers only a codec that
+        # trusted code removed since, as the registry is process-wide and refuses sandboxed callers
         list<hash<RestSchemaWireCodecInfo>> codecs = (KlaviyoCodecs::getSortCodec(),);
         codecs += map KlaviyoCodecs::getFilterCodec($1.key, $1.value), FilterSpecs.pairIterator();
+        list<hash<RestSchemaWireCodecInfo>> missing = ();
         foreach hash<RestSchemaWireCodecInfo> codec in (codecs) {
             if (!RestSchemaActionCodecs::getCodec(codec.name)) {
-                RestSchemaActionCodecs::registerCodec(codec);
+                push missing, codec;
             }
+        }
+        if (missing) {
+            RestSchemaActionCodecs::registerCodecs(missing);
         }
     }
 

@@ -21,6 +21,62 @@ sub test1() {
     ++inc;
 }
 
+# a thread resource whose cleanup logs its name and runs the given code
+class CodeResource inherits AbstractThreadResource {
+    public {
+        string name;
+        code run;
+    }
+
+    private {
+        Log log;
+    }
+
+    constructor(Log log, string name, code run = sub () {}) {
+        self.log = log;
+        self.name = name;
+        self.run = run;
+    }
+
+    cleanup() {
+        log.add(name);
+        run();
+    }
+}
+
+class Log {
+    private {
+        list<string> l();
+    }
+
+    synchronized add(string str) {
+        l += str;
+    }
+
+    synchronized list<string> get() {
+        return sort(l);
+    }
+
+    synchronized int size() {
+        return l.size();
+    }
+}
+
+# runs the given code when it is destroyed
+class OnDestroy {
+    private {
+        code run;
+    }
+
+    constructor(code run) {
+        self.run = run;
+    }
+
+    destructor() {
+        run();
+    }
+}
+
 # this class starts a thread in the constructor and sets itself as a thread resource
 # the actual resource is the background thread
 # cleanup() stops the background thread but does not throw an exception
@@ -74,12 +130,25 @@ class TRS inherits AbstractThreadResource {
 }
 
 class ThreadResourcesTest inherits QUnit::Test {
+    private {
+        list<object> kept();
+    }
+
     constructor() : QUnit::Test("ThreadResourcesTest", "1.0") {
         our int inc = 0;
 
         addTestCase("multiple thread resource test", \multipleThreadResourceTest());
         addTestCase("thread resource tests", \threadResourcesTests());
         addTestCase("thread resource sandboxing tests", \threadResourceSandboxingTests());
+        addTestCase("every cleanup runs", \everyCleanupTest());
+        addTestCase("cleanup removes resources", \cleanupRemovesTest());
+        addTestCase("cleanup releases locks", \cleanupReleasesLocksTest());
+        addTestCase("cleanup sets resources", \cleanupSetsTest());
+        addTestCase("cleanup runs the cleanup functions", \cleanupPurgesTest());
+        addTestCase("cleanup deletes a Program", \cleanupDeletesProgramTest());
+        addTestCase("resources of a deleted Program", \deletedProgramTest());
+        addTestCase("cleanup of resources below a mark", \belowMarkTest());
+        addTestCase("argument released with its resource", \argumentReleaseTest());
 
         set_return_value(main());
     }
@@ -162,6 +231,465 @@ class ThreadResourcesTest inherits QUnit::Test {
 
             testAssertion("sandboxing-2", \p.parse(), ("sub t() {TR1 tr1(); remove_thread_resource(tr1);}", "test-2"), new TestResultExceptionRegexp("PARSE-EXCEPTION", "remove_thread_resource"));
         }
+    }
+
+    # sets the resource and keeps the object: a thread resource that is destroyed is cleaned up at once
+    private setResource(CodeResource r) {
+        kept += r;
+        set_thread_resource(r);
+    }
+
+    # runs the code in a thread of its own, whose end cleans up the resources that are left; throws its exception
+    private inThread(code c) {
+        Queue q();
+        background sub () {
+            try {
+                c();
+                q.push();
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        }();
+        *hash<ExceptionInfo> ex = q.get();
+        # the cleanups at the end of the thread have run when the thread has gone
+        int tries = 0;
+        while (num_threads() > 1) {
+            if (++tries > 60000) {
+                throw "TEST-TIMEOUT", "the thread did not end";
+            }
+            usleep(1ms);
+        }
+        if (ex) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    # the exception of a cleanup does not keep the others from being run; all exceptions are given
+    everyCleanupTest() {
+        foreach bool callbacks in (True, False) {
+            string l = callbacks ? "callbacks" : "objects";
+            Log log();
+            int errs = 0;
+            inThread(sub () {
+                foreach int i in (xrange(8)) {
+                    int n = i;
+                    code run = sub () {
+                        # more than one statement
+                        for (int j = 0; j < 2; ++j) {
+                            log.add(sprintf("%d-%d", n, j));
+                        }
+                        if (n % 2) {
+                            throw "CLEANUP-ERROR";
+                        }
+                    };
+                    if (callbacks) {
+                        set_thread_resource(run);
+                    } else {
+                        setResource(new CodeResource(new Log(), "r", run));
+                    }
+                }
+                try {
+                    throw_thread_resource_exceptions();
+                } catch (hash<ExceptionInfo> ex) {
+                    for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                        assertEq("CLEANUP-ERROR", e.err, l);
+                        ++errs;
+                    }
+                }
+            });
+            assertEq((map sprintf("%d-%d", $1 / 2, $1 % 2), xrange(16)), log.get(), l);
+            assertEq(4, errs, l);
+        }
+    }
+
+    # every resource removes all the others: one cleanup runs, and each of the others is removed once
+    cleanupRemovesTest() {
+        foreach bool explicit in (True, False) {
+            string l = explicit ? "function" : "thread end";
+
+            Log log();
+            Log removed();
+            list<CodeResource> res = map new CodeResource(log, "r" + $1), xrange(8);
+            code run = sub () {
+                map removed.add($1.name), res, remove_thread_resource($1);
+            };
+            foreach CodeResource r in (res) {
+                r.run = run;
+            }
+            inThread(sub () {
+                map set_thread_resource($1), res;
+                if (explicit) {
+                    throw_thread_resource_exceptions();
+                }
+            });
+            assertEq(1, log.size(), l + ": objects: cleanups");
+            assertEq(7, removed.size(), l + ": objects: removed");
+            assertEq((map "r" + $1, xrange(8)), sort(log.get() + removed.get()), l + ": objects: all");
+
+            log = new Log();
+            removed = new Log();
+            list<code> cb = ();
+            code get_cb = code sub (int i) {
+                return sub (string arg) {
+                    log.add(arg);
+                    map removed.add("c" + $#), cb, remove_thread_resource($1);
+                };
+            };
+            cb = map get_cb($1), xrange(8);
+            inThread(sub () {
+                map set_thread_resource($1, "c" + $#), cb;
+                if (explicit) {
+                    throw_thread_resource_exceptions();
+                }
+            });
+            assertEq(1, log.size(), l + ": callbacks: cleanups");
+            assertEq((map "c" + $1, xrange(8)), sort(log.get() + removed.get()), l + ": callbacks: all");
+        }
+    }
+
+    # a lock is a thread resource while it is held: a cleanup that releases the locks of its object
+    cleanupReleasesLocksTest() {
+        Log log();
+        list<Mutex> locks = ();
+        list<CodeResource> res = ();
+        # each lock is released by a resource, or by its own cleanup, which throws, if that one is first
+        code unlock = sub () {
+            foreach Mutex m in (locks) {
+                if (m.lockOwner() == gettid()) {
+                    m.unlock();
+                    log.add("unlocked");
+                }
+            }
+        };
+        # created in turn, as the order of the cleanups can follow the order of the addresses
+        foreach int i in (xrange(8)) {
+            push locks, new Mutex();
+            push res, new CodeResource(log, "r", i == 7 ? unlock : sub () {});
+        }
+        int errs = 0;
+        inThread(sub () {
+            map $1.lock(), locks;
+            map set_thread_resource($1), res;
+            try {
+                throw_thread_resource_exceptions();
+            } catch (hash<ExceptionInfo> ex) {
+                for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                    ++errs;
+                }
+            }
+        });
+        # every resource and every lock once
+        assertEq(16, log.size() + errs);
+        # they are all free
+        foreach Mutex m in (locks) {
+            assertEq(0, m.trylock());
+            m.unlock();
+        }
+    }
+
+    cleanupSetsTest() {
+        foreach bool explicit in (True, False) {
+            string l = explicit ? "function" : "thread end";
+
+            # each resource sets the next one, which is a new object
+            Log log();
+            code get_next = CodeResource sub (int i) {
+                return new CodeResource(log, sprintf("r%02d", i), sub () {
+                    if (i < 19) {
+                        setResource(get_next(i + 1));
+                    }
+                });
+            };
+            inThread(sub () {
+                setResource(get_next(0));
+                if (explicit) {
+                    throw_thread_resource_exceptions();
+                }
+            });
+            assertEq((map sprintf("r%02d", $1), xrange(20)), log.get(), l + ": chain");
+
+            # the resource sets itself again
+            log = new Log();
+            CodeResource again(log, "again");
+            again.run = sub () {
+                if (log.size() < 5) {
+                    set_thread_resource(again);
+                }
+            };
+            inThread(sub () {
+                set_thread_resource(again);
+                if (explicit) {
+                    throw_thread_resource_exceptions();
+                }
+            });
+            assertEq((map "again", xrange(5)), log.get(), l + ": again");
+
+            # each resource sets all of them: those that are still set are not set twice, and no cleanup is lost
+            log = new Log();
+            hash<string, bool> done();
+            list<CodeResource> res = map new CodeResource(log, "r" + $1), xrange(8);
+            foreach CodeResource r in (res) {
+                CodeResource res0 = r;
+                r.run = sub () {
+                    done{res0.name} = True;
+                    map set_thread_resource($1), res, !done{$1.name};
+                };
+            }
+            inThread(sub () {
+                map set_thread_resource($1), res;
+                if (explicit) {
+                    throw_thread_resource_exceptions();
+                }
+            });
+            assertEq((map "r" + $1, xrange(8)), log.get(), l + ": all: each one once");
+
+            # a mark set in a cleanup, with a resource above it
+            log = new Log();
+            inThread(sub () {
+                mark_thread_resources();
+                setResource(new CodeResource(log, "a", sub () {
+                    mark_thread_resources();
+                    setResource(new CodeResource(log, "b"));
+                }));
+                if (explicit) {
+                    assertTrue(throw_thread_resource_exceptions_to_mark());
+                    assertEq(("a", "b"), log.get());
+                    assertFalse(throw_thread_resource_exceptions_to_mark());
+                }
+            });
+            assertEq(("a", "b"), log.get(), l + ": mark");
+        }
+    }
+
+    cleanupPurgesTest() {
+        foreach bool explicit in (True, False) {
+            foreach bool all in (True, False) {
+                string l = sprintf("%s, %s", explicit ? "function" : "thread end", all ? "all" : "to mark");
+
+                Log log();
+                list<auto> rv = ();
+                list<int> below = ();
+                code purge = sub () {
+                    if (all) {
+                        throw_thread_resource_exceptions();
+                        push below, (select log.get(), $1 == "below").size();
+                    } else {
+                        push rv, throw_thread_resource_exceptions_to_mark();
+                    }
+                };
+                inThread(sub () {
+                    setResource(new CodeResource(log, "below"));
+                    mark_thread_resources();
+                    map setResource(new CodeResource(log, "r" + $1, purge)), xrange(4);
+                    foreach int i in (xrange(4)) {
+                        set_thread_resource(sub (string arg) { log.add(arg); purge(); }, "c" + i);
+                    }
+                    if (explicit) {
+                        assertTrue(throw_thread_resource_exceptions_to_mark(), l);
+                        assertEq(all ? 9 : 8, log.size(), l);
+                        # the mark was removed once
+                        assertFalse(throw_thread_resource_exceptions_to_mark(), l);
+                    }
+                });
+                assertEq(("below", "c0", "c1", "c2", "c3", "r0", "r1", "r2", "r3"), log.get(), l);
+                if (all) {
+                    assertEq((map 1, xrange(8)), below, l);
+                } else {
+                    assertEq((map False, xrange(8)), rv, l);
+                }
+            }
+        }
+    }
+
+    private Program getResourceProgram(Log log) {
+        Program p(PO_NEW_STYLE);
+        p.importClass("Log");
+        p.parse("
+our Log log;
+our list<object> keep;
+class PR inherits AbstractThreadResource {
+    private { string name; int next; }
+    constructor(string name, int next = 0) { self.name = name; self.next = next; }
+    cleanup() {
+        log.add(name);
+        if (next) {
+            add(name + 'n', next - 1);
+        }
+    }
+}
+sub init(Log l) { log = l; }
+sub add(string name, int next) { PR r(name, next); push keep, r; set_thread_resource(r); }
+", "resources");
+        p.callFunction("init", log);
+        return p;
+    }
+
+    # the resources of the Program are cleaned up before its deletion ends, also when a cleanup function has begun
+    cleanupDeletesProgramTest() {
+        Log log();
+        *Program p = getResourceProgram(log);
+        *int at_delete;
+        code del = sub () {
+            if (p) {
+                delete p;
+                p = NOTHING;
+                at_delete = (select log.get(), $1 =~ /^p/).size();
+            }
+        };
+        inThread(sub () {
+            mark_thread_resources();
+            map p.callFunction("add", "p" + $1, 0), xrange(8);
+            map setResource(new CodeResource(log, "h" + $1, del)), xrange(8);
+        });
+        assertEq(8, at_delete);
+        assertEq((map "h" + $1, xrange(8)) + (map "p" + $1, xrange(8)), log.get());
+    }
+
+    # the cleanup of a resource of a deleted Program sets others
+    deletedProgramTest() {
+        Log log();
+        Program p = getResourceProgram(log);
+        inThread(sub () {
+            setResource(new CodeResource(log, "host"));
+            mark_thread_resources();
+            p.callFunction("add", "p", 3);
+            delete p;
+            assertEq(("p", "pn", "pnn", "pnnn"), log.get());
+        });
+        assertEq(("host", "p", "pn", "pnn", "pnnn"), log.get());
+    }
+
+    # the resources below a mark are cleaned up while the mark is there: the cleanups find each other as above it
+    belowMarkTest() {
+        foreach string action in ("remove", "set", "delete") {
+            foreach bool callbacks in (action == "delete" ? (False,) : (True, False)) {
+                string l = sprintf("%s %s", action, callbacks ? "callbacks" : "objects");
+                Log log();
+                Log removed();
+                hash<string, bool> done();
+                hash<string, auto> res();
+                code use = sub (string name) {
+                    done{name} = True;
+                    foreach string other in (keys res) {
+                        if (done{other}) {
+                            continue;
+                        }
+                        switch (action) {
+                            case "remove":
+                                if (remove_thread_resource(res{other})) {
+                                    removed.add(other);
+                                }
+                                break;
+                            case "set":
+                                if (callbacks) {
+                                    set_thread_resource(res{other}, other);
+                                } else {
+                                    set_thread_resource(res{other});
+                                }
+                                break;
+                            case "delete":
+                                # cleaned up by its destructor
+                                delete res{other};
+                                break;
+                        }
+                    }
+                };
+                foreach int i in (xrange(4)) {
+                    string name = "b" + i;
+                    if (callbacks) {
+                        res{name} = sub (string arg) {
+                            log.add(arg);
+                            use(arg);
+                        };
+                    } else {
+                        res{name} = new CodeResource(log, name, sub () {
+                            use(name);
+                        });
+                    }
+                }
+                inThread(sub () {
+                    foreach hash<auto> i in (res.pairIterator()) {
+                        if (callbacks) {
+                            set_thread_resource(i.value, i.key);
+                        } else {
+                            set_thread_resource(i.value);
+                        }
+                    }
+                    mark_thread_resources();
+                    setResource(new CodeResource(log, "top", sub () {
+                        throw_thread_resource_exceptions();
+                    }));
+                    throw_thread_resource_exceptions_to_mark();
+                });
+                assertEq(("b0", "b1", "b2", "b3", "top"), sort(log.get() + removed.get()), l);
+                assertEq(action == "remove" ? 2 : 5, log.size(), l + ": cleanups");
+            }
+        }
+
+        # the same for the resources of a Program below a mark
+        foreach string action in ("remove", "set") {
+            Log log();
+            Log removed();
+            Program p(PO_NEW_STYLE);
+            p.importClass("Log");
+            p.parse("
+our Log log;
+our Log removed;
+our string action;
+our list<object> res;
+class PR inherits AbstractThreadResource {
+    public { string name; bool done; }
+    constructor(string name) { self.name = name; }
+    cleanup() {
+        log.add(name);
+        done = True;
+        foreach PR r in (res) {
+            if (r.done) {
+                continue;
+            }
+            if (action == 'set') {
+                set_thread_resource(r);
+            } else if (remove_thread_resource(r)) {
+                removed.add(r.name);
+            }
+        }
+    }
+}
+sub init(Log l, Log r, string a) {
+    log = l;
+    removed = r;
+    action = a;
+    res = map new PR('p' + $1), xrange(4);
+    map set_thread_resource($1), res;
+}
+", "below");
+            inThread(sub () {
+                p.callFunction("init", log, removed, action);
+                mark_thread_resources();
+                delete p;
+            });
+            assertEq(("p0", "p1", "p2", "p3"), sort(log.get() + removed.get()), "Program: " + action);
+            assertEq(action == "remove" ? 1 : 4, log.size(), "Program: " + action + ": cleanups");
+        }
+    }
+
+    # the argument of a callback is destroyed when the callback is removed: its destructor uses the resources
+    argumentReleaseTest() {
+        Log log();
+        code cb = sub (auto arg) {
+            log.add(sprintf("%y", arg));
+        };
+        inThread(sub () {
+            set_thread_resource(cb, new OnDestroy(sub () {
+                # it is not set any more
+                log.add(sprintf("removed: %y", remove_thread_resource(cb)));
+                set_thread_resource(cb, 5);
+            }));
+            assertTrue(remove_thread_resource(cb));
+            assertEq(("removed: False",), log.get());
+            throw_thread_resource_exceptions();
+        });
+        assertEq(("5", "removed: False"), log.get());
     }
 
     doCleanup() {

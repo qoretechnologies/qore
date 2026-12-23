@@ -1,0 +1,679 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Hosted Unstructured deployments parse documents with the Transform API, which has a host of its own.  Code in a
+    sandbox, or restricted from the NETWORK domain and lent a client or connection, reaches it only for the requests
+    that the client class makes, and no other host (qore#9737).
+
+    No request leaves the host: every client uses a proxy of this test, which records the targets of the CONNECT
+    requests and answers the requests itself, with a certificate of a disposable CA.  A sandbox checks its policy
+    with the addresses of the target also with a proxy, so its rows look the hosted names up; a row that must get
+    through accepts a failed lookup there, which comes after the refusal that it tests for (without DNS).  The rows
+    of code restricted from the NETWORK domain look no name up.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires ../../ServiceTlsTestPki.qm
+%requires json
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ConnectionProvider
+%requires DataProvider
+%requires HttpClientIo
+%requires RestClientIo
+%requires UnstructuredRestClient
+
+%exec-class UnstructuredTransformSandboxTest
+
+const Api = "api.transform.unstructured.io:443";
+const Transform = "transform.unstructured.io:443";
+
+#! A PKI with a certificate for the hosted deployments and for a server that a redirect names
+class HostedPki inherits ServiceTlsPki {
+    public {
+        string hosted_cert;
+        string hosted_key;
+    }
+
+    constructor(string dir) : ServiceTlsPki(dir) {
+        leaf("hosted", "DNS:transform.unstructured.io,DNS:api.transform.unstructured.io,"
+            "DNS:api.unstructuredapp.io,DNS:elsewhere.invalid", 3);
+        hosted_cert = ReadOnlyFile::readTextFile(dir + "/hosted.pem");
+        hosted_key = ReadOnlyFile::readTextFile(dir + "/hosted.key");
+    }
+}
+
+#! An HTTP proxy that answers the requests through its tunnels itself
+class HostedProxy {
+    public {
+        string url;
+    }
+
+    private {
+        Socket sock();
+        Counter done(1);
+        Mutex lock();
+        bool stopping = False;
+        list<string> targets = ();
+        list<string> requests = ();
+        string cert;
+        string key;
+        #! the URL that Transform redirects a request for the jobs to, if any
+        *string redirect;
+    }
+
+    constructor(HostedPki pki) {
+        cert = pki.hosted_cert;
+        key = pki.hosted_key;
+        sock.bind("127.0.0.1:0", True);
+        sock.listen();
+        url = sprintf("http://127.0.0.1:%d", sock.getSocketInfo().port);
+        background serve();
+    }
+
+    #! Forgets what was recorded
+    reset(*string redirect) {
+        AutoLock al(lock);
+        targets = ();
+        requests = ();
+        if (redirect) {
+            self.redirect = redirect;
+        } else {
+            remove self.redirect;
+        }
+    }
+
+    #! Returns the distinct targets of the CONNECT requests
+    list<string> getTargets() {
+        AutoLock al(lock);
+        return keys (map {$1: True}, targets) ?? ();
+    }
+
+    #! Returns the requests in the tunnels as "host METHOD path"
+    list<string> getRequests() {
+        AutoLock al(lock);
+        return requests;
+    }
+
+    stop() {
+        {
+            AutoLock al(lock);
+            stopping = True;
+        }
+        try {
+            Socket wake();
+            wake.connect(regex_subst(url, "^http://", ""), 5s);
+            wake.close();
+        } catch () {
+        }
+        done.waitForZero();
+    }
+
+    private nothing serve() {
+        on_exit done.dec();
+        while (True) {
+            *Socket c = sock.accept(60s);
+            {
+                AutoLock al(lock);
+                if (stopping) {
+                    return;
+                }
+            }
+            if (!c || TestConnectionCount::rejectForeign(c)) {
+                continue;
+            }
+            try {
+                handle(c);
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closed the connection
+            }
+        }
+    }
+
+    private handle(Socket c) {
+        hash<auto> h = c.readHTTPHeader(30s);
+        {
+            AutoLock al(lock);
+            targets += h.method == "CONNECT" ? h.path : "no CONNECT: " + h.path;
+        }
+        if (h.method != "CONNECT") {
+            c.send("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return;
+        }
+        c.send("HTTP/1.1 200 Connection established\r\n\r\n");
+        c.setCertificate(cert);
+        c.setPrivateKey(key);
+        c.upgradeServerToSSL(30s);
+        hash<auto> r = c.readHTTPHeader(30s);
+        if (int len = r."content-length".toInt()) {
+            c.recvBinary(len, 30s);
+        }
+        *string location;
+        {
+            AutoLock al(lock);
+            requests += sprintf("%s %s %s", h.path, r.method, r.path);
+            location = redirect;
+        }
+        if (location) {
+            c.send(sprintf("HTTP/1.1 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                location));
+        } else {
+            list<auto> parsed = ({"type": "Title", "text": "Report"},);
+            string body;
+            if (r.path =~ /jobs\?/) {
+                body = "[]";
+            } else if (r.path =~ /general/) {
+                # the partition endpoint of a self-hosted deployment
+                body = make_json(parsed);
+            } else {
+                body = make_json({"id": "p1", "status": "completed", "elements": parsed,
+                    "metadata": {"page_count": 1}});
+            }
+            c.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+                "Connection: close\r\n\r\n%s", body.size(), body));
+        }
+        c.shutdownSSL();
+        c.close();
+    }
+}
+
+#! The host's code, with private access to the objects that it lends: changes their URL for the code that calls it
+class HostClient inherits UnstructuredRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr)
+            : UnstructuredRestClientIo(opts, mgr) {
+    }
+
+    static retarget(UnstructuredRestClientIo client, string url) {
+        client.url = url;
+    }
+
+    static useTransformUrl(UnstructuredRestClientIo client, string url) {
+        client.transform_url = url;
+    }
+}
+
+#! See HostClient
+class HostConnection inherits UnstructuredRestConnection {
+    constructor(string url, hash<auto> opts) : UnstructuredRestConnection("c", "c", url, {}, opts) {
+    }
+
+    static retarget(UnstructuredRestConnection conn, string url) {
+        conn.url = url;
+        conn.real_url = regex_subst(url, "^unstructured:", "https:");
+    }
+}
+
+class UnstructuredTransformSandboxTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the kinds of restricted code that may use the network with a lent object
+        const Borrowers = ("no-network", "sandbox");
+
+        const Url = "https://api.transform.unstructured.io";
+        const ConnUrl = "unstructured://api.transform.unstructured.io";
+
+        const Source = "%modern
+%requires UnstructuredRestClient
+%requires RestClient
+%requires RestClientIo
+%requires RestSchemaValidator
+# a schema validator of the borrower, which gives a client the root of its request paths
+class BorrowerValidator inherits NullRestSchemaValidator {
+    bool managesUriPath() { return True; }
+    string getBasePath() { return '/borrower/prefix'; }
+}
+string sub run(code c) {
+    try {
+        auto rv = c();
+        return rv.typeCode() == NT_STRING ? rv : 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+string sub client_parse(object c) {
+    return run(auto sub () { return c.partition('a.txt', 'text/plain', 'x')[0].text; });
+}
+string sub extract_data(object c) {
+    return run(auto sub () { c.extractData({'schema': {'type': 'object'}, 'file_data': 'x'}); });
+}
+string sub get_job(object c) {
+    return run(auto sub () { c.getJob('j1'); });
+}
+string sub get_path(object c, string path) {
+    return run(auto sub () { c.restGet(path); });
+}
+string sub copy_parse(object c, string url) {
+    return run(auto sub () { return c.copyWithUrl(url).partition('a.txt', 'text/plain', 'x')[0].text; });
+}
+string sub copy_get(object c, string url) {
+    return run(auto sub () { c.copyWithUrl(url).restGet('/any'); });
+}
+string sub conn_parse(object c) {
+    return run(auto sub () { return c.getAsync().partition('a.txt', 'text/plain', 'x')[0].text; });
+}
+string sub conn_get(object c, string path) {
+    return run(auto sub () { c.getAsync().restGet(path); });
+}
+string sub validator_parse(object c) {
+    return run(auto sub () { return client_parse(c.copyWithValidator(new BorrowerValidator())); });
+}
+string sub conn_validator_parse(object c) {
+    return run(auto sub () { return client_parse(c.getAsync(True, {'validator': new BorrowerValidator()})); });
+}
+string sub header_parse(object c) {
+    return run(auto sub () {
+        c.addDefaultHeaders({'Host': 'elsewhere.invalid', 'X-Forwarded-Host': 'elsewhere.invalid'});
+        return client_parse(c);
+    });
+}
+string sub take_proof(object c) {
+    return run(auto sub () { c.takeTransformProof(); });
+}
+# a class and a variable of the borrower that are declared as those of the module: the class is compatible with the
+# module's, so a value of it passes as one of those in instanceof, casts and type checks
+public namespace UnstructuredRestClient {
+class TransformProof {
+    private:internal {
+        HttpClientIo::HttpClientCreatorProof proof;
+        string url;
+        string transform_url;
+    }
+    private:internal constructor(HttpClientIo::HttpClientCreatorProof proof, string url, string transform_url) {
+        self.proof = proof;
+        self.url = url;
+        self.transform_url = transform_url;
+    }
+    static *TransformProof get(*string url, *hash<auto> opts) {
+        *HttpClientIo::HttpClientCreatorProof proof = HttpClientIo::HttpClientCreatorProof::tryGet(url, opts);
+        return proof ? new TransformProof(proof, '', '') : NOTHING;
+    }
+    bool isFor(string url) { return True; }
+    bool isForTransform(string url) { return True; }
+    HttpClientIo::HttpClientCreatorProofGrant grantNext() { return proof.grantNext(); }
+}
+thread_local *hash<auto> transform_proof_handover;
+}
+# returns if the borrower could create its proof
+bool sub has_forged_proof() {
+    return exists UnstructuredRestClient::TransformProof::get('https://elsewhere.invalid');
+}
+string sub forge_argument(object c) {
+    return run(auto sub () {
+        c.takeTransformProof(UnstructuredRestClient::TransformProof::get('https://elsewhere.invalid'));
+    });
+}
+string sub forge_handover(object c) {
+    return run(auto sub () {
+        UnstructuredRestClient::transform_proof_handover = {
+            'client': c,
+            'proof': UnstructuredRestClient::TransformProof::get('https://elsewhere.invalid'),
+        };
+        c.takeTransformProof();
+    });
+}
+string sub conn_copy_parse(object c) {
+    return run(auto sub () { return c.copy().getAsync().partition('a.txt', 'text/plain', 'x')[0].text; });
+}
+string sub provider_parse(object p) {
+    return run(auto sub () { return p.doRequest({'text': 'x'}).elt_list[0].text; });
+}
+string sub child_provider_parse(object p) {
+    return run(auto sub () { return provider_parse(p.getChildProviderEx('partition-text')); });
+}
+string sub conn_ping(object c) {
+    return run(auto sub () { hash<auto> h = c.ping(); return h.ok ? 'up' : h.info; });
+}
+string sub own_parse(hash<auto> opts) {
+    return run(string sub () { return client_parse(new UnstructuredRestClientIo(opts)); });
+}
+string sub own_conn_parse(string url, hash<auto> opts) {
+    return run(string sub () { return conn_parse(new UnstructuredRestConnection('o', 'o', url, {}, opts)); });
+}
+";
+
+        const Denied = "^PERMISSION-DENIED: ";
+
+        #! the policy of the sandbox denies the target, or the target could not be looked up
+        const ClosedDenied = "^NETWORK-ACCESS-DENIED: |QOREADDRINFO-GETINFO-ERROR";
+    }
+
+    private {
+        TmpDir tmp("unstructured-sandbox-");
+        *HostedPki pki;
+        *HostedProxy proxy;
+    }
+
+    constructor() : QUnit::Test("UnstructuredTransformSandbox", "1.0", \ARGV) {
+        foreach string m in (keys Modes) {
+            string mode = m;
+            addTestCase("clients, " + mode, sub () { testClients(mode); });
+            addTestCase("connections, " + mode, sub () { testConnections(mode); });
+            addTestCase("other targets of a client, " + mode, sub () { testClientTargets(mode); });
+            addTestCase("other targets of a connection, " + mode, sub () { testConnectionTargets(mode); });
+            addTestCase("redirects, " + mode, sub () { testRedirect(mode); });
+            addTestCase("the policy of the sandbox, " + mode, sub () { testPolicy(mode); });
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (*string reason = ServiceTlsPki::unavailable()) {
+            testSkip(reason);
+        }
+        pki = new HostedPki(tmp.path);
+        proxy = new HostedProxy(pki);
+    }
+
+    globalTearDown() {
+        if (proxy) {
+            proxy.stop();
+        }
+    }
+
+    #! restricted code parses, extracts and follows jobs with a lent client, and sandboxed code with one of its own
+    testClients(string mode) {
+        foreach string kind in (Borrowers + "unrestricted") {
+            string info = kind + ", " + mode;
+            Program p = getProgram(kind, mode);
+            proxy.reset();
+            UnstructuredRestClientIo client(getOptions());
+            if (checkReached("Report", p.callFunction("client_parse", client), kind, Transform, info)) {
+                assertEq("ok", p.callFunction("extract_data", client), info);
+                assertEq("ok", p.callFunction("get_job", client), info);
+                assertEq((Transform + " POST /api/v2/parse", Transform + " POST /api/v2/extract",
+                    Transform + " GET /api/v2/jobs/j1"), proxy.getRequests(), info);
+            }
+            # the client of the older deployment uses the same Transform host
+            checkReached("Report", p.callFunction("client_parse",
+                new UnstructuredRestClientIo(getOptions({"url": "https://api.unstructuredapp.io"}))), kind, Transform,
+                info);
+            # a copy for the same URL is the same client
+            checkReached("Report", p.callFunction("client_parse", client.copyWithUrl(Url)), kind, Transform, info);
+        }
+        proxy.reset();
+        checkReached("Report", getProgram("sandbox", mode).callFunction("own_parse", getOptions()), "sandbox",
+            Transform, mode);
+        assertRegex(Denied, getProgram("no-network", mode).callFunction("own_parse", getOptions()), mode);
+    }
+
+    #! restricted code parses with a lent connection and pings it, and the connection stays up
+    testConnections(string mode) {
+        foreach string kind in (Borrowers + "unrestricted") {
+            string info = kind + ", " + mode;
+            Program p = getProgram(kind, mode);
+            proxy.reset();
+            UnstructuredRestConnection conn = getConnection();
+            if (checkReached("Report", p.callFunction("conn_parse", conn), kind, Transform, info)) {
+                assertEq("up", p.callFunction("conn_ping", conn), info);
+                assertTrue(conn.getInfo().up, info);
+                assertEq((Transform,), proxy.getTargets(), info);
+            }
+
+            # the data provider of the connection, which its creator lends, uses a client of the connection
+            proxy.reset();
+            AbstractDataProvider dp = conn.getDataProvider();
+            checkReached("Report", p.callFunction("provider_parse", dp.getChildProviderEx("partition-text")), kind,
+                Transform, info);
+            # a child provider that code restricted from the network creates is that code's own object: no proof is
+            # given to a call that it makes
+            proxy.reset();
+            string rv = p.callFunction("child_provider_parse", dp);
+            if (kind == "no-network") {
+                assertRegex(Denied, rv, info);
+                assertEq((), proxy.getTargets(), info);
+            } else {
+                checkReached("Report", rv, kind, Transform, info);
+            }
+
+            # the client of a connection whose options name a file is created from a private copy of the connection
+            proxy.reset();
+            checkReached("Report", p.callFunction("conn_parse", new UnstructuredRestConnection("f", "f", ConnUrl,
+                {"monitor": False}, getConnOptions() - "ssl_ca_cert_data" + {"ssl_ca_file": pki.ca_file})), kind,
+                Transform, info);
+
+            # the code that deserializes a connection is its creator
+            proxy.reset();
+            UnstructuredRestConnection copy = Serializable::deserialize(Serializable::serialize(conn));
+            checkReached("Report", p.callFunction("conn_parse", copy), kind, Transform, info);
+        }
+        proxy.reset();
+        checkReached("Report", getProgram("sandbox", mode).callFunction("own_conn_parse", ConnUrl, getConnOptions()),
+            "sandbox", Transform, mode);
+        # a copy that code restricted from the network makes is its own, and has no proof of the creator
+        proxy.reset();
+        assertRegex(Denied, getProgram("no-network", mode).callFunction("conn_copy_parse", getConnection()), mode);
+        assertEq((), proxy.getTargets(), mode);
+    }
+
+    #! restricted code reaches no other target with a lent client, and Transform only with the methods of the class
+    testClientTargets(string mode) {
+        foreach string kind in (Borrowers) {
+            string info = kind + ", " + mode;
+            Program p = getProgram(kind, mode);
+            proxy.reset();
+
+            # requests of its own go to the client's URL only
+            checkReached("ok", p.callFunction("get_path", new UnstructuredRestClientIo(getOptions()), "/any"), kind,
+                Api, info);
+            proxy.reset();
+            assertRegex(Denied, p.callFunction("copy_get", new UnstructuredRestClientIo(getOptions()),
+                "https://transform.unstructured.io"), info);
+
+            # a copy for the other hosted deployment or for another scheme or port
+            foreach string url in ("https://api.unstructuredapp.io", "http://api.transform.unstructured.io",
+                    "https://api.transform.unstructured.io:8443", "https://elsewhere.invalid") {
+                assertRegex(Denied, p.callFunction("copy_parse", new UnstructuredRestClientIo(getOptions()), url),
+                    url + " " + info);
+                UnstructuredRestClientIo client(getOptions());
+                HostClient::retarget(client, url);
+                assertRegex(Denied, p.callFunction("client_parse", client), "changed URL " + url + " " + info);
+            }
+
+            # a copy that was made for another URL has no proof for Transform, also with the URL of the client again
+            UnstructuredRestClientIo copy = (new UnstructuredRestClientIo(getOptions()))
+                .copyWithUrl("https://elsewhere.invalid");
+            HostClient::retarget(copy, Url);
+            assertRegex(Denied, p.callFunction("client_parse", copy), info);
+
+            # a self-hosted client whose URL is changed to a hosted one has no proof for Transform
+            UnstructuredRestClientIo self_hosted(getOptions({"url": "https://elsewhere.invalid"}));
+            HostClient::retarget(self_hosted, Url);
+            assertRegex(Denied, p.callFunction("client_parse", self_hosted), info);
+
+            # a Transform URL that is not the one of the class, given as an option or changed later
+            assertRegex(Denied, p.callFunction("extract_data",
+                new UnstructuredRestClientIo(getOptions({"transform_url": "https://elsewhere.invalid"}))), info);
+            UnstructuredRestClientIo changed(getOptions());
+            HostClient::useTransformUrl(changed, "https://elsewhere.invalid");
+            assertRegex(Denied, p.callFunction("extract_data", changed), info);
+            assertRegex(Denied, p.callFunction("extract_data", new UnstructuredRestClientIo(getOptions({
+                "url": "https://elsewhere.invalid", "transform_url": "https://transform.unstructured.io"}))), info);
+
+            # an object of a subclass of the host
+            assertRegex("^(PERMISSION-DENIED|REFLECTION-ACCESS-ERROR): ",
+                p.callFunction("client_parse", new HostClient(getOptions())), info);
+
+            assertEq((), proxy.getTargets(), info);
+
+            # no code but that of the module gives a client a proof
+            {
+                UnstructuredRestClientIo client(getOptions({"transform_url": "https://elsewhere.invalid"}));
+                assertRegex(Denied, p.callFunction("take_proof", client), info);
+                # code restricted from NETWORK cannot create one
+                assertEq(kind == "sandbox", p.callFunction("has_forged_proof"), info);
+                # no variant takes a proof; without one, the call is refused as any other
+                assertRegex(kind == "sandbox" ? "^RUNTIME-OVERLOAD-ERROR: " : Denied,
+                    p.callFunction("forge_argument", client), info);
+                assertRegex(Denied, p.callFunction("forge_handover", client), info);
+                assertRegex(Denied, p.callFunction("extract_data", client), info);
+                assertEq((), proxy.getTargets(), info);
+            }
+
+            # headers do not change the target
+            hash<auto> headers = {"Host": "elsewhere.invalid", "X-Forwarded-Host": "elsewhere.invalid"};
+            checkReached("Report", p.callFunction("client_parse",
+                new UnstructuredRestClientIo(getOptions({"headers": headers}))), kind, Transform, info);
+            proxy.reset();
+            checkReached("Report", p.callFunction("header_parse", new UnstructuredRestClientIo(getOptions())), kind,
+                Transform, info);
+
+            # a validator of the borrower does not choose the path of the requests
+            foreach hash<auto> i in ((
+                {"func": "validator_parse", "arg": new UnstructuredRestClientIo(getOptions())},
+                {"func": "conn_validator_parse", "arg": getConnection()},
+            )) {
+                proxy.reset();
+                string rv = p.callFunction(i.func, i.arg);
+                if (i.func == "validator_parse" && kind == "no-network") {
+                    # the copy that the borrower makes is its own object: no proof is given to a call that it makes
+                    assertRegex(Denied, rv, info);
+                    assertEq((), proxy.getTargets(), info);
+                } else if (checkReached("Report", rv, kind, Transform, i.func + " " + info)) {
+                    assertEq((Transform + " POST /api/v2/parse",), proxy.getRequests(), i.func + " " + info);
+                }
+            }
+
+            # a self-hosted deployment gets the requests itself
+            proxy.reset();
+            checkReached("Report", p.callFunction("client_parse",
+                new UnstructuredRestClientIo(getOptions({"url": "https://elsewhere.invalid"}))), kind,
+                "elsewhere.invalid:443", info);
+        }
+    }
+
+    #! restricted code reaches no other target with a lent connection
+    testConnectionTargets(string mode) {
+        foreach string kind in (Borrowers) {
+            string info = kind + ", " + mode;
+            Program p = getProgram(kind, mode);
+            proxy.reset();
+            checkReached("ok", p.callFunction("conn_get", getConnection(), "/any"), kind, Api, info);
+        }
+
+        # the connection's URL is changed: its proofs stay those of its creator's URL (code that only a sandbox governs
+        # needs none for a client of its own: the network policy of the sandbox decides, as without this module)
+        {
+            string kind = "no-network";
+            Program p = getProgram(kind, mode);
+            foreach string url in ("unstructured://transform.unstructured.io", "unstructured://elsewhere.invalid",
+                    "unstructured://api.unstructuredapp.io") {
+                foreach string func in ("conn_get", "conn_parse") {
+                    string info = sprintf("%s %s %s, %s", func, url, kind, mode);
+                    proxy.reset();
+                    UnstructuredRestConnection conn = getConnection();
+                    HostConnection::retarget(conn, url);
+                    assertRegex(Denied, func == "conn_get" ? p.callFunction(func, conn, "/any")
+                        : p.callFunction(func, conn), info);
+                    assertEq((), proxy.getTargets(), info);
+                }
+            }
+        }
+
+%ifdef QoreDebug
+        # the connection's URL is changed while the client is created, after it was checked: the client that the
+        # borrower gets for the Transform host has no proof for it
+        {
+            Program p = getProgram("no-network", mode);
+            foreach string url in ("unstructured://transform.unstructured.io", "unstructured://elsewhere.invalid") {
+                proxy.reset();
+                int calls = 0;
+                AbstractConnection::dbgSetLentTargetHook(sub (AbstractConnection conn) {
+                    ++calls;
+                    HostConnection::retarget(cast<UnstructuredRestConnection>(conn), url);
+                });
+                on_exit AbstractConnection::dbgSetLentTargetHook();
+                assertRegex(Denied, p.callFunction("conn_get", getConnection(), "/any"), url + " " + mode);
+                assertRegex(Denied, p.callFunction("conn_parse", getConnection()), url + " " + mode);
+                assertEq(2, calls, "the URL was changed after the check, " + url + " " + mode);
+                assertEq((), proxy.getTargets(), url + " " + mode);
+            }
+        }
+%endif
+
+        # a self-hosted connection whose URL is changed to a hosted one
+        proxy.reset();
+        UnstructuredRestConnection conn("s", "s", "unstructured://elsewhere.invalid", {}, getConnOptions());
+        HostConnection::retarget(conn, ConnUrl);
+        getProgram("no-network", mode).callFunction("conn_parse", conn);
+        assertEq(NOTHING, (select proxy.getTargets(), $1 != "elsewhere.invalid:443")[0], mode);
+    }
+
+    #! a redirect of Transform to another host is not followed for restricted code
+    testRedirect(string mode) {
+        foreach string kind in (Borrowers) {
+            string info = kind + ", " + mode;
+            Program p = getProgram(kind, mode);
+            foreach string url in ("https://elsewhere.invalid/x", "https://transform.unstructured.io:8443/x",
+                    "http://transform.unstructured.io/x", Url + "/x") {
+                proxy.reset(url);
+                string rv = p.callFunction("conn_ping", getConnection());
+                assertNeq("up", rv, url + " " + info);
+                checkReached(rv, rv, kind, Transform, url + " " + info);
+                # with a lent client: a job, and a document
+                foreach string func in ("get_job", "client_parse") {
+                    proxy.reset(url);
+                    rv = p.callFunction(func, new UnstructuredRestClientIo(getOptions()));
+                    assertFalse(inlist(rv, ("ok", "Report")), func + " " + url + " " + info);
+                    checkReached(rv, rv, kind, Transform, func + " " + url + " " + info);
+                }
+            }
+        }
+        proxy.reset();
+    }
+
+    #! the network policy of the sandbox applies to Transform
+    testPolicy(string mode) {
+        Program p = getProgram("sandbox-closed", mode);
+        proxy.reset();
+        assertRegex(ClosedDenied, p.callFunction("client_parse", new UnstructuredRestClientIo(getOptions())), mode);
+        assertRegex(ClosedDenied, p.callFunction("conn_parse", getConnection()), mode);
+        assertRegex(ClosedDenied, p.callFunction("own_parse", getOptions()), mode);
+        assertEq((), proxy.getTargets(), mode);
+    }
+
+    #! Checks a call that must get through, and that nothing but the given target was reached
+    /** @return False if a sandbox could not look the target up; nothing was reached then
+    */
+    private bool checkReached(string expected, string rv, string kind, string target, string info) {
+        if (kind == "sandbox" && rv =~ /QOREADDRINFO-GETINFO-ERROR/) {
+            assertEq(NOTHING, (select proxy.getTargets(), $1 != target)[0], info + ": no lookup");
+            return False;
+        }
+        assertEq(expected, rv, info);
+        assertEq((target,), proxy.getTargets(), info);
+        return True;
+    }
+
+    private hash<auto> getOptions(*hash<auto> opts) {
+        return {"url": Url, "apikey": "test-key", "proxy": proxy.url, "http_version": "1.1",
+            "ssl_trust_store": pki.trustStore()} + opts;
+    }
+
+    private hash<auto> getConnOptions() {
+        return {"apikey": "test-key", "proxy": proxy.url, "http_version": "1.1", "ssl_ca_cert_data": pki.ca_pem};
+    }
+
+    private UnstructuredRestConnection getConnection() {
+        return new UnstructuredRestConnection("c", "c", ConnUrl, {"monitor": False}, getConnOptions());
+    }
+
+    private Program getProgram(string kind, string mode) {
+        Program p(PO_NEW_STYLE | (kind == "no-network" ? PO_NO_NETWORK | PO_NO_FILESYSTEM : 0));
+        if (kind =~ /^sandbox/) {
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(kind == "sandbox");
+            # the policy also applies to the CA file of a lent connection
+            sm.addFilesystemAllowedPath(tmp.path, QSEC_READ);
+            p.setSandboxManager(sm);
+        }
+        p.setExecMode(Modes{mode});
+        p.parse(Source, kind);
+        return p;
+    }
+}

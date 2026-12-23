@@ -40,7 +40,7 @@
 module SwaggerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing a data provider API for Swagger schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -76,6 +76,9 @@ module SwaggerDataProvider {
     - @ref SwaggerDataProvider::SwaggerRequestDataProvider "SwaggerRequestDataProvider"
 
     @section swaggerdataprovider_relnotes Release Notes
+
+    @subsection swaggerdataprovider_v1_7 SwaggerDataProvider v1.7
+    - Form array items with the \c byte format are now Base64-encoded once (qore#9681).
 
     @subsection swaggerdataprovider_v1_6 SwaggerDataProvider v1.6
     - request, response, and record types lazily cached on

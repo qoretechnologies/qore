@@ -27,7 +27,34 @@ class ResultCountsTest inherits QUnit::Test {
 %requires QUNIT_PATH
 %exec-class CountedTest
 class CountedTest inherits QUnit::Test {
+    private {
+        const Cleanup = CLEANUP_MODE;
+        int started = 0;
+        int cleaned = 0;
+    }
+    setUp() {
+        if (Cleanup && ++started == 4) {
+            throw \"SETUP\", \"setup error\";
+        }
+    }
+    tearDown() {
+        if (Cleanup) {
+            ++cleaned;
+            throw \"CLEANUP\", \"cleanup error\";
+        }
+    }
     constructor() : Test(\"CountedTest\", \"1.0\", \\ARGV) {
+        if (Cleanup) {
+            addTestCase(\"pass\", \\pass());
+            addTestCase(\"fail\", \\failAssertion());
+            addTestCase(\"skip\", \\skip(), 1);
+            addTestCase(\"setup\", \\pass());
+            addTestCase(\"exception\", \\raise(), \"BODY\");
+            int rc = main();
+            # tearDown runs after pass, failure, skip and error, but not after a failed setUp.
+            set_return_value(cleaned == 4 ? rc : 99);
+            return;
+        }
         if (ARGV && ARGV[0] == \"many\") {
             for (int i = 0; i < 256; ++i) {
                 addTestCase(\"failure \" + i, \\failAssertion());
@@ -71,11 +98,16 @@ class CountedTest inherits QUnit::Test {
 
     constructor() : Test("result counts", "1.0", \ARGV) {
         path = tmp_dir.path + "/counted.qtest";
-        File f();
-        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
-        f.write(replace(Script, "QUNIT_PATH", get_module_hash().QUnit.filename));
-        f.close();
+        string script = replace(Script, "QUNIT_PATH", get_module_hash().QUnit.filename);
+        foreach bool cleanup in ((True, False)) {
+            File f();
+            f.open2(cleanup ? path + ".cleanup" : path, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(replace(script, "CLEANUP_MODE", cleanup ? "True" : "False"));
+            f.close();
+        }
         addTestCase("256 failed cases cannot exit successfully", \manyFailures());
+        addTestCase("one result per case when cleanup raises", \cleanupSummary());
+        addTestCase("cleanup exceptions in JUnit", \cleanupReport());
         addTestCase("plain summary", \plainSummary());
         addTestCase("verbose summary", \verboseSummary());
         addTestCase("junit report", \junitReport());
@@ -88,6 +120,47 @@ class CountedTest inherits QUnit::Test {
         assertEq(255, res.rc);
         assertRegex("Ran 256 test cases, 256 failed", res.out);
         assertRegex("errors=256", res.out);
+    }
+
+    cleanupSummary() {
+        hash<auto> res = runTest("-v", True);
+        assertEq(4, res.rc, res.out);
+        assertEq(0, countMatches("^Success: ", res.out), res.out);
+        assertEq(1, countMatches("^ERROR: pass:", res.out), res.out);
+        assertEq(1, countMatches("^FAILURE: fail:", res.out), res.out);
+        assertEq(1, countMatches("^Skipped: skip:", res.out), res.out);
+        assertEq(1, countMatches("^ERROR: setup:", res.out), res.out);
+        assertEq(1, countMatches("^tearDown.*fail.*CLEANUP.*cleanup error", res.out), res.out);
+        assertEq(1, countMatches("^tearDown.*skip.*CLEANUP.*cleanup error", res.out), res.out);
+        assertEq(1, countMatches("^ERROR: exception:", res.out), res.out);
+        assertEq(1, countMatches("^tearDown.*exception.*CLEANUP.*cleanup error", res.out), res.out);
+        assertEq(3, countMatches("^tearDown", res.out), res.out);
+        assertRegex("\nRan 5 test cases, 1 failed, 3 errors, 1 skipped \\(", res.out);
+    }
+
+    cleanupReport() {
+%ifdef NO_XML
+        testSkip("the xml module is not available");
+%else
+        hash<auto> res = runTest("--format=junit", True);
+        assertEq(4, res.rc, res.out);
+        hash<auto> xml = parse_xml(res.out);
+        hash<auto> suite = xml.testsuites.testsuite;
+        hash<auto> counts = {"tests": "5", "failures": "1", "errors": "3", "skipped": "1"};
+        assertEq(counts, xml.testsuites."^attributes^"{keys counts}, res.out);
+        assertEq(counts, suite."^attributes^"{keys counts}, res.out);
+        assertEq(("pass", "fail", "skip", "setup", "exception"), map $1."^attributes^".name, suite.testcase);
+        assertEq("CLEANUP", suite.testcase[0].error."^attributes^".type);
+        assertTrue(exists suite.testcase[1].failure);
+        assertTrue(exists suite.testcase[2].skipped);
+        assertEq("SETUP", suite.testcase[3].error."^attributes^".type);
+        assertEq("BODY", suite.testcase[4].error."^attributes^".type);
+        assertRegex("CLEANUP.*cleanup error", suite.testcase[4]."system-err");
+        assertFalse(exists suite.testcase[0]."system-err");
+        assertRegex("CLEANUP.*cleanup error", suite.testcase[1]."system-err");
+        assertRegex("CLEANUP.*cleanup error", suite.testcase[2]."system-err");
+        assertFalse(exists suite.testcase[3]."system-err");
+%endif
     }
 
     plainSummary() {
@@ -209,7 +282,7 @@ class CountedTest inherits QUnit::Test {
         return (select out.split("\n"), $1.regex(pattern)).size();
     }
 
-    private hash<auto> runTest(*string args) {
+    private hash<auto> runTest(*string args, bool cleanup = False) {
         string cmd;
         # the library path is set again because a shell can remove it from its environment (macOS)
         foreach string var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") {
@@ -219,7 +292,7 @@ class CountedTest inherits QUnit::Test {
             }
         }
         # only the standard output is read: it is the junit report with --format=junit
-        cmd += sprintf("'%s' '%s' %s", TestInterpreter::qore_interpreter(), path, args ?? "");
+        cmd += sprintf("'%s' '%s' %s", TestInterpreter::qore_interpreter(), cleanup ? path + ".cleanup" : path, args ?? "");
         int rc;
         string out = backquote(cmd, \rc);
         return {"rc": rc, "out": out};

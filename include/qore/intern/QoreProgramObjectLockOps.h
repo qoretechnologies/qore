@@ -145,7 +145,12 @@ public:
         evalCopyMethodWithPrivateDataImpl(b, thisclass, meth, self, rc, xsink);
     }
 
-    //! executes the member notification on the object the given member
+    //! Calls the object's memberNotification() method
+    /** The caller holds at least a weak reference to the object.  An object that was destroyed after its last reference
+        was released, or that another thread destroys, is not notified, without an exception; the call takes its own
+        reference to one that is still alive (qore_object_private::startCall()).  An object that was deleted explicitly
+        raises \c OBJECT-ALREADY-DELETED (qore#9791)
+    */
     DLLLOCAL static void execMemberNotificationImpl(QoreObject* b, const char* member, ExceptionSink* xsink);
     DLLLOCAL void execMemberNotification(const char* member, ExceptionSink* xsink) {
         execMemberNotificationImpl(b, member, xsink);

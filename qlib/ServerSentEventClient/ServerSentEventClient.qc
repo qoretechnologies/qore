@@ -66,7 +66,11 @@ public const EVENT_SSE_CONNECTED = "sse-connected-event";
     waiting thread.
 
     A thread that ends by calling the client holds a reference to it until the call returns; it is recorded here until
-    then, so that the caller of a disconnect() that waited for the thread can release the last reference (qore#9683)
+    then, so that the caller of a disconnect() that waited for the thread can release the last reference (qore#9683).
+    So is a reconnect thread, from before it is started until it has released the client.
+
+    The records are made with the client's lock and cannot be interrupted, so code that holds this lock for long, which
+    a class that inherits the client can do, also delays the end of a cancelled thread.
 */
 class SseClientThreadEnd {
     public {
@@ -78,6 +82,12 @@ class SseClientThreadEnd {
         hash<string, bool> ended;
         #! the TIDs of the event threads that cleared the client's TID and still hold a reference to the client
         hash<string, bool> releasing;
+        #! the reconnect threads that can hold a reference to the client: key -> TID
+        /** the TID of the event thread while it starts the reconnect thread, 0 from then until the thread runs
+        */
+        hash<string, int> reconnecting;
+        #! the last key in \a reconnecting
+        int reconnect_seq = 0;
     }
 
     constructor(Mutex m, Condition tid_cond) {
@@ -112,9 +122,52 @@ class SseClientThreadEnd {
         remove ended{tid.toString()};
     }
 
-    #! waits until no other thread that cleared the client's TID holds the client; the client's lock is held
+    #! records a reconnect thread that is about to be started; the client's lock is held
+    /** @return the key of the record
+    */
+    string reconnectStarting() {
+        string key = (++reconnect_seq).toString();
+        # the start_thread code of the client's user is called in this thread, and can call disconnect()
+        reconnecting{key} = gettid();
+        return key;
+    }
+
+    #! records that the call that starts the reconnect thread has returned; the thread can already run or have ended
+    reconnectStarted(string key) {
+        AutoLock al(m);
+        if (reconnecting{key} == gettid()) {
+            reconnecting{key} = 0;
+        }
+    }
+
+    #! records that the reconnect thread with the given key is the current thread
+    reconnectRunning(string key) {
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            reconnecting{key} = gettid();
+        });
+    }
+
+    #! records the end of a reconnect thread, which holds no reference to the client, or that it was not started
+    /** Not interrupted by a cancellation of the thread, as threadEnded()
+    */
+    reconnectEnded(string key) {
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            remove reconnecting{key};
+            tid_cond.broadcast();
+        });
+    }
+
+    #! waits until no other thread that cleared the client's TID and no other reconnect thread holds the client; the
+    #! client's lock is held
+    /** Reconnect threads that are started after this call belong to a later run and are not waited for
+    */
     waitReleased() {
-        while (releasing - gettid().toString()) {
+        int self_tid = gettid();
+        *list<string> pending = keys reconnecting;
+        while ((releasing - self_tid.toString())
+            || (map True, pending, exists reconnecting{$1} && reconnecting{$1} != self_tid)) {
             tid_cond.wait(m);
         }
     }
@@ -670,6 +723,7 @@ sse.connect();
         m.lock();
         on_exit m.unlock();
 
+        clearEndedThreadUnlocked();
         return hc.isOpen();
     }
 
@@ -679,6 +733,7 @@ sse.connect();
     bool reconnect() {
         AutoLock al(m);
 
+        clearEndedThreadUnlocked();
         if (!tid) {
             return False;
         }
@@ -707,6 +762,11 @@ sse.connect();
     #! Disconnects the event stream
     /** Stops the event thread and waits for it to terminate, and stops a reconnect in progress; called from the event
         thread or from an event callback of the client, the client is only told to stop.
+
+        When this method returns otherwise, the event thread and a reconnect thread have released the client, so the
+        caller can release the last reference to it.  It therefore also waits for the calls that these threads are
+        making for the client: event callbacks (also the connected event of a reconnect), log messages, and the
+        \c start_thread code; the caller must not hold a lock that this code needs.
 
         The current run of the producer close contract is closed (see @ref serversenteventclient_close): no data
         event is raised after this call, and no reconnect is made
@@ -796,6 +856,8 @@ sse.connect();
         if (!reconnect) {
             {
                 AutoLock al(m);
+                # the TID of an event thread that has ended can be that of the calling thread
+                clearEndedThreadUnlocked();
                 if ((tid && tid == gettid()) || (close_run && close_run.inRun())) {
                     raiseError("%s::connect() cannot be called from an event callback of the client", self.className());
                 }
@@ -1016,8 +1078,9 @@ sse.connect();
     private disconnectIntern(*bool destroy) {
         AutoLock al(m);
         disconnectInternUnlocked();
-        # an event thread that has cleared its TID can still hold the client: the caller can release the last reference
-        # once it has not (qore#9683); a callback of the run is not made to wait, as the thread can wait for it
+        # an event thread that has cleared its TID and a reconnect thread can still hold the client: the caller can
+        # release the last reference once they do not (qore#9683); a callback of the run is not made to wait, as the
+        # thread can wait for it
         if (!close_run || !close_run.inRun()) {
             thread_end.waitReleased();
         }
@@ -1025,6 +1088,7 @@ sse.connect();
 
     #! Disconnects the event stream; must be called with \c m held
     private disconnectInternUnlocked() {
+        clearEndedThreadUnlocked();
         # called from an event callback of the client in a thread that is not the event thread (the connected event
         # raised by connect()), the event thread is only told to stop: it waits for the callback to return
         if (tid && tid != gettid() && close_run && close_run.inRun()) {
@@ -1520,6 +1584,17 @@ sse.setEventQueue();
         }
     }
 
+    #! Closes the client if its event thread ended without calling it, also when it was cancelled (qore#9683)
+    /** Nothing reads the stream then; must be called with \c m held
+    */
+    private:internal clearEndedThreadUnlocked() {
+        if (tid && thread_end.takeEnded(tid)) {
+            clearTid();
+            disconnectQuiet();
+            cid = -1;
+        }
+    }
+
     #! Runs one iteration of the event loop body.
     /** @param state the run state of the event thread's run (qore#8815)
 
@@ -1762,23 +1837,30 @@ sse.setEventQueue();
         # the reconnect thread is a thread of its own run, counted before it is started, so that the run does not
         # complete between the end of the event thread and the reconnect, and an ending event thread of a replaced run
         # never spawns a reconnect thread in a newer run (qore#8815)
-        bool stopped;
+        # the reconnect thread holds the client from its start: disconnect() waits until it has released it; recorded
+        # under the lock of the check, so that a disconnect() that closed the run finds the record or no thread is
+        # started (qore#9683)
+        *string end_key;
         {
             AutoLock al(m);
-            stopped = state.stop || run != close_run;
+            if (!state.stop && run == close_run && run.threadStarted()) {
+                end_key = thread_end.reconnectStarting();
+            }
         }
-        if (stopped || !run.threadStarted()) {
+        if (!exists end_key) {
             logInfo("Disconnected sse connection; the client was closed: no reconnect");
             return;
         }
-        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self, run, state);
+        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self, run, state, thread_end, end_key);
         int tid;
         try {
             tid = start_thread ? start_thread(fn) : background fn();
         } catch (hash<ExceptionInfo> ex) {
+            thread_end.reconnectEnded(end_key);
             run.threadNotStarted();
             rethrow;
         }
+        thread_end.reconnectStarted(end_key);
         logInfo("Disconnected sse connection; starting reconnect in TID %d", tid);
     }
 
@@ -1790,9 +1872,9 @@ sse.setEventQueue();
         @since ServerSentEventClient 1.1
     */
     private static code<nothing()> makeReconnectClosure(ServerSentEventClient w, ProducerClose::ProducerCloseRun run,
-            SseClientRunState state) {
+            SseClientRunState state, SseClientThreadEnd thread_end, string end_key) {
         return sub () {
-            ServerSentEventClient::runReconnect(remove w, run, state);
+            ServerSentEventClient::runReconnect(remove w, run, state, thread_end, end_key);
         };
     }
 
@@ -1805,9 +1887,12 @@ sse.setEventQueue();
         @since ServerSentEventClient 1.1
     */
     private static runReconnect(ServerSentEventClient client0, ProducerClose::ProducerCloseRun run,
-            SseClientRunState state) {
+            SseClientRunState state, SseClientThreadEnd thread_end, string end_key) {
         # the thread is a thread of its run until it ends; the event thread of the new connection is counted before
         on_exit run.threadEnded();
+        # reported on every exit path, after the last call of the client has returned (qore#9683)
+        on_exit thread_end.reconnectEnded(end_key);
+        thread_end.reconnectRunning(end_key);
         run.threadRunning();
         ServerSentEventClient client := remove client0;
         try {

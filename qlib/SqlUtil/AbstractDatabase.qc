@@ -356,6 +356,9 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
             if (info)
                 str += sprintf(" (%s)", info);
 
+            # the code of the caller reads the catalog itself (qore#9714)
+            *AbstractAlignCatalog catalog = sqlutil_set_align_catalog(NOTHING);
+            on_exit sqlutil_set_align_catalog(catalog);
             opt.info_callback(str, ac, type, name, table, NOTHING, info);
         }
     }
@@ -372,6 +375,9 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
             str += sprintf(" to %s", new_name);
         if (info)
             str += sprintf(" (%s)", info);
+        # the code of the caller reads the catalog itself (qore#9714)
+        *AbstractAlignCatalog catalog = sqlutil_set_align_catalog(NOTHING);
+        on_exit sqlutil_set_align_catalog(catalog);
         info_callback(str, ac, type, name, table, new_name, info);
     }
 
@@ -383,6 +389,9 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
             AbstractDatabase::runInfoCallback(opt.info_callback, ac, type, name, table, new_name, info);
         }
         if (opt.sql_callback) {
+            # the code of the caller reads the catalog itself and can change the database (qore#9714)
+            *AbstractAlignCatalog catalog = sqlutil_set_align_catalog(NOTHING);
+            on_exit sqlutil_resume_align_catalog_after_sql(catalog);
             try {
                 opt.sql_callback(sql);
             } catch (hash<ExceptionInfo> ex) {
@@ -403,6 +412,9 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
             AbstractDatabase::runInfoCallback(opt.info_callback, ac, type, name, table, new_name, info);
         }
         if (opt.sql_callback) {
+            # the code of the caller reads the catalog itself and can change the database (qore#9714)
+            *AbstractAlignCatalog catalog = sqlutil_set_align_catalog(NOTHING);
+            on_exit sqlutil_resume_align_catalog_after_sql(catalog);
             string my_sql;
             try {
                 map opt.sql_callback(my_sql = $1), sql;
@@ -570,6 +582,11 @@ list l = db.getAlignSql(schema_hash);
         validateOptionsIntern("SCHEMA-DESCRIPTION-ERROR", getSchemaDescriptionOptions(), \schema_hash);
         validateOptionsIntern("OPTION-ERROR", getAlignSchemaOptions(), \opt);
         validateHashKeysForWhitespaces(schema_hash);
+
+        # the driver can read the catalog for all the objects of the description at once (qore#9714); the reader is only
+        # for this call, and an alignment that a callback of another one makes has a reader of its own
+        *AbstractAlignCatalog old_catalog = sqlutil_set_align_catalog(getAlignCatalogImpl(schema_hash));
+        on_exit sqlutil_set_align_catalog(old_catalog);
 
         # get creation options
         *hash copt = opt{getAlignSchemaOptions().keys()};
@@ -746,6 +763,20 @@ list l = db.getAlignSql(schema_hash);
         if (tl) l += tl;
 
         return l;
+    }
+
+    #! Returns the object that reads the catalog for all the objects of a schema description at once, or @ref nothing
+    /** The base class method returns @ref nothing: the driver reads the catalog for each object.
+
+        @param schema_hash the schema description; its options were validated, but not the values in it, so that an
+        implementation must accept values of any type and leave their errors to the alignment; it runs no SQL
+
+        @return the catalog reader for one call of getAlignSql(), or @ref nothing
+
+        @since SqlUtil 3.23.0
+    */
+    private *AbstractAlignCatalog getAlignCatalogImpl(hash<auto> schema_hash) {
+        return;
     }
 
     #! returns the foreign constraints of the tables of a schema alignment

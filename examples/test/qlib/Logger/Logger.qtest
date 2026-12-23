@@ -985,7 +985,7 @@ class Test inherits QUnit::Test {
         }
         la.rotate();
         assertEq(sprintf(fn2, 1), la.getFileName());
-        sleep(1200ms); # we need unique mtime
+        usleep(1200ms); # we need unique mtime
         la.post(new LoggerEvent("Logger", "a", LoggerLevel::getLevelError(), "TEST"));
         la.close();
         assertFalse(la.isOpen());

@@ -30,14 +30,14 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) BigCommerceRestClient
 %requires Logger >= 1.5
 
 module BigCommerceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "User module providing a data provider API for BigCommerce e-commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -74,7 +74,8 @@ module BigCommerceDataProvider {
         # ========== CUSTOMER ACTIONS ==========
 
         # Create a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customers/create",
             "action": "create-customer",
@@ -86,10 +87,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceCreateCustomerRequestDataType::Fields),
             "output_type": new BigCommerceCustomerDataType(),
-        });
+        };
 
         # Update a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customers/update",
             "action": "update-customer",
@@ -101,10 +102,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceUpdateCustomerRequestDataType::Fields),
             "output_type": new BigCommerceCustomerDataType(),
-        });
+        };
 
         # Delete a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customers/delete",
             "action": "delete-customer",
@@ -116,10 +117,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceDeleteCustomerRequestDataType::Fields),
             "output_type": new BigCommerceDeleteResponseDataType(),
-        });
+        };
 
         # Get a Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customers/get",
             "action": "get-customer",
@@ -132,10 +133,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceGetCustomerRequestDataType::Fields),
             "output_type": new BigCommerceCustomerDataType(),
-        });
+        };
 
         # Search Customers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customers",
             "action": "search-customers",
@@ -220,12 +221,12 @@ module BigCommerceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== CUSTOMER ADDRESS ACTIONS ==========
 
         # Create a Customer Address
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customer-addresses/create",
             "action": "create-customer-address",
@@ -237,10 +238,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceCreateCustomerAddressRequestDataType::Fields),
             "output_type": new BigCommerceCustomerAddressDataType(),
-        });
+        };
 
         # Search Customer Addresses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customer-addresses",
             "action": "search-customer-addresses",
@@ -285,10 +286,10 @@ module BigCommerceDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Update a Customer Address
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customer-addresses/update",
             "action": "update-customer-address",
@@ -300,10 +301,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceUpdateCustomerAddressRequestDataType::Fields),
             "output_type": new BigCommerceCustomerAddressDataType(),
-        });
+        };
 
         # Delete a Customer Address
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/customer-addresses/delete",
             "action": "delete-customer-address",
@@ -315,12 +316,12 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceDeleteCustomerAddressRequestDataType::Fields),
             "output_type": new BigCommerceDeleteResponseDataType(),
-        });
+        };
 
         # ========== PRODUCT ACTIONS ==========
 
         # Create a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/products/create",
             "action": "create-product",
@@ -332,10 +333,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceCreateProductRequestDataType::Fields),
             "output_type": new BigCommerceProductDataType(),
-        });
+        };
 
         # Update a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/products/update",
             "action": "update-product",
@@ -347,10 +348,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceUpdateProductRequestDataType::Fields),
             "output_type": new BigCommerceProductDataType(),
-        });
+        };
 
         # Delete a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/products/delete",
             "action": "delete-product",
@@ -362,10 +363,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceDeleteProductRequestDataType::Fields),
             "output_type": new BigCommerceDeleteResponseDataType(),
-        });
+        };
 
         # Get a Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/products/get",
             "action": "get-product",
@@ -378,10 +379,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceGetProductRequestDataType::Fields),
             "output_type": new BigCommerceProductDataType(),
-        });
+        };
 
         # Search Products
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/products",
             "action": "search-products",
@@ -495,12 +496,12 @@ module BigCommerceDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== BLOG POST ACTIONS ==========
 
         # Create a Blog Post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/blog-posts/create",
             "action": "create-blog-post",
@@ -512,10 +513,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceCreateBlogPostRequestDataType::Fields),
             "output_type": new BigCommerceBlogPostDataType(),
-        });
+        };
 
         # Get a Blog Post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/blog-posts/get",
             "action": "get-blog-post",
@@ -528,10 +529,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceGetBlogPostRequestDataType::Fields),
             "output_type": new BigCommerceBlogPostDataType(),
-        });
+        };
 
         # Update a Blog Post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/blog-posts/update",
             "action": "update-blog-post",
@@ -543,10 +544,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceUpdateBlogPostRequestDataType::Fields),
             "output_type": new BigCommerceBlogPostDataType(),
-        });
+        };
 
         # Delete a Blog Post
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/blog-posts/delete",
             "action": "delete-blog-post",
@@ -558,10 +559,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceDeleteBlogPostRequestDataType::Fields),
             "output_type": new BigCommerceDeleteResponseDataType(),
-        });
+        };
 
         # Search Blog Posts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/blog-posts",
             "action": "search-blog-posts",
@@ -594,12 +595,12 @@ module BigCommerceDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== ORDER ACTIONS ==========
 
         # Get an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/orders/get",
             "action": "get-order",
@@ -612,10 +613,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceGetOrderRequestDataType::Fields),
             "output_type": new BigCommerceOrderDataType(),
-        });
+        };
 
         # Update an Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/orders/update",
             "action": "update-order",
@@ -627,10 +628,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceUpdateOrderRequestDataType::Fields),
             "output_type": new BigCommerceOrderDataType(),
-        });
+        };
 
         # Search Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/orders",
             "action": "search-orders",
@@ -739,12 +740,12 @@ module BigCommerceDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== SHIPMENT ACTIONS ==========
 
         # Create a Shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/shipments/create",
             "action": "create-shipment",
@@ -756,10 +757,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceCreateShipmentRequestDataType::Fields),
             "output_type": new BigCommerceShipmentDataType(),
-        });
+        };
 
         # Get a Shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/shipments/get",
             "action": "get-shipment",
@@ -772,10 +773,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceGetShipmentRequestDataType::Fields),
             "output_type": new BigCommerceShipmentDataType(),
-        });
+        };
 
         # Update a Shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/shipments/update",
             "action": "update-shipment",
@@ -787,10 +788,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceUpdateShipmentRequestDataType::Fields),
             "output_type": new BigCommerceShipmentDataType(),
-        });
+        };
 
         # Delete a Shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/shipments/delete",
             "action": "delete-shipment",
@@ -802,10 +803,10 @@ module BigCommerceDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 BigCommerceDeleteShipmentRequestDataType::Fields),
             "output_type": new BigCommerceDeleteResponseDataType(),
-        });
+        };
 
         # Search Shipments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/shipments",
             "action": "search-shipments",
@@ -834,12 +835,12 @@ module BigCommerceDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== TRIGGERS ==========
 
         # Watch Abandoned Cart
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_CART_ABANDONED,
             "action": EVENT_CART_ABANDONED,
@@ -859,10 +860,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch New Cart
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_CART_CREATED,
             "action": EVENT_CART_CREATED,
@@ -882,10 +883,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch New Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_CUSTOMER_CREATED,
             "action": EVENT_CUSTOMER_CREATED,
@@ -905,10 +906,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch New Customer Address
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_CUSTOMER_ADDRESS_CREATED,
             "action": EVENT_CUSTOMER_ADDRESS_CREATED,
@@ -928,10 +929,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch New Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_CREATED,
             "action": EVENT_ORDER_CREATED,
@@ -951,10 +952,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch New Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_PRODUCT_CREATED,
             "action": EVENT_PRODUCT_CREATED,
@@ -974,10 +975,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch New Shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_SHIPMENT_CREATED,
             "action": EVENT_SHIPMENT_CREATED,
@@ -997,10 +998,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch Updated Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_CUSTOMER_UPDATED,
             "action": EVENT_CUSTOMER_UPDATED,
@@ -1020,10 +1021,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch Updated Customer Address
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_CUSTOMER_ADDRESS_UPDATED,
             "action": EVENT_CUSTOMER_ADDRESS_UPDATED,
@@ -1043,10 +1044,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch Updated Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_UPDATED,
             "action": EVENT_ORDER_UPDATED,
@@ -1066,10 +1067,10 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Watch Updated Order Status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BigCommerceDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_STATUS_UPDATED,
             "action": EVENT_ORDER_STATUS_UPDATED,
@@ -1089,7 +1090,8 @@ module BigCommerceDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 
@@ -1125,6 +1127,10 @@ module BigCommerceDataProvider {
     - 11 polling-based triggers for carts, customers, orders, products, and shipments
 
     @section bigcommercedataproviderrelnotes Release Notes
+
+    @subsection bigcommercedataproviderv1_3 BigCommerceDataProvider v1.3
+    - after HTTP 429 the client waits the full number of milliseconds specified by the
+      \c X-Rate-Limit-Time-Reset-Ms header before retrying (issue 9748)
 
     @subsection bigcommercedataproviderv1_2 BigCommerceDataProvider v1.2
     - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a

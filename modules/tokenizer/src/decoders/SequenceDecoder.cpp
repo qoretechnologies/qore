@@ -121,7 +121,10 @@ std::vector<std::string> BPESuffixDecoder::decodeChain(std::vector<std::string> 
 
 // --- SequenceDecoder ---
 
-SequenceDecoder::SequenceDecoder(const QoreHashNode* config, ExceptionSink* xsink) {
+SequenceDecoder::SequenceDecoder(const QoreHashNode* config, ExceptionSink* xsink, unsigned depth) {
+    if (checkSequenceDepth(depth, "TOKENIZER-DECODER-ERROR", "decoder", xsink)) {
+        return;
+    }
     assert(config);
 
     const QoreListNode* decoders_list = safeGetListKey(config, "decoders");
@@ -140,7 +143,7 @@ SequenceDecoder::SequenceDecoder(const QoreHashNode* config, ExceptionSink* xsin
             return;
         }
 
-        auto decoder = AbstractDecoder::fromConfig(decoder_config, xsink);
+        auto decoder = AbstractDecoder::fromConfig(decoder_config, xsink, depth + 1);
         if (*xsink) {
             return;
         }

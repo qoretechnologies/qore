@@ -38,7 +38,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
 %requires DataProvider >= 3.9
-%requires QoreLlmTypes
+%requires QoreLlmTypes >= 1.2
 
 module AnthropicRestClient {
     version = "1.5";
@@ -146,6 +146,10 @@ stream.close();
       @ref AnthropicRestClient::AnthropicLlmProvider::standardSchemaKeywords() "standardSchemaKeywords()"), and a
       completion and a collected stream with a schema return the last text block of the response, which holds the JSON
       output
+    - @ref AnthropicRestClient::AnthropicLlmProvider::complete() "AnthropicLlmProvider::complete()" now populates
+      @ref QoreLlmUtils::LlmCompletionResult::stop_reason "LlmCompletionResult::stop_reason", and streaming/OpenAI
+      finish-reason translation passes \c "pause_turn" and unknown provider stop reasons through verbatim instead of
+      mapping them to \c "stop" (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
 
     @subsection AnthropicRestClientv1_4 AnthropicRestClient v1.4
     - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
@@ -725,6 +729,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         AnthropicLlmProvider::checkSchemaEnforcement("completion", resp.body.stop_reason, resp.body);
 
         string content = "";
+        bool extracted_tool_use = False;
         list<auto> content_blocks = resp.body.content ?? ();
         foreach hash<auto> block in (content_blocks) {
             if (block.type == "text") {
@@ -734,14 +739,21 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             } else if (block.type == "tool_use") {
                 if (!content.val()) {
                     content = make_json(block.input);
+                    extracted_tool_use = True;
                 }
                 break;
             }
         }
 
+        *string raw_stop = resp.body.stop_reason;
+        *string stop_reason = (output_schema && extracted_tool_use && raw_stop == "tool_use")
+            ? "end_turn"
+            : (raw_stop.val() ? AnthropicLlmProvider::mapStopReason(raw_stop) : NOTHING);
+
         return <QoreLlmUtils::LlmCompletionResult>{
             "content": content,
             "usage": resp.body.usage ?? {},
+            "stop_reason": stop_reason,
         };
     }
 
@@ -808,12 +820,15 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             }
         }
 
+        hash<auto> resolved = QoreLlmUtils::AbstractLlmProvider::resolveTerminalToolCalls(
+            AnthropicLlmProvider::mapStopReason(resp.body.stop_reason), parsed_tool_calls);
+
         return <QoreLlmUtils::ChatResponse>{
             "id": resp.body.id,
             "model": resp.body.model,
-            "stop_reason": AnthropicLlmProvider::mapStopReason(resp.body.stop_reason),
+            "stop_reason": resolved.stop_reason ?? "end_turn",
             "content": text_content,
-            "tool_calls": parsed_tool_calls,
+            "tool_calls": resolved.tool_calls,
             "reasoning_blocks": reasoning_blocks,
             "usage": resp.body.usage ?? {},
             "raw": resp.body,
@@ -897,8 +912,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                         "response timed out: no event arrived within %d ms",
                         timeout_ms);
                 }
-                deliverStreamEvent(callback, <QoreLlmUtils::ChatStreamEvent>{"done": True}, opts);
-                return;
+                throw "LLM-ERROR", "Anthropic streaming chat response ended before message_stop";
             }
             if (handleStreamEvent(evt, \stream_message, callback, opts)) {
                 return;
@@ -1057,7 +1071,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             },
             sub () {
                 if (!stopped) {
-                    deliverStreamEvent(callback, <QoreLlmUtils::ChatStreamEvent>{"done": True}, opts);
+                    throw "LLM-ERROR", "Anthropic streaming chat response ended before message_stop";
                 }
             },
             hash<ExceptionInfo> sub () {
@@ -1302,6 +1316,8 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         switch (stop_reason) {
             case "refusal":
                 return "content_filter";
+            case "model_context_window_exceeded":
+                return "max_tokens";
             case NOTHING:
                 return "end_turn";
             default:
@@ -1310,8 +1326,14 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     }
 
     #! Maps a Messages API stop reason to an OpenAI finish reason
+    /** Known normal, tool, length, and refusal reasons are translated to OpenAI's \c finish_reason vocabulary;
+        \c "pause_turn" and any unrecognized future reason are passed through verbatim so they are never mistaken
+        for a normal \c "stop" completion.
+    */
     private static string stopReasonToOpenAi(string stop_reason) {
         switch (stop_reason) {
+            case "end_turn":
+                return "stop";
             case "tool_use":
                 return "tool_calls";
             case "max_tokens":
@@ -1320,7 +1342,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             case "refusal":
                 return "content_filter";
             default:
-                return "stop";
+                return stop_reason;
         }
     }
 
@@ -2165,6 +2187,15 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-6"
         if (!node) {
             # a schema with no restriction accepts null already
             return node;
+        }
+        # Do not hoist $defs/definitions out of a schema resource that defines its own $id (qore#9675)
+        if (exists node."$id") {
+            hash<auto!> inner = node - "description";
+            hash<auto!> rv = {"anyOf": (inner, {"type": "null"})};
+            if (exists node.description) {
+                rv.description = node.description;
+            }
+            return rv;
         }
         hash<auto!> inner = node - ("description", "$defs", "definitions");
         hash<auto!> rv = {"anyOf": (inner, {"type": "null"})};

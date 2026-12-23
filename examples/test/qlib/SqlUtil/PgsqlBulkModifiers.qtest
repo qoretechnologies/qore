@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+%requires QUnit
+%requires SqlUtil
+%try-module pgsql
+%define NoPgsql
+%endtry
+%exec-class BulkModifiersTest
+
+class BulkModifiersTest inherits Test {
+    constructor() : Test("PostgreSQL bulk type modifiers", "1.0", \ARGV) {
+        addTestCase("bulk writes check lengths on assignment", \writes());
+        addTestCase("bulk predicates compare the whole key", \predicates());
+        addTestCase("array keys and values keep their row boundaries", \arrays());
+        addTestCase("arrays of domains check each element", \domains());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    private Datasource database() {
+%ifdef NoPgsql
+        testSkip("pgsql is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not configured");
+        }
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlBulkModifiers");
+        return new Datasource(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    private writes() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        foreach list<auto> spec in (
+            ("varchar(5)", "abcde", "abcdefghi"),
+            ("char(5)", "abc", "abcdef"),
+            ("bit(5)", "10101", "101010"),
+            ("bit(5)", "10101", "101"),
+            ("varbit(5)", "101", "101010"),
+            ("numeric(5,2)", "123.456", "999.999"),
+            ("timestamp(2)", "2026-01-01 11:22:33.12", "2026-01-01 11:22:33.129"),
+            ("timestamptz(2)", "2026-01-01 11:22:33.12+02", "2026-01-01 11:22:33.129+02"),
+            ("time(2)", "11:22:33.12", "11:22:33.129"),
+            ("interval(2)", "1.23 seconds", "1.239 seconds"),
+            ("timetz(2)", "11:22:33.12+02", "11:22:33.129+02")
+        ) {
+            ds.exec("create domain bulk_dom as " + spec[0]);
+            ds.commit();
+            foreach string sql_type in (spec[0], "bulk_dom", spec[0] + "[]", "bulk_dom[]") {
+                checkWrites(ds, sql_type, spec[0], spec[1], spec[2]);
+            }
+            ds.exec("drop domain bulk_dom");
+            ds.commit();
+        }
+    }
+
+    private checkWrites(Datasource ds, string sql_type, string base, string good, string extra) {
+        ds.exec("create table bulk_mod (id integer primary key, v " + sql_type + ")");
+        ds.commit();
+        Table t(ds, "bulk_mod");
+        bool array = sql_type.endsWith("[]");
+        auto fit = array ? (good,) : good;
+        foreach string input in (good, extra) {
+            auto val = array ? (input,) : input;
+            string label = sprintf("%s (%s), input %s", sql_type, base, input);
+            *string sqlstate;
+            if (input == extra) {
+                switch (base) {
+                    case "bit(5)": sqlstate = "22026"; break;
+                    case "numeric(5,2)": sqlstate = "22003"; break;
+                    case "char(5)":
+                    case "varchar(5)":
+                    case "varbit(5)": sqlstate = "22001"; break;
+                }
+            }
+            *string expected;
+            foreach string op in ("scalar", "insert", "upsert", "update") {
+                *string result;
+                try {
+                    switch (op) {
+                        case "scalar":
+                            # Bind the same PostgreSQL type as the bulk driver (e.g. bit, not text).
+                            t.insert({"id": 1, "v": array ? val : {"^pgtype^": base, "^value^": val}});
+                            break;
+                        case "insert":
+                            t.insert({"id": (1, 2), "v": (val, fit)});
+                            break;
+                        case "upsert": {
+                            t.insert({"id": 1});
+                            code upsert = t.getBulkUpsertClosure({"id": 1, "v": val});
+                            upsert({"id": (1, 2), "v": (val, fit)});
+                            break;
+                        }
+                        case "update": {
+                            t.insert({"id": 1});
+                            t.insert({"id": 2});
+                            code update = t.getBulkUpdateClosure({"v": val}, {"id": 1});
+                            update({"v": (val, fit)}, {"id": (1, 2)});
+                            break;
+                        }
+                    }
+                    result = ds.selectRow("select v::text as v from bulk_mod where id = 1").v;
+                    if (op != "scalar") {
+                        assertTrue(ds.selectRow("select v is not null as ok from bulk_mod where id = 2").ok, label);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (!sqlstate || ex.err != "DBI:PGSQL:ERROR" || ex.arg.alterr != sqlstate) {
+                        rethrow;
+                    }
+                    result = sqlstate;
+                }
+                ds.rollback();
+                if (op == "scalar") {
+                    if (sqlstate) {
+                        assertEq(sqlstate, result, label);
+                    } else {
+                        assertTrue(result.val(), label);
+                    }
+                    expected = result;
+                } else {
+                    assertEq(expected, result, label + " " + op);
+                }
+            }
+        }
+        ds.exec("drop table bulk_mod");
+        ds.commit();
+    }
+
+    private predicates() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        ds.exec("create table bulk_key (k char(5) primary key, v integer)");
+        Table t(ds, "bulk_key");
+        t.insert({"k": "abcde", "v": 1});
+        code update = t.getBulkUpdateClosure({"v": 1}, {"k": "abcde"});
+        update({"v": (2, 3)}, {"k": ("abcdef", "other")});
+        assertEq(1, ds.selectRow("select v from bulk_key").v);
+        update({"v": (2, 3)}, {"k": ("abcde  ", "other")});
+        assertEq(2, ds.selectRow("select v from bulk_key").v);
+        code upsert = t.getBulkUpsertClosure({"k": "abcde", "v": 1});
+        upsert({"k": ("abcde  ", "other"), "v": (4, 5)});
+        assertEq(4, ds.selectRow("select v from bulk_key where k = 'abcde'").v);
+        assertEq(0, t.del({"k": "abcdef"}));
+        assertEq(1, t.del({"k": "abcde"}));
+
+        # Comparing a key must not round a value to the stored precision either.
+        ds.exec("create table bulk_amount (k numeric(5,2) primary key, v integer)");
+        Table amounts(ds, "bulk_amount");
+        amounts.insert({"k": 1.23n, "v": 1});
+        code change = amounts.getBulkUpdateClosure({"v": 1}, {"k": 1.23n});
+        change({"v": (2, 3)}, {"k": (1.234n, 2.34n)});
+        assertEq(1, ds.selectRow("select v from bulk_amount").v);
+    }
+
+    private arrays() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        ds.exec("create table bulk_arrays (k char(5)[] primary key, v varchar(5)[], n integer)");
+        Table t(ds, "bulk_arrays");
+        t.insert({"k": (("abcde",), ("other",)), "v": (("a",), ("b",))});
+        # An array used only in the condition still needs row binding.
+        code by_array = t.getBulkUpdateClosure({"n": 0}, {"k": ("abcde",)});
+        assertEq(2, by_array({"n": (1, 2)}, {"k": (("abcde",), ("other",))}));
+        assertEq(2, t.selectRow({"where": {"k": ("other",)}}).n);
+        code update = t.getBulkUpdateClosure({"v": ("a",)}, {"k": ("abcde",)});
+        assertEq(1, update({"v": (("one",), ("two", "three"))}, {"k": (("abcdef",), ("other",))}));
+        assertEq(("a",), t.selectRow({"where": {"k": ("abcde",)}}).v);
+        assertEq(("two", "three"), t.selectRow({"where": {"k": ("other",)}}).v);
+        assertEq(1, update({"v": ("one",)}, {"k": ("abcde  ",)}));
+        assertThrows("UPDATE-ERROR", sub () {
+            update({"v": (("one",), ("two",))}, {"k": (("other",),)});
+        });
+    }
+
+    private domains() {
+        Datasource ds = database();
+        on_exit ds.rollback();
+        ds.exec("create domain bulk_list as varchar(3)[]");
+        ds.exec("create table domain_over_array (id integer primary key, v bulk_list)");
+        ds.commit();
+        Table lists(ds, "domain_over_array");
+        assertThrows("DBI:PGSQL:ERROR", sub () {
+            lists.insert({"id": (1, 2), "v": (("abcd",), ("y",))});
+        });
+        ds.rollback();
+        ds.exec("create domain bulk_code as varchar(3)");
+        ds.exec("create table bulk_codes (id int primary key, v bulk_code[], unused int[])");
+        Table t(ds, "bulk_codes");
+        t.insert({"id": (1, 2), "v": (("abc", "z"), ("y",))});
+        ds.commit();
+        code update = t.getBulkUpdateClosure({"v": ("abc", "z")}, {"id": 1});
+        assertEq(0, update({"v": ()}, {"id": ()}));
+        foreach string long_value in ("abcd", "é日猫x") {
+            assertThrows("DBI:PGSQL:ERROR", sub () {
+                update({"v": ((long_value, "z"), ("y",))}, {"id": (1, 2)});
+            });
+            ds.rollback();
+            assertThrows("DBI:PGSQL:ERROR", sub () {
+                t.upsert({"id": 1, "v": (long_value, "z")}, AbstractTable::UpsertSelectFirst);
+            });
+            ds.rollback();
+        }
+        assertEq(AbstractTable::UR_Unchanged,
+            t.upsert({"id": 1, "v": ("abc", "z")}, AbstractTable::UpsertSelectFirst));
+        assertEq(AbstractTable::UR_Updated,
+            t.upsert({"id": 1, "v": ("é日猫", "a,b")}, AbstractTable::UpsertSelectFirst));
+        assertEq("é日猫", ds.selectRow("select v[1]::text as val from bulk_codes where id = 1").val);
+        assertEq("a,b", ds.selectRow("select v[2]::text as val from bulk_codes where id = 1").val);
+
+        ds.exec("create table bulk_domain_key (k bulk_code[] primary key, v integer)");
+        Table keys_table(ds, "bulk_domain_key");
+        keys_table.insert({"k": ("abc",), "v": 1});
+        assertEq(AbstractTable::UR_Unchanged,
+            keys_table.upsert({"k": ("abc",)}, AbstractTable::UpsertSelectFirst));
+        assertThrows("DBI:PGSQL:ERROR", sub () {
+            keys_table.upsert({"k": ("abcd",), "v": 2}, AbstractTable::UpsertSelectFirst);
+        });
+    }
+}

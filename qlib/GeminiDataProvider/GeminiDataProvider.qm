@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) GeminiRestClient
 %requires GeminiBodyShape
 
@@ -77,7 +77,8 @@ module GeminiDataProvider {
         # register all supported actions
 
         # Generate Content (multi-turn chat)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/generate-content",
             "action": "generate-content",
@@ -106,10 +107,10 @@ module GeminiDataProvider {
                     - ("model", "prompt", "systemInstruction")
             ),
             "output_type": GeminiGenerateContentDataProvider::ResponseType,
-        });
+        };
 
         # Simple Chat (single message)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/simple-chat",
             "action": "simple-chat",
@@ -133,10 +134,10 @@ module GeminiDataProvider {
                 GeminiSimpleChatDataProvider::RequestType.getFields() - ("model", "role", "content")
             ),
             "output_type": GeminiSimpleChatDataProvider::ResponseType,
-        });
+        };
 
         # Stream Content (SSE streaming)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/stream-content",
             "action": "stream-content",
@@ -164,10 +165,10 @@ module GeminiDataProvider {
                     - ("model", "prompt", "systemInstruction")
             ),
             "output_type": GeminiStreamContentDataProvider::ResponseType,
-        });
+        };
 
         # Embed Content
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/embed-content",
             "action": "embed-content",
@@ -198,10 +199,10 @@ module GeminiDataProvider {
                 GeminiEmbedContentDataProvider::RequestType.getFields(){"content",}
             ),
             "output_type": GeminiEmbedContentDataProvider::ResponseType,
-        });
+        };
 
         # Batch Embed Contents
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/batch-embed",
             "action": "batch-embed",
@@ -218,10 +219,10 @@ module GeminiDataProvider {
                 }
             ),
             "output_type": GeminiBatchEmbedContentsDataProvider::ResponseType,
-        });
+        };
 
         # Count Tokens
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/count-tokens",
             "action": "count-tokens",
@@ -245,10 +246,10 @@ module GeminiDataProvider {
                     - ("model", "prompt")
             ),
             "output_type": GeminiCountTokensDataProvider::ResponseType,
-        });
+        };
 
         # Upload File
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/upload-file",
             "action": "upload-file",
@@ -266,10 +267,10 @@ module GeminiDataProvider {
                 GeminiFileUploadDataProvider::RequestType.getFields() - ("file",)
             ),
             "output_type": GeminiFileUploadDataProvider::ResponseType,
-        });
+        };
 
         # Delete File
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/delete-file",
             "action": "delete-file",
@@ -283,10 +284,10 @@ module GeminiDataProvider {
                 GeminiFileDeleteDataProvider::RequestType.getFields()
             ),
             "output_type": new GeminiDeleteResponseDataType(),
-        });
+        };
 
         # Create Cached Content
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/cached-contents/create",
             "action": "create-cached-content",
@@ -317,10 +318,10 @@ module GeminiDataProvider {
                 GeminiCachedContentCreateDataProvider::RequestType.getFields(){"contents",}
             ),
             "output_type": GeminiCachedContentCreateDataProvider::ResponseType,
-        });
+        };
 
         # Delete Cached Content
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/delete-cached-content",
             "action": "delete-cached-content",
@@ -334,10 +335,10 @@ module GeminiDataProvider {
                 GeminiCachedContentDeleteDataProvider::RequestType.getFields()
             ),
             "output_type": new GeminiDeleteResponseDataType(),
-        });
+        };
 
         # Update Cached Content
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/update-cached-content",
             "action": "update-cached-content",
@@ -353,10 +354,10 @@ module GeminiDataProvider {
                 }
             ),
             "output_type": GeminiCachedContentUpdateDataProvider::ResponseType,
-        });
+        };
 
         # Create File Search Store
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/file-search-stores/create",
             "action": "create-file-search-store",
@@ -372,10 +373,10 @@ module GeminiDataProvider {
                 }
             ),
             "output_type": GeminiFileSearchStoreCreateDataProvider::ResponseType,
-        });
+        };
 
         # Delete File Search Store
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/delete-file-search-store",
             "action": "delete-file-search-store",
@@ -389,10 +390,10 @@ module GeminiDataProvider {
                 GeminiFileSearchStoreDeleteDataProvider::RequestType.getFields()
             ),
             "output_type": new GeminiDeleteResponseDataType(),
-        });
+        };
 
         # Import File to Search Store
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": GeminiDataProvider::AppName,
             "path": "/import-file-to-store",
             "action": "import-file-to-store",
@@ -407,7 +408,8 @@ module GeminiDataProvider {
                 GeminiFileSearchStoreImportFileDataProvider::RequestType.getFields()
             ),
             "output_type": GeminiFileSearchStoreImportFileDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

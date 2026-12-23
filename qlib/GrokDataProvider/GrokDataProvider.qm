@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) GrokRestClient
 %requires RestClientIo
 
@@ -80,7 +80,8 @@ module GrokDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
             "path": "/multi-chat",
             "action": "multi-chat",
@@ -103,8 +104,8 @@ module GrokDataProvider {
                 GrokChatCompletionRequestType.getFields() - ("model", "messages")
             ),
             "output_type": GrokChatCompletionDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
             "path": "/simple-chat",
             "action": "simple-chat",
@@ -127,8 +128,8 @@ module GrokDataProvider {
                 GrokSimpleChatCompletionRequestType.getFields() - ("model", "role", "content")
             ),
             "output_type": GrokSimpleChatCompletionDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
             "path": "/models/{model}/create-response",
             "action": "create-response",
@@ -161,8 +162,8 @@ module GrokDataProvider {
                     "max_output_tokens", "previous_response_id")
             ),
             "output_type": GrokModelCreateResponseDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
             "path": "/models/{model}/create-response/stream",
             "action": "stream-response",
@@ -195,8 +196,8 @@ module GrokDataProvider {
                     "max_output_tokens", "previous_response_id")
             ),
             "output_type": GrokResponseStreamEventDataType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
             "path": "/responses/create",
             "action": "create-response-direct",
@@ -220,8 +221,8 @@ module GrokDataProvider {
                     "max_output_tokens", "previous_response_id")
             ),
             "output_type": GrokModelCreateResponseDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
             "path": "/responses/{response}/get",
             "action": "get-response",
@@ -247,8 +248,8 @@ module GrokDataProvider {
                 }
             ),
             "output_type": GrokResponseGetDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
             "path": "/responses/{response}/delete",
             "action": "delete-response",
@@ -272,8 +273,8 @@ module GrokDataProvider {
                 }
             ),
             "output_type": GrokResponseDeleteDataProvider::ResponseType,
-        });
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        };
+        push actions, <DataProviderActionInfo>{
             "app": GrokDataProvider::AppName,
             "path": "/deferred-completion",
             "action": "deferred-completion",
@@ -289,7 +290,8 @@ module GrokDataProvider {
                 }
             ),
             "output_type": GrokDeferredCompletionDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

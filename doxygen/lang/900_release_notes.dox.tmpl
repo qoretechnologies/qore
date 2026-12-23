@@ -117,6 +117,11 @@
     (pgsql 3.6) raises on ambiguous commits and lost rollbacks and never continues a started transaction in autocommit
     mode (<a href="https://github.com/qoretechnologies/qore/issues/9575">issue 9575</a>).
 
+    @par A Failed Commit Ends the Transaction
+    When @ref Qore::SQL::Datasource::commit() "Datasource::commit()" or its DatasourcePool or SQLStatement form fails, a
+    transaction that is still open is rolled back, also after a locked database. A second commit() raises an exception,
+    as the work is lost: repeat the whole transaction (<a href="https://github.com/qoretechnologies/qore/issues/9799">issue 9799</a>).
+
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
@@ -667,6 +672,11 @@
     On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see
     @ref oracle_timestamp_migration for the privileges, restrictions and recovery
     (<a href="https://github.com/qoretechnologies/qore/issues/8685">issue 8685</a>).
+
+    @par The info_callback of a SqlUtil Schema Alignment Must Not Change the Schema
+    On PostgreSQL, a schema alignment does not see what an \c info_callback changes in the database until the next call of
+    the \c sql_callback, as it reads the catalog for all objects at once (see @ref sqlutil_align_catalog;
+    <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>).
 
     @par Serialized SqlUtil Objects Keep No Datasource Credentials
     Serialized @ref sqlutilintro "SqlUtil" objects keep the connection name or the masked configuration of their
@@ -1751,6 +1761,9 @@
     @parblock
     The following changes of the C++ API can require changes to binary modules; each is described in the C++ API
     documentation of the named classes and functions:
+    - \c QoreBuiltinClass has a protected destructor, so release builtin classes through their namespace or
+      \c QoreClassHolder (see "Builtin Class Ownership" in the module development guide,
+      <a href="https://github.com/qoretechnologies/qore/issues/8497">issue 8497</a>)
     - the printf-style functions (such as <tt>ExceptionSink::raiseException()</tt> and <tt>QoreString::sprintf()</tt>)
       are declared with \c QORE_PRINTF_FORMAT(), so arguments that do not match the format get a \c -Wformat warning
     - \c QoreProgram::getProgramId() and \c QoreProgram::resolveProgramId() use the 64-bit
@@ -3471,9 +3484,14 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref swaggerintro "Swagger" 2.14 supports array collection formats in URL-encoded and multipart forms.
+      Clients send declared defaults for omitted form arrays (see @ref swagger_2_14).
     - @ref swaggerintro "Swagger" 2.12 accepts arrays of numbers, booleans, dates and nested arrays and applies
       scalar format checks to their items, rejecting invalid strings that earlier versions accepted
       (see @ref swagger_2_12)
+    - @ref httpserverintro "HttpServer" 1.17 defaults @ref HttpServer::HttpServerOptionInfo::idle_threads
+      "idle_threads" to twice the CPUs available to the calling thread instead of twice those of the host
+      (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
     - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
       file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
@@ -3901,6 +3919,9 @@
         @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
+      - the default number of idle connection threads is twice the CPUs available to the calling thread (its CPU
+        affinity mask, at most a container's CPU limit) where these can be read, instead of twice the CPUs of the host
+        (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
       - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
         handler whose protocol upgrade or extended \c CONNECT stream it did not start
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
@@ -3947,8 +3968,8 @@
         9539</a>)
       - the logger that a server sets on the process-wide async I/O controller is checked and marked as registered
         (see @ref http1_16; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12, @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and
-        @ref http1_7 for all changes
+      - see @ref http1_17, @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12, @ref http1_11,
+        @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -4050,7 +4071,9 @@
         parts (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - a \c multipart/form-data part name, filename or content type with a NUL, CR or LF character raises
         \c PART-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
-      - see @ref mime_1_10 and @ref mime_1_9 for all changes
+      - Parsing a URL-encoded form no longer raises an exception when an empty value
+        follows two or more nonempty values for the same field
+      - see @ref mime_1_11, @ref mime_1_10 and @ref mime_1_9 for all changes
 
     - @ref mssqlsqlutilbaseintro "MssqlSqlUtilBase" module
       - the static SQL helpers check the SQL text of their caller, and \c getSqlName() of the table class is final
@@ -4234,8 +4257,8 @@
       - the \c setAltTokenSigner() and \c clearAltTokenSigner() methods of REST clients and connections raise
         \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object, or host code that it
         calls (see @ref restclientv2_18)
-      - see @ref restclientv2_18, @ref restclientv2_15, @ref restclientv2_14, @ref restclientv2_13,
-        @ref restclientv2_12, @ref restclientv2_11,
+      - see @ref restclientv2_19, @ref restclientv2_18, @ref restclientv2_15, @ref restclientv2_14,
+        @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
         @ref restclientv2_10, @ref restclientv2_9,
         @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
@@ -4391,13 +4414,22 @@
         @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for PostgreSQL, Oracle, and SQL Server
         (filegroups), returning @ref nothing on databases without tablespaces
         (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+      - aligning a schema on PostgreSQL reads the catalog for all the objects of the description at once, so that a
+        schema that is up to date takes a few dozen statements whatever the number of its tables (see
+        @ref sqlutil_align_catalog; <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
+      - aligning a table on PostgreSQL drops its check constraints in the order of their names, where the server chose
+        the order before (see @ref pgsql_relnotes;
+        <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
       - code whose sandbox refuses SQL text gives SQL fragments only in a structured form, gets copies of a table's
         description objects and creates no object of a subclass that it declares (see @ref sqlutil_sandbox_sql_text
         and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - a schema alignment of two tables of the same name in two schemas, of which one is described without its schema,
+        no longer changes that table to the description of the other one
+        (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
       - the process-wide table cache and the configuration registrations check and mark their values as registered
         (see @ref sqlutilv3_22_0; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
+      - see @ref sqlutilv3_23_0, @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
         @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for
         all changes
 
@@ -4603,7 +4635,7 @@
     - @ref bflrestclientintro "BflRestClient": REST client for Black Forest Labs
     - @ref bgem3fastapidataproviderintro "BgeM3FastApiDataProvider": data provider for the BGE-M3 FastAPI sidecar
     - @ref bgem3restclientintro "BgeM3RestClient": REST client for the BGE-M3 FastAPI embedding sidecar
-    - @ref bigcommercedataproviderintro "BigCommerceDataProvider": data provider for BigCommerce e-commerce
+    - @ref bigcommercedataproviderintro "BigCommerceDataProvider" (@ref bigcommercedataproviderv1_3 "v1.3"): data provider for BigCommerce e-commerce
     - @ref bigcommercerestclientintro "BigCommerceRestClient": REST client for the BigCommerce API
     - @ref bitbucketdataproviderintro "BitbucketDataProvider": data provider for Bitbucket repositories
     - @ref bitbucketrestclientintro "BitbucketRestClient": REST client for the Bitbucket API
@@ -4856,7 +4888,9 @@
       @ref unstructureddataproviderextract "structured data extraction" actions with processing locality and billing
       metadata (issue #8146). Its @ref unstructureddataproviderpartition "partitioning action" can expand typographic
       ligatures in the extracted text (issue #8370)
-    - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs
+    - @ref unstructuredrestclientintro "UnstructuredRestClient": REST client for the Unstructured.io APIs with
+      @ref unstructuredtransformparse "hosted Transform parsing and job management" and self-hosted partitioning
+      (issue #9257)
     - @ref urldownloaderintro "UrlDownloader": URL downloads with progress, time limits and cancellation; the
       engine of \c qget
     - @ref valuemaskintro "ValueMask": reading and writing dates, times and numbers as text with masks
@@ -4887,11 +4921,14 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::HTTPClient "HTTPClient" now raises \c HTTP-CLIENT-URL-ERROR when a non-empty proxy URL names no host (a
+      host with a path needs \c http://) and \c HTTP-CLIENT-OPTION-ERROR when the \c proxy option is not a string (see
+      @ref Qore::HTTPClient::setProxyURL() "HTTPClient::setProxyURL()"), instead of ignoring it and connecting directly
+      (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
     - threads that change one list or hash only through @ref weak_assignment_operator "weak references" to it no longer
       corrupt it or crash the process, as such changes are serialized with each other, except in a
       @ref sandbox_registered_objects "registered object or closure"
       (<a href="https://github.com/qoretechnologies/qore/issues/9641">issue 9641</a>)
-
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option
@@ -4940,6 +4977,11 @@
       longer overflows the allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR without modifying
       the list in all execution modes (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
 
+    - @ref Util::substitute_env_vars() "Util::substitute_env_vars()" now raises an exception instead of not ending or
+      using all memory for variables that refer to each other in a cycle or grow without limit, and replaces \c $A only
+      as a whole name, no longer inside \c $AB
+      (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
+
     - @ref Qore::sort() "sort()" and @ref Qore::sort_descending() "sort_descending()" now use a stable merge sort
       with O(n log n) comparisons for any input; the quicksort used for lists of up to 1000 elements took about
       500,000 comparisons for a sorted, reverse-sorted or all-equal list of 1000; equal elements now keep their order
@@ -4964,6 +5006,9 @@
       one copy under its lock, so a concurrent @ref Qore::HTTPClient::setURL() "setURL()" or
       @ref Qore::HTTPClient::setProxyURL() "setProxyURL()" cannot combine one URL's target with another's credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>)
+    - PostgreSQL bulk inserts, upserts and updates now raise an error for a value that is too long for the column,
+      as in a single-row operation (see @ref pgsqlsqlutilbasev1_25 "PgsqlSqlUtilBase v1.25",
+      <a href="https://github.com/qoretechnologies/qore/issues/9820">issue 9820</a>)
     - PostgreSQL tables no longer list the indexes backing primary keys and unique constraints as separate indexes
       when the indexes load first (see @ref pgsqlsqlutilbasev1_23 "PgsqlSqlUtilBase v1.23",
       <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>)
@@ -7115,6 +7160,13 @@
     - fixed parsing of namespaced typed hash literals like \c <Qore::StatInfo>{}
       (<a href="https://github.com/qoretechnologies/qore/issues/5147">issue 5147</a>)
 
+    - every object on the path of an assignment to a nested value that is still used is notified (see
+      @ref memberNotification_methods), also when the notification of another one changes the path
+      (<a href="https://github.com/qoretechnologies/qore/issues/9791">issue 9791</a>)
+    - the cleanup of a @ref thread_resources "thread resource" can remove and set other thread resources and call the
+      cleanup functions, and an exception in one no longer keeps the others from being run (see
+      @ref thread_resource_cleanup_changes)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9789">issue 9789</a>)
     - fixed a crash, or a leaked open connection, when a thread holding a
       @ref Qore::SQL::Datasource "Datasource" connection exited after the Datasource object was destroyed
 

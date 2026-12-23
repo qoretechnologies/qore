@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ShippoRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -83,7 +83,8 @@ module ShippoDataProvider {
         # ========== SHIPMENT ACTIONS ==========
 
         # Create Shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/create-shipment",
             "action": "create-shipment",
@@ -96,10 +97,10 @@ module ShippoDataProvider {
             "data_provider_info": ShippoCreateShipmentDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShippoCreateShipmentDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShippoCreateShipmentRequestDataType::Fields),
-        });
+        };
 
         # Get Shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/get-shipment",
             "action": "get-shipment",
@@ -113,10 +114,10 @@ module ShippoDataProvider {
             "data_provider_info": ShippoGetShipmentDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShippoGetShipmentDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShippoGetShipmentRequestDataType::Fields),
-        });
+        };
 
         # Search Shipments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/shipments",
             "action": "search-shipments",
@@ -129,12 +130,12 @@ module ShippoDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("ShipmentList", new ShippoShipmentDataType(), True);
             },
-        });
+        };
 
         # ========== LABEL/TRANSACTION ACTIONS ==========
 
         # Create Label by Rate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/create-label-by-rate",
             "action": "create-label-by-rate",
@@ -147,10 +148,10 @@ module ShippoDataProvider {
             "data_provider_info": ShippoCreateLabelByRateDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShippoCreateLabelByRateDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShippoCreateLabelByRateRequestDataType::Fields),
-        });
+        };
 
         # Get Transaction (Shipping Label)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/get-transaction",
             "action": "get-shipping-label",
@@ -165,10 +166,10 @@ module ShippoDataProvider {
             "data_provider_info": ShippoGetTransactionDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShippoGetTransactionDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShippoGetTransactionRequestDataType::Fields),
-        });
+        };
 
         # Search Transactions (Shipping Labels)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/transactions",
             "action": "search-shipping-labels",
@@ -212,12 +213,12 @@ module ShippoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== ORDER ACTIONS ==========
 
         # Create Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/create-order",
             "action": "create-order",
@@ -230,10 +231,10 @@ module ShippoDataProvider {
             "data_provider_info": ShippoCreateOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShippoCreateOrderDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShippoCreateOrderRequestDataType::Fields),
-        });
+        };
 
         # Get Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/get-order",
             "action": "get-order",
@@ -247,10 +248,10 @@ module ShippoDataProvider {
             "data_provider_info": ShippoGetOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShippoGetOrderDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShippoGetOrderRequestDataType::Fields),
-        });
+        };
 
         # List Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/orders",
             "action": "list-orders",
@@ -282,12 +283,12 @@ module ShippoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== ADDRESS ACTIONS ==========
 
         # Validate Address
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/validate-address",
             "action": "validate-address",
@@ -300,12 +301,12 @@ module ShippoDataProvider {
             "data_provider_info": ShippoValidateAddressDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShippoValidateAddressDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShippoValidateAddressRequestDataType::Fields),
-        });
+        };
 
         # ========== TRIGGER ACTIONS (POLLING EVENTS) ==========
 
         # New Parcel Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/events/new-parcel",
             "action": EVENT_NEW_PARCEL,
@@ -318,10 +319,10 @@ module ShippoDataProvider {
             "action_val": EVENT_NEW_PARCEL,
             "data_provider_info": ShippoNewParcelWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ShippoParcelDataType(); },
-        });
+        };
 
         # New Shipment Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/events/new-shipment",
             "action": EVENT_NEW_SHIPMENT,
@@ -334,10 +335,10 @@ module ShippoDataProvider {
             "action_val": EVENT_NEW_SHIPMENT,
             "data_provider_info": ShippoNewShipmentWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ShippoShipmentDataType(); },
-        });
+        };
 
         # New Label Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/events/new-label",
             "action": EVENT_NEW_LABEL,
@@ -350,10 +351,10 @@ module ShippoDataProvider {
             "action_val": EVENT_NEW_LABEL,
             "data_provider_info": ShippoNewLabelWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ShippoTransactionDataType(); },
-        });
+        };
 
         # New Order Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShippoDataProvider::AppName,
             "path": "/events/new-order",
             "action": EVENT_NEW_ORDER,
@@ -366,7 +367,8 @@ module ShippoDataProvider {
             "action_val": EVENT_NEW_ORDER,
             "data_provider_info": ShippoNewOrderWatchDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ShippoOrderDataType(); },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

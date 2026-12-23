@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) BaseLinkerRestClient
 %requires RestClientIo
 %requires json
@@ -90,7 +90,8 @@ module BaseLinkerDataProvider {
         # ============================================================
 
         # List Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/orders",
             "action": "list-orders",
@@ -105,10 +106,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("OrdersList", new BaseLinkerOrderDataType(), True);
             },
-        });
+        };
 
         # Get Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/orders",
             "action": "get-order",
@@ -126,10 +127,10 @@ module BaseLinkerDataProvider {
                     "ref_data": "orders",
                 },
             },
-        });
+        };
 
         # Add Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/add-order",
             "action": "add-order",
@@ -145,10 +146,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # Set Order Fields
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/set-order-fields",
             "action": "set-order-fields",
@@ -164,10 +165,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # Set Order Status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/set-order-status",
             "action": "set-order-status",
@@ -183,10 +184,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # Set Order Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/set-order-payment",
             "action": "set-order-payment",
@@ -201,10 +202,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # Delete Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/delete-order",
             "action": "delete-order",
@@ -219,14 +220,14 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # ============================================================
         # ORDER PRODUCTS (Line Items)
         # ============================================================
 
         # Add Order Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/add-order-product",
             "action": "add-order-product",
@@ -242,7 +243,7 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # Set Order Product Fields — order_id drives order_product_id dropdown;
         # mark with has_dependents/on_change (not propagated by getActionOptionFromFields).
@@ -251,7 +252,7 @@ module BaseLinkerDataProvider {
                 DataProviderActionCatalog::getActionOptionFromFields(
                     BaseLinkerSetOrderProductFieldsRequestDataType::Fields);
             opts.order_id += {"has_dependents": True, "on_change": ("refetch",)};
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": BaseLinkerDataProvider::AppName,
                 "path": "/set-order-product-fields",
                 "action": "set-order-product-fields",
@@ -266,7 +267,7 @@ module BaseLinkerDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new BaseLinkerSuccessIdResponseDataType();
                 },
-            });
+            };
         }
 
         # Delete Order Product — order_id drives order_product_id dropdown.
@@ -275,7 +276,7 @@ module BaseLinkerDataProvider {
                 DataProviderActionCatalog::getActionOptionFromFields(
                     BaseLinkerDeleteOrderProductRequestDataType::Fields);
             opts.order_id += {"has_dependents": True, "on_change": ("refetch",)};
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": BaseLinkerDataProvider::AppName,
                 "path": "/delete-order-product",
                 "action": "delete-order-product",
@@ -289,7 +290,7 @@ module BaseLinkerDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new BaseLinkerSuccessIdResponseDataType();
                 },
-            });
+            };
         }
 
         # ============================================================
@@ -297,7 +298,7 @@ module BaseLinkerDataProvider {
         # ============================================================
 
         # List Order Returns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/order-returns",
             "action": "list-order-returns",
@@ -313,10 +314,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("OrderReturnsList", new BaseLinkerOrderReturnDataType(),
                     True);
             },
-        });
+        };
 
         # Get Order Return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/order-returns",
             "action": "get-order-return",
@@ -334,10 +335,10 @@ module BaseLinkerDataProvider {
                     "ref_data": "order_returns",
                 },
             },
-        });
+        };
 
         # Add Order Return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/add-order-return",
             "action": "add-order-return",
@@ -353,10 +354,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # Set Order Return Fields
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/set-order-return-fields",
             "action": "set-order-return-fields",
@@ -372,10 +373,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # Set Order Return Status
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/set-order-return-status",
             "action": "set-order-return-status",
@@ -391,10 +392,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # Set Order Return Refund
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/set-order-return-refund",
             "action": "set-order-return-refund",
@@ -410,14 +411,14 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # ============================================================
         # INVENTORY
         # ============================================================
 
         # List Inventories
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/inventories",
             "action": "list-inventories",
@@ -431,10 +432,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("InventoryList", new BaseLinkerInventoryDataType(),
                     True);
             },
-        });
+        };
 
         # List Inventory Products
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/inventory-products",
             "action": "list-inventory-products",
@@ -450,10 +451,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("InventoryProductList",
                     new BaseLinkerInventoryProductDataType(), True);
             },
-        });
+        };
 
         # Get Inventory Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/inventory-products",
             "action": "get-inventory-product",
@@ -481,7 +482,7 @@ module BaseLinkerDataProvider {
                     "depends_on": ("inventory_id",),
                 },
             },
-        });
+        };
 
         # Add Inventory Product (single upsert) — inventory_id drives the
         # product_id dropdown; mark it with has_dependents/on_change because
@@ -491,7 +492,7 @@ module BaseLinkerDataProvider {
                 DataProviderActionCatalog::getActionOptionFromFields(
                     BaseLinkerAddInventoryProductRequestDataType::Fields);
             opts.inventory_id += {"has_dependents": True, "on_change": ("refetch",)};
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": BaseLinkerDataProvider::AppName,
                 "path": "/add-inventory-product",
                 "action": "add-inventory-product",
@@ -507,7 +508,7 @@ module BaseLinkerDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new BaseLinkerSuccessIdResponseDataType();
                 },
-            });
+            };
         }
 
         # Delete Inventory Product
@@ -516,7 +517,7 @@ module BaseLinkerDataProvider {
                 DataProviderActionCatalog::getActionOptionFromFields(
                     BaseLinkerDeleteInventoryProductRequestDataType::Fields);
             opts.inventory_id += {"has_dependents": True, "on_change": ("refetch",)};
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": BaseLinkerDataProvider::AppName,
                 "path": "/delete-inventory-product",
                 "action": "delete-inventory-product",
@@ -530,11 +531,11 @@ module BaseLinkerDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new BaseLinkerSuccessIdResponseDataType();
                 },
-            });
+            };
         }
 
         # List Inventory Stock
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/inventory-stock",
             "action": "list-inventory-stock",
@@ -550,10 +551,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("InventoryStockList",
                     new BaseLinkerInventoryStockDataType(), True);
             },
-        });
+        };
 
         # Update Inventory Stock (bulk)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/update-inventory-stock",
             "action": "update-inventory-stock",
@@ -569,10 +570,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # List Inventory Prices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/inventory-prices",
             "action": "list-inventory-prices",
@@ -588,10 +589,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("InventoryPriceList",
                     new BaseLinkerInventoryPriceDataType(), True);
             },
-        });
+        };
 
         # Update Inventory Prices (bulk)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/update-inventory-prices",
             "action": "update-inventory-prices",
@@ -608,10 +609,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # List Inventory Manufacturers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/inventory-manufacturers",
             "action": "list-inventory-manufacturers",
@@ -626,10 +627,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("InventoryManufacturerList",
                     new BaseLinkerInventoryManufacturerDataType(), True);
             },
-        });
+        };
 
         # List Inventory Categories
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/inventory-categories",
             "action": "list-inventory-categories",
@@ -644,14 +645,14 @@ module BaseLinkerDataProvider {
                 return new ListDataType("InventoryCategoryList",
                     new BaseLinkerInventoryCategoryDataType(), True);
             },
-        });
+        };
 
         # ============================================================
         # SHIPPING
         # ============================================================
 
         # List Order Packages
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/order-packages",
             "action": "list-order-packages",
@@ -666,7 +667,7 @@ module BaseLinkerDataProvider {
                 return new ListDataType("CourierPackageList",
                     new BaseLinkerCourierPackageDataType(), True);
             },
-        });
+        };
 
         # Add Package — courier_code drives account_id dropdown; mark with
         # has_dependents/on_change (not propagated by getActionOptionFromFields).
@@ -675,7 +676,7 @@ module BaseLinkerDataProvider {
                 DataProviderActionCatalog::getActionOptionFromFields(
                     BaseLinkerCreatePackageRequestDataType::Fields);
             opts.courier_code += {"has_dependents": True, "on_change": ("refetch",)};
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push actions, <DataProviderActionInfo>{
                 "app": BaseLinkerDataProvider::AppName,
                 "path": "/add-package",
                 "action": "add-package",
@@ -690,11 +691,11 @@ module BaseLinkerDataProvider {
                 "get_output_type": AbstractDataProviderType sub () {
                     return new BaseLinkerSuccessIdResponseDataType();
                 },
-            });
+            };
         }
 
         # Get Label
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/get-label",
             "action": "get-label",
@@ -711,10 +712,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerCourierLabelDataType();
             },
-        });
+        };
 
         # Delete Courier Package
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/delete-courier-package",
             "action": "delete-courier-package",
@@ -729,14 +730,14 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new BaseLinkerSuccessIdResponseDataType();
             },
-        });
+        };
 
         # ============================================================
         # SHIPPING — METADATA
         # ============================================================
 
         # List Couriers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/couriers",
             "action": "list-couriers",
@@ -750,10 +751,10 @@ module BaseLinkerDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("CourierList", new BaseLinkerCourierDataType(), True);
             },
-        });
+        };
 
         # List Courier Services
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/courier-services",
             "action": "list-courier-services",
@@ -768,10 +769,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("CourierServiceList",
                     new BaseLinkerCourierServiceDataType(), True);
             },
-        });
+        };
 
         # List Courier Accounts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/courier-accounts",
             "action": "list-courier-accounts",
@@ -786,10 +787,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("CourierAccountList",
                     new BaseLinkerCourierAccountDataType(), True);
             },
-        });
+        };
 
         # List Courier Fields
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/courier-fields",
             "action": "list-courier-fields",
@@ -805,14 +806,14 @@ module BaseLinkerDataProvider {
                 return new ListDataType("CourierFieldDefinitionList",
                     new BaseLinkerCourierFieldDefinitionDataType(), True);
             },
-        });
+        };
 
         # ============================================================
         # ORDERS — METADATA
         # ============================================================
 
         # List Order Statuses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/order-statuses",
             "action": "list-order-statuses",
@@ -827,10 +828,10 @@ module BaseLinkerDataProvider {
                 return new ListDataType("OrderStatusList",
                     new BaseLinkerOrderStatusDataType(), True);
             },
-        });
+        };
 
         # List Order Sources
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/order-sources",
             "action": "list-order-sources",
@@ -845,14 +846,14 @@ module BaseLinkerDataProvider {
                 return new ListDataType("OrderSourceList",
                     new BaseLinkerOrderSourceDataType(), True);
             },
-        });
+        };
 
         # ============================================================
         # EVENTS (polling-based, 22 total)
         # ============================================================
 
         # Order Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_CREATED,
             "action": EVENT_ORDER_CREATED,
@@ -863,10 +864,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 1.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_CREATED,
-        });
+        };
 
         # Order Downloaded
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_DOWNLOADED,
             "action": EVENT_ORDER_DOWNLOADED,
@@ -877,10 +878,10 @@ module BaseLinkerDataProvider {
                 "from `getJournalList` `log_type` 2.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_DOWNLOADED,
-        });
+        };
 
         # Order Paid
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_PAID,
             "action": EVENT_ORDER_PAID,
@@ -891,10 +892,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 3.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_PAID,
-        });
+        };
 
         # Order Removed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_REMOVED,
             "action": EVENT_ORDER_REMOVED,
@@ -905,10 +906,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 4.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_REMOVED,
-        });
+        };
 
         # Orders Merged
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDERS_MERGED,
             "action": EVENT_ORDERS_MERGED,
@@ -919,10 +920,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 5.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDERS_MERGED,
-        });
+        };
 
         # Order Split
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_SPLIT,
             "action": EVENT_ORDER_SPLIT,
@@ -933,10 +934,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 6.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_SPLIT,
-        });
+        };
 
         # Invoice Issued
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_INVOICE_ISSUED,
             "action": EVENT_INVOICE_ISSUED,
@@ -947,10 +948,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 7.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INVOICE_ISSUED,
-        });
+        };
 
         # Receipt Issued
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_RECEIPT_ISSUED,
             "action": EVENT_RECEIPT_ISSUED,
@@ -961,10 +962,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 8.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_RECEIPT_ISSUED,
-        });
+        };
 
         # Package Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_PACKAGE_CREATED,
             "action": EVENT_PACKAGE_CREATED,
@@ -975,10 +976,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 9.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PACKAGE_CREATED,
-        });
+        };
 
         # Package Deleted
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_PACKAGE_DELETED,
             "action": EVENT_PACKAGE_DELETED,
@@ -989,10 +990,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 10.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PACKAGE_DELETED,
-        });
+        };
 
         # Delivery Data Edited
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_DELIVERY_DATA_EDITED,
             "action": EVENT_DELIVERY_DATA_EDITED,
@@ -1003,10 +1004,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 11.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_DELIVERY_DATA_EDITED,
-        });
+        };
 
         # Order Product Added
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_PRODUCT_ADDED,
             "action": EVENT_ORDER_PRODUCT_ADDED,
@@ -1017,10 +1018,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 12.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_PRODUCT_ADDED,
-        });
+        };
 
         # Order Product Edited
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_PRODUCT_EDITED,
             "action": EVENT_ORDER_PRODUCT_EDITED,
@@ -1031,10 +1032,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 13.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_PRODUCT_EDITED,
-        });
+        };
 
         # Order Product Removed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_PRODUCT_REMOVED,
             "action": EVENT_ORDER_PRODUCT_REMOVED,
@@ -1045,10 +1046,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 14.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_PRODUCT_REMOVED,
-        });
+        };
 
         # Blacklist Added
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_BLACKLIST_ADDED,
             "action": EVENT_BLACKLIST_ADDED,
@@ -1059,10 +1060,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 15.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_BLACKLIST_ADDED,
-        });
+        };
 
         # Order Data Edited
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_DATA_EDITED,
             "action": EVENT_ORDER_DATA_EDITED,
@@ -1073,10 +1074,10 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 16.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_DATA_EDITED,
-        });
+        };
 
         # Order Copied
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_COPIED,
             "action": EVENT_ORDER_COPIED,
@@ -1087,10 +1088,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 17.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_COPIED,
-        });
+        };
 
         # Order Status Changed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_ORDER_STATUS_CHANGED,
             "action": EVENT_ORDER_STATUS_CHANGED,
@@ -1101,10 +1102,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 18.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_ORDER_STATUS_CHANGED,
-        });
+        };
 
         # Invoice Deleted
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_INVOICE_DELETED,
             "action": EVENT_INVOICE_DELETED,
@@ -1115,10 +1116,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 19.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INVOICE_DELETED,
-        });
+        };
 
         # Receipt Deleted
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_RECEIPT_DELETED,
             "action": EVENT_RECEIPT_DELETED,
@@ -1129,10 +1130,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 20.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_RECEIPT_DELETED,
-        });
+        };
 
         # Invoice Edited
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_INVOICE_EDITED,
             "action": EVENT_INVOICE_EDITED,
@@ -1143,10 +1144,10 @@ module BaseLinkerDataProvider {
                 "`log_type` 21.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_INVOICE_EDITED,
-        });
+        };
 
         # Package Status Changed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": BaseLinkerDataProvider::AppName,
             "path": "/events/" + EVENT_PACKAGE_STATUS_CHANGED,
             "action": EVENT_PACKAGE_STATUS_CHANGED,
@@ -1157,7 +1158,8 @@ module BaseLinkerDataProvider {
                 "`getJournalList` `log_type` 22.)",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_PACKAGE_STATUS_CHANGED,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

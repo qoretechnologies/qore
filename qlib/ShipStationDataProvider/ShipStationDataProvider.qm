@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ShipStationRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -84,7 +84,8 @@ module ShipStationDataProvider {
         # ========== ORDER ACTIONS ==========
 
         # List Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/orders",
             "action": "list-orders",
@@ -101,10 +102,10 @@ module ShipStationDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationOrdersDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # Get Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/get-order",
             "action": "get-order",
@@ -117,10 +118,10 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationGetOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationGetOrderDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationGetOrderRequestDataType::Fields),
-        });
+        };
 
         # Create Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/create-order",
             "action": "create-order",
@@ -133,10 +134,10 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationCreateOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationCreateOrderDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationCreateOrderRequestDataType::Fields),
-        });
+        };
 
         # Update Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/update-order",
             "action": "update-order",
@@ -149,10 +150,10 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationUpdateOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationUpdateOrderDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationUpdateOrderRequestDataType::Fields),
-        });
+        };
 
         # Delete Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/delete-order",
             "action": "delete-order",
@@ -164,10 +165,10 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationDeleteOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationDeleteOrderDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationDeleteOrderRequestDataType::Fields),
-        });
+        };
 
         # Mark Order as Shipped
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/mark-order-as-shipped",
             "action": "mark-order-as-shipped",
@@ -190,10 +191,10 @@ module ShipStationDataProvider {
                     "ref_data": "carriers",
                 },
             },
-        });
+        };
 
         # Add Tag to Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/add-tag-to-order",
             "action": "add-tag-to-order",
@@ -215,10 +216,10 @@ module ShipStationDataProvider {
                     "ref_data": "tags",
                 },
             },
-        });
+        };
 
         # Remove Tag from Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/remove-tag-from-order",
             "action": "remove-tag-from-order",
@@ -240,10 +241,10 @@ module ShipStationDataProvider {
                     "ref_data": "tags",
                 },
             },
-        });
+        };
 
         # Assign User to Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/assign-user-to-order",
             "action": "assign-user-to-order",
@@ -265,10 +266,10 @@ module ShipStationDataProvider {
                     "ref_data": "users",
                 },
             },
-        });
+        };
 
         # Unassign User from Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/unassign-user-from-order",
             "action": "unassign-user-from-order",
@@ -280,12 +281,12 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationUnassignUserFromOrderDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationUnassignUserFromOrderDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationUnassignUserFromOrderRequestDataType::Fields),
-        });
+        };
 
         # ========== CARRIER ACTIONS ==========
 
         # List Carriers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/carriers",
             "action": "list-carriers",
@@ -298,10 +299,10 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("CarrierList", new ShipStationCarrierDataType(), True);
             },
-        });
+        };
 
         # Get Carrier
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/get-carrier",
             "action": "get-carrier",
@@ -324,10 +325,10 @@ module ShipStationDataProvider {
                     "ref_data": "carriers",
                 },
             },
-        });
+        };
 
         # List Carrier Services
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/list-services",
             "action": "list-services",
@@ -350,10 +351,10 @@ module ShipStationDataProvider {
                     "ref_data": "carriers",
                 },
             },
-        });
+        };
 
         # List Carrier Packages
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/list-packages",
             "action": "list-packages",
@@ -376,10 +377,10 @@ module ShipStationDataProvider {
                     "ref_data": "carriers",
                 },
             },
-        });
+        };
 
         # Add Funds to Carrier
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/add-funds",
             "action": "add-funds",
@@ -401,12 +402,12 @@ module ShipStationDataProvider {
                     "ref_data": "carriers",
                 },
             },
-        });
+        };
 
         # ========== CUSTOMER ACTIONS ==========
 
         # List Customers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/customers",
             "action": "list-customers",
@@ -422,10 +423,10 @@ module ShipStationDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationCustomersDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # Get Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/get-customer",
             "action": "get-customer",
@@ -438,12 +439,12 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationGetCustomerDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationGetCustomerDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationGetCustomerRequestDataType::Fields),
-        });
+        };
 
         # ========== PRODUCT ACTIONS ==========
 
         # List Products
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/products",
             "action": "list-products",
@@ -459,10 +460,10 @@ module ShipStationDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationProductsDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # Get Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/get-product",
             "action": "get-product",
@@ -475,10 +476,10 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationGetProductDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationGetProductDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationGetProductRequestDataType::Fields),
-        });
+        };
 
         # Update Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/update-product",
             "action": "update-product",
@@ -491,12 +492,12 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationUpdateProductDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationUpdateProductDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationUpdateProductRequestDataType::Fields),
-        });
+        };
 
         # ========== SHIPMENT ACTIONS ==========
 
         # List Shipments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/shipments",
             "action": "list-shipments",
@@ -513,10 +514,10 @@ module ShipStationDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationShipmentsDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # List Fulfillments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/fulfillments",
             "action": "list-fulfillments",
@@ -532,10 +533,10 @@ module ShipStationDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationFulfillmentsDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # Void Label
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/void-label",
             "action": "void-label",
@@ -547,10 +548,10 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationVoidLabelDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationVoidLabelDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationVoidLabelRequestDataType::Fields),
-        });
+        };
 
         # Get Rates
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/get-rates",
             "action": "get-rates",
@@ -565,10 +566,10 @@ module ShipStationDataProvider {
                 return ShipStationGetRatesDataProvider::ResponseType;
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationGetRatesRequestDataType::Fields),
-        });
+        };
 
         # Create Label
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/create-label",
             "action": "create-label",
@@ -585,10 +586,10 @@ module ShipStationDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationCreateLabelRequestDataType::Fields),
-        });
+        };
 
         # Create Label for Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/create-label-for-order",
             "action": "create-label-for-order",
@@ -605,12 +606,12 @@ module ShipStationDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationCreateLabelForOrderRequestDataType::Fields),
-        });
+        };
 
         # ========== STORE ACTIONS ==========
 
         # List Stores
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/stores",
             "action": "list-stores",
@@ -626,10 +627,10 @@ module ShipStationDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationStoresDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # Get Store
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/get-store",
             "action": "get-store",
@@ -652,10 +653,10 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
 
         # Update Store
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/update-store",
             "action": "update-store",
@@ -677,10 +678,10 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
 
         # Deactivate Store
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/deactivate-store",
             "action": "deactivate-store",
@@ -702,10 +703,10 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
 
         # Reactivate Store
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/reactivate-store",
             "action": "reactivate-store",
@@ -727,10 +728,10 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
 
         # Refresh Store
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/refresh-store",
             "action": "refresh-store",
@@ -752,10 +753,10 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
 
         # List Marketplaces
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/marketplaces",
             "action": "list-marketplaces",
@@ -768,12 +769,12 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("MarketplaceList", new ShipStationMarketplaceDataType(), True);
             },
-        });
+        };
 
         # ========== WAREHOUSE ACTIONS ==========
 
         # List Warehouses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/warehouses",
             "action": "list-warehouses",
@@ -786,10 +787,10 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("WarehouseList", new ShipStationWarehouseDataType(), True);
             },
-        });
+        };
 
         # Get Warehouse
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/get-warehouse",
             "action": "get-warehouse",
@@ -812,10 +813,10 @@ module ShipStationDataProvider {
                     "ref_data": "warehouses",
                 },
             },
-        });
+        };
 
         # Create Warehouse
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/create-warehouse",
             "action": "create-warehouse",
@@ -827,10 +828,10 @@ module ShipStationDataProvider {
             "data_provider_info": ShipStationCreateWarehouseDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return ShipStationCreateWarehouseDataProvider::ResponseType; },
             "options": DataProviderActionCatalog::getActionOptionFromFields(ShipStationCreateWarehouseRequestDataType::Fields),
-        });
+        };
 
         # Update Warehouse
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/update-warehouse",
             "action": "update-warehouse",
@@ -852,12 +853,12 @@ module ShipStationDataProvider {
                     "ref_data": "warehouses",
                 },
             },
-        });
+        };
 
         # ========== OTHER ACTIONS ==========
 
         # List Tags
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/tags",
             "action": "list-tags",
@@ -870,10 +871,10 @@ module ShipStationDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("TagList", new ShipStationTagDataType(), True);
             },
-        });
+        };
 
         # List Users
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/users",
             "action": "list-users",
@@ -889,12 +890,12 @@ module ShipStationDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 ShipStationUsersDataProvider::SearchOptions, {"loc": "options"},
             ),
-        });
+        };
 
         # ========== TRIGGER ACTIONS (EVENTS) ==========
 
         # Order Notify Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/events/order-notify",
             "action": EVENT_ORDER_NOTIFY,
@@ -916,10 +917,10 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
 
         # Item Order Notify Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/events/item-order-notify",
             "action": EVENT_ITEM_ORDER_NOTIFY,
@@ -941,10 +942,10 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
 
         # Ship Notify Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/events/ship-notify",
             "action": EVENT_SHIP_NOTIFY,
@@ -966,10 +967,10 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
 
         # Item Ship Notify Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ShipStationDataProvider::AppName,
             "path": "/events/item-ship-notify",
             "action": EVENT_ITEM_SHIP_NOTIFY,
@@ -991,7 +992,8 @@ module ShipStationDataProvider {
                     "ref_data": "stores",
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

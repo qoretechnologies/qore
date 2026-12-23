@@ -809,6 +809,7 @@ entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc Re
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodec
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodecEx
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodec
+entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodecs
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseType rest-schema-types
 getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseValues rest-schema-types
 entry frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishResponseValues rest-schema-types
@@ -871,6 +872,7 @@ getter frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc 
 entry frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::prepareCachedType rest-schema-types
 entry never-handed-out+code qlib/TallyDataProvider/TallyDataProvider.qc TallyDataProvider::registerChild
 entry never-handed-out+code qlib/TogetherDataProvider/TogetherDataProvider.qc TogetherDataProvider::registerChild
+gate - qlib/UnstructuredRestClient.qm UnstructuredRestClientIo::useTransformProof
 gate - qlib/Util.qm check_caller_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm check_creator_domain_access  # the domain that its caller passes
 gate - qlib/Util.qm util_restricted_domain_names  # the domains of a mask, for a message

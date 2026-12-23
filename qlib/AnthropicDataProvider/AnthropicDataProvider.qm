@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) AnthropicRestClient
 %requires RestClientIo
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
@@ -77,7 +77,8 @@ module AnthropicDataProvider {
         });
 
         # register create-message action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/messages/create",
             "action": "create-message",
@@ -101,10 +102,10 @@ module AnthropicDataProvider {
                 )
             ),
             "output_type": AnthropicMessageCreateDataProvider::ResponseType,
-        });
+        };
 
         # register stream-message action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/messages/stream",
             "action": "stream-message",
@@ -128,10 +129,10 @@ module AnthropicDataProvider {
                 )
             ),
             "output_type": AnthropicMessageStreamDataProvider::ResponseType,
-        });
+        };
 
         # register count-tokens action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/count-tokens",
             "action": "count-tokens",
@@ -160,10 +161,10 @@ module AnthropicDataProvider {
                 )
             ),
             "output_type": AnthropicCountTokensDataProvider::ResponseType,
-        });
+        };
 
         # register get-model action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/models/get",
             "action": "get-model",
@@ -182,10 +183,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicModelGetDataProvider::ResponseType,
-        });
+        };
 
         # register list-models action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/models/list",
             "action": "list-models",
@@ -205,10 +206,10 @@ module AnthropicDataProvider {
                 AnthropicModelListRequestDataType::Fields - "limit"
             ),
             "output_type": AnthropicModelListDataProvider::ResponseType,
-        });
+        };
 
         # register create-batch action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/batches/create",
             "action": "create-batch",
@@ -226,10 +227,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicBatchCreateDataProvider::ResponseType,
-        });
+        };
 
         # register get-batch action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/batches/get",
             "action": "get-batch",
@@ -248,10 +249,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicBatchGetDataProvider::ResponseType,
-        });
+        };
 
         # register list-batches action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/batches/list",
             "action": "list-batches",
@@ -270,10 +271,10 @@ module AnthropicDataProvider {
                 AnthropicBatchListRequestDataType::Fields - "limit"
             ),
             "output_type": AnthropicBatchListDataProvider::ResponseType,
-        });
+        };
 
         # register cancel-batch action
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/batches/cancel",
             "action": "cancel-batch",
@@ -291,10 +292,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicBatchCancelDataProvider::ResponseType,
-        });
+        };
 
         # register upload-file action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/files/upload",
             "action": "upload-file",
@@ -312,10 +313,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicFileUploadDataProvider::ResponseType,
-        });
+        };
 
         # register list-files action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/files/list",
             "action": "list-files",
@@ -335,10 +336,10 @@ module AnthropicDataProvider {
                 AnthropicFileListRequestDataType::Fields - "limit"
             ),
             "output_type": AnthropicFileListDataProvider::ResponseType,
-        });
+        };
 
         # register get-file action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/files/get",
             "action": "get-file",
@@ -356,10 +357,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicFileGetDataProvider::ResponseType,
-        });
+        };
 
         # register get-file-content action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/files/get-content",
             "action": "get-file-content",
@@ -378,10 +379,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicFileGetContentDataProvider::ResponseType,
-        });
+        };
 
         # register delete-file action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/files/delete",
             "action": "delete-file",
@@ -398,10 +399,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicFileDeleteDataProvider::ResponseType,
-        });
+        };
 
         # register create-skill action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/skills/create",
             "action": "create-skill",
@@ -424,10 +425,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicSkillCreateDataProvider::ResponseType,
-        });
+        };
 
         # register list-skills action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/skills/list",
             "action": "list-skills",
@@ -451,10 +452,10 @@ module AnthropicDataProvider {
                 AnthropicSkillListRequestDataType::Fields{"page",}
             ),
             "output_type": AnthropicSkillListDataProvider::ResponseType,
-        });
+        };
 
         # register get-skill action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/skills/get",
             "action": "get-skill",
@@ -472,10 +473,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicSkillGetDataProvider::ResponseType,
-        });
+        };
 
         # register delete-skill action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/skills/delete",
             "action": "delete-skill",
@@ -492,10 +493,10 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicSkillDeleteDataProvider::ResponseType,
-        });
+        };
 
         # register update-skill action (Beta)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": AnthropicDataProvider::AppName,
             "path": "/skills/update",
             "action": "update-skill",
@@ -516,7 +517,8 @@ module AnthropicDataProvider {
                 }
             ),
             "output_type": AnthropicSkillUpdateDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
     };
 }
 
@@ -670,6 +672,10 @@ if (result.tool_calls) {
       session only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
+    - @ref AnthropicDataProvider::AnthropicMessageResponseDataType "AnthropicMessageResponseDataType" now lists
+      \c "refusal", \c "pause_turn", \c "model_context_window_exceeded", and \c "schema_enforcement_failed" in
+      \c stop_reason \c allowed_values and sets \c allowed_values_creatable to @ref True "True" so future API values
+      are accepted (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
 
     @subsection anthropicdataprovider_v1_1 AnthropicDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.21
+%requires(reexport) DataProvider >= 3.27
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.18
@@ -73,7 +73,8 @@ module DbDataProvider {
         });
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> action_batch = ();
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/",
             "action": "select-sql",
@@ -85,10 +86,10 @@ module DbDataProvider {
             "raw_sql": True,
             "data_dependent_options": True,
             "data_provider_info": DbDataProvider::ProviderInfo,
-        });
+        };
 
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/exec-sql",
             "action": "exec-sql",
@@ -102,9 +103,9 @@ module DbDataProvider {
             "raw_sql": True,
             "data_dependent_options": True,
             "data_provider_info": DbDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "create",
@@ -122,9 +123,9 @@ module DbDataProvider {
             "action_code": DPAT_CREATE,
             "data_dependent_options": True,
             "data_provider_info": DbTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "find_single",
@@ -142,9 +143,9 @@ module DbDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "data_dependent_options": True,
             "data_provider_info": DbTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "find",
@@ -162,9 +163,9 @@ module DbDataProvider {
             "action_code": DPAT_FIND,
             "data_dependent_options": True,
             "data_provider_info": DbTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "update",
@@ -182,9 +183,9 @@ module DbDataProvider {
             "action_code": DPAT_UPDATE,
             "data_dependent_options": True,
             "data_provider_info": DbTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "upsert",
@@ -202,9 +203,9 @@ module DbDataProvider {
             "action_code": DPAT_UPSERT,
             "data_dependent_options": True,
             "data_provider_info": DbTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/tables/{table}",
             "action": "delete",
@@ -222,9 +223,9 @@ module DbDataProvider {
             "action_code": DPAT_DELETE,
             "data_dependent_options": True,
             "data_provider_info": DbTableDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/views/{view}",
             "action": "find-view",
@@ -243,9 +244,9 @@ module DbDataProvider {
             "action_code": DPAT_FIND,
             "data_dependent_options": True,
             "data_provider_info": DbViewDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/views/{view}",
             "action": "find-single-view",
@@ -265,9 +266,9 @@ module DbDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "data_dependent_options": True,
             "data_provider_info": DbViewDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/materialized-views/{view}",
             "action": "find-materialized-view",
@@ -288,9 +289,9 @@ module DbDataProvider {
             "action_code": DPAT_FIND,
             "data_dependent_options": True,
             "data_provider_info": DbMaterializedViewDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/materialized-views/{view}",
             "action": "find-single-materialized-view",
@@ -312,9 +313,9 @@ module DbDataProvider {
             "action_code": DPAT_FIND_SINGLE,
             "data_dependent_options": True,
             "data_provider_info": DbMaterializedViewDataProvider::ProviderInfo,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push action_batch, <DataProviderActionInfo>{
             "app": DbDataProvider::AppName,
             "path": "/materialized-views/{view}",
             "action": "refresh-materialized-view",
@@ -347,7 +348,8 @@ module DbDataProvider {
             "output_type": DbMaterializedViewDataProvider::ResponseType,
             "data_dependent_options": True,
             "data_provider_info": DbMaterializedViewDataProvider::ProviderInfo,
-        });
+        };
+        DataProviderActionCatalog::registerActions(action_batch);
 
         # register per-vendor database applications
         registerDbVendorApp(<DbVendorInfo>{

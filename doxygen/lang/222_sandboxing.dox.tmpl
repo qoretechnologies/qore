@@ -196,10 +196,12 @@ Program p(opts);
     - @ref Qore::SandboxManager::setMaxThreads() "SandboxManager::setMaxThreads()" bounds the number of threads started
       on behalf of sandboxed code, through module code or otherwise; a @ref Qore::SandboxManager "SandboxManager" has no
       thread limit unless one is set
-    - the threads of a @ref Qore::Thread::ThreadPool "ThreadPool" count against the thread limit of the sandbox of the
-      %Program that created the pool (see @ref sandbox_resources), which
-      @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" does not prevent; a pool created by a %Program without a
-      sandbox manager is not limited, and runs each task under the sandbox of the code that submitted it
+    - the pool's own thread and the idle workers that it keeps count against the thread limit of the sandbox of the
+      %Program that created the pool, and a worker that the pool starts for a task counts against the sandbox of the
+      code that submitted the task (see @ref sandbox_resources), which
+      @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" does not prevent; code that no sandbox governs is not
+      limited by a pool, whoever created it, and each task runs under the sandbox of the code that submitted it; a
+      sandbox at its thread limit holds back the start of workers for its own tasks only, not the tasks of others
 
     What they do not guarantee:
     - the restrictions of a %Program without a @ref Qore::SandboxManager "SandboxManager" (parse options only) are not
@@ -2004,6 +2006,72 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
 
     @since %Qore 3.0
 
+    @subsection sandbox_hashdecl_initializers Member Initializers of Hashdecls Given to Sandboxed Code
+
+    The conversion of a hash to a @ref hashdecl "hashdecl" initializes the members that the hash does not give.  The
+    language makes such conversions in assignments, arguments and return values, for example for a hash that is an
+    element of a list assigned to a variable of type <tt>list<hash<MyRecord>></tt>.  Code can therefore have the
+    member initializers of a hashdecl run, and can see their values, if it is given:
+    - a @ref Qore::Reflection::Type "Type" of the hashdecl, or of a container of it
+    - a data provider type (@ref DataProvider::AbstractDataProviderType "AbstractDataProviderType") for it, whether a
+      registry publishes the type or the host hands it over
+    - a value of such a type, or an object with members or methods that have such a type
+
+    This is the rule of the language, and the @ref reflectionintro "reflection" module does not restrict it further.  It
+    applies also to a hashdecl that the code could not name itself, and to a type that the code gives to another API
+    that converts values to it later, such as the type arguments of a generic class.
+
+    The initializers run under the policy that is in force where the conversion is made.  For a conversion that
+    sandboxed code makes itself, or that a method or function of the host makes while this code calls it, this is the
+    policy of its sandbox: the filesystem and network policies and the limits of the sandbox apply to the initializers.
+    Its filesystem and network policies do not apply in these cases:
+    - <b>conversions by elevated code</b>: the conversions that the code of a system-policy capability
+      (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"), of a trusted
+      callback called with @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()"
+      or of a trusted build (@ref Qore::SandboxManager::createTrustedBuildCall()
+      "SandboxManager::createTrustedBuildCall()") makes, and that of the value that it returns, are a part of the
+      elevated operation; the memory that a trusted build allocates is not charged to the memory limit of the sandbox
+      either
+    - <b>the initialization of a library module</b> that sandboxed code causes to be loaded: the conversions that it
+      makes, for example for a constant of the module, run with no sandbox, as all of the initialization does, and
+      sandboxed code that uses the module can see the values; the limits of the call that loads the module still count
+      the work (see @ref sandbox_module_init, also for the modules that are not library code)
+    - <b>later conversions by the host</b>: a value that sandboxed code gives to the host, such as the return value of a
+      function or a value stored for later, is converted when the host's own code assigns it to a variable of such a
+      type.  If no sandbox governs that code, none governs the initializers, but the value given decides which members
+      are missing and so which initializers run
+
+    At present, the conversion of the arguments of an elevated call to the types of its parameters is a part of the
+    elevated operation as well: the argument expressions are evaluated under the policy of the caller, but the
+    initializers that the conversion runs are not governed by it, and they run before the first statement of the
+    callback, also if the callback then refuses the arguments (see
+    <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>).
+
+    Parse options alone do not govern the initializers: an initializer runs with the parse options of the %Program that
+    declares the hashdecl, so only a @ref Qore::SandboxManager "SandboxManager" governs what it does.
+
+    For the hashdecls whose types, values or objects a host hands over:
+    - do not compute confidential values in member initializers: the code that they are handed to can see them
+    - do not perform privileged actions in member initializers, such as a call of a system-policy capability (see
+      @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()"), and expect
+      them to run at any time and any number of times
+    - set such values explicitly in the host's code that creates the hash instead
+
+    For elevated calls and for values that sandboxed code gives to the host:
+    - declare the parameters of a capability without a type or with simple types, such as strings and integers, not with
+      types that contain a hashdecl; validate the arguments first, and convert them after that
+    - do not use hashdecls whose member initializers have privileged effects in the types of such parameters, or in the
+      types that values of sandboxed code are converted to
+
+    The @ref Qore::Reflection::TypedHash::doCast() "TypedHash::doCast()" methods and
+    @ref Qore::Reflection::AbstractMember::getDefaultValue() "AbstractMember::getDefaultValue()" still check the
+    calling code, and raise \c REFLECTION-ACCESS-ERROR if it may not use the declaration.  They are not conversions of
+    the language: they evaluate the initializers of a declaration that the code selects through reflection, which
+    requires access to the declaration and its %Program (see @ref reflection_caller_privilege).  This check protects
+    the declaration, and is not a substitute for the rules above.
+
+    @since %Qore 3.0
+
     @subsection sandbox_shared_objects Shared Objects
 
     An object that trusted library code creates and keeps for every %Program of the process (in a constant, a static
@@ -2285,13 +2353,19 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       rollback of its pending code, a saved object), is accepted, as is one that sandboxed code parsed code into,
       which makes it a sandboxed %Program: a registration of host code accepts it as a handle (see
       @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, while the parse is
-      refused in a %Program registered before it.  A registration that reaches an object while a builtin method
-      stores a value in it, or attaches code to it, marks the object only once the method has ended, and then reads
-      the value stored, or fails if the method attached code that a sandbox governs (the method is not refused: it was
-      made to an object that was not registered); a method that sees the mark checks its value before it stores it,
-      so a refusal stores nothing.  A registration waits at most 5 seconds, and not at all from the code that such a
-      method runs, so a registration made while such a method runs longer (a long parse or module load into the
-      %Program) fails as busy (\c SANDBOX-REGISTRATION-ERROR) and can be retried.  A change of a member whose current value has more than 256 levels of nesting below it, or holds more
+      refused in a %Program registered before it.  A registration does not mark a %Program that it accepts as a handle,
+      as its contents belong to the %Program and are not part of the registration: an import or a module load that
+      such code makes into it after the registration follows the rules of the %Program itself.  Host code
+      should therefore not register a %Program that code that a sandbox governs can parse or import code into.  A
+      registration never waits for a builtin method that stores a value in an object that it reaches, or attaches code
+      to it: it marks the object at once and reads the value that the method is storing with the contents of the
+      object, or fails if code that a sandbox governs is attaching code to the object or removing code from it (the
+      method is not refused: it was made to an object that was not registered; a registration that fails while such
+      code removes something can be made again once the removal has ended); a method that sees the mark checks its
+      value before it stores it, so a refusal stores nothing.  A registration made from the code that such a method runs
+      (between its check and its store) fails as busy (\c SANDBOX-REGISTRATION-ERROR) and can be retried.
+      A change of a member whose current value has more than 256
+      levels of nesting below it, or holds more
       than 1000000 values in all (the value itself included), is refused, as the value cannot be compared with its new
       value; the refusal names the current value as the cause, and code that no sandbox governs can change the member.
       The current values of the members that one change replaces share that count: if they exceed it only together,
@@ -2316,9 +2390,9 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     %Program): such a store is refused as the registration of the object is, with \c SANDBOX-REGISTRATION-ERROR, and the
     object is not marked (as below, the objects that hold it and that the walk marked before it stay marked).  What code
     that no sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any
-    lock that another thread holds on an object of it (an assignment of an element of a list or a hash that a member holds marks only the new value of
-    the element, see @ref sandbox_registered_element_writes "below");
-    if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
+    lock that another thread holds on an object of it (an assignment of an element of a list or a hash that a member
+    holds marks only the new value of the element, see @ref sandbox_registered_element_writes "below"); if it cannot
+    be marked in full (the thread holds the lock of one of its objects itself, the data
     of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
     and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
     cannot use them as registered objects: storing one in another registered object with a builtin method (such as
@@ -2421,8 +2495,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     selected class), and code or a callback that records the provenance of a sandbox or runs the code of a sandboxed
     %Program refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  For code that no sandbox governs, an object of a
     class of the host or a module that the code of a trusted sandbox created (code that neither its sandbox nor its parse
-    options restrict, in a sandbox without an isolation domain) does not refuse it for its origin: what the object holds is checked, as for a
-    registration (qore#6948).  Only a sandbox refuses a value for its origin: the
+    options restrict, in a sandbox without an isolation domain) does not refuse it for its origin: what the object holds
+    is checked, as for a registration (qore#6948).  The parse options are those of the code that creates the object, not
+    of the code that calls a function of the host or a method of a library module that creates it; an object of a class
+    that the %Program of the host declares counts as created by the host, also when the sandboxed code imports the class
+    and creates the object itself.  Only a sandbox refuses a value for its origin: the
     restrictions (parse options) of the code that created a value or declared its class, without a sandbox, are recorded
     but refuse nothing, as code restricted only by parse options needs no protection (qore#8245).  Weak references to
     lists and hashes are not followed, as for a registration; a reference is refused for code that a sandbox governs,
@@ -2679,8 +2756,14 @@ SandboxManager::checkPublishedObjects({"entry": h});
       migration of the other \c qlib registries to
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>.
+    - A published data provider type converts values for every reader, so the member initializers of the hashdecls that
+      it uses can run for every reader, which sees their values (see @ref sandbox_hashdecl_initializers).
 
     Open gaps at the time of writing (the linked issue records the current state of each):
+    - The arguments of a system-policy capability, of a trusted callback called with the system policy and of a trusted
+      build are converted to the types of the parameters as a part of the elevated operation, not under the policy of
+      the caller (see @ref sandbox_hashdecl_initializers;
+      <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>).
     - Objects that a publication does not freeze and that a value reaches are still registered, not frozen, where a
       registry publishes without the strict check or the check of its values (a non-strict
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" call, the commit of a lazily
@@ -3218,10 +3301,15 @@ SandboxManager::checkPublishedObjects({"entry": h});
       borrower uses a validator of its own in a copy (see
       @ref RestClientIo::RestClientIo::copyWithValidator() "RestClientIo::copyWithValidator()"), which has the current
       headers, credentials and other settings of the client; a copy of a client, also one for another URL, signs its
-      token requests with the client's token signer.  Host code that sandboxed code calls is refused by these methods
+      token requests with the client's token signer.  A borrower cannot read or replace the signer, but it can read the
+      signatures of the token requests, so a signature must be valid only for one request and a short time (see
+      @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()").
+      Host code that sandboxed code calls is refused by these methods
       as well, also for an object that the host code itself created: it takes the object over with
       @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()" before it calls
-      the method, or gives the code to the constructor of the object where the class has an option for it.  Hosts
+      the method, or gives the code to the constructor of the object where the class has an option for it (the
+      \c validator option of a REST client, the \c alt_token_signer attribute of a REST connection); this
+      is also the way for an object that several users share, which must not be transferred to one sandbox.  Hosts
       must therefore lend each
       tenant an object of its own (a copy, or a wrapper that exposes only what that tenant needs), never one object
       shared between tenants or with the host's own later use.  Lending a REST connection or client also lends the
@@ -5531,27 +5619,41 @@ sm.setMaxStackSize(1024 * 1024);
     or retries a connection only to an address that the sandbox allows.
     @ref Qore::SandboxManager::setMaxThreads() "SandboxManager::setMaxThreads()" limits the number of such threads
     running at once; starting another one raises \c THREAD-CREATION-FAILURE in the code that starts it, which is module
-    code when module code starts the thread for the sandboxed code.  A thread stops counting when its work ends.
-    This applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
+    code when module code starts the thread for the sandboxed code.  A thread stops counting when its work ends; its
+    operating system thread, which %Qore joins shortly after that, counts until it has been joined, so that the
+    operating system threads of a sandbox also stay within the limit: a start at the limit that only threads not
+    joined yet fill waits for one of them to be joined, and one made by the teardown of an ending thread (for example
+    by the destructor of its thread-local data) raises \c THREAD-CREATION-FAILURE instead, as it would wait for its own
+    join.  Code that runs under a composition of sandboxes
+    (@ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()") counts its threads
+    against the limit of each of them.  This applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
     start threads itself but can cause threads through module code (see @ref sandbox_po_threads).
 
     The threads of a @ref Qore::Thread::ThreadPool "ThreadPool" (its own thread, which assigns tasks to workers, and
-    its workers) count against the thread limit of the sandbox of the %Program that created the pool, if that
-    %Program has a @ref Qore::SandboxManager "SandboxManager"; the pool keeps that sandbox if the %Program is given
-    another one later.  A user module's %Program gets the sandbox of the %Program that loads the module first, so a
-    pool that the code of a module first loaded by sandboxed code creates is counted as well.
+    its workers) count against the thread limit of a sandbox: the pool's own thread, and the idle workers that it keeps
+    for its \c min_idle_threads, against the sandbox of the %Program that created the pool, if that %Program has a
+    @ref Qore::SandboxManager "SandboxManager" (the pool keeps that sandbox if the %Program is given another one
+    later); a worker that the pool starts for a task, against the sandbox of the code that submitted the task, as the
+    pool is shared by every code that gets it.  A user module's %Program gets the sandbox of the %Program that loads the
+    module first, so a pool that the code of a module first loaded by sandboxed code creates is counted as well.
     - creating a pool when the sandbox has no free thread slot raises \c THREAD-CREATION-FAILURE in the code that
       creates it
-    - a pool does not start more workers than the sandbox has free slots: its queued tasks then wait until one of its
-      busy workers becomes free, another thread of the sandbox ends or the limit is raised, and a task submitted to
-      a pool that has no worker and cannot start one is refused with \c THREAD-CREATION-FAILURE in the code that submits it
+    - a pool does not start more workers for a sandbox than the sandbox has free slots: its queued tasks then wait until
+      one of its busy workers becomes free, another thread of the sandbox ends or the limit is raised, and a task that
+      code governed by a sandbox submits to a pool that has no worker and cannot start one is refused with
+      \c THREAD-CREATION-FAILURE in the code that submits it; code that no sandbox governs is never refused
     - an idle worker keeps its slot until the pool releases it (see \c max_idle_threads and \c idle_release_timeout
       in @ref Qore::Thread::ThreadPool::constructor() "ThreadPool::constructor()"); a worker stops counting when it
-      leaves the pool, and the pool's own thread when the pool has stopped, before it runs the cancellation code of
-      the tasks still queued
+      leaves the pool, and the pool's own thread when the pool has stopped and the cancellation code of the tasks still
+      queued, which it runs, has ended; that can be after the stop has returned (see @ref threadpool_stop_waits)
 
-    The threads of a pool created by a %Program without a sandbox manager are not counted, as they serve every
-    caller; each task runs under the sandbox of the code that submitted it.
+    A pool that module code creates on behalf of sandboxed code, which a %Program without a sandbox manager of its own
+    creates while a sandbox governs the calling code, counts its own thread (and the idle workers that it keeps) against
+    the sandbox that governs the calling code, for its whole life.  A worker that it starts for a task counts against
+    the sandbox of the code that submitted the task, so a shared pool that sandboxed code happened to create first
+    does not refuse, or charge, the code of the host or of another sandbox that uses it later.  The threads of a pool
+    that a %Program without a sandbox manager creates while no sandbox governs the calling code are not counted for the
+    creator, as they serve every caller; each task runs under the sandbox of the code that submitted it.
 
     A @ref Qore::SandboxManager "SandboxManager" has no thread limit by default, as no single limit suits every host
     and a default limit would restrict every sandbox that a host creates for other purposes, such as a filesystem

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ZohoBooksRestClient
 %requires json
 %requires Logger >= 1.5
@@ -76,7 +76,8 @@ module ZohoBooksDataProvider {
         # ========== INVOICE ACTIONS ==========
 
         # Create Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/create-invoice",
             "action": "create-invoice",
@@ -111,10 +112,10 @@ module ZohoBooksDataProvider {
                 ZohoBooksCreateInvoiceRequestDataType::Fields - ("customer_id", "line_items",)
             ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksInvoiceDataType(); },
-        });
+        };
 
         # Update Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/update-invoice",
             "action": "update-invoice",
@@ -142,10 +143,10 @@ module ZohoBooksDataProvider {
                 ZohoBooksUpdateInvoiceRequestDataType::Fields - ("invoice_id",)
             ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksInvoiceDataType(); },
-        });
+        };
 
         # Delete Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/delete-invoice",
             "action": "delete-invoice",
@@ -173,10 +174,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return ZohoBooksDeleteInvoiceDataProvider::ResponseType; },
-        });
+        };
 
         # Get Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-invoice",
             "action": "get-invoice",
@@ -205,10 +206,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksInvoiceDataType(); },
-        });
+        };
 
         # List Invoices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/invoices",
             "action": "list-invoices",
@@ -247,10 +248,10 @@ module ZohoBooksDataProvider {
                     "ref_data": "customers",
                 },
             },
-        });
+        };
 
         # Email Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/email-invoice",
             "action": "email-invoice",
@@ -294,12 +295,12 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return ZohoBooksEmailInvoiceDataProvider::ResponseType; },
-        });
+        };
 
         # ========== BILL ACTIONS ==========
 
         # Create Bill
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/create-bill",
             "action": "create-bill",
@@ -367,10 +368,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksBillDataType(); },
-        });
+        };
 
         # Update Bill
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/update-bill",
             "action": "update-bill",
@@ -442,10 +443,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksBillDataType(); },
-        });
+        };
 
         # Delete Bill
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/delete-bill",
             "action": "delete-bill",
@@ -473,10 +474,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
-        });
+        };
 
         # Get Bill
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-bill",
             "action": "get-bill",
@@ -505,10 +506,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksBillDataType(); },
-        });
+        };
 
         # List Bills
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/bills",
             "action": "list-bills",
@@ -545,12 +546,12 @@ module ZohoBooksDataProvider {
                     "ref_data": "vendors",
                 },
             },
-        });
+        };
 
         # ========== PAYMENT ACTIONS ==========
 
         # Create Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/create-payment",
             "action": "create-payment",
@@ -628,10 +629,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksPaymentDataType(); },
-        });
+        };
 
         # Update Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/update-payment",
             "action": "update-payment",
@@ -697,10 +698,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksPaymentDataType(); },
-        });
+        };
 
         # Delete Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/delete-payment",
             "action": "delete-payment",
@@ -728,10 +729,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
-        });
+        };
 
         # Get Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-payment",
             "action": "get-payment",
@@ -760,12 +761,12 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksPaymentDataType(); },
-        });
+        };
 
         # ========== CONTACT ACTIONS ==========
 
         # Create Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/create-contact",
             "action": "create-contact",
@@ -850,10 +851,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksContactDataType(); },
-        });
+        };
 
         # Update Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/update-contact",
             "action": "update-contact",
@@ -938,10 +939,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksContactDataType(); },
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -969,10 +970,10 @@ module ZohoBooksDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-contact",
             "action": "get-contact",
@@ -1001,12 +1002,12 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksContactDataType(); },
-        });
+        };
 
         # ========== EXPENSE ACTIONS ==========
 
         # Create Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/create-expense",
             "action": "create-expense",
@@ -1075,10 +1076,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksExpenseDataType(); },
-        });
+        };
 
         # Update Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/update-expense",
             "action": "update-expense",
@@ -1149,10 +1150,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksExpenseDataType(); },
-        });
+        };
 
         # List Expenses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/expenses",
             "action": "list-expenses",
@@ -1171,10 +1172,10 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # Get Expense
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-expense",
             "action": "get-expense",
@@ -1203,12 +1204,12 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksExpenseDataType(); },
-        });
+        };
 
         # ========== ITEM ACTIONS ==========
 
         # Create Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/create-item",
             "action": "create-item",
@@ -1278,10 +1279,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksItemDataType(); },
-        });
+        };
 
         # List Items
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/items",
             "action": "list-items",
@@ -1300,10 +1301,10 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # Get Item
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-item",
             "action": "get-item",
@@ -1332,12 +1333,12 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksItemDataType(); },
-        });
+        };
 
         # ========== ESTIMATE ACTIONS ==========
 
         # Create Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/create-estimate",
             "action": "create-estimate",
@@ -1405,10 +1406,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksEstimateDataType(); },
-        });
+        };
 
         # Update Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/update-estimate",
             "action": "update-estimate",
@@ -1480,10 +1481,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksEstimateDataType(); },
-        });
+        };
 
         # List Estimates
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/estimates",
             "action": "list-estimates",
@@ -1502,10 +1503,10 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # Get Estimate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-estimate",
             "action": "get-estimate",
@@ -1534,12 +1535,12 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksEstimateDataType(); },
-        });
+        };
 
         # ========== SALES ORDER ACTIONS ==========
 
         # Create Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/create-salesorder",
             "action": "create-salesorder",
@@ -1612,10 +1613,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksSalesOrderDataType(); },
-        });
+        };
 
         # Update Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/update-salesorder",
             "action": "update-salesorder",
@@ -1692,10 +1693,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksSalesOrderDataType(); },
-        });
+        };
 
         # Delete Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/delete-salesorder",
             "action": "delete-salesorder",
@@ -1723,10 +1724,10 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
-        });
+        };
 
         # List Sales Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/salesorders",
             "action": "list-salesorders",
@@ -1745,10 +1746,10 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # Get Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-salesorder",
             "action": "get-salesorder",
@@ -1777,12 +1778,12 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksSalesOrderDataType(); },
-        });
+        };
 
         # ========== PURCHASE ORDER ACTIONS ==========
 
         # List Purchase Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/purchaseorders",
             "action": "list-purchaseorders",
@@ -1801,10 +1802,10 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # Get Purchase Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/get-purchaseorder",
             "action": "get-purchaseorder",
@@ -1833,12 +1834,12 @@ module ZohoBooksDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksPurchaseOrderDataType(); },
-        });
+        };
 
         # ========== PAYMENT ACTIONS ==========
 
         # List Payments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/payments",
             "action": "list-payments",
@@ -1857,12 +1858,12 @@ module ZohoBooksDataProvider {
                     "ref_data": "organizations",
                 },
             },
-        });
+        };
 
         # ========== TRIGGER ACTIONS (POLLING) ==========
 
         # New Invoice Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-invoice",
             "action": EVENT_NEW_INVOICE,
@@ -1888,10 +1889,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Bill Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-bill",
             "action": EVENT_NEW_BILL,
@@ -1917,10 +1918,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Payment Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-payment",
             "action": EVENT_NEW_PAYMENT,
@@ -1946,10 +1947,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Customer Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-customer",
             "action": EVENT_NEW_CUSTOMER,
@@ -1975,10 +1976,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Expense Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-expense",
             "action": EVENT_NEW_EXPENSE,
@@ -2004,10 +2005,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Sales Order Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-salesorder",
             "action": EVENT_NEW_SALESORDER,
@@ -2033,10 +2034,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Estimate Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-estimate",
             "action": EVENT_NEW_ESTIMATE,
@@ -2062,10 +2063,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Item Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-item",
             "action": EVENT_NEW_ITEM,
@@ -2091,10 +2092,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Purchase Order Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-purchaseorder",
             "action": EVENT_NEW_PURCHASEORDER,
@@ -2120,10 +2121,10 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # New Vendor Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ZohoBooksDataProvider::AppName,
             "path": "/events/new-vendor",
             "action": EVENT_NEW_VENDOR,
@@ -2149,7 +2150,8 @@ module ZohoBooksDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -98,9 +98,279 @@ public namespace MemberNotificationChecks {
         return 0;
     }
 
+    #! an object on the path of an assignment to a nested value
+    class Node {
+        public {
+            *Node next;
+            hash<auto> data = {"x": 0};
+        }
+        private {
+            string name;
+            code log;
+            *code action;
+        }
+
+        constructor(string name, code log, *Node next, *code action) {
+            self.name = name;
+            self.log = log;
+            self.next = next;
+            self.action = action;
+        }
+
+        destructor() {
+            log("~" + name);
+        }
+
+        memberNotification(string member) {
+            log(name + "." + member);
+            if (action) {
+                action();
+            }
+        }
+
+        setNext(*Node next) {
+            self.next = next;
+        }
+    }
+
+    #! every object on the path is notified, from the first one to the last one
+    int sub check_path() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        {
+            Node a("a", log, new Node("b", log, new Node("c", log)));
+            a.next.next.data.x = 1;
+            if (a.next.next.data.x != 1) {
+                return 0;
+            }
+        }
+        return events == ("a.next", "b.next", "c.data", "~a", "~b", "~c") ? 1 : 0;
+    }
+
+    #! objects that a notification takes off the path: those that nothing else uses are destroyed and not notified
+    int sub check_replaced() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        Node a;
+        a = new Node("a", log, new Node("b", log, new Node("c", log)), sub () { a.setNext(new Node("d", log)); });
+        a.next.next.data.x = 1;
+        list<string> l = events;
+        a = new Node("e", log);
+        return l == ("a.next", "~b", "~c") && a.data.x == 0 ? 1 : 0;
+    }
+
+    #! an object that a notification takes off the path and that is used elsewhere is notified
+    int sub check_replaced_used() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        Node a;
+        Node c("c", log);
+        a = new Node("a", log, new Node("b", log, c), sub () { a.setNext(NOTHING); });
+        a.next.next.data.x = 1;
+        return events == ("a.next", "~b", "c.data") && c.data.x == 1 ? 1 : 0;
+    }
+
+    #! objects that only a cycle of references holds are notified, and collected when the notification breaks the cycle
+    int sub check_cycle() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        Node a("a", log, new Node("b", log));
+        a.next.setNext(new Node("c", log, a.next));
+        a.next.next.data.x = 1;
+        if (events != ("a.next", "b.next", "c.data")) {
+            return 0;
+        }
+        events = ();
+        Node d;
+        d = new Node("d", log, a.next, sub () { d.setNext(NOTHING); a.setNext(NOTHING); });
+        d.next.next.data.x = 2;
+        return events == ("d.next", "~b", "~c") || events == ("d.next", "~c", "~b") ? 1 : 0;
+    }
+
+    #! the exception of a notification is raised after the value was stored, and all the objects are released
+    int sub check_path_exceptions() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        string err;
+        {
+            Node a("a", log, new Node("b", log, new Node("c", log)), sub () { throw "NOTIFY-ERROR"; });
+            try {
+                a.next.next.data.x = 1;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            if (err != "NOTIFY-ERROR" || a.next.next.data.x != 1 || events[0] != "a.next") {
+                return 0;
+            }
+            events = ();
+        }
+        return events == ("~a", "~b", "~c") ? 1 : 0;
+    }
+
+    #! an object that a notification deletes explicitly cannot be notified any more
+    int sub check_deleted() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        Node a;
+        Node b("b", log, new Node("c", log));
+        a = new Node("a", log, b, sub () { delete b; });
+        try {
+            a.next.next.data.x = 1;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "OBJECT-ALREADY-DELETED" && events[0..1] == ("a.next", "~b") ? 1 : 0;
+        }
+        return 0;
+    }
+
+    #! another thread takes the object off the path while the first notification runs
+    int sub check_other_thread() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        Node a;
+        a = new Node("a", log, new Node("b", log, new Node("c", log)), sub () {
+            Counter c(1);
+            background sub () { on_exit c.dec(); a.setNext(NOTHING); }();
+            c.waitForZero();
+        });
+        a.next.next.data.x = 1;
+        return events == ("a.next", "~b", "~c") ? 1 : 0;
+    }
+
+    #! another thread replaces the object that is written, over and over: no notification raises an exception
+    /** The write itself raises OBJECT-ALREADY-DELETED if the object is replaced after it was read from the member
+    */
+    int sub check_other_thread_races() {
+        code log = sub (string event) {};
+        Node a("a", log, new Node("b", log));
+        int errors = 0;
+        bool stop = False;
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            while (!stop) {
+                a.setNext(new Node("b", log));
+            }
+        }();
+        for (int i = 0; i < 2000; ++i) {
+            try {
+                a.next.data.x = i;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "OBJECT-ALREADY-DELETED" || ex.desc =~ /memberNotification/) {
+                    ++errors;
+                }
+            }
+        }
+        stop = True;
+        c.waitForZero();
+        return errors ? 0 : 1;
+    }
+
+    #! notifications that make the same assignment again end with the stack limit, not with more and more calls
+    int sub check_recursion() {
+        int calls = 0;
+        int depth = 0;
+        int max_depth = 0;
+        bool more = False;
+        Node a;
+        code log = sub (string event) {};
+        code again = sub () {
+            ++calls;
+            max_depth = max(max_depth, ++depth);
+            on_exit --depth;
+            # one call for each level of the recursion: with more, the check ends here and not when no memory is left
+            if (calls > max_depth + 100) {
+                more = True;
+                return;
+            }
+            a.next.data.x = calls;
+        };
+        a = new Node("a", log, new Node("b", log, NOTHING, again), again);
+        try {
+            a.next.data.x = 1;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "STACK-LIMIT-EXCEEDED" && !more ? 1 : 0;
+        }
+        return 0;
+    }
+
+    #! an object with a member whose elements are references, which are bound when they are stored
+    class RefNode {
+        public {
+            *list<reference<softint>> refs;
+        }
+        private {
+            code log;
+        }
+
+        constructor(code log) {
+            self.log = log;
+        }
+
+        destructor() {
+            log("destroyed");
+        }
+
+        memberNotification(string member) {
+            log(member);
+        }
+    }
+
+    #! a store of references is made again after they were bound: it notifies once, and the object is released
+    int sub check_repeated_store() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        auto value = 5;
+        {
+            RefNode n(log);
+            list<auto> refs = (\value,);
+            # the type of the elements is not known at parse time
+            auto x = refs;
+            n.refs = x;
+            if (n.refs.size() != 1) {
+                return 0;
+            }
+        }
+        return events == ("refs", "destroyed") ? 1 : 0;
+    }
+
+    #! an object whose member is converted when a reference to it is bound
+    class Source {
+        public { auto value = "4"; }
+        private { code action; }
+        constructor(code action) { self.action = action; }
+        memberNotification(string member) { action(); }
+    }
+
+    #! holds the object that is written
+    class Holder {
+        public { *RefNode next; }
+        constructor(RefNode next) { self.next = next; }
+        clear() { next = NOTHING; }
+    }
+
+    #! the last other reference to the object goes away before the store is made again: it is released, not notified
+    int sub check_dropped() {
+        list<string> events = ();
+        code log = sub (string event) { push events, event; };
+        Holder h(new RefNode(log));
+        Source s(sub () { h.clear(); });
+        list<auto> refs = (\s.value,);
+        auto x = refs;
+        try {
+            h.next.refs = x;
+        } catch (hash<ExceptionInfo> ex) {
+            # there is no object to store in any more
+        }
+        return events == ("destroyed",) && !h.next ? 1 : 0;
+    }
+
     #! returns the outcome of each check
     public hash<string, int> sub get_results() {
         return {"typed": check_typed(), "object": check_object(), "auto": check_auto(new Target()),
-            "exception": check_exception()};
+            "exception": check_exception(), "path": check_path(), "replaced": check_replaced(),
+            "pathexceptions": check_path_exceptions(), "repeatedstore": check_repeated_store(),
+            "deleted": check_deleted(), "otherthread": check_other_thread(), "recursion": check_recursion(),
+            "dropped": check_dropped(), "replacedused": check_replaced_used(), "cycle": check_cycle(),
+            "races": check_other_thread_races()};
     }
 }

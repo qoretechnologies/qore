@@ -217,8 +217,11 @@ public:
 
     // --- HttpClientConnectionBase overrides ---
 
+    //! Returns HttpClientProtocol::NEGOTIATE while proxy-tunnel ALPN negotiation has not been finalized yet
     HttpClientProtocol getProtocol() const override {
-        return HttpClientProtocol::H1;
+        return alpn_pending.load(std::memory_order_acquire)
+            ? HttpClientProtocol::NEGOTIATE
+            : HttpClientProtocol::H1;
     }
 
     DLLEXPORT int getActiveStreamCount() const override;
@@ -307,10 +310,8 @@ public:
         ownership of the socket QoreObject wrapper to the caller.  Leaves
         the connection in a defunct state (isClosed returns true).
 
-        Used by the NEGOTIATE+proxy path in @ref createConnection: the H1
-        connection drives the CONNECT tunnel + SSL upgrade, then this
-        method hands the tunneled socket to an H2 adopt-socket ctor when
-        ALPN negotiated @c "h2".
+        A tunneled connection that negotiated @c "h2" is handed over with
+        @ref takeSocketForAlpnEscalation instead.
 
         @param sock_obj_out receives the QoreObject socket wrapper
             (one strong ref transferred to caller)
@@ -322,6 +323,48 @@ public:
     */
     DLLLOCAL int takeSocket(QoreObject*& sock_obj_out,
         QoreSocketObject*& sock_priv_out, ExceptionSink* xsink);
+
+    //! Extracts the connected socket for async proxy ALPN escalation into Http2ClientConnection (qore#9703)
+    /** Serializes with closeConnection() under MethodGuard and transfers socket ownership without calling
+        setClosed(), matching NegotiatingHttpClientConnection::takeOver() so swapNegotiatedConnection() swaps the
+        transitional entry out of the pool without queuing a spurious close notification.
+        @return 0 on success, -1 on failure (exception raised)
+    */
+    DLLLOCAL int takeSocketForAlpnEscalation(QoreObject*& sock_obj_out,
+        QoreSocketObject*& sock_priv_out, ExceptionSink* xsink);
+
+    //! Returns true while this proxy-tunnel connection is waiting for finalizeAsyncConnection()
+    DLLLOCAL bool isAlpnPending() const {
+        return alpn_pending.load(std::memory_order_acquire);
+    }
+
+    //! Records the connect-phase timeout and deadline for proxy H2 escalation in finalizeAsyncConnection()
+    DLLLOCAL void setProxyAlpnDeadline(int64_t timeout_us, int64_t deadline_us) {
+        proxy_alpn_timeout_us = timeout_us;
+        proxy_alpn_deadline_us = deadline_us;
+    }
+
+    //! Returns the connect-phase timeout recorded by setProxyAlpnDeadline()
+    DLLLOCAL int64_t getProxyAlpnTimeoutUs() const {
+        return proxy_alpn_timeout_us;
+    }
+
+    //! Returns the connect-phase deadline recorded by setProxyAlpnDeadline()
+    DLLLOCAL int64_t getProxyAlpnDeadlineUs() const {
+        return proxy_alpn_deadline_us;
+    }
+
+    //! Finalizes a proxy-tunnel ALPN connection that negotiated HTTP/1.1 (or no ALPN)
+    /** Checks under MethodGuard that the connection is still open, not invalidated, and ready before clearing
+        @ref alpn_pending so @ref getProtocol() reports HttpClientProtocol::H1.
+        @return 0 on success, -1 on failure (exception raised)
+    */
+    DLLLOCAL int finalizeAlpnAsH1(ExceptionSink* xsink);
+
+    //! Clears @ref alpn_pending on the synchronous creation path (before the connection is pooled)
+    DLLLOCAL void clearAlpnPending() {
+        alpn_pending.store(false, std::memory_order_release);
+    }
 
     //! Returns the ALPN protocol captured from the async SSL upgrade output.
     DLLLOCAL std::string getNegotiatedProtocol() const;
@@ -368,6 +411,16 @@ private:
     //! If true, configure ALPN {"h2","http/1.1"} on the socket for the
     //! NEGOTIATE+proxy path (protocol escalation after CONNECT tunnel).
     bool negotiate_alpn = false;
+
+    //! True while a proxy-tunnel ALPN connection has not yet been finalized into H1 or escalated into H2 (qore#9703)
+    std::atomic<bool> alpn_pending{false};
+
+    //! True once takeSocketForAlpnEscalation() has transferred socket ownership to an adopted Http2ClientConnection
+    bool taken_over = false;
+
+    //! Connect-phase timeout and deadline preserved for proxy H2 escalation in finalizeAsyncConnection()
+    int64_t proxy_alpn_timeout_us = 0;
+    int64_t proxy_alpn_deadline_us = 0;
 
     //! Owner string used for the controller submit info hash.
     /** Defaults to a per-instance string built from @c this in

@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) KitRestClient
 %requires Logger >= 1.5
 
@@ -73,7 +73,8 @@ module KitDataProvider {
         # ========== SUBSCRIBER ACTIONS ==========
 
         # Create a Subscriber
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/subscribers/create",
             "action": "create-subscriber",
@@ -86,10 +87,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitSubscriberDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitCreateSubscriberRequestDataType::Fields),
-        });
+        };
 
         # Update a Subscriber
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/subscribers/update",
             "action": "update-subscriber",
@@ -102,10 +103,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitSubscriberDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitUpdateSubscriberRequestDataType::Fields),
-        });
+        };
 
         # Unsubscribe a Subscriber
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/subscribers/unsubscribe",
             "action": "unsubscribe-subscriber",
@@ -118,10 +119,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitSubscriberDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitUnsubscribeRequestDataType::Fields),
-        });
+        };
 
         # Bulk Create Subscribers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/subscribers/bulk-create",
             "action": "bulk-create-subscribers",
@@ -134,10 +135,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new HashDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitBulkCreateSubscribersRequestDataType::Fields),
-        });
+        };
 
         # List Subscribers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/subscribers",
             "action": "list-subscribers",
@@ -223,10 +224,10 @@ module KitDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Subscriber
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/subscribers",
             "action": "get-subscriber",
@@ -244,12 +245,12 @@ module KitDataProvider {
                     "ref_data": "subscribers",
                 },
             },
-        });
+        };
 
         # ========== TAG ACTIONS ==========
 
         # Create a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/tags/create",
             "action": "create-tag",
@@ -262,10 +263,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitTagDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitCreateTagRequestDataType::Fields),
-        });
+        };
 
         # Update a Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/tags/update",
             "action": "update-tag",
@@ -278,10 +279,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitTagDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitUpdateTagRequestDataType::Fields),
-        });
+        };
 
         # Tag a Subscriber
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/tags/tag-subscriber",
             "action": "tag-subscriber",
@@ -294,10 +295,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitSubscriberDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitTagSubscriberRequestDataType::Fields),
-        });
+        };
 
         # Untag a Subscriber
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/tags/untag-subscriber",
             "action": "untag-subscriber",
@@ -310,10 +311,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new HashDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitUntagSubscriberRequestDataType::Fields),
-        });
+        };
 
         # Bulk Tag Subscribers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/tags/bulk-tag",
             "action": "bulk-tag-subscribers",
@@ -326,10 +327,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new HashDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitBulkTagSubscribersRequestDataType::Fields),
-        });
+        };
 
         # List Tags
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/tags",
             "action": "list-tags",
@@ -357,10 +358,10 @@ module KitDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # List Tag Subscribers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/tags/tag-subscribers",
             "action": "list-tag-subscribers",
@@ -392,12 +393,12 @@ module KitDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== CUSTOM FIELD ACTIONS ==========
 
         # Create a Custom Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/custom-fields/create",
             "action": "create-custom-field",
@@ -410,10 +411,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitCustomFieldDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitCreateCustomFieldRequestDataType::Fields),
-        });
+        };
 
         # Update a Custom Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/custom-fields/update",
             "action": "update-custom-field",
@@ -426,10 +427,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitCustomFieldDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitUpdateCustomFieldRequestDataType::Fields),
-        });
+        };
 
         # Delete a Custom Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/custom-fields/delete",
             "action": "delete-custom-field",
@@ -442,10 +443,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new HashDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitDeleteCustomFieldRequestDataType::Fields),
-        });
+        };
 
         # List Custom Fields
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/custom-fields",
             "action": "list-custom-fields",
@@ -462,12 +463,12 @@ module KitDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # ========== BROADCAST ACTIONS ==========
 
         # Create a Broadcast
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/broadcasts/create",
             "action": "create-broadcast",
@@ -480,10 +481,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitBroadcastDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitCreateBroadcastRequestDataType::Fields),
-        });
+        };
 
         # Update a Broadcast
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/broadcasts/update",
             "action": "update-broadcast",
@@ -496,10 +497,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitBroadcastDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitUpdateBroadcastRequestDataType::Fields),
-        });
+        };
 
         # Delete a Broadcast
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/broadcasts/delete",
             "action": "delete-broadcast",
@@ -512,10 +513,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new HashDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitDeleteBroadcastRequestDataType::Fields),
-        });
+        };
 
         # Get Broadcast Stats
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/broadcasts/stats",
             "action": "get-broadcast-stats",
@@ -529,10 +530,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitBroadcastStatsDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitGetBroadcastStatsRequestDataType::Fields),
-        });
+        };
 
         # List Broadcasts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/broadcasts",
             "action": "list-broadcasts",
@@ -556,10 +557,10 @@ module KitDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Broadcast
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/broadcasts",
             "action": "get-broadcast",
@@ -577,12 +578,12 @@ module KitDataProvider {
                     "ref_data": "broadcasts",
                 },
             },
-        });
+        };
 
         # ========== FORM ACTIONS ==========
 
         # Add Subscriber to Form
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/forms/add-subscriber",
             "action": "add-subscriber-to-form",
@@ -595,10 +596,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitSubscriberDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitAddSubscriberToFormRequestDataType::Fields),
-        });
+        };
 
         # List Forms
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/forms",
             "action": "list-forms",
@@ -633,10 +634,10 @@ module KitDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Form Subscribers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/forms/form-subscribers",
             "action": "list-form-subscribers",
@@ -668,12 +669,12 @@ module KitDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== SEQUENCE ACTIONS ==========
 
         # Add Subscriber to Sequence
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/sequences/add-subscriber",
             "action": "add-subscriber-to-sequence",
@@ -686,10 +687,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitSubscriberDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitAddSubscriberToSequenceRequestDataType::Fields),
-        });
+        };
 
         # List Sequences
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/sequences",
             "action": "list-sequences",
@@ -713,10 +714,10 @@ module KitDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # List Sequence Subscribers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/sequences/sequence-subscribers",
             "action": "list-sequence-subscribers",
@@ -748,12 +749,12 @@ module KitDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # ========== PURCHASE ACTIONS ==========
 
         # Create a Purchase
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/purchases/create",
             "action": "create-purchase",
@@ -766,10 +767,10 @@ module KitDataProvider {
             "get_output_type": AbstractDataProviderType sub () { return new KitPurchaseDataType(); },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 KitCreatePurchaseRequestDataType::Fields),
-        });
+        };
 
         # List Purchases
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/purchases",
             "action": "list-purchases",
@@ -793,10 +794,10 @@ module KitDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Purchase
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/purchases",
             "action": "get-purchase",
@@ -814,12 +815,12 @@ module KitDataProvider {
                     "ref_data": "purchases",
                 },
             },
-        });
+        };
 
         # ========== EVENT ACTIONS ==========
 
         # Subscriber Activate
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/events/subscriber-activate",
             "action": "subscriber-activate",
@@ -829,10 +830,10 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber is activated in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_ACTIVATE,
-        });
+        };
 
         # Subscriber Unsubscribe
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/events/subscriber-unsubscribe",
             "action": "subscriber-unsubscribe",
@@ -842,10 +843,10 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber unsubscribes in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_UNSUBSCRIBE,
-        });
+        };
 
         # Subscriber Bounce
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/events/subscriber-bounce",
             "action": "subscriber-bounce",
@@ -855,10 +856,10 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber's email bounces in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_BOUNCE,
-        });
+        };
 
         # Subscriber Complain
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/events/subscriber-complain",
             "action": "subscriber-complain",
@@ -868,10 +869,10 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber marks an email as spam in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_SUBSCRIBER_COMPLAIN,
-        });
+        };
 
         # Form Subscribe
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/events/form-subscribe",
             "action": "form-subscribe",
@@ -881,10 +882,10 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber signs up through a form in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_FORM_SUBSCRIBE,
-        });
+        };
 
         # Course Subscribe
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": KitDataProvider::AppName,
             "path": "/events/course-subscribe",
             "action": "course-subscribe",
@@ -894,7 +895,8 @@ module KitDataProvider {
             "desc": "Triggers when a subscriber enrolls in a course in Kit",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_COURSE_SUBSCRIBE,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

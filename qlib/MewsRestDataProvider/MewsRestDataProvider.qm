@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) ConnectionProvider
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) MewsRestClient
 %requires SwaggerDataProvider
@@ -73,7 +73,8 @@ module MewsRestDataProvider {
 
         # Register stable, illustrative UTC date ranges. Examples are not runtime defaults.
         # register all supported actions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": MewsRestDataProvider::AppName,
             "path": "/tables/orderitems",
             "action": "get-order-items",
@@ -253,9 +254,9 @@ module MewsRestDataProvider {
                     "loc": "options",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MewsRestDataProvider::AppName,
             "path": "/tables/payments",
             "action": "get-payments",
@@ -412,9 +413,9 @@ module MewsRestDataProvider {
                     "loc": "options",
                 },
             },
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": MewsRestDataProvider::AppName,
             "path": "/tables/customers",
             "action": "get-customers",
@@ -480,7 +481,8 @@ module MewsRestDataProvider {
                     "loc": "where",
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

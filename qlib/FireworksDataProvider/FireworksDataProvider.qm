@@ -105,7 +105,8 @@ module FireworksDataProvider {
                 DataProviderActionCatalog::registerActions(batch);
             }
 
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            list<hash<DataProviderActionInfo>> batch = ();
+            push batch, <DataProviderActionInfo>{
                 "app": FireworksDataProvider::AppName,
                 "path": "/create-embeddings",
                 "action": "create-embeddings",
@@ -125,8 +126,8 @@ module FireworksDataProvider {
                     FireworksEmbeddingRequestDataType::Fields - ("input", "model")
                 ),
                 "output_type": FireworksEmbeddingDataProvider::ResponseType,
-            });
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            };
+            push batch, <DataProviderActionInfo>{
                 "app": FireworksDataProvider::AppName, "path": "/rerank", "action": "rerank", "display_name": "Rerank documents",
                 "short_desc": "Rank documents by relevance to a search query",
                 "desc": "Improve search results by scoring candidate documents against a query. "
@@ -141,7 +142,8 @@ module FireworksDataProvider {
                     + DataProviderActionCatalog::getActionOptionFromFields(
                         FireworksRerankRequestDataType::Fields - ("query", "documents", "model", "top_n")),
                 "output_type": FireworksRerankResponseType,
-            });
+            };
+            DataProviderActionCatalog::registerActions(batch);
         });
     };
 }

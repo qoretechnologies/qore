@@ -160,9 +160,10 @@ if (!exists_function(\"dbg_read_stacks_at_frame\")) {
 }
 Counter started(1);
 Queue stop();
+# read before the thread exists: a call of the thread is counted before its frame shows
+int before = call_function(\"dbg_function_reference_native_calls\");
 int tid = background caller(stop, started);
 started.waitForZero();
-int before = call_function(\"dbg_function_reference_native_calls\");
 hash<auto> res = call_function(\"dbg_read_stacks_at_frame\", (\"<anonymous closure>\",), (), 20000);
 int native_calls = call_function(\"dbg_function_reference_native_calls\") - before;
 stop.push(True);

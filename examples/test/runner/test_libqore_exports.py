@@ -711,6 +711,29 @@ class BuildLibraryLookupTest(unittest.TestCase):
             self.assertIn("QORE_TEST_BUILD_DIR", reason)
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "checks ELF symbol visibility")
+class AotDotTargetTest(unittest.TestCase):
+    def test_no_hidden_imports(self):
+        # GCC 16 at -O3 can devirtualize the signature formatter and introduce a reference to a hidden
+        # libqore function even when the Debug executable links (qore#9687). Only generated headers are needed.
+        build = os.environ.get("QORE_TEST_BUILD_DIR")
+        dirs = [build] if build else [os.path.join(ROOT, d) for d in DEFAULT_BUILD_DIRS]
+        build = next((d for d in dirs if os.path.isfile(os.path.join(d, "include/qore/intern/unix-config.h"))), None)
+        if not build:
+            self.skipTest("no configured Qore build")
+        if not shutil.which("c++") or not shutil.which("readelf"):
+            self.skipTest("c++ and readelf are required")
+        with tempfile.TemporaryDirectory() as tmp:
+            obj = os.path.join(tmp, "aot_dot_target.o")
+            subprocess.run(["c++", "-std=c++20", "-O3", "-DNDEBUG", "-fno-strict-aliasing",
+                            "-DHAVE_UNIX_CONFIG_H", "-D_QORE_LIB_INTERN", "-I" + build,
+                            "-I" + os.path.join(build, "include"), "-I" + os.path.join(ROOT, "include"),
+                            "-c", os.path.join(ROOT, "examples/test/ir/aot_dot_target.cpp"), "-o", obj], check=True)
+            # nm -u lists the imports but does not show their visibility.
+            symbols = subprocess.check_output(["readelf", "-Ws", obj], text=True, env=dict(os.environ, LC_ALL="C"))
+            self.assertEqual([], [line for line in symbols.splitlines() if re.search(r"\bHIDDEN\s+UND\b", line)])
+
+
 class LibqoreExportsTest(unittest.TestCase):
     """the libqore of the build exports no debug hook that the allowlist does not list"""
 

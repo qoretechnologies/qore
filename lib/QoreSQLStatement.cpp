@@ -644,6 +644,7 @@ static int stmt_mutation_pre(qore_ds_private* dsp, int stmt_class, B begin, Exce
             dsp->dispatchMutationTxBegin(xsink);
         }
     }
+    qore_thread_clear_failed_commit(dsp->identity);
     return 0;
 }
 
@@ -876,6 +877,9 @@ int QoreSQLStatement::commit(ExceptionSink* xsink) {
       return -1;
 
    int rc = closeIntern(xsink);
+   if (qore_ds_private::get(*priv->ds)->checkRepeatedCommit(xsink)) {
+      return -1;
+   }
    rc = qore_ds_private::get(*priv->ds)->commitIntern(xsink);
    //printd(5, "QoreSQLStatement::commit() this: %p ds: %p rc: %d\n", this, priv->ds, rc);
    return rc;

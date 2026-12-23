@@ -1626,7 +1626,7 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
                 }
 
                 # Small delay to allow API to fully process the created sales order
-                sleep(500ms);
+                usleep(500ms);
 
                 # Test get sales order and verify created fields
                 AbstractDataProvider getSalesOrderProvider = prov.getChildProvider("get-sales-order");
@@ -1732,7 +1732,7 @@ public class ZohoInventoryDataProviderTest inherits QUnit::Test {
                 }
 
                 # Small delay to allow API to fully process the created invoice
-                sleep(500ms);
+                usleep(500ms);
 
                 # Test get invoice and verify created fields
                 AbstractDataProvider getInvoiceProvider = prov.getChildProvider("get-invoice");

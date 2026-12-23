@@ -972,7 +972,7 @@ static bool qore_ir_opens_implicit_context(const QoreIRInstruction& inst) {
     }
 }
 
-// documented in QoreIRAnalysis.h
+// documented in QoreIRAnalysis.h; the result is always complete
 void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>& open) {
     open.clear();
@@ -1000,7 +1000,6 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
     const QoreIRBasicBlock* entry = func.blocks.front().get();
     entry_state.emplace(entry, State());
     work.push_back(entry);
-    size_t count = 0;
     while (!work.empty()) {
         const QoreIRBasicBlock* block = work.back();
         work.pop_back();
@@ -1014,10 +1013,6 @@ void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         QoreIRDebugFlowCursor flow_cursor;
         for (const auto& inst_ptr : block->instructions) {
             const QoreIRInstruction* inst = inst_ptr.get();
-            if (!(++count % 100) && qore_check_cancel(nullptr, "IR open implicit context analysis")) {
-                open.clear();
-                return;
-            }
             flow_cursor.visit(inst, [&](QoreIRBasicBlock* target) {
                 enqueue(target);
             });
@@ -2797,11 +2792,11 @@ static bool qore_ir_visit_exception_targets(const QoreIRBasicBlock& block, const
 }
 
 QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
-        bool include_exception_edges, const QoreIRCodeBlocks* code) {
+        bool include_exception_edges, const QoreIRCodeBlocks* code, bool may_cancel) {
     blocks.reserve(code ? code->size() : func.blocks.size());
     size_t check_count = 0;
     auto add_block = [&](QoreIRBasicBlock* block) {
-        if (qore_ir_analysis_cancelled(check_count, "IR control-flow analysis")) {
+        if (may_cancel && qore_ir_analysis_cancelled(check_count, "IR control-flow analysis")) {
             cancelled = true;
             return false;
         }
@@ -2829,7 +2824,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
     predecessors.resize(blocks.size());
     std::vector<std::vector<size_t>> exception_successors(blocks.size());
     for (size_t block_id = 0; block_id < blocks.size(); ++block_id) {
-        if (qore_ir_analysis_cancelled(check_count, "IR control-flow analysis")) {
+        if (may_cancel && qore_ir_analysis_cancelled(check_count, "IR control-flow analysis")) {
             cancelled = true;
             return;
         }
@@ -2884,7 +2879,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
                 predecessors[it->second].push_back(block_id);
             }
         };
-        if (!qore_ir_visit_exception_targets(*block, add_exception_successor, &check_count,
+        if (!qore_ir_visit_exception_targets(*block, add_exception_successor, may_cancel ? &check_count : nullptr,
                 "IR exceptional control-flow analysis")) {
             cancelled = true;
             return;
@@ -2896,7 +2891,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
         std::vector<size_t> worklist{0};
         reachable[0] = 1;
         while (!worklist.empty()) {
-            if (qore_ir_analysis_cancelled(check_count, "IR reachability analysis")) {
+            if (may_cancel && qore_ir_analysis_cancelled(check_count, "IR reachability analysis")) {
                 cancelled = true;
                 return;
             }
@@ -2927,7 +2922,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
             }
         }
         while (!worklist.empty()) {
-            if (qore_ir_analysis_cancelled(check_count, "IR exceptional reachability analysis")) {
+            if (may_cancel && qore_ir_analysis_cancelled(check_count, "IR exceptional reachability analysis")) {
                 cancelled = true;
                 return;
             }
@@ -2986,7 +2981,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
         dfs_parent.push_back(0);
         stack.push_back({0, 1, 0, 0});
         while (!stack.empty()) {
-            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+            if (may_cancel && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                 cancelled = true;
                 return;
             }
@@ -3054,7 +3049,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
         };
 
         for (size_t w = num_nodes; w >= 2; --w) {
-            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+            if (may_cancel && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                 cancelled = true;
                 return;
             }
@@ -3073,7 +3068,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
             size_t pred_count = 0;
             for (size_t pred : predecessors[b]) {
                 if (++pred_count % 256 == 0
-                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                        && may_cancel && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                     cancelled = true;
                     return;
                 }
@@ -3081,7 +3076,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
             }
             for (size_t pred : exception_predecessors[b]) {
                 if (++pred_count % 256 == 0
-                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                        && may_cancel && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                     cancelled = true;
                     return;
                 }
@@ -3095,7 +3090,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
         std::vector<size_t> idom_dfs(num_nodes + 1, 0);
         idom_dfs[1] = 1;
         for (size_t w = 2; w <= num_nodes; ++w) {
-            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+            if (may_cancel && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                 cancelled = true;
                 return;
             }
@@ -3103,7 +3098,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
             size_t steps = 0;
             while (d > semi[w]) {
                 if (++steps % 256 == 0
-                        && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+                        && may_cancel && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                     cancelled = true;
                     return;
                 }
@@ -3127,7 +3122,7 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
         dom_tin[0] = ++timer;
         dom_stack.emplace_back(0, 0);
         while (!dom_stack.empty()) {
-            if (qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
+            if (may_cancel && qore_ir_analysis_cancelled(check_count, "IR dominator analysis")) {
                 cancelled = true;
                 return;
             }
@@ -3211,7 +3206,8 @@ QoreIRControlFlowGraph::QoreIRControlFlowGraph(const QoreIRFunction& func,
 }
 
 bool QoreIRControlFlowGraph::dominates(size_t dominator, size_t block) const {
-    return dominator < blocks.size() && block < blocks.size() && reachable[block]
+    // the tables of a graph whose construction was cancelled may not have been made: nothing is proven (#9819)
+    return !cancelled && dominator < blocks.size() && block < blocks.size() && reachable[block]
         && dom_tin[dominator] != 0
         && dom_tin[dominator] <= dom_tin[block]
         && dom_tout[block] <= dom_tout[dominator];
@@ -11893,6 +11889,10 @@ static QoreIRValueRepresentation qore_ir_conditional_native_representation(
     flow-insensitive parse-time value facts. Only callers that also track closure-variable stores
     (and therefore kill closure variables at reference-passing calls) may enable this.
 
+    @param cancelled set to true if the proof was cancelled: the result (false) then says nothing about the value.
+    A dataflow must stop then: taken as the result of a transfer in its fixed-point loop, a wrong answer to one proof
+    can go round a loop of the function for ever, so that no pass is ever without a change (#9819)
+
     @tparam KnownLocals a set of locals with count(const LocalVar*): a hash set, or the bitset of
     qore_ir_refine_local_value_facts() (QoreIRKnownLocalBits) */
 template <typename KnownLocals>
@@ -11900,13 +11900,15 @@ static bool qore_ir_value_is_proven_assigned(
         const QoreIRFunction& func, QoreIRValue value,
         const std::unordered_map<uint32_t, const QoreIRInstruction*>& definitions,
         const KnownLocals* known_locals,
-        std::unordered_set<uint32_t>& visiting, size_t& check_count,
+        std::unordered_set<uint32_t>& visiting, size_t& check_count, bool& cancelled,
         bool track_closure_locals = false) {
+    if (cancelled || qore_ir_analysis_cancelled(check_count, "IR local assigned-value proof")) {
+        cancelled = true;
+        return false;
+    }
     // the proof recurses through the definitions of the operands; when the stack reserve is reached, the value is
     // not proven, which is the conservative answer
     if (!value.isValid()
-            || qore_ir_analysis_cancelled(check_count,
-                "IR local assigned-value proof")
             || qore_ir_walk_stack_reserve_reached()
             || !visiting.insert(value.id).second) {
         return false;
@@ -11939,7 +11941,7 @@ static bool qore_ir_value_is_proven_assigned(
             for (QoreIRValue operand : inst->operands) {
                 if (!qore_ir_value_is_proven_assigned(func, operand,
                         definitions, known_locals, visiting, check_count,
-                        track_closure_locals)) {
+                        cancelled, track_closure_locals)) {
                     return finish(false);
                 }
             }
@@ -12116,9 +12118,14 @@ static bool qore_ir_local_value_facts_dataflow(const QoreIRFunction& func, const
                 && (!value_facts || !QoreTypeInfo::hasType(value_facts->type_info)
                     || QoreTypeInfo::parseReturns(value_facts->type_info, NT_NULL) != QTI_NOT_EQUAL);
             QoreIRKnownLocalBits known_bits{local_index, known};
-            if (!may_store_nothing && qore_ir_value_is_proven_assigned(func,
-                    store->operands[0], definitions, &known_bits, visiting,
-                    check_count)) {
+            bool proof_cancelled = false;
+            bool proven = !may_store_nothing && qore_ir_value_is_proven_assigned(func,
+                store->operands[0], definitions, &known_bits, visiting,
+                check_count, proof_cancelled);
+            if (proof_cancelled) {
+                return false;
+            }
+            if (proven) {
                 set_bit(known, bit);
             } else {
                 known[bit / word_bits] &= ~(Word(1) << (bit % word_bits));
@@ -12574,9 +12581,14 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                 return true;
             }
             std::unordered_set<uint32_t> visiting;
-            if (qore_ir_value_is_proven_assigned(func,
-                    store->operands[0], definitions, &known, visiting,
-                    check_count, true)) {
+            bool proof_cancelled = false;
+            bool proven = qore_ir_value_is_proven_assigned(func,
+                store->operands[0], definitions, &known, visiting,
+                check_count, proof_cancelled, true);
+            if (proof_cancelled) {
+                return false;
+            }
+            if (proven) {
                 known.insert(store->local);
             } else {
                 known.erase(store->local);
@@ -12772,8 +12784,10 @@ bool qore_ir_values_proven_assigned_at(const QoreIRFunction& func,
                     return false;
                 }
                 std::unordered_set<uint32_t> visiting;
+                // not proven when cancelled
+                bool proof_cancelled = false;
                 if (!qore_ir_value_is_proven_assigned(func, value,
-                        definitions, &known, visiting, check_count, true)) {
+                        definitions, &known, visiting, check_count, proof_cancelled, true)) {
                     return false;
                 }
             }
@@ -22572,8 +22586,9 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
             }
         }
         // with the exception edges and the paths of the debugger's flow requests: a block that another path enters
-        // is not dominated
-        cfg = std::make_unique<QoreIRControlFlowGraph>(*this, true);
+        // is not dominated; made to the end also in a cancelled thread, as the other steps of the pass are: it decides
+        // when the values are released in every later call of the function too (#9819)
+        cfg = std::make_unique<QoreIRControlFlowGraph>(*this, true, nullptr, false);
     };
     // true if block a dominates block b
     auto blockDominates = [&](const QoreIRBasicBlock* a, const QoreIRBasicBlock* b) -> bool {

@@ -28,7 +28,13 @@ public:
     explicit SequencePreTokenizer(std::vector<std::unique_ptr<AbstractPreTokenizer>>&& pretokenizers);
 
     //! Constructor from config hash
-    SequencePreTokenizer(const QoreHashNode* config, ExceptionSink* xsink);
+    /** @param config the Qore hash with pre-tokenizers list
+        @param xsink exception sink
+        @param path the location of the configuration in tokenizer.json, for error messages
+        @param depth the number of \c Sequence components around this one
+    */
+    SequencePreTokenizer(const QoreHashNode* config, ExceptionSink* xsink,
+        const std::string& path, unsigned depth);
 
     std::vector<PreToken> pretokenize(const std::string& input) const override;
 

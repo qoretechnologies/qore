@@ -92,6 +92,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <functional>
 #include <type_traits>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -2921,7 +2922,9 @@ bool QoreSandboxManager::isEnforcementLevelFixed() const {
 
 void QoreSandboxManager::setMaxThreads(int count) {
     max_threads = count;
-    // a raised limit frees slots for the thread pools waiting for one
+    // a raised limit lets the starts of threads that wait for the OS threads of the sandbox to be joined go on
+    qore_sandbox_manager_ops::wakeOsThreadWaitersImpl();
+    // and frees slots for the thread pools waiting for one
     qore_sandbox_manager_ops(this).notifyThreadSlotReleased();
 }
 
@@ -3184,8 +3187,22 @@ int qore_sandbox_manager_ops::acquireThreadSlotImpl(QoreSandboxManager* b, Excep
     return rc;
 }
 
+//! Raises the exception for a thread that a sandbox at its thread limit cannot start; returns -1
+static int raise_thread_limit(int max, ExceptionSink* xsink) {
+    xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d reached", max);
+    return -1;
+}
+
 int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, ExceptionSink* xsink, bool& released) {
     if (const auto* managers = QoreSandboxComposition::members(b)) {
+        // no slot is taken while a member has none free: slots that are taken and released again wake the pools that
+        // wait for them, and two pools that wait for the same members would wake each other without end (qore#9437)
+        for (auto* manager : *managers) {
+            int max = manager->max_threads.load();
+            if (max > 0 && manager->active_threads.load() >= max) {
+                return raise_thread_limit(max, xsink);
+            }
+        }
         size_t acquired = 0;
         for (auto* manager : *managers) {
             if ((!(acquired % 100) && qore_check_cancel(xsink, "sandbox thread reservation"))
@@ -3204,14 +3221,186 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
     while (true) {
         int max = b->max_threads.load();
         if (max > 0 && count >= max) {
-            xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: sandbox thread limit of %d "
-                "reached", max);
-            return -1;
+            return raise_thread_limit(max, xsink);
         }
         if (b->active_threads.compare_exchange_weak(count, count + 1)) {
             return 0;
         }
     }
+}
+
+//------------------------------------------------------------------------------
+// OS threads of a sandbox (qore#9437)
+//------------------------------------------------------------------------------
+
+//! The counts of the OS threads that sandboxes started and that have not been joined yet
+/** The counts are in this table and not in QoreSandboxManager, whose layout is part of the public headers.  One lock
+    covers the counts of every sandbox, so that the limits of all the members of a composition are checked and charged
+    as one step (a charge that does not fit changes nothing, and nothing has to be rolled back), and a release and
+    the threads waiting for it cannot miss each other.  A manager has an entry only while it has threads counted.
+    Never destroyed: code run at exit can use it (qore#8458).
+*/
+struct QoreOsThreadTable {
+    std::mutex lck;
+    std::condition_variable cond;
+    std::unordered_map<const QoreSandboxManager*, int> counts;
+    //! the number of starts waiting in chargeOsThreadImpl(), so that a test can tell that a start is waiting
+    int waiters = 0;
+#ifdef DEBUG
+    //! the entry that the charges get next (one per member) whose allocation fails, counted from 1; 0 for none (see
+    //! dbgFailOsThreadEntryImpl())
+    int dbg_entry_failure = 0;
+#endif
+};
+static QoreNeverDestroyed<QoreOsThreadTable> os_thread_table_storage;
+static QoreOsThreadTable& os_thread_table = os_thread_table_storage.value;
+
+//! Calls \a f for each manager that a charge of \a b counts against: the members of a composition, else \a b
+/** \a b is never null (the OS threads are counted only for a manager that governs the thread): the null test of
+    members(const QoreSandboxManager*) would give the compiler a path calling \a f with a null manager after inlining
+    (-Wstringop-overflow in a gcc release build, as in releaseThreadSlotQuietImpl(), #7757)
+*/
+template <typename F>
+static void os_thread_for_each(QoreSandboxManager* b, F f) {
+    assert(b);
+    if (const auto* managers = QoreSandboxComposition::members(*b)) {
+        for (auto* manager : *managers) {
+            f(manager);
+        }
+    } else {
+        f(b);
+    }
+}
+
+bool qore_sandbox_manager_ops::canChargeOsThreadLocked(QoreSandboxManager* b) {
+    const QoreOsThreadTable& t = os_thread_table;
+    bool fits = true;
+    os_thread_for_each(b, [&](QoreSandboxManager* m) {
+        int max = m->max_threads.load();
+        if (max > 0) {
+            auto i = t.counts.find(m);
+            if (i != t.counts.end() && i->second >= max) {
+                fits = false;
+            }
+        }
+    });
+    return fits;
+}
+
+bool qore_sandbox_manager_ops::canChargeOsThreadImpl(QoreSandboxManager* b) {
+    std::lock_guard<std::mutex> lck(os_thread_table.lck);
+    return canChargeOsThreadLocked(b);
+}
+
+bool qore_sandbox_manager_ops::tryChargeOsThreadLocked(QoreSandboxManager* b) {
+    if (!canChargeOsThreadLocked(b)) {
+        return false;
+    }
+    QoreOsThreadTable& t = os_thread_table;
+    try {
+        // create the entries first: the counts change only when every member has its entry
+        os_thread_for_each(b, [&](QoreSandboxManager* m) {
+#ifdef DEBUG
+            if (t.dbg_entry_failure && !--t.dbg_entry_failure) {
+                throw std::bad_alloc();
+            }
+#endif
+            t.counts.try_emplace(m, 0);
+        });
+    } catch (...) {
+        os_thread_for_each(b, [&](QoreSandboxManager* m) {
+            auto i = t.counts.find(m);
+            if (i != t.counts.end() && !i->second) {
+                t.counts.erase(i);
+            }
+        });
+        throw;
+    }
+    os_thread_for_each(b, [&](QoreSandboxManager* m) {
+        ++t.counts.find(m)->second;
+    });
+    return true;
+}
+
+bool qore_sandbox_manager_ops::tryChargeOsThreadImpl(QoreSandboxManager* b) {
+    std::lock_guard<std::mutex> lck(os_thread_table.lck);
+    return tryChargeOsThreadLocked(b);
+}
+
+int qore_sandbox_manager_ops::chargeOsThreadImpl(QoreSandboxManager* b, ExceptionSink* xsink) {
+    QoreOsThreadTable& t = os_thread_table;
+    std::unique_lock<std::mutex> l(t.lck);
+    // the threads that fill the limit and are not running (acquireThreadSlot() has counted the new thread, so fewer
+    // than the limit are) have ended and are joined by a reaper, which wakes this wait; the wait does not poll
+    while (!tryChargeOsThreadLocked(b)) {
+        // registered under the lock: waitOsThreadWaitersImpl() sees this wait before it can end
+        ++t.waiters;
+        t.cond.notify_all();
+        int rc = qore_cond_wait_cancellable(t.cond, l, nullptr, xsink, "sandbox thread start");
+        --t.waiters;
+        if (rc == QORE_COND_RESULT_INTERRUPTED) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+void qore_sandbox_manager_ops::wakeOsThreadWaitersImpl() {
+    QoreOsThreadTable& t = os_thread_table;
+    // the waiting threads check the limit under the lock: one that saw the old limit is waiting when this wakes it
+    std::lock_guard<std::mutex> lck(t.lck);
+    t.cond.notify_all();
+}
+
+void qore_sandbox_manager_ops::releaseOsThreadImpl(QoreSandboxManager* b) {
+    assert(b);
+    QoreOsThreadTable& t = os_thread_table;
+    {
+        std::lock_guard<std::mutex> lck(t.lck);
+        os_thread_for_each(b, [&](QoreSandboxManager* m) {
+            auto i = t.counts.find(m);
+            assert(i != t.counts.end() && i->second > 0);
+            if (i != t.counts.end() && !--i->second) {
+                t.counts.erase(i);
+            }
+        });
+        // waiting threads check the counts under the lock, so one that saw the count before the release is waiting
+        // when this wakes it
+        t.cond.notify_all();
+    }
+    qore_sandbox_manager_ops(b).notifyThreadSlotReleased();
+}
+
+#ifdef DEBUG
+void qore_sandbox_manager_ops::dbgFailOsThreadEntryImpl(int n) {
+    std::lock_guard<std::mutex> lck(os_thread_table.lck);
+    os_thread_table.dbg_entry_failure = n;
+}
+#endif
+
+int qore_sandbox_manager_ops::getOsThreadCountImpl(QoreSandboxManager* b) {
+    std::lock_guard<std::mutex> lck(os_thread_table.lck);
+    auto i = os_thread_table.counts.find(b);
+    return i == os_thread_table.counts.end() ? 0 : i->second;
+}
+
+bool qore_sandbox_manager_ops::waitOsThreadWaitersImpl(int count, int64_t timeout_ms) {
+    QoreOsThreadTable& t = os_thread_table;
+    std::unique_lock<std::mutex> l(t.lck);
+    // a start that begins to wait notifies under the lock, so the wait sees every start that waits
+    return t.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&]() { return t.waiters >= count; });
+}
+
+int qore_sandbox_manager_ops::waitOsThreadCountImpl(QoreSandboxManager* b, int max_count, int64_t timeout_ms) {
+    QoreOsThreadTable& t = os_thread_table;
+    std::unique_lock<std::mutex> l(t.lck);
+    auto count = [&]() {
+        auto i = t.counts.find(b);
+        return i == t.counts.end() ? 0 : i->second;
+    };
+    // a release notifies under the lock, so the wait sees every release
+    t.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&]() { return count() <= max_count; });
+    return count();
 }
 
 //------------------------------------------------------------------------------
@@ -3236,51 +3425,94 @@ static std::multimap<QoreSandboxManager*, ThreadPool*>& slot_waiters = slot_wait
 */
 static std::atomic<int> slot_waiter_count{0};
 
-void ThreadPool::registerSlotWaiter(ThreadPool* tp) {
-    assert(tp->sbx);
-    std::lock_guard<std::mutex> lck(slot_waiters_lock);
-    slot_waiters.emplace(tp->sbx, tp);
-    slot_waiter_count.fetch_add(1, std::memory_order_seq_cst);
+//! Returns the number of managers that a slot of \a sm is taken of: the members of a composition, or \a sm itself
+static size_t slot_manager_count(const QoreSandboxManager& sm) {
+    const auto* managers = QoreSandboxComposition::members(sm);
+    return managers ? managers->size() : 1;
 }
 
-void ThreadPool::unregisterSlotWaiter(ThreadPool* tp) {
-    std::lock_guard<std::mutex> lck(slot_waiters_lock);
-    auto range = slot_waiters.equal_range(tp->sbx);
-    for (auto i = range.first; i != range.second; ++i) {
-        if (i->second == tp) {
-            slot_waiters.erase(i);
-            slot_waiter_count.fetch_sub(1, std::memory_order_seq_cst);
-            return;
-        }
+//! Returns one of the managers that a slot of \a sm is taken of
+static QoreSandboxManager* slot_manager(QoreSandboxManager& sm, size_t i) {
+    const auto* managers = QoreSandboxComposition::members(sm);
+    return managers ? (*managers)[i] : &sm;
+}
+
+void ThreadPool::registerSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm) {
+    assert(sm);
+    // the entries, allocated before any is added, so that a failed allocation registers nothing
+    std::multimap<QoreSandboxManager*, ThreadPool*> entries;
+    const size_t count = slot_manager_count(*sm);
+    for (size_t i = 0; i < count; ++i) {
+        entries.emplace(slot_manager(*sm, i), tp);
     }
-    assert(false);
+    std::lock_guard<std::mutex> lck(slot_waiters_lock);
+    slot_waiters.merge(entries);
+    slot_waiter_count.fetch_add((int)count, std::memory_order_seq_cst);
 }
 
-void ThreadPool::notifySlotReleased(QoreSandboxManager* sm, const AbstractPrivateData* except) {
+void ThreadPool::unregisterSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm) {
+    assert(sm);
+    const size_t count = slot_manager_count(*sm);
+    std::lock_guard<std::mutex> lck(slot_waiters_lock);
+    for (size_t n = 0; n < count; ++n) {
+        auto range = slot_waiters.equal_range(slot_manager(*sm, n));
+        auto i = std::find_if(range.first, range.second, [tp](const auto& entry) { return entry.second == tp; });
+        assert(i != range.second);
+        slot_waiters.erase(i);
+    }
+    slot_waiter_count.fetch_sub((int)count, std::memory_order_seq_cst);
+}
+
+//! Wakes the pools registered for \a sm, or for any manager if it is nullptr, apart from \a except, each one once
+/** The pools are taken one at a time, in the order of their addresses, so that no memory is allocated: a release
+    notifies also from a worker thread that ends and from the pool's thread, where an allocation failure could not be
+    handled (qore#9437).  A pool that registers or unregisters meanwhile does not make another one be passed over.
+*/
+void ThreadPool::notifyWaiters(QoreSandboxManager* sm, const AbstractPrivateData* except) {
     if (!slot_waiter_count.load(std::memory_order_seq_cst)) {
         return;
     }
-    // the waiting pools, referenced so that they stay valid after the registry lock is released
-    std::vector<ThreadPool*> pools;
-    {
-        std::lock_guard<std::mutex> lck(slot_waiters_lock);
-        auto range = slot_waiters.equal_range(sm);
-        for (auto i = range.first; i != range.second; ++i) {
-            // a pool being destroyed (no references left) cannot use a slot; never revive it
-            if (static_cast<const AbstractPrivateData*>(i->second) != except && i->second->optRef()) {
-                pools.push_back(i->second);
+    const std::less<ThreadPool*> before;
+    ThreadPool* last = nullptr;
+    while (true) {
+        ThreadPool* next = nullptr;
+        {
+            std::lock_guard<std::mutex> lck(slot_waiters_lock);
+            auto i = sm ? slot_waiters.lower_bound(sm) : slot_waiters.begin();
+            const auto e = sm ? slot_waiters.upper_bound(sm) : slot_waiters.end();
+            for (; i != e; ++i) {
+                if (static_cast<const AbstractPrivateData*>(i->second) != except
+                    && (!last || before(last, i->second)) && (!next || before(i->second, next))) {
+                    next = i->second;
+                }
+            }
+            if (!next) {
+                return;
+            }
+            last = next;
+            // referenced so that it stays valid after the registry lock is released; a pool being destroyed (no
+            // references left) cannot use a slot and is never revived
+            if (!next->optRef()) {
+                continue;
             }
         }
-    }
-    ExceptionSink xsink;
-    for (ThreadPool* tp : pools) {
         {
-            AutoLocker al(tp->m);
-            tp->slot_notified = true;
-            tp->cond.signal();
+            AutoLocker al(next->m);
+            next->slot_notified = true;
+            next->cond.signal();
         }
-        tp->deref(&xsink);
+        // without an exception sink, which would allocate memory: the destructor of a pool raises no exception
+        next->deref(nullptr);
     }
+}
+
+void ThreadPool::notifySlotReleased(QoreSandboxManager* sm, const AbstractPrivateData* except) {
+    assert(sm);
+    notifyWaiters(sm, except);
+}
+
+void ThreadPool::notifyAllSlotWaiters(const AbstractPrivateData* except) {
+    notifyWaiters(nullptr, except);
 }
 
 void qore_sandbox_manager_ops::releaseThreadSlotImpl(QoreSandboxManager* b) {
@@ -3289,12 +3521,11 @@ void qore_sandbox_manager_ops::releaseThreadSlotImpl(QoreSandboxManager* b) {
 }
 
 void qore_sandbox_manager_ops::notifyThreadSlotReleasedImpl(QoreSandboxManager* b, const AbstractPrivateData* except) {
-    // a thread pool waiting for a slot of this manager, or of a member of this composition, can start a worker now
-    ThreadPool::notifySlotReleased(b, except);
-    if (const auto* managers = QoreSandboxComposition::members(b)) {
-        for (auto* manager : *managers) {
-            ThreadPool::notifySlotReleased(manager, except);
-        }
+    // a thread pool waiting for a slot of this manager, or of a member of this composition, can start a worker now; the
+    // pools are registered for the members of a composition (ThreadPool::registerSlotWaiter())
+    const size_t count = slot_manager_count(*b);
+    for (size_t i = 0; i < count; ++i) {
+        ThreadPool::notifySlotReleased(slot_manager(*b, i), except);
     }
 }
 
@@ -6860,11 +7091,14 @@ private:
         // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
         // for every caller, governed or ungoverned (qore#6948)
         std::vector<const AbstractPrivateData*> visited_pd;
-        // governed code attached code to the object by name when it was not registered: no registration accepts it,
-        // also one that did not mark it yet, and also as an opaque handle of a sandboxed Program, which a governed
-        // parse into it can have made it after the attach (qore#9569)
-        if (!pdl.data.empty() && qore_object_private::get(*obj)->hasGovernedAttachByName()) {
-            return failGovernedAttach(obj);
+        // governed code attached code to the object by name when it was not registered, or is attaching code to it
+        // now: no registration accepts it, also one that did not mark it yet, and also as an opaque handle of a
+        // sandboxed Program, which a governed parse into it can have made it (qore#9569)
+        if (!pdl.data.empty()) {
+            std::string attach_desc;
+            if (qore_registered_store_governed_attach(obj, &attach_desc)) {
+                return failGovernedAttach(obj, attach_desc.empty() ? nullptr : &attach_desc);
+            }
         }
         for (const auto& i : pdl.data) {
             q_private_data_values_t visitor = nullptr;
@@ -7034,12 +7268,12 @@ private:
 
     //! code that a sandbox governs attached code to the object by name when it was not registered: no registration
     //! accepts it (qore#9569; see qore_object_mark_governed_attach())
-    bool failGovernedAttach(const QoreObject* obj) {
+    bool failGovernedAttach(const QoreObject* obj, const std::string* cause_now = nullptr) {
         if (desc) {
             *desc = "an object of class '";
             *desc += obj->getClassName();
             *desc += "' that code that a sandbox governs attached code to (";
-            std::string cause = qore_object_governed_attach_desc(obj);
+            std::string cause = cause_now ? *cause_now : qore_object_governed_attach_desc(obj);
             *desc += cause.empty() ? std::string("the cause was not kept") : cause;
             *desc += "), which no registration accepts";
         }
@@ -7676,10 +7910,6 @@ public:
     void waitBlocked() noexcept override {
         if (blocked_obj) {
             qore_object_private::get(*blocked_obj)->waitForUnlocked();
-            // and for the store of another thread that pinned it before the walk could mark it (qore#6948, qore#9569);
-            // a store that does not end, or one that the thread cannot wait for, fails the walk when it marks the
-            // object again
-            qore_registered_store_wait_unpinned(blocked_obj);
             ExceptionSink xs;
             blocked_obj->deref(&xs);
             blocked_obj = nullptr;
@@ -7724,6 +7954,12 @@ public:
             pd->deref(xsink);
         }
         keep_pd.clear();
+        for (auto& i : pin_values) {
+            for (QoreValue& v : i.second) {
+                v.discard(xsink);
+            }
+        }
+        pin_values.clear();
         if (blocked_obj) {
             blocked_obj->deref(xsink);
             blocked_obj = nullptr;
@@ -7740,6 +7976,9 @@ private:
     std::vector<QoreValue> keep;
     //! the private data read with \a locked, referenced until the walk is released
     std::vector<AbstractPrivateData*> keep_pd;
+    //! the values that stores of builtin methods of other threads recorded on the pins of the objects marked, which
+    //! they store in them, referenced: read as contents of the object when it is read (qore#9569)
+    std::unordered_map<const QoreObject*, std::vector<QoreValue>> pin_values;
     //! the objects read, whose pending bit is cleared once the whole graph is marked (they are referenced in keep)
     std::vector<qore_object_private*> read_objs;
     std::unordered_set<const void*> visited;
@@ -8195,12 +8434,11 @@ private:
     //! marks an object, with the pending bit, and queues it to be read; nothing for an object that is registered and
     //! done, a constant of the whole process, or the object whose lock the thread holds (\a locked: the change of
     //! its member is what the walk is made for; its other contents are read by the walk that marks it done)
-    /** The object is marked only once no builtin method of another thread is storing a value in it that it did not
-        check (qore_registered_store_mark(); qore#9569)
+    /** The object is marked with the values that the builtin methods of other threads that pin it are storing in it
+        recorded, which are read with its contents (qore_registered_store_mark(); qore#9569): the walk waits for no
+        store
 
-        @return 0 if marked (or nothing to mark), -1 if the walk cannot finish (see setFailure()), 1 if a store of
-        another thread pins the object while the thread holds a lock (no_wait; blocked_obj): the containers and call
-        references that the walk of the value visited are visited again when it is walked again
+        @return 0 if marked (or nothing to mark), -1 if the walk cannot finish (see setFailure())
     */
     int markObject(const QoreObject* cobj) {
         if (!cobj) {
@@ -8234,10 +8472,13 @@ private:
         // depend on whether its lock is free now: the walk waits for a lock of another thread when it may wait, and
         // fails as busy otherwise, as for any lock that it cannot wait for
         if (!checked) {
-            // not one that code that a sandbox governs attached code to by name when it was not registered: a governed
-            // parse into it after the attach can have made it a handle (qore#9569)
-            if (opriv->hasGovernedAttachByName()) [[unlikely]] {
-                setGovernedAttachFailure(obj);
+            // not one that code that a sandbox governs attached code to by name when it was not registered, nor one
+            // that it is attaching code to now; tested under the lock of the entry of the pin table, as the pins are
+            // when the object is marked, and before the wait below, so that no walk waits for such a change
+            // (qore#9569)
+            std::string attach_desc;
+            if (qore_registered_store_governed_attach(obj, &attach_desc)) [[unlikely]] {
+                setGovernedAttachFailure(obj, attach_desc.empty() ? nullptr : &attach_desc);
                 return -1;
             }
             // with no lock held, the walk waits for the lock of another thread, however often it is taken (qore#6948)
@@ -8247,6 +8488,12 @@ private:
                 return -1;
             }
             if (handle) {
+                // again for a handle, as such a change can have started while the walk waited for the lock; one of
+                // another object is tested when it is marked (qore#9569)
+                if (qore_registered_store_governed_attach(obj, &attach_desc)) [[unlikely]] {
+                    setGovernedAttachFailure(obj, attach_desc.empty() ? nullptr : &attach_desc);
+                    return -1;
+                }
                 // kept referenced with the visited nodes, as below
                 keep.push_back(QoreValue());
                 obj->ref();
@@ -8268,47 +8515,67 @@ private:
         // hook of a test, nor for a checked walk, which reads the contents of a queue too, nor for a Program: a
         // builtin method can attach code to it by name (QoreRegisteredAttach), which the read of the object refuses if
         // code that a sandbox governs made it (qore#9569)
+        // the values that stores of other threads recorded on their pins (filled before the object is marked)
+        std::vector<QoreValue> recorded;
         struct MarkArg {
             bool shortcut;
+            const std::vector<QoreValue>& recorded;
             bool done = false;
         } arg{!checked && !obj->getClass()->getClass(CID_PROGRAM)
 #ifdef DEBUG
             && !qore_dbg_registration_contents_hook
 #endif
-        };
+            , recorded};
         // the entries first, so that a failed allocation leaves nothing marked and no reference behind: the queue
         // entry if the object is to be read, the entry of the visited nodes if it is done at once
         objects.push_back(nullptr);
         if (arg.shortcut) {
             keep.reserve(keep.size() + 1);
         }
-        // marked only once no store of another thread that did not check its values pins it, with the lock of the
-        // entry of the pin table held, so that every store that does not see the mark has ended and the read below
-        // sees its values (qore#6948, qore#9569)
-        int rc = qore_registered_store_mark(obj, no_wait, true, [] (qore_object_private* opriv, void* a) {
+        // marked with the lock of the entry of the pin table held, which a store takes to test the mark and to record
+        // its values: a store that records its values after this sees the mark and checks them, and the values that
+        // the stores of other threads recorded before are read with the contents of the object (qore#6948,
+        // qore#9569)
+        std::string attach_desc;
+        int rc = qore_registered_store_mark(obj, true, [] (qore_object_private* opriv, void* a) {
             MarkArg& arg = *static_cast<MarkArg*>(a);
-            if (arg.shortcut && opriv->markRegisteredIfNothingToRead(private_data_needs_read)) {
+            // an object that a store is storing values in is read
+            if (arg.shortcut && arg.recorded.empty()
+                    && opriv->markRegisteredIfNothingToRead(private_data_needs_read)) {
                 arg.done = true;
                 return;
             }
             opriv->setRegisteredContentsPending();
-        }, &arg);
+        }, &arg, &recorded, &attach_desc);
         if (rc) {
             objects.pop_back();
-            if (rc > 0) {
-                // another thread's store, and the walk waits for nothing here (see run()): the object is marked when
-                // the value is walked again, once the caller has waited for the store with no lock held
-                visited.erase(obj);
-                blocked_obj = obj;
-                obj->ref();
-                return 1;
-            }
             if (rc == -4) {
-                setGovernedAttachFailure(obj);
+                setGovernedAttachFailure(obj, attach_desc.empty() ? nullptr : &attach_desc);
+            } else if (rc == -5) {
+                setFailure(QRMR_OUT_OF_MEMORY, obj);
             } else {
                 setFailure(QRMR_STORE_PENDING, obj);
             }
             return -1;
+        }
+        if (!recorded.empty()) {
+            // the object is queued to be read (not done at once): the values are read with its contents
+            assert(!arg.done);
+            try {
+                std::vector<QoreValue>& pv = pin_values[obj];
+                pv.insert(pv.end(), recorded.begin(), recorded.end());
+            } catch (...) {
+                ExceptionSink xs;
+                for (QoreValue& v : recorded) {
+                    v.discard(&xs);
+                }
+                xs.clear();
+                // the queue entry is set below, so that the object, which is marked, is released with the walk
+                obj->ref();
+                objects.back() = obj;
+                setFailure(QRMR_OUT_OF_MEMORY, obj);
+                return -1;
+            }
         }
         if (arg.done) {
             objects.pop_back();
@@ -8329,12 +8596,13 @@ private:
         return 0;
     }
 
-    //! records that code that a sandbox governs attached code to \a obj by name when it was not registered (qore#9569)
-    void setGovernedAttachFailure(const QoreObject* obj) {
+    //! records that code that a sandbox governs attached code to \a obj by name when it was not registered, or is
+    //! attaching it now (\a desc: the description of that change; qore#9569)
+    void setGovernedAttachFailure(const QoreObject* obj, const std::string* desc = nullptr) {
         setFailure(QRMR_GOVERNED_ATTACH, obj);
         if (fail.reason == QRMR_GOVERNED_ATTACH) {
             try {
-                fail.cause = qore_object_governed_attach_desc(obj);
+                fail.cause = desc ? *desc : qore_object_governed_attach_desc(obj);
             } catch (...) {
             }
         }
@@ -8838,6 +9106,23 @@ private:
             setFailure(rc == QRMV_SELF_LOCKED ? QRMR_SELF_LOCKED : QRMR_OUT_OF_MEMORY, obj);
             return -1;
         }
+        // the values that stores of other threads recorded on their pins when the walk marked the object, which they
+        // store in it: read as its contents, as they may not be stored yet (qore#9569); the walk keeps its references
+        // until the object has been read, as it is read again if the walk of its contents stops for a lock
+        auto pin_i = pin_values.empty() ? pin_values.end() : pin_values.find(obj);
+        bool has_pin_values = pin_i != pin_values.end();
+        if (has_pin_values) {
+            try {
+                values.reserve(values.size() + pin_i->second.size());
+            } catch (...) {
+                setFailure(QRMR_OUT_OF_MEMORY, obj);
+                return -1;
+            }
+            // released with the values read
+            for (const QoreValue& v : pin_i->second) {
+                values.push_back(v.refSelf());
+            }
+        }
         std::vector<const AbstractPrivateData*> visited_pd;
         for (const auto& i : pd) {
             q_private_data_values_t visitor = nullptr;
@@ -8923,6 +9208,15 @@ private:
                 return 1;
             }
             return -1;
+        }
+        // found again: the walk of the contents can have added entries, which a rehash invalidates the iterator for
+        if (has_pin_values) {
+            pin_i = pin_values.find(obj);
+            assert(pin_i != pin_values.end());
+            for (QoreValue& v : pin_i->second) {
+                releaseReadNoThrow(v);
+            }
+            pin_values.erase(pin_i);
         }
         read_objs.push_back(opriv);
         return 0;
@@ -9165,36 +9459,38 @@ void qore_registered_mark_pending(qore_object_private* opriv, void*) {
     }
 }
 
-//! marks \a o as qore_registered_mark_pending() does once no store of another thread pins it; returns 0 if marked,
-//! else a code of qore_registration_raise(), with \a desc set
-int qore_registered_object_mark_pending(QoreObject* o, bool no_wait, std::string* desc) {
-    // marked once no store of another thread that did not check its values pins it, so that the next check reads
-    // them (qore#6948, qore#9569); an object that code that a sandbox governs attached code to is refused by that
-    // check
-    int rc = qore_registered_store_mark(o, no_wait, false, qore_registered_mark_pending, nullptr);
+//! marks \a o as qore_registered_mark_pending() does; returns 0 if marked, else a code of qore_registration_raise(),
+//! with \a desc set
+int qore_registered_object_mark_pending(QoreObject* o, std::string* desc) {
+    // marked under the lock of the entry of the pin table, so that a store that records its values after this sees the
+    // mark and checks them; the values that stores of other threads recorded before, and the changes that governed
+    // code is attaching to the object by name, are seen by the walk that the marks are followed by, which reads the
+    // object again (qore#6948, qore#9569)
+    int rc = qore_registered_store_mark(o, false, qore_registered_mark_pending, nullptr);
     if (!rc) [[likely]] {
         return 0;
     }
     if (desc) {
         *desc = "an object of class '";
         *desc += o->getClassName();
-        *desc += "' in which a builtin method is storing a value that it did not check, as the object was not "
-            "registered then (busy: the store runs the code that made this change, did not end in time, or cannot be "
-            "waited for; the change can be made again once it has ended)";
+        *desc += rc == -5
+            ? "' that could not be marked (out of memory)"
+            : "' in which a builtin method is storing a value that it did not check, as the object was not registered "
+                "then (busy: the store runs the code that made this change; the change can be made again once it has "
+                "ended)";
     }
-    // a publication waits for no store: busy (7); refused (3) otherwise, as the store did not end
-    return rc > 0 ? 7 : 3;
+    return 3;
 }
 }
 
-int QoreRegisteredObjectList::markPending(bool no_wait, std::string* desc) {
+int QoreRegisteredObjectList::markPending(std::string* desc) {
     // a captured variable is registered from now on: a write that the second walk does not see is checked, as the
     // write of a member of a pending object is (qore#7937)
     for (const ClosureVarValue* c : cells) {
         c->setRegistered();
     }
     for (QoreObject* o : objects) {
-        if (int rc = qore_registered_object_mark_pending(o, no_wait, desc)) {
+        if (int rc = qore_registered_object_mark_pending(o, desc)) {
             return rc;
         }
     }
@@ -9793,13 +10089,12 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
         case QRMR_STORE_PENDING:
             return "busy: a builtin method is storing a value in an object of class '" + fail.class_name + "' that it "
                 "did not check, as the object was not registered then: a method of this thread, whose store runs the "
-                "code that made this change, a method of another thread that did not end its store in time, or one "
-                "that this thread waits for while it makes a store of its own; the change can be made again once that "
-                "store has ended";
+                "code that made this change; the change can be made again once that store has ended";
         case QRMR_GOVERNED_ATTACH:
             return "it holds an object of class '" + fail.class_name + "' that code that a sandbox governs attached "
-                "code to (an import, a module load or a parse into it) when it was not registered, which no "
-                "registration accepts, as the registry would then hold that code: " + (fail.cause.empty()
+                "code to (an import, a module load or a parse into it), or is attaching code to or removing code from "
+                "now, when it was not registered, which no registration accepts, as the registry would then hold that "
+                "code: " + (fail.cause.empty()
                 ? std::string("the cause was not kept") : fail.cause);
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
@@ -10632,7 +10927,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
         // so the second walk is final.  Only the objects that the second walk read and accepted are then done; the
         // others, and all of them if the second walk refuses the registration, stay pending (fails closed): governed
         // code cannot attach a pending object elsewhere, and the next walk that reaches one reads it (qore#7882)
-        rc = walked.markPending((bool)pub, &desc);
+        rc = walked.markPending(&desc);
         if (rc) {
             // fails closed: the objects marked stay pending
             walked.release(xsink);
@@ -10686,7 +10981,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
                         added.objects.push_back(nullptr);
                         o->ref();
                         added.objects.back() = o;
-                        rc = qore_registered_object_mark_pending(o, (bool)pub, &desc);
+                        rc = qore_registered_object_mark_pending(o, &desc);
                         if (rc) {
                             break;
                         }

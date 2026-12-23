@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ChargebeeRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -86,7 +86,8 @@ module ChargebeeDataProvider {
         # ========== CUSTOMER ACTIONS ==========
 
         # Find Customers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/customers",
             "action": "find-customers",
@@ -131,10 +132,10 @@ module ChargebeeDataProvider {
                     "type": AbstractDataProviderTypeMap."*string",
                 },
             },
-        });
+        };
 
         # Get Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/customers",
             "action": "get-customer",
@@ -152,10 +153,10 @@ module ChargebeeDataProvider {
                     "ref_data": "customers",
                 },
             },
-        });
+        };
 
         # Create Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/create-customer",
             "action": "create-customer",
@@ -186,10 +187,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCustomerDataType(); },
-        });
+        };
 
         # Update Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/update-customer",
             "action": "update-customer",
@@ -222,10 +223,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCustomerDataType(); },
-        });
+        };
 
         # Delete Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/delete-customer",
             "action": "delete-customer",
@@ -245,12 +246,12 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCustomerDataType(); },
-        });
+        };
 
         # ========== SUBSCRIPTION ACTIONS ==========
 
         # Find Subscriptions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/subscriptions",
             "action": "find-subscriptions",
@@ -290,10 +291,10 @@ module ChargebeeDataProvider {
                     "ref_data": "customers",
                 },
             },
-        });
+        };
 
         # Get Subscription
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/subscriptions",
             "action": "get-subscription",
@@ -311,10 +312,10 @@ module ChargebeeDataProvider {
                     "ref_data": "subscriptions",
                 },
             },
-        });
+        };
 
         # Create Subscription
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/create-subscription",
             "action": "create-subscription",
@@ -334,10 +335,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeSubscriptionDataType(); },
-        });
+        };
 
         # Update Subscription
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/update-subscription",
             "action": "update-subscription",
@@ -358,10 +359,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeSubscriptionDataType(); },
-        });
+        };
 
         # Delete Subscription
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/delete-subscription",
             "action": "delete-subscription",
@@ -381,12 +382,12 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeSubscriptionDataType(); },
-        });
+        };
 
         # ========== INVOICE ACTIONS ==========
 
         # Find Invoices
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/invoices",
             "action": "find-invoices",
@@ -416,10 +417,10 @@ module ChargebeeDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/invoices",
             "action": "get-invoice",
@@ -437,10 +438,10 @@ module ChargebeeDataProvider {
                     "ref_data": "invoices",
                 },
             },
-        });
+        };
 
         # Create Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/create-invoice",
             "action": "create-invoice",
@@ -460,10 +461,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeInvoiceDataType(); },
-        });
+        };
 
         # Update Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/update-invoice",
             "action": "update-invoice",
@@ -483,10 +484,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeInvoiceDataType(); },
-        });
+        };
 
         # Delete Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/delete-invoice",
             "action": "delete-invoice",
@@ -506,10 +507,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeInvoiceDataType(); },
-        });
+        };
 
         # Collect Invoice Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/collect-invoice-payment",
             "action": "collect-invoice-payment",
@@ -535,10 +536,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeInvoiceDataType(); },
-        });
+        };
 
         # Record Invoice Payment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/record-invoice-payment",
             "action": "record-invoice-payment",
@@ -564,10 +565,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeInvoiceDataType(); },
-        });
+        };
 
         # Refund Invoice
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/refund-invoice",
             "action": "refund-invoice",
@@ -593,10 +594,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeInvoiceDataType(); },
-        });
+        };
 
         # Get Invoice Link
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/get-invoice-link",
             "action": "get-invoice-link",
@@ -616,12 +617,12 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeGetInvoiceLinkResponseDataType(); },
-        });
+        };
 
         # ========== COUPON ACTIONS ==========
 
         # Find Coupons
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/coupons",
             "action": "find-coupons",
@@ -665,10 +666,10 @@ module ChargebeeDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get Coupon
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/coupons",
             "action": "get-coupon",
@@ -686,10 +687,10 @@ module ChargebeeDataProvider {
                     "ref_data": "coupons",
                 },
             },
-        });
+        };
 
         # Create Coupon
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/create-coupon",
             "action": "create-coupon",
@@ -736,10 +737,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCouponDataType(); },
-        });
+        };
 
         # Update Coupon
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/update-coupon",
             "action": "update-coupon",
@@ -765,10 +766,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCouponDataType(); },
-        });
+        };
 
         # Delete Coupon
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/delete-coupon",
             "action": "delete-coupon",
@@ -788,12 +789,12 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCouponDataType(); },
-        });
+        };
 
         # ========== PROMOTIONAL CREDIT ACTIONS ==========
 
         # Find Promotional Credits
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/promotional-credits",
             "action": "find-promotional-credits",
@@ -826,10 +827,10 @@ module ChargebeeDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get Promotional Credit
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/promotional-credits",
             "action": "get-promotional-credit",
@@ -846,10 +847,10 @@ module ChargebeeDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # Add Promotional Credit
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/add-promotional-credit",
             "action": "add-promotional-credit",
@@ -881,10 +882,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCustomerDataType(); },
-        });
+        };
 
         # Deduct Promotional Credit
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/deduct-promotional-credit",
             "action": "deduct-promotional-credit",
@@ -916,10 +917,10 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCustomerDataType(); },
-        });
+        };
 
         # Set Promotional Credit
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/set-promotional-credit",
             "action": "set-promotional-credit",
@@ -951,12 +952,12 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeCustomerDataType(); },
-        });
+        };
 
         # ========== TRANSACTION ACTIONS ==========
 
         # Get Transaction
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/get-transaction",
             "action": "get-transaction",
@@ -976,12 +977,12 @@ module ChargebeeDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeTransactionDataType(); },
-        });
+        };
 
         # ========== TRIGGER ACTIONS (EVENTS) ==========
 
         # Watch Customers Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/events/watch-customers",
             "action": EVENT_WATCH_CUSTOMERS,
@@ -993,10 +994,10 @@ module ChargebeeDataProvider {
             "action_val": EVENT_WATCH_CUSTOMERS,
             "data_provider_info": ChargebeeWatchCustomersEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeEventDataType(); },
-        });
+        };
 
         # Watch Events Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/events/watch-events",
             "action": EVENT_WATCH_EVENTS,
@@ -1008,10 +1009,10 @@ module ChargebeeDataProvider {
             "action_val": EVENT_WATCH_EVENTS,
             "data_provider_info": ChargebeeWatchEventsEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeEventDataType(); },
-        });
+        };
 
         # Watch Invoices Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/events/watch-invoices",
             "action": EVENT_WATCH_INVOICES,
@@ -1023,10 +1024,10 @@ module ChargebeeDataProvider {
             "action_val": EVENT_WATCH_INVOICES,
             "data_provider_info": ChargebeeWatchInvoicesEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeEventDataType(); },
-        });
+        };
 
         # Watch Subscriptions Event Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ChargebeeDataProvider::AppName,
             "path": "/events/watch-subscriptions",
             "action": EVENT_WATCH_SUBSCRIPTIONS,
@@ -1038,7 +1039,8 @@ module ChargebeeDataProvider {
             "action_val": EVENT_WATCH_SUBSCRIPTIONS,
             "data_provider_info": ChargebeeWatchSubscriptionsEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new ChargebeeEventDataType(); },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

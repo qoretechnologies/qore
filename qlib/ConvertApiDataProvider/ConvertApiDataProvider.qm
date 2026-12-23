@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) ConvertApiRestClient
 %requires json
 %requires Logger >= 1.5
@@ -83,7 +83,8 @@ module ConvertApiDataProvider {
         # ============================================================
 
         # convert-file
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/convert-file",
             "action": "convert-file",
@@ -129,10 +130,10 @@ module ConvertApiDataProvider {
             ),
             "output_type": ConvertApiConversionDataProviderBase::ResponseType,
             "groups": ("Conversion",),
-        });
+        };
 
         # get-converter-info
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/get-converter-info",
             "action": "get-converter-info",
@@ -149,14 +150,14 @@ module ConvertApiDataProvider {
                 ConvertApiGetConverterInfoRequestDataType::Fields),
             "output_type": ConvertApiGetConverterInfoDataProvider::ResponseType,
             "groups": ("Converters",),
-        });
+        };
 
         # ============================================================
         # Office Actions
         # ============================================================
 
         # convert-word-to-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/convert-word-to-pdf",
             "action": "convert-word-to-pdf",
@@ -175,10 +176,10 @@ module ConvertApiDataProvider {
             ),
             "output_type": ConvertApiConversionDataProviderBase::ResponseType,
             "groups": ("Office",),
-        });
+        };
 
         # convert-excel-to-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/convert-excel-to-pdf",
             "action": "convert-excel-to-pdf",
@@ -198,10 +199,10 @@ module ConvertApiDataProvider {
             ),
             "output_type": ConvertApiConversionDataProviderBase::ResponseType,
             "groups": ("Office",),
-        });
+        };
 
         # convert-powerpoint-to-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/convert-powerpoint-to-pdf",
             "action": "convert-powerpoint-to-pdf",
@@ -220,14 +221,14 @@ module ConvertApiDataProvider {
             ),
             "output_type": ConvertApiConversionDataProviderBase::ResponseType,
             "groups": ("Office",),
-        });
+        };
 
         # ============================================================
         # Web Actions
         # ============================================================
 
         # convert-html-to-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/convert-html-to-pdf",
             "action": "convert-html-to-pdf",
@@ -249,14 +250,14 @@ module ConvertApiDataProvider {
             ),
             "output_type": ConvertApiConversionDataProviderBase::ResponseType,
             "groups": ("Web",),
-        });
+        };
 
         # ============================================================
         # PDF Actions
         # ============================================================
 
         # convert-pdf-to-image
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/convert-pdf-to-image",
             "action": "convert-pdf-to-image",
@@ -286,10 +287,10 @@ module ConvertApiDataProvider {
             ),
             "output_type": ConvertApiConversionDataProviderBase::ResponseType,
             "groups": ("PDF",),
-        });
+        };
 
         # merge-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/merge-pdf",
             "action": "merge-pdf",
@@ -309,10 +310,10 @@ module ConvertApiDataProvider {
             ),
             "output_type": ConvertApiConversionDataProviderBase::ResponseType,
             "groups": ("PDF",),
-        });
+        };
 
         # compress-pdf
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": ConvertApiDataProvider::AppName,
             "path": "/compress-pdf",
             "action": "compress-pdf",
@@ -331,7 +332,8 @@ module ConvertApiDataProvider {
             ),
             "output_type": ConvertApiConversionDataProviderBase::ResponseType,
             "groups": ("PDF",),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

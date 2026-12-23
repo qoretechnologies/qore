@@ -138,12 +138,14 @@ struct QoreIRControlFlowGraph {
     //! @param include_exception_edges include instruction exception-handler edges in the graph
     //! @param code if not null, the graph is that of the code of the function, without the paths of the debugger's
     //! flow requests (QoreIRCodeBlocks): its block ids are those of the blocks of \a code
+    //! @param may_cancel if false, a cancellation of the thread does not stop the construction (\a cancelled is then
+    //! never set); for a caller that needs the graph for the function to be correct, not only for an optimization
     explicit QoreIRControlFlowGraph(const QoreIRFunction& func, bool include_exception_edges = false,
-        const QoreIRCodeBlocks* code = nullptr);
+        const QoreIRCodeBlocks* code = nullptr, bool may_cancel = true);
 
     //! @param dominator candidate dominator block ID
     //! @param block candidate dominated block ID
-    //! @return true if @p dominator dominates @p block
+    //! @return true if @p dominator dominates @p block; false for every block of a graph that was cancelled
     bool dominates(size_t dominator, size_t block) const;
 
     std::vector<QoreIRBasicBlock*> blocks;
@@ -545,6 +547,10 @@ DLLLOCAL void qore_ir_build_exception_release_groups(const QoreIRFunction& func,
     in the function (QoreIRInstruction::restore_on_exception_exit) are followed through the control flow, normal and exception edges;
     each recorded instruction has its contexts in \a open, outermost first. Frame exit restores them innermost
     first (qore#5670). A debugger dismissal restores the contexts opened since the statement began.
+
+    The result is complete in every case: the interpreter keeps it with the function, and the native lowering builds
+    the function's exception paths from it (qore#9786).  Each block is visited once; the time and the size of the
+    result are proportional to the number of instructions times the number of contexts open at them.
 */
 DLLLOCAL void qore_ir_find_open_implicit_contexts(const QoreIRFunction& func,
         std::unordered_map<const QoreIRInstruction*, std::vector<const QoreIRInstruction*>>& open);

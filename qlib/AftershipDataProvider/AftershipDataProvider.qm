@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) AftershipRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -71,7 +71,8 @@ module AftershipDataProvider {
         # --- Tracking Actions ---
 
         # create-tracking
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/create-tracking",
             "action": "create-tracking",
@@ -93,10 +94,10 @@ module AftershipDataProvider {
                 AftershipCreateTrackingRequestDataType::Fields - ("tracking_number", "slug")
             ),
             "output_type": AftershipCreateTrackingDataProvider::ResponseType,
-        });
+        };
 
         # get-tracking
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/get-tracking",
             "action": "get-tracking",
@@ -114,10 +115,10 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipGetTrackingDataProvider::ResponseType,
-        });
+        };
 
         # search-trackings
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/trackings",
             "action": "search-trackings",
@@ -234,10 +235,10 @@ module AftershipDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # update-tracking
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/update-tracking",
             "action": "update-tracking",
@@ -259,10 +260,10 @@ module AftershipDataProvider {
                 AftershipUpdateTrackingRequestDataType::Fields - ("id", "title", "note")
             ),
             "output_type": AftershipUpdateTrackingDataProvider::ResponseType,
-        });
+        };
 
         # delete-tracking
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/delete-tracking",
             "action": "delete-tracking",
@@ -278,10 +279,10 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipDeleteTrackingDataProvider::ResponseType,
-        });
+        };
 
         # retrack
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/retrack",
             "action": "retrack",
@@ -297,10 +298,10 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipRetrackDataProvider::ResponseType,
-        });
+        };
 
         # mark-as-completed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/mark-as-completed",
             "action": "mark-as-completed",
@@ -318,10 +319,10 @@ module AftershipDataProvider {
                 AftershipMarkCompletedRequestDataType::Fields - ("id", "reason")
             ),
             "output_type": AftershipMarkCompletedDataProvider::ResponseType,
-        });
+        };
 
         # get-last-checkpoint
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/get-last-checkpoint",
             "action": "get-last-checkpoint",
@@ -339,12 +340,12 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipGetLastCheckpointDataProvider::ResponseType,
-        });
+        };
 
         # --- Courier Actions ---
 
         # list-couriers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/couriers",
             "action": "list-couriers",
@@ -354,10 +355,10 @@ module AftershipDataProvider {
             "desc": "Retrieve a list of all couriers supported by Aftership",
             "action_code": DPAT_FIND,
             "groups": ("Couriers",),
-        });
+        };
 
         # detect-courier
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/detect-courier",
             "action": "detect-courier",
@@ -377,12 +378,12 @@ module AftershipDataProvider {
                 AftershipDetectCourierRequestDataType::Fields - "tracking_number"
             ),
             "output_type": AftershipDetectCourierDataProvider::ResponseType,
-        });
+        };
 
         # --- Returns Actions ---
 
         # search-returns
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/returns",
             "action": "search-returns",
@@ -472,10 +473,10 @@ module AftershipDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # create-return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/create-return",
             "action": "create-return",
@@ -491,10 +492,10 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipCreateReturnDataProvider::ResponseType,
-        });
+        };
 
         # get-return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/get-return",
             "action": "get-return",
@@ -512,10 +513,10 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipGetReturnDataProvider::ResponseType,
-        });
+        };
 
         # approve-return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/approve-return",
             "action": "approve-return",
@@ -531,10 +532,10 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipApproveReturnDataProvider::ResponseType,
-        });
+        };
 
         # reject-return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/reject-return",
             "action": "reject-return",
@@ -554,10 +555,10 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipRejectReturnDataProvider::ResponseType,
-        });
+        };
 
         # resolve-return
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/resolve-return",
             "action": "resolve-return",
@@ -573,10 +574,10 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipResolveReturnDataProvider::ResponseType,
-        });
+        };
 
         # add-return-shipment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/add-return-shipment",
             "action": "add-return-shipment",
@@ -597,12 +598,12 @@ module AftershipDataProvider {
                 }
             ),
             "output_type": AftershipAddReturnShipmentDataProvider::ResponseType,
-        });
+        };
 
         # --- Events ---
 
         # tracking-status-changed
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": AftershipDataProvider::AppName,
             "path": "/events/" + EVENT_TRACKING_STATUS_CHANGED,
             "action": EVENT_TRACKING_STATUS_CHANGED,
@@ -612,7 +613,8 @@ module AftershipDataProvider {
             "action_code": DPAT_EVENT,
             "action_val": EVENT_TRACKING_STATUS_CHANGED,
             "groups": ("Events",),
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

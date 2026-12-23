@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) CloseRestClient
 %requires Logger >= 1.5
 
@@ -76,7 +76,8 @@ module CloseDataProvider {
         # ========== LEAD ACTIONS ==========
 
         # Create a Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/leads/create",
             "action": "create-lead",
@@ -129,10 +130,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseLeadDataType(); },
-        });
+        };
 
         # Update a Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/leads/update",
             "action": "update-lead",
@@ -178,10 +179,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseLeadDataType(); },
-        });
+        };
 
         # Delete a Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/leads/delete",
             "action": "delete-lead",
@@ -202,10 +203,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return AbstractDataProviderType::get(AutoHashType);
             },
-        });
+        };
 
         # List Leads
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/leads",
             "action": "find-leads",
@@ -242,10 +243,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Lead
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/leads",
             "action": "get-lead",
@@ -263,12 +264,12 @@ module CloseDataProvider {
                     "ref_data": "leads",
                 },
             },
-        });
+        };
 
         # ========== CONTACT ACTIONS ==========
 
         # Create a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/contacts/create",
             "action": "create-contact",
@@ -320,10 +321,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseContactDataType(); },
-        });
+        };
 
         # Update a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/contacts/update",
             "action": "update-contact",
@@ -368,10 +369,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseContactDataType(); },
-        });
+        };
 
         # Delete a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/contacts/delete",
             "action": "delete-contact",
@@ -392,10 +393,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return AbstractDataProviderType::get(AutoHashType);
             },
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/contacts",
             "action": "find-contacts",
@@ -425,10 +426,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -446,12 +447,12 @@ module CloseDataProvider {
                     "ref_data": "contacts",
                 },
             },
-        });
+        };
 
         # ========== OPPORTUNITY ACTIONS ==========
 
         # Create an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/opportunities/create",
             "action": "create-opportunity",
@@ -552,10 +553,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new CloseOpportunityDataType();
             },
-        });
+        };
 
         # Update an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/opportunities/update",
             "action": "update-opportunity",
@@ -622,10 +623,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new CloseOpportunityDataType();
             },
-        });
+        };
 
         # Delete an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/opportunities/delete",
             "action": "delete-opportunity",
@@ -646,10 +647,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return AbstractDataProviderType::get(AutoHashType);
             },
-        });
+        };
 
         # List Opportunities
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/opportunities",
             "action": "find-opportunities",
@@ -719,10 +720,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get an Opportunity
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/opportunities",
             "action": "get-opportunity",
@@ -740,12 +741,12 @@ module CloseDataProvider {
                     "ref_data": "opportunities",
                 },
             },
-        });
+        };
 
         # ========== TASK ACTIONS ==========
 
         # Create a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/tasks/create",
             "action": "create-task",
@@ -803,10 +804,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseTaskDataType(); },
-        });
+        };
 
         # Update a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/tasks/update",
             "action": "update-task",
@@ -851,10 +852,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseTaskDataType(); },
-        });
+        };
 
         # Delete a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/tasks/delete",
             "action": "delete-task",
@@ -874,10 +875,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return AbstractDataProviderType::get(AutoHashType);
             },
-        });
+        };
 
         # List Tasks
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/tasks",
             "action": "find-tasks",
@@ -936,10 +937,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Task
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/tasks",
             "action": "get-task",
@@ -956,12 +957,12 @@ module CloseDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== CALL ACTIONS ==========
 
         # Create a Call
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/calls/create",
             "action": "create-call",
@@ -1062,10 +1063,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseCallDataType(); },
-        });
+        };
 
         # Update a Call
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/calls/update",
             "action": "update-call",
@@ -1097,10 +1098,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseCallDataType(); },
-        });
+        };
 
         # Delete a Call
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/calls/delete",
             "action": "delete-call",
@@ -1120,10 +1121,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return AbstractDataProviderType::get(AutoHashType);
             },
-        });
+        };
 
         # List Calls
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/calls",
             "action": "find-calls",
@@ -1160,10 +1161,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Call
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/calls",
             "action": "get-call",
@@ -1180,12 +1181,12 @@ module CloseDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== EMAIL ACTIONS ==========
 
         # Create an Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/emails/create",
             "action": "create-email",
@@ -1292,10 +1293,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseEmailDataType(); },
-        });
+        };
 
         # Delete an Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/emails/delete",
             "action": "delete-email",
@@ -1315,10 +1316,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return AbstractDataProviderType::get(AutoHashType);
             },
-        });
+        };
 
         # List Emails
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/emails",
             "action": "find-emails",
@@ -1355,10 +1356,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get an Email
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/emails",
             "action": "get-email",
@@ -1375,12 +1376,12 @@ module CloseDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== NOTE ACTIONS ==========
 
         # Create a Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/notes/create",
             "action": "create-note",
@@ -1425,10 +1426,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseNoteDataType(); },
-        });
+        };
 
         # Update a Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/notes/update",
             "action": "update-note",
@@ -1459,10 +1460,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseNoteDataType(); },
-        });
+        };
 
         # Delete a Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/notes/delete",
             "action": "delete-note",
@@ -1482,10 +1483,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return AbstractDataProviderType::get(AutoHashType);
             },
-        });
+        };
 
         # List Notes
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/notes",
             "action": "find-notes",
@@ -1522,10 +1523,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/notes",
             "action": "get-note",
@@ -1542,12 +1543,12 @@ module CloseDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== MEETING ACTIONS ==========
 
         # List Meetings
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/meetings",
             "action": "find-meetings",
@@ -1584,10 +1585,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get a Meeting
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/meetings",
             "action": "get-meeting",
@@ -1604,12 +1605,12 @@ module CloseDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== SMS ACTIONS ==========
 
         # Create an SMS
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/sms/create",
             "action": "create-sms",
@@ -1670,10 +1671,10 @@ module CloseDataProvider {
                 },
             },
             "get_output_type": AbstractDataProviderType sub () { return new CloseSmsDataType(); },
-        });
+        };
 
         # Delete an SMS
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/sms/delete",
             "action": "delete-sms",
@@ -1693,10 +1694,10 @@ module CloseDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return AbstractDataProviderType::get(AutoHashType);
             },
-        });
+        };
 
         # List SMS
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/sms",
             "action": "find-sms",
@@ -1733,10 +1734,10 @@ module CloseDataProvider {
                     "preselected": True,
                 },
             },
-        });
+        };
 
         # Get an SMS
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/sms",
             "action": "get-sms",
@@ -1753,12 +1754,12 @@ module CloseDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
         # Lead Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/lead-created",
             "action": "lead-created",
@@ -1778,10 +1779,10 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Lead Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/lead-updated",
             "action": "lead-updated",
@@ -1801,10 +1802,10 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Lead Deleted
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/lead-deleted",
             "action": "lead-deleted",
@@ -1824,10 +1825,10 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Contact Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/contact-created",
             "action": "contact-created",
@@ -1847,10 +1848,10 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Contact Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/contact-updated",
             "action": "contact-updated",
@@ -1870,10 +1871,10 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Contact Deleted
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/contact-deleted",
             "action": "contact-deleted",
@@ -1893,10 +1894,10 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Opportunity Created
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/opportunity-created",
             "action": "opportunity-created",
@@ -1916,10 +1917,10 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Opportunity Updated
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/opportunity-updated",
             "action": "opportunity-updated",
@@ -1939,10 +1940,10 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
 
         # Opportunity Deleted
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": CloseDataProvider::AppName,
             "path": "/events/opportunity-deleted",
             "action": "opportunity-deleted",
@@ -1962,7 +1963,8 @@ module CloseDataProvider {
                     "default_value": DefaultPollInterval,
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.7";
+    version = "3.8";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,6 +114,12 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_8 Util 3.8
+    - @ref Util::substitute_env_vars() "substitute_env_vars()" now raises an \c ENV-SUBSTITUTION-ERROR exception instead
+      of not ending or using all memory for variables that refer to each other in a cycle or grow without limit; a plain
+      \c $VAR reference is now replaced only as a whole name, so \c $A is no longer replaced inside \c $AB
+      (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
 
     @section util_3_7 Util 3.7
     - @ref Util::get_file_from_url() "get_file_from_url()" expands an unset file path variable to an empty string
@@ -3754,6 +3760,18 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
     - \c ${VAR} - braced variable reference (allows adjacent text without spaces)
     - <tt>\$(VAR)</tt> - parenthesized variable reference
 
+    References in the value of a variable are replaced as well.  An undefined variable is replaced with an empty string,
+    and \c $ has no escape syntax.  A plain reference is replaced only as a whole name: \c $A is not replaced in \c $AB.
+
+    The work of one call is limited, so that variables that refer to each other in a cycle, or whose values multiply,
+    give an exception:
+    - at most 4096 steps, where each step replaces one variable wherever it is referenced; a step counts once more for
+      each 64 KiB that the string has grown so far
+    - at most 4 MiB added to the string
+
+    @throw ENV-SUBSTITUTION-ERROR the replacement exceeded one of the limits above; the description names the limit and
+    the variables replaced last (in a cycle, the variables of the cycle), but not their values
+
     @par Example:
     @code{.py}
 string s = substitute_env_vars("$HOME/config");      # e.g., "/home/user/config"
@@ -3768,35 +3786,85 @@ string s = substitute_env_vars("$UNDEFINED");        # returns "" (undefined var
 public string sub substitute_env_vars(string str) {
     # a caller that could not read the environment itself gets no values from it (qore#6844)
     hash<auto> env = SandboxManager::callerMayReadExternalInfo() ? ENV : {};
+    return substitute_env_vars_intern(str, env);
+}
+
+#! The maximum number of steps in one substitute_env_vars() call; each step replaces one variable (qore#9667)
+const MaxEnvSubstSteps = 4096;
+
+#! A step counts once more for each time that the string has grown by this number of bytes
+/** Each step reads the whole string, so this bounds the time of the call, and not only the number of steps
+*/
+const EnvSubstStepSize = 64 * 1024;
+
+#! The maximum number of bytes that one substitute_env_vars() call can add to the string (qore#9667)
+const MaxEnvSubstGrowth = 4 * 1024 * 1024;
+
+#! Returns the description of the exception for a limit that substitute_env_vars() reached
+/** @param limit the limit
+    @param last the names in the references that were replaced last
+    @param env the variables
+
+    @return the description, which gives only the names of variables that exist: the text of another reference can come
+    from the value of a variable
+*/
+string sub env_subst_limit_error(string limit, list<string> last, hash<auto> env) {
+    hash<string, bool> names = map {$1: True}, last, env.hasKey($1);
+    return sprintf("the environment variable substitution exceeded the maximum of %s%s", limit,
+        names ? "; variables replaced last: " + (foldl $1 + ", " + $2, keys names) : "");
+}
+
+#! Replaces the environment variable references in a string
+/** Whether an expansion ends cannot be told from the references alone, as the text around a reference can make another
+    name of it, so a cycle is not looked for: it reaches one of the limits
+
+    @param str the string
+    @param env the variables
+
+    @return the string with all references replaced
+
+    @throw ENV-SUBSTITUTION-ERROR one of the limits was reached
+*/
+string sub substitute_env_vars_intern(string str, hash<auto> env) {
+    int size = str.size();
+    # the variables replaced in the last steps, for the error
+    list<string> last = ();
+    int steps = 0;
     while (True) {
-        *list<string> x = (str =~ x/(\$[A-Za-z][A-Za-z0-9_]*)/);
-        if (!x) {
-            x = (str =~ x/(\${[^{}]*})/);
-        }
-        if (!x) {
-            x = (str =~ x/(\$\([^\(\)]*\))/);
-        }
-        if (!x) {
+        # a plain reference is replaced only as a whole name: "$A" is not replaced in "$AB"
+        *string plain = (str =~ x/\$([A-Za-z][A-Za-z0-9_]*)/)[0];
+        *string match = exists plain
+            ? "$" + plain
+            : ((str =~ x/(\${[^{}]*})/) ?? (str =~ x/(\$\([^\(\)]*\))/))[0];
+        if (!exists match) {
             break;
         }
-
-        foreach string var in (x) {
-            string match = var;
-            # remove '$' character
-            splice var, 0, 1;
-            # For ${VAR} syntax, remove braces
-            if (var[0] == "{") {
-                var = var.substr(1, var.length() - 2);
-            }
-            # For $(VAR) syntax, remove parentheses
-            else if (var[0] == "(") {
-                var = var.substr(1, var.length() - 2);
-            }
-
-            # substitute environment variable
-            str = replace(str, match, env{var} ?? "");
+        string var = plain ?? match.substr(2, match.length() - 3);
+        push last, var;
+        if (last.size() > 16) {
+            shift last;
         }
+        steps += 1 + max(str.size() - size, 0) / EnvSubstStepSize;
+        if (steps > MaxEnvSubstSteps) {
+            throw "ENV-SUBSTITUTION-ERROR", env_subst_limit_error(sprintf("%d steps", MaxEnvSubstSteps), last, env);
+        }
+
+        string val = env{var} ?? "";
+        *string pattern = exists plain ? "\\$" + plain + "(?![A-Za-z0-9_])" : NOTHING;
+        if (val.size() > match.size()) {
+            # the size of the result is checked before the string is made
+            string rest = exists pattern ? regex_subst(str, pattern, "", RE_Global) : replace(str, match, "");
+            int count = (str.size() - rest.size()) / match.size();
+            if (str.size() + count * (val.size() - match.size()) - size > MaxEnvSubstGrowth) {
+                throw "ENV-SUBSTITUTION-ERROR", env_subst_limit_error(
+                    sprintf("%d bytes added to the string", MaxEnvSubstGrowth), last, env);
+            }
+        }
+        str = exists pattern
+            ? regex_subst(str, pattern, replace(replace(val, "\\", "\\\\"), "$", "\\$"), RE_Global)
+            : replace(str, match, val);
     }
+
     return str;
 }
 

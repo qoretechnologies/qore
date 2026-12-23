@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) DeepgramRestClient
 %requires RestClientIo
 
@@ -76,7 +76,8 @@ module DeepgramDataProvider {
             ),
         });
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": DeepgramDataProvider::AppName,
             "path": "/transcribe-file",
             "action": "transcribe-file",
@@ -107,9 +108,9 @@ module DeepgramDataProvider {
                 )
             ),
             "output_type": DeepgramTranscribeFileDataProvider::ResponseType,
-        });
+        };
 
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": DeepgramDataProvider::AppName,
             "path": "/synthesize-speech",
             "action": "synthesize-speech",
@@ -138,7 +139,8 @@ module DeepgramDataProvider {
                 )
             ),
             "output_type": DeepgramSynthesizeSpeechDataProvider::ResponseType,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

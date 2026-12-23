@@ -2109,12 +2109,11 @@ LValueHelper::~LValueHelper() {
         // write the value back to the storage the variable mirrors, after the object-count bookkeeping above and
         // with the lvalue locks released: the module stores the value with its own code, which can run anywhere
         if (!*vl.xsink) {
-            static_var_lvalue->setAccessorValue(static_var_lvalue_value, vl.xsink);
+            static_var_lvalue->static_var->setAccessorValue(static_var_lvalue->value.release(), vl.xsink);
         } else {
-            static_var_lvalue_value.discard(vl.xsink);
+            static_var_lvalue->value.release().discard(vl.xsink);
         }
         static_var_lvalue = nullptr;
-        static_var_lvalue_value = QoreValue();
     }
 
     // the Programs of the references that the lvalue was reached through are left now that it has been used, before
@@ -4381,7 +4380,6 @@ int LValueHelper::setMemberWriteGateLValue(QoreObject* object, const char* membe
     // a write of a member of another (registered) object is dropped: the path goes on to this object (qore#7882)
     dropRegisteredWrite(qore_object_private::get(*object));
     auto entry = std::make_unique<MemberLValue>(object, member, accessor_info, vl.xsink);
-    entry->after_static_var = static_var_lvalue;
     // Keep the receiver before unlocking the parent lvalue; a gate can call external or Qore code.
     releaseWeakWrite();
     vl.del();
@@ -4428,18 +4426,24 @@ int LValueHelper::setMemberWriteGateLValue(QoreObject* object, const char* membe
 }
 
 QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::setStaticVarAccessorLValue(QoreVarInfo& vi) {
-    // a store made again takes the value that its last round read (keepGateValues())
+    // A reference can lead from one static variable to another. Keep each read in path order, just like
+    // an instance member, so a retry can reuse it and the helper releases it after unlocking (qore#9684).
+    auto entry = std::make_unique<MemberLValue>(vi, vl.xsink);
+    QoreValue read;
     QoreBindRetry* retry = getBindRetry();
-    if (!retry || !retry->takeGateValue(nullptr, &vi, nullptr, nullptr, static_var_lvalue_value)) {
-        static_var_lvalue_value = vi.getAccessorValue(vl.xsink);
+    if (retry && retry->takeGateValue(nullptr, &vi, nullptr, nullptr, read)) {
+        entry->value = read;
+    } else {
+        entry->value = vi.getAccessorValue(vl.xsink);
     }
     if (*vl.xsink) {
         clearPtr();
         return -1;
     }
-    static_var_lvalue = &vi;
-    // this is the first binding of the lvalue: neither slot is set yet, so the value is set rather than replaced
-    setValue(static_var_lvalue_value, vi.getTypeInfo());
+    setValue(*entry->value, vi.getTypeInfo());
+    entry->prev = std::move(member_lvalue);
+    static_var_lvalue = entry.get();
+    member_lvalue = std::move(entry);
     return 0;
 }
 
@@ -7619,9 +7623,10 @@ int LValueHelper::deferBinds(QoreValue& n, QoreReferenceBindPairList& pairs) {
     // QoreBindRetry::again() binds the references and has the store made again.  -1 is returned with no exception:
     // every caller of assign() already stops at a non-zero return value without storing, so no intermediate code needs
     // a new result code, and the store site tells a store made again from a failure with its retry
-    // a store with the lock of the changes through weak references evaluates nothing of its path again (qore#9641)
+    // Keep accessor reads across a static variable as well: binding a reference can retry even a store
+    // through a strong reference (qore#9684).
     rollbackVivification();
-    if (holdsWeakWrite()) [[unlikely]] {
+    if (holdsWeakWrite() || static_var_lvalue) [[unlikely]] {
         keepGateValues();
     }
     dropWriteBack();
@@ -7658,39 +7663,18 @@ QORE_INTERN_COLD void LValueHelper::keepGateValues() {
     }
     // the values in the order in which the path read them; the first ones are those that the retry has already
     size_t kept = bind_retry->startGateValues(vl.xsink);
-    auto add = [this, &kept](QoreObject* o, const QoreVarInfo* var, const char* member, const QoreMemberInfo* info,
-            const QoreValue& value) {
-        if (kept) {
-            --kept;
-        } else {
-            bind_retry->addGateValue(o, var, member, info, value);
-        }
-    };
-    // a reference in the value of a member can lead to the static variable
-    const QoreVarInfo* var = static_var_lvalue;
-    for (size_t i = path.size(); i-- > 0;) {
-        MemberLValue& m = *path[i];
-        if (var && m.after_static_var) {
-            add(nullptr, var, nullptr, nullptr, static_var_lvalue_value);
-            var = nullptr;
-        }
-        add(*m.object, nullptr, m.member.c_str(), m.accessor_info, *m.value);
+    assert(kept <= path.size());
+    for (size_t i = path.size(); i > kept; --i) {
+        MemberLValue& m = *path[i - kept - 1];
+        bind_retry->addGateValue(*m.object, m.static_var, m.static_var ? nullptr : m.member.c_str(),
+            m.accessor_info, *m.value);
     }
-    if (var) {
-        add(nullptr, var, nullptr, nullptr, static_var_lvalue_value);
-    }
-    assert(!kept);
 }
 
 QORE_INTERN_COLD void LValueHelper::dropWriteBack() {
     member_lvalue_modified = false;
-    if (static_var_lvalue) {
-        // the value is released after the locks, and stays where the helper designates it until then; room for the save
-        // first (qore#8081)
-        reserveTemp();
-        saveTemp(static_var_lvalue_value);
-        static_var_lvalue = nullptr;
-    }
+    // The path still owns the values until the locks have been released.
+    static_var_lvalue = nullptr;
 }
 
 bool qore_container_store_may_bind(const QoreValue& container) {

@@ -78,13 +78,14 @@ public class SchemaForeignConstraintAlignment {
         reference the leading columns of an index
 
         @param fk the foreign constraint
-        @param table the name of the table
+        @param table the table
         @param columns the columns of a key or index of the table
 
         @return @ref True "True" if the foreign constraint references the columns of the table
     */
-    static bool references(AbstractForeignConstraint fk, string table, list<string> columns) {
-        if (fk.target.table != table && fk.target.table.lwr() != table.lwr()) {
+    static bool references(AbstractForeignConstraint fk, AbstractTable table, list<string> columns) {
+        # the names can differ only in their schemas (qore#9725)
+        if (!table.isForeignConstraintTarget(fk.target.table, NOTHING, True)) {
             return False;
         }
         list<string> target_columns = fk.target.columns.keys();
@@ -142,16 +143,16 @@ public class SchemaForeignConstraintAlignment {
         added again after every table is aligned; one that its template does not have, or has with another
         definition, was dropped by its alignment
 
-        @param table the name of the table whose key or index is dropped or recreated
+        @param table the table whose key or index is dropped or recreated
         @param columns the columns of the key or index
         @param opt the alignment options, with any SQL callbacks
 
         @return the SQL that drops the foreign constraints
     */
-    list<auto> getDropReferencingSql(string table, list<string> columns, *hash<auto> opt) {
+    list<auto> getDropReferencingSql(AbstractTable table, list<string> columns, *hash<auto> opt) {
         list<auto> l = ();
         foreach hash<auto> i in (live.pairIterator()) {
-            if (i.key == table) {
+            if (table.isForeignConstraintTarget(i.key)) {
                 continue;
             }
             AbstractTable child = i.value;
@@ -199,19 +200,19 @@ public class SchemaForeignConstraintAlignment {
     }
 
     #! defers adding a foreign constraint until the table that it references is aligned
-    /** @param table the name of the table of the foreign constraint
+    /** @param table the table of the foreign constraint
         @param sql_name the name of the table in SQL
         @param fk the foreign constraint
 
         @return @ref True "True" if the foreign constraint references another table of the schema that is not aligned
         yet, so that it is added after every table is aligned, @ref False "False" if it can be added now
     */
-    bool deferAdd(string table, string sql_name, AbstractForeignConstraint fk) {
+    bool deferAdd(AbstractTable table, string sql_name, AbstractForeignConstraint fk) {
         string target = fk.target.table;
-        if (target == table || !templates.hasKey(target) || aligned{target}) {
+        if (!templates.hasKey(target) || aligned{target} || table.isForeignConstraintTarget(target)) {
             return False;
         }
-        deferred += {"table": table, "sql_name": sql_name, "fk": fk};
+        deferred += {"table": table.getName(), "sql_name": sql_name, "fk": fk};
         return True;
     }
 

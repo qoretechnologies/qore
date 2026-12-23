@@ -20,7 +20,7 @@ class OfflinePgsqlTriggerDatasource inherits Qore::SQL::AbstractDatasource {
         string current_schema_name = "public";
         #! Column-oriented result for pg_catalog.pg_trigger query
         hash<auto> trigger_rows = {};
-        #! Map of trigger_name -> list of column names for UPDATE OF (tgattr) query
+        #! Map of trigger_name -> list of column names for the UPDATE OF (tgattr) query
         hash<string, list<string>> trigger_update_cols = {};
         #! Column-oriented result for pg_proc trigger functions query
         hash<auto> trigger_function_rows = {};
@@ -95,9 +95,15 @@ class OfflinePgsqlTriggerDatasource inherits Qore::SQL::AbstractDatasource {
 
     private auto handleSelect(string sql, *list<auto> args) {
         if (sql =~ /pg_catalog\.generate_subscripts\(t\.tgattr/) {
-            string tname = string(args[1]);
-            *list<string> cols = trigger_update_cols{tname};
-            return cols ? {"attname": cols} : {};
+            # the query returns the columns of every trigger of the table, ordered by the trigger (qore#9714)
+            hash<auto> rv = {};
+            foreach string tname in (sort(keys trigger_update_cols)) {
+                foreach string col in (trigger_update_cols{tname}) {
+                    push rv.trigger_name, tname;
+                    push rv.attname, col;
+                }
+            }
+            return rv;
         }
         if (sql =~ /pg_catalog\.pg_get_functiondef/) {
             return trigger_function_rows;

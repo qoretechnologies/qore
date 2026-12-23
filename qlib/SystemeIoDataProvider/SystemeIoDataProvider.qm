@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) SystemeIoRestClient
 %requires RestClientIo
 %requires Logger >= 1.3
@@ -74,7 +74,8 @@ module SystemeIoDataProvider {
         # ========== CONTACT ACTIONS ==========
 
         # Create Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contacts/create",
             "action": "create-contact",
@@ -89,10 +90,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoCreateContactRequestDataType::Fields),
-        });
+        };
 
         # Update Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contacts/update",
             "action": "update-contact",
@@ -107,10 +108,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoUpdateContactRequestDataType::Fields),
-        });
+        };
 
         # Delete Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contacts/delete",
             "action": "delete-contact",
@@ -125,10 +126,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoDeleteContactRequestDataType::Fields),
-        });
+        };
 
         # List Contacts
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contacts",
             "action": "list-contacts",
@@ -160,10 +161,10 @@ module SystemeIoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get Contact
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contacts",
             "action": "get-contact",
@@ -180,12 +181,12 @@ module SystemeIoDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== CONTACT TAG ACTIONS ==========
 
         # Assign Contact Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contacts/assign-tag",
             "action": "assign-contact-tag",
@@ -200,10 +201,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoAssignContactTagRequestDataType::Fields),
-        });
+        };
 
         # Remove Contact Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contacts/remove-tag",
             "action": "remove-contact-tag",
@@ -218,12 +219,12 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoRemoveContactTagRequestDataType::Fields),
-        });
+        };
 
         # ========== TAG ACTIONS ==========
 
         # Create Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/tags/create",
             "action": "create-tag",
@@ -238,10 +239,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoCreateTagRequestDataType::Fields),
-        });
+        };
 
         # Update Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/tags/update",
             "action": "update-tag",
@@ -256,10 +257,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoUpdateTagRequestDataType::Fields),
-        });
+        };
 
         # Delete Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/tags/delete",
             "action": "delete-tag",
@@ -274,10 +275,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoDeleteTagRequestDataType::Fields),
-        });
+        };
 
         # List Tags
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/tags",
             "action": "list-tags",
@@ -309,10 +310,10 @@ module SystemeIoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get Tag
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/tags",
             "action": "get-tag",
@@ -329,12 +330,12 @@ module SystemeIoDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== CONTACT FIELD ACTIONS ==========
 
         # Create Contact Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contact-fields/create",
             "action": "create-contact-field",
@@ -349,10 +350,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoCreateContactFieldRequestDataType::Fields),
-        });
+        };
 
         # Update Contact Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contact-fields/update",
             "action": "update-contact-field",
@@ -367,10 +368,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoUpdateContactFieldRequestDataType::Fields),
-        });
+        };
 
         # Delete Contact Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contact-fields/delete",
             "action": "delete-contact-field",
@@ -385,10 +386,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoDeleteContactFieldRequestDataType::Fields),
-        });
+        };
 
         # List Contact Fields
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contact-fields",
             "action": "list-contact-fields",
@@ -420,10 +421,10 @@ module SystemeIoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # Get Contact Field
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/contact-fields",
             "action": "get-contact-field",
@@ -440,12 +441,12 @@ module SystemeIoDataProvider {
                     "required": True,
                 },
             },
-        });
+        };
 
         # ========== COURSE ACTIONS ==========
 
         # List Courses
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/courses",
             "action": "list-courses",
@@ -477,12 +478,12 @@ module SystemeIoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== ENROLLMENT ACTIONS ==========
 
         # Create Enrollment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/enrollments/create",
             "action": "create-enrollment",
@@ -497,10 +498,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoCreateEnrollmentRequestDataType::Fields),
-        });
+        };
 
         # Delete Enrollment
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/enrollments/delete",
             "action": "delete-enrollment",
@@ -515,10 +516,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoDeleteEnrollmentRequestDataType::Fields),
-        });
+        };
 
         # List Enrollments
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/enrollments",
             "action": "list-enrollments",
@@ -550,12 +551,12 @@ module SystemeIoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== COMMUNITY ACTIONS ==========
 
         # List Communities
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/communities",
             "action": "list-communities",
@@ -587,12 +588,12 @@ module SystemeIoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== MEMBERSHIP ACTIONS ==========
 
         # Create Membership
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/memberships/create",
             "action": "create-membership",
@@ -607,10 +608,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoCreateMembershipRequestDataType::Fields),
-        });
+        };
 
         # Delete Membership
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/memberships/delete",
             "action": "delete-membership",
@@ -625,10 +626,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoDeleteMembershipRequestDataType::Fields),
-        });
+        };
 
         # List Memberships
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/memberships",
             "action": "list-memberships",
@@ -660,12 +661,12 @@ module SystemeIoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== SUBSCRIPTION ACTIONS ==========
 
         # Cancel Subscription
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/subscriptions/cancel",
             "action": "cancel-subscription",
@@ -680,10 +681,10 @@ module SystemeIoDataProvider {
             },
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 SystemeIoCancelSubscriptionRequestDataType::Fields),
-        });
+        };
 
         # List Subscriptions
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/subscriptions",
             "action": "list-subscriptions",
@@ -715,12 +716,12 @@ module SystemeIoDataProvider {
                     ),
                 },
             },
-        });
+        };
 
         # ========== EVENT TRIGGERS ==========
 
         # New Contact Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_CONTACT,
             "action": EVENT_NEW_CONTACT,
@@ -730,10 +731,10 @@ module SystemeIoDataProvider {
             "desc": "Fires when a new contact is created in Systeme.io",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_CONTACT,
-        });
+        };
 
         # New Tag Event
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": SystemeIoDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_TAG,
             "action": EVENT_NEW_TAG,
@@ -743,7 +744,8 @@ module SystemeIoDataProvider {
             "desc": "Fires when a new tag is created in Systeme.io",
             "action_code": DPAT_EVENT,
             "action_val": EVENT_NEW_TAG,
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

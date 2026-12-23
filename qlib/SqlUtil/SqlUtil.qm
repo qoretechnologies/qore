@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.22.0";
+    version = "3.23.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -816,6 +816,19 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_23_0 SqlUtil v3.23.0
+    - added @ref SqlUtil::AbstractAlignCatalog "AbstractAlignCatalog", with which a driver reads the catalog for all
+      the objects of a schema alignment at once (see @ref sqlutil_align_catalog;
+      <a href="https://github.com/qoretechnologies/qore/issues/9714">issue 9714</a>)
+    - a schema alignment of two tables of the same name in two schemas, of which one is described without its schema, no
+      longer aligns that table with the description of the other one, and a foreign constraint can reference its own
+      table by the name with the schema that the table is described with
+      (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
+    - on PostgreSQL and Oracle, a schema alignment tells the foreign constraints that reference a table from those that
+      reference a table of the same name in another schema: they are dropped before the key that they reference changes
+      and added again, and the other ones are left as they are
+      (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
 
     @section sqlutilv3_22_0 SqlUtil v3.22.0
     - a table that the process-wide table cache keeps, and the serializers and resolvers that the module's
@@ -4064,6 +4077,10 @@ hash callback_opts = ("info_callback": info_callback);
 db.getAlignSql(schema, callback_opts);
     @endcode
 
+    @note an \c info_callback of a schema alignment must not change the objects of the schema in the database: the
+    alignment can use what it read from the catalog before the call until the next @ref sql_callback call (see
+    @ref sqlutil_align_catalog)
+
     @subsection sql_callback SQL Raw/DDL CallBack Closure or Call Ceference
 
     The \c "sql_callback" @ref closure "closure" or @ref call_reference "call reference" is called with an SQL string
@@ -4082,6 +4099,21 @@ db.getAlignSql(schema, callback_opts);
 
     @note this callback is used for DDL execution and does not use bound arguments; for SQL data operations, the
     @ref sqlarg_callback is used instead
+
+    @subsection sqlutil_align_catalog Catalog Reads of a Schema Alignment
+
+    @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()" compares each object of the
+    description with the database.  On PostgreSQL 9.6 and later it reads the catalog for all the objects of the
+    description at once, so that aligning a schema that is up to date takes a few dozen statements whatever the number
+    of its tables; this matters on a connection with a high latency.  Other databases, and other operations, read the
+    catalog for each object.
+
+    What was read is used only in the one call, and is read again after each call of an \c sql_callback or
+    \c error_callback, which can change the database.  After such a call, only the next objects are read together, so an
+    alignment that changes many objects takes more statements than one that changes nothing.  The code of a callback
+    always reads the current catalog.
+
+    @since %SqlUtil 3.23.0
 
     @subsection sql_callback_executed SQL CallBack Executed Flag
 
@@ -12196,6 +12228,17 @@ int num = l.size();
             transient hash<auto> connection_values;
         }
 
+        private:internal {
+            # the name in the description of the table that populate() sets up
+            transient *string described_name;
+
+            # the names of the tables of the description that populate() reads
+            transient *hash<string, bool> described_names;
+
+            # the names of the targets of the foreign constraints of the description that populate() reads
+            transient *hash<string, bool> described_targets;
+        }
+
         #! creates an empty object
         constructor() {
         }
@@ -12228,6 +12271,36 @@ int num = l.size();
         #! adds the given value to the hash with the given key name
         add(AbstractTable val) {
             h{val.getName()} = val;
+        }
+
+        #! adds a table that is being set up from its description, so that its foreign constraints can reference it
+        /** Called when a table is set up.  While the object is populated from the description of a schema, the table is
+            added under its name in the description.  It is also added under \a k, which has no schema, unless \a k is
+            the name of another table: <tt>{"tables": {"t": ..., "s.t": ...}}</tt> describes two tables (qore#9725).
+            If a foreign constraint of the description names its target \a k, the table is added under \a k only if
+            that is its name in the default schema of the connection.
+
+            Otherwise the table is added under \a k, unless \a k is the name of another table that the object has; a
+            table that is set up again replaces the one that the object has.
+
+            @param k the name of the table, without a schema for a driver whose table names can have one
+            @param val the table
+
+            @since SqlUtil 3.23.0
+        */
+        addTemplate(string k, AbstractTable val) {
+            if (exists described_name) {
+                add(described_name, val);
+                if (k == described_name || described_names{k}) {
+                    return;
+                }
+            }
+            # the default schema is read only if it decides which table the name gives (qore#5584)
+            if ((described_targets{k} || (h{k} && h{k}.getSqlName() != val.getSqlName()))
+                && !val.isForeignConstraintTarget(k, self)) {
+                return;
+            }
+            add(k, val);
         }
 
         #! removes the given key from the contained hash and returns the value
@@ -12290,7 +12363,19 @@ int num = l.size();
             # loop then skipped setupTable() for that parent on its turn, silently conflating
             # "cached from template" with "cached from DB" and producing zero-change alignment
             # output for structurally divergent tables.
-            foreach string name in (sortByForeignKeyDependency(tables, ds.getDriverName())) {
+            described_names = map {$1: True}, keys tables;
+            described_targets = {};
+            on_exit {
+                remove described_name;
+                remove described_names;
+                remove described_targets;
+            }
+            string drv = ds.getDriverName();
+            foreach auto desc in (tables.iterator()) {
+                map described_targets{$1} = True, Tables::getTemplateForeignKeyTargets(desc, drv);
+            }
+            foreach string name in (sortByForeignKeyDependency(tables, drv)) {
+                described_name = name;
                 hash th = tables{name} - "rename";
                 # create table template
                 Table t(ds, th, name, opt + ("table_cache": self));

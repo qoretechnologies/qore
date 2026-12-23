@@ -31,7 +31,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires(reexport) AwsRestClient >= 1.5
 %requires AwsEventStream >= 1.1
-%requires QoreLlmTypes
+%requires QoreLlmTypes >= 1.2
 %requires QoreRagTypes
 # the observable and the observer of an asynchronous ConverseStream
 %requires DataProvider >= 3.9
@@ -194,6 +194,10 @@ hash<ChatResponse> r = p.chat((
     - the answer to a request with an output schema is the last text block of the response, which holds the JSON output,
       and keywords that are not part of JSON Schema, such as \c nullable, no longer make a schema take the tool route
       (<a href="https://github.com/qoretechnologies/qore/issues/9662">issue 9662</a>)
+    - @ref BedrockRestClient::BedrockLlmProvider::complete() "BedrockLlmProvider::complete()" now populates
+      @ref QoreLlmUtils::LlmCompletionResult::stop_reason "LlmCompletionResult::stop_reason", and streaming/OpenAI
+      finish-reason translation passes unknown provider stop reasons through verbatim instead of mapping them to
+      \c "stop" (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
 
     @subsection bedrockrestclient_v1_4_0 BedrockRestClient v1.4.0
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -1028,10 +1032,15 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         hash<auto> body = buildConverseBody(messages, NOTHING, opts,
             system_prompt, output_schema);
         hash<auto> resp = postConverse(body, opts);
+        *string structured_tool = getStructuredOutputTool(output_schema ?? opts.output_schema, opts);
+        *string raw_stop = resp.body.stopReason;
+        *string stop_reason = (structured_tool && raw_stop == "tool_use")
+            ? "end_turn"
+            : (raw_stop.val() ? BedrockLlmProvider::mapStopReason(raw_stop, NOTHING) : NOTHING);
         return <QoreLlmUtils::LlmCompletionResult>{
-            "content": extractConverseText(resp.body, getStructuredOutputTool(output_schema ?? opts.output_schema,
-                opts), exists (output_schema ?? opts.output_schema)),
+            "content": extractConverseText(resp.body, structured_tool, exists (output_schema ?? opts.output_schema)),
             "usage": normalizeUsage(resp.body.usage),
+            "stop_reason": stop_reason,
         };
     }
 
@@ -1576,17 +1585,22 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     }
 
     #! Maps a Converse stop reason to an OpenAI finish reason
+    /** Unrecognized provider stop reasons are passed through verbatim instead of being mapped to \c "stop".
+    */
     private static string stopReasonToOpenAi(string stop_reason) {
         switch (stop_reason) {
+            case "end_turn":
+                return "stop";
             case "tool_use":
                 return "tool_calls";
             case "max_tokens":
+            case "model_context_window_exceeded":
                 return "length";
             case "content_filtered":
             case "guardrail_intervened":
                 return "content_filter";
             default:
-                return "stop";
+                return stop_reason;
         }
     }
 
@@ -1986,11 +2000,14 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         *string stop_reason = (structured_content && !tool_calls && body.stopReason == "tool_use")
             ? "end_turn"
             : body.stopReason;
+        string mapped_stop = BedrockLlmProvider::mapStopReason(stop_reason, tool_calls);
+        hash<auto> resolved = QoreLlmUtils::AbstractLlmProvider::resolveTerminalToolCalls(mapped_stop, tool_calls);
+        mapped_stop = resolved.stop_reason ?? "end_turn";
+        tool_calls = resolved.tool_calls;
         return <QoreLlmUtils::ChatResponse>{
             "id": body.requestId ?? body.responseMetadata.requestId,
             "model": getBedrockModelId(opts),
-            "stop_reason": BedrockLlmProvider::mapStopReason(stop_reason,
-                tool_calls),
+            "stop_reason": mapped_stop,
             # the last text block holds a structured output: an earlier one can hold unfinished JSON
             "content": structured_content ?? (text_parts
                 ? (opts.output_schema ? text_parts.last() : text_parts.join(""))
@@ -2339,12 +2356,17 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
         switch (reason) {
             case "end_turn":         return "end_turn";
             case "tool_use":         return "tool_use";
-            case "max_tokens":       return "max_tokens";
+            case "max_tokens":
+            case "model_context_window_exceeded":
+                return "max_tokens";
             case "stop_sequence":    return "stop_sequence";
             case "content_filtered": return "content_filter";
             case "guardrail_intervened": return "content_filter";
             default:
-                return tool_calls ? "tool_use" : (reason ?? "end_turn");
+                if (!reason.val()) {
+                    return tool_calls ? "tool_use" : "end_turn";
+                }
+                return reason;
         }
     }
 

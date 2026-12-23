@@ -37,10 +37,14 @@ public:
     //! Factory: creates a pre-tokenizer from a parsed tokenizer.json "pre_tokenizer" config hash
     /** @param config the Qore hash from the tokenizer.json "pre_tokenizer" key
         @param xsink exception sink
+        @param path the location of the configuration in tokenizer.json, for error messages
+        @param depth the number of \c Sequence components around the configuration
         @return the pre-tokenizer, or nullptr on error
     */
     static std::unique_ptr<AbstractPreTokenizer> fromConfig(const QoreHashNode* config,
-        ExceptionSink* xsink);
+        ExceptionSink* xsink,
+        const std::string& path = "pre_tokenizer",
+        unsigned depth = 0);
 };
 
 } // namespace QoreTokenizer

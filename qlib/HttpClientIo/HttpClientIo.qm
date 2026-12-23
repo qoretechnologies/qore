@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.10";
+    version = "1.11";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -316,6 +316,13 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_11 Version 1.11
+    - @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" and
+      @ref HttpClientIo::get_proxy_url_from_environment() "get_proxy_url_from_environment()" reject non-empty proxy
+      URLs with no host (including whitespace-only hosts and unparseable environment values) with
+      \c HTTPCLIENT-OPTION-ERROR instead of silently connecting directly
+      (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
 
     @subsection httpclientio_v1_10 Version 1.10
     - @ref HttpClientIo::HttpClientConnectionManager::setFirstConnectionCallback() "setFirstConnectionCallback()" raises
@@ -2304,11 +2311,14 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         "SandboxManager::callerMayReadExternalInfo()"), the environment is not read and @ref NOTHING is returned; for
         other code that may not receive the host's secrets (sandboxed code, see
         @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"), the
-        proxy URL is returned without its user name and password, which are the host's credentials, or @ref NOTHING
-        if it cannot be parsed; such code gives its proxy credentials explicitly (qore#6844)
+        proxy URL is returned without its user name and password, which are the host's credentials; such code gives
+        its proxy credentials explicitly (qore#6844)
 
         @return the proxy URL, or @ref NOTHING if no proxy is to be used; a proxy given without a scheme is returned
         with \c "http://"
+
+        @throw HTTPCLIENT-OPTION-ERROR the non-empty proxy URL from the environment cannot be parsed or has no host
+        (the value is not shown in the error; since %HttpClientIo 1.11, issue #9707)
 
         @par Example:
         @code{.py}
@@ -2344,6 +2354,17 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             return;
         }
         proxy = proxy =~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\// ? proxy : "http://" + proxy;
+        # validate that a non-empty proxy URL from the environment parses and names a host, so an invalid value fails
+        # closed instead of silently connecting directly (qore#9707)
+        hash<UrlInfo> pinfo;
+        try {
+            pinfo = parse_url(trim(proxy));
+        } catch (hash<ExceptionInfo> ex) {
+            throw "HTTPCLIENT-OPTION-ERROR", "proxy URL from environment cannot be parsed";
+        }
+        if (!pinfo.host.val() || !trim(pinfo.host).val()) {
+            throw "HTTPCLIENT-OPTION-ERROR", "proxy URL from environment has no host";
+        }
         # the proxy's credentials only for a caller that may receive the host's secrets (qore#6844)
         if (!SandboxManager::callerMayReceiveHostSecrets()) {
             return http_proxy_url_without_credentials(proxy);

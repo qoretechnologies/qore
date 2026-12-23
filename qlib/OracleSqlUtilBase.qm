@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 3.12
+%requires(reexport) SqlUtil >= 3.23
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -47,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.9";
+    version = "1.10";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -412,6 +412,11 @@ hash schema = (
     description hash keys.
 */
 /** @page ora_relnotes Release Notes
+
+    @section oracle110 OracleSqlUtilBase v1.10
+    - a schema alignment tells the foreign constraints that reference a table from those that reference a table of the
+      same name in another schema
+      (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
 
     @section oracle19 OracleSqlUtilBase v1.9
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
@@ -5371,6 +5376,13 @@ end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
     */
     private *string getOwnTableSchemaName() {
         return dblink ? NOTHING : schema;
+    }
+
+    #! Returns the user of the connection, in whose schema a table whose name has no schema is
+    /** @since %OracleSqlUtilBase 1.10
+    */
+    private *string getDefaultTableSchemaName() {
+        return ds.getUserName();
     }
 
     #! returns the data tablespace name for the table if any or @ref nothing if none is known

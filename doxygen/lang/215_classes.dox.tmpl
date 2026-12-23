@@ -1043,6 +1043,14 @@ while (i.next) {}  # parse exception: the call is i.next()
     To monitor writes to the object, the class can implement a \c memberNotification() method, which is called whenever an object member is modified from outside class member code. In this case, the \c memberNotification() method is called with the name of the member that was updated so that an object can automatically react to changes to its members (writes to members) from outside the class. This method is not called when members are updated from within class member code.
     An exception raised by \c memberNotification() is raised by the assignment after the new value has been stored.
 
+    When a value in a member of a nested object is assigned (\c a.b.c \c = \c 1), every object on the path is
+    notified, from the first one to the last one, also one that the notification of another one removed from the path,
+    if it is still used elsewhere; an object that is destroyed before its turn, as its last reference is gone, is not
+    notified.  An object that native code called by the assignment itself takes off the path is kept until it was
+    notified.  An object that was deleted explicitly cannot be notified: the assignment raises an
+    \c OBJECT-ALREADY-DELETED exception.  After an exception, also of a notification, the notifications that are left
+    are not guaranteed to run.
+
     @note Since %Qore 3.0, \c memberNotification() methods are inherited by subclasses (see @ref gate_inheritance)
 
     @subsection member_initialization Member Initialization

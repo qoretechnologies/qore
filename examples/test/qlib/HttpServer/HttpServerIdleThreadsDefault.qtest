@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the CPU count from the affinity mask, cgroup quotas and sysconf(), and taskset child processes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The default number of idle connection threads of an HttpServer is twice the CPUs available to the calling thread
+# (its CPU affinity mask, at most its cgroup CPU quota) where these can be read, not twice the CPUs of the host; code
+# that may not read external information keeps the host-based default; an explicit count is used as given
+# (issue #9437).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires ../../TestInterpreter.qm
+
+%try-module sysconf
+%define NO_SYSCONF
+%endtry
+
+%include HttpServerIdleThreadsDefault/IdleThreadsServer.qc
+
+%exec-class HttpServerIdleThreadsDefaultTest
+
+class HttpServerIdleThreadsDefaultTest inherits QUnit::Test {
+    constructor() : Test("HttpServerIdleThreadsDefaultTest", "1.0", ARGV) {
+        addTestCase("CPU list and quota parsing", \parseTest());
+        addTestCase("default idle threads", \defaultTest());
+        addTestCase("explicit idle threads", \explicitTest());
+        addTestCase("restricted from external information", \restrictedTest());
+        addTestCase("one CPU in the affinity mask", \affinityTest());
+        set_return_value(main());
+    }
+
+    #! the default before version 1.9, and for code that may not read external information
+    private static int hostDefault() {
+%ifndef NO_SYSCONF
+        int cpus = sysconf(SC_NPROCESSORS_ONLN);
+        return cpus > 0 ? cpus * 2 : HttpServer::DefaultIdleThreads;
+%else
+        return HttpServer::DefaultIdleThreads;
+%endif
+    }
+
+    #! Returns the CPUs of a /proc status file's Cpus_allowed_list, or NOTHING
+    private static *int affinityCount(string path) {
+        try {
+            *string cpus = (ReadOnlyFile::readTextFile(path) =~ x/Cpus_allowed_list:\s*(\S+)/)[0];
+            return IdleThreadsServer::cpuList(cpus);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    #! Returns the lowest cgroup CPU quota at /sys/fs/cgroup for this process, or NOTHING
+    private static *int quotaCpus() {
+        string cgroups;
+        try {
+            cgroups = ReadOnlyFile::readTextFile("/proc/self/cgroup");
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        *int limit;
+        foreach string line in (cgroups.split("\n")) {
+            *list<*string> parts = (line =~ x/^[0-9]+:([^:]*):(\/.*)$/);
+            if (!parts || (parts[0] && !inlist("cpu", parts[0].split(",")))) {
+                continue;
+            }
+            string base = parts[0] ? "/sys/fs/cgroup/" + parts[0] : "/sys/fs/cgroup";
+            string path = parts[1];
+            while (True) {
+                string dir = path == "/" ? base : base + path;
+                *int cpus = parts[0]
+                    ? IdleThreadsServer::cpuQuota(read(dir + "/cpu.cfs_quota_us") + " " + read(dir + "/cpu.cfs_period_us"))
+                    : IdleThreadsServer::cpuQuota(read(dir + "/cpu.max"));
+                if (cpus && (!limit || cpus < limit)) {
+                    limit = cpus;
+                }
+                if (path == "/" || dirname(path) == path) {
+                    break;
+                }
+                path = dirname(path);
+            }
+        }
+        return limit;
+    }
+
+    private static string read(string path) {
+        try {
+            return trim(ReadOnlyFile::readTextFile(path));
+        } catch (hash<ExceptionInfo> ex) {
+            return "";
+        }
+    }
+
+    #! Returns the expected default idle thread count of this process
+    private static int expectedDefault() {
+        *int cpus = affinityCount("/proc/thread-self/status") ?? affinityCount("/proc/self/status");
+%ifndef NO_SYSCONF
+        if (!cpus && sysconf(SC_NPROCESSORS_ONLN) > 0) {
+            cpus = sysconf(SC_NPROCESSORS_ONLN);
+        }
+%endif
+        *int quota = quotaCpus();
+        if (quota && (!cpus || quota < cpus)) {
+            cpus = quota;
+        }
+        return cpus ? cpus * 2 : hostDefault();
+    }
+
+    #! missing and malformed inputs are each ignored on their own
+    parseTest() {
+        assertEq(5, IdleThreadsServer::cpuList("0-3,8"), "a range and a CPU");
+        assertEq(1, IdleThreadsServer::cpuList("7"), "one CPU");
+        assertEq(1, IdleThreadsServer::cpuList("0"), "CPU 0 alone (a string that converts to False)");
+        assertEq(2, IdleThreadsServer::cpuList("0,2"), "CPU 0 and another");
+        assertEq(NOTHING, IdleThreadsServer::cpuList(), "missing");
+        assertEq(NOTHING, IdleThreadsServer::cpuList(""), "empty");
+        assertEq(NOTHING, IdleThreadsServer::cpuList("3-1"), "a reversed range");
+        assertEq(NOTHING, IdleThreadsServer::cpuList("0-3,x"), "a malformed element");
+        assertEq(NOTHING, IdleThreadsServer::cpuList("0-"), "an open range");
+
+        assertEq(2, IdleThreadsServer::cpuQuota("200000 100000"), "2 CPUs");
+        assertEq(2, IdleThreadsServer::cpuQuota("150000 100000"), "1.5 CPUs round up");
+        assertEq(1, IdleThreadsServer::cpuQuota("50000 100000"), "half a CPU is 1");
+        assertEq(NOTHING, IdleThreadsServer::cpuQuota("max 100000"), "no limit (v2)");
+        assertEq(NOTHING, IdleThreadsServer::cpuQuota("-1 100000"), "no limit (v1)");
+        assertEq(NOTHING, IdleThreadsServer::cpuQuota("0 100000"), "a zero quota");
+        assertEq(NOTHING, IdleThreadsServer::cpuQuota("100000 0"), "a zero period");
+        assertEq(NOTHING, IdleThreadsServer::cpuQuota(" "), "a file that cannot be read");
+        assertEq(NOTHING, IdleThreadsServer::cpuQuota("abc"), "malformed");
+        assertEq(NOTHING, IdleThreadsServer::cpuQuota(), "missing");
+    }
+
+    defaultTest() {
+        int expected = expectedDefault();
+        assertEq(expected, idle_threads(), "twice the CPUs available");
+        assertEq(expected, idle_threads(0), "0 is the default");
+        assertEq(expected, idle_threads(-1), "a negative count is the default");
+    }
+
+    explicitTest() {
+        assertEq(3, idle_threads(3), "an explicit count is used as given");
+        int above = expectedDefault() + 1;
+        assertEq(above, idle_threads(above), "an explicit count above the default is used as given");
+    }
+
+    #! code that may not read external information gets the host-based default
+    restrictedTest() {
+        Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
+        p.parse("%requires HttpServer
+class S inherits HttpServer {
+    constructor() : HttpServer(<HttpServerOptionInfo>{}) {
+    }
+    int minIdle() {
+        return (threadPool.toString() =~ x/ minidle: ([0-9]+) /)[0].toInt();
+    }
+}
+int sub get() {
+    S server();
+    on_exit server.stop();
+    return server.minIdle();
+}", "restricted-caller");
+        assertEq(hostDefault(), p.callFunction("get"), "the host-based default");
+    }
+
+    #! a thread limited to one CPU by its affinity mask gets 2 idle threads
+    affinityTest() {
+        if (PlatformOS != "Linux" || (affinityCount("/proc/self/status") ?? 0) < 2) {
+            testSkip("needs Linux and at least two CPUs in the affinity mask");
+        }
+        *string taskset;
+        foreach string dir in ((ENV.PATH ?? "").split(":")) {
+            if (dir && is_executable(dir + "/taskset")) {
+                taskset = dir + "/taskset";
+                break;
+            }
+        }
+        if (!taskset) {
+            testSkip("taskset is not available");
+        }
+        *string first = (ReadOnlyFile::readTextFile("/proc/self/status") =~ x/Cpus_allowed_list:\s*([0-9]+)/)[0];
+        assertNeq(NOTHING, first, "the first CPU of the affinity mask");
+        string out = backquote(sprintf("%s -c %s %s %s", taskset, first, quote(TestInterpreter::qore_interpreter()),
+            quote(get_script_dir() + "/HttpServerIdleThreadsDefault/idle-threads-child.q")));
+        assertEq("2", out, "twice the one CPU of the affinity mask");
+    }
+
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

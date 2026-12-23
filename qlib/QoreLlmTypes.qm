@@ -137,13 +137,17 @@ module QoreLlmTypes {
 
     @section qorellmtypesrelnotes Release Notes
 
-    @subsection qorellmtypes_1_2 QoreLlmTypes 1.2
+    @subsection qorellmtypes_1_2 QoreLlmTypes 1.2.0
     - \c QoreLlmUtils::LlmProviderRegistry publishes each factory strictly
       (\c SandboxManager::freezePublishedObjects() with \c strict = \c True), refusing a factory that reaches any
       object that is not frozen (\c SANDBOX-REGISTRATION-ERROR; any held object of another class, such as a \c Mutex,
       \c Queue, \c RWLock, \c Counter, or helper object — share it first with \c SandboxManager::shareObject() or do
       not hold it) and storing nothing (see @ref sandbox_published_objects;
       <a href="https://github.com/qoretechnologies/qore/issues/9651">issue 9651</a>)
+    - added @ref QoreLlmUtils::LlmCompletionResult::stop_reason "LlmCompletionResult::stop_reason" so completion
+      callers can see why a response ended (truncated, filtered, or a provider-specific reason) in the same form as
+      @ref QoreLlmUtils::ChatResponse::stop_reason "ChatResponse::stop_reason", or @ref nothing when the provider
+      reports no reason (<a href="https://github.com/qoretechnologies/qore/issues/9675">issue 9675</a>)
 
     @subsection qorellmtypes_1_1 QoreLlmTypes 1.1
     - \c QoreLlmUtils::LlmProviderRegistry publishes each factory before it stores it, so that restricted code that gets a factory cannot
@@ -635,6 +639,13 @@ public hashdecl LlmCompletionResult {
     string content;
     #! Token usage information (provider-specific)
     hash<auto> usage;
+    #! Why the LLM stopped, in the same normalized form as @ref ChatResponse::stop_reason, or @ref nothing if the provider reported no reason
+    /** @see ChatResponse::stop_reason for the normalized values and pass-through behavior for provider-specific or
+        unknown reasons
+
+        @since %QoreLlmTypes 1.2.0
+    */
+    *string stop_reason;
 }
 
 #! A single tool call returned by the LLM
@@ -720,10 +731,19 @@ public hashdecl ChatResponse {
     #! Model used by the provider when available
     *string model;
     #! Why the LLM stopped
-    /** One of \c "end_turn" (normal), \c "tool_use" (wants tool calls),
-        \c "max_tokens" (hit the limit), \c "stop_sequence" (a stop sequence
-        was generated), or \c "content_filter" (the prompt or the response was
-        filtered by the provider)
+    /** Normalized values shared across all providers:
+        - \c "end_turn" — the model reached a natural stopping point
+        - \c "tool_use" — the model requested one or more tool calls
+        - \c "max_tokens" — output stopped at a token or context-window limit
+        - \c "stop_sequence" — a configured stop sequence was generated
+        - \c "content_filter" — the prompt or response was refused or filtered by the provider
+
+        Any other provider-specific or unrecognized reason (such as Anthropic's \c "pause_turn" or a future API value)
+        is passed through verbatim and is not mapped to \c "end_turn".  Because this field is a non-optional string,
+        a complete @ref AbstractLlmProvider::chat() "chat()" or
+        @ref QoreLlmUtils::LlmBackend::chatStreamCollect() "chatStreamCollect()" response whose provider omitted a
+        stop reason defaults to \c "end_turn" (whereas @ref LlmCompletionResult::stop_reason, stream chunks, and
+        OpenAI-shaped facades omit the reason as @ref nothing when absent).
     */
     string stop_reason;
     #! Text content (if any)
@@ -1532,6 +1552,65 @@ public class AbstractLlmProvider {
         code should call @ref getRequestMaxOutputTokens() for clarity. */
     int getRequestMaxTokens(*hash<LlmRequestOptions> opts) {
         return getRequestMaxOutputTokens(opts);
+    }
+
+    #! Returns True if \a stop_reason is an explicit normal-end reason (\c "end_turn" or \c "stop")
+    /** Used to gate forced-tool synthesis so only an explicit normal end (never an omitted, truncated,
+        filtered, malformed, or unrecognized reason) may be synthesized into a tool call (qore#9675).
+
+        @param stop_reason the stop or finish reason to check, or @ref nothing if omitted
+        @return True only for \c "end_turn" or \c "stop"
+
+        @since QoreLlmTypes 1.2
+    */
+    static bool isNormalEndStopReason(*string stop_reason) {
+        return stop_reason == "end_turn" || stop_reason == "stop";
+    }
+
+    #! Applies the single terminal stop-reason and tool-call rule across all providers, collectors, and facades
+    /** A reported terminal reason other than a normal end (\c "end_turn" / \c "stop") or a tool request
+        (\c "tool_use" / \c "tool_calls") always wins, regardless of frame layout, and suppresses structured
+        tool calls so no caller is offered a call to run (the raw wire evidence remains in \c raw; qore#9675).
+
+        When a normal end is reported alongside tool calls, the stop reason is promoted to a tool request
+        (\c "tool_use" for neutral vocabulary, \c "tool_calls" for OpenAI vocabulary).
+
+        @param stop_reason the mapped terminal reason (neutral or OpenAI vocabulary), or @ref nothing if omitted
+        @param tool_calls the parsed or accumulated tool calls, or @ref nothing
+        @param openai_vocab True to return OpenAI vocabulary (\c "tool_calls"); False (default) for neutral
+            vocabulary (\c "tool_use")
+        @return a hash with keys:
+        - \c stop_reason (\c *string): the resolved stop or finish reason
+        - \c tool_calls (\c *list<auto>): the tool calls to expose, or @ref nothing when suppressed by a
+          non-normal terminal reason
+
+        @since QoreLlmTypes 1.2
+    */
+    static hash<auto> resolveTerminalToolCalls(*string stop_reason, *list<auto> tool_calls,
+            bool openai_vocab = False) {
+        bool has_calls = exists tool_calls && !tool_calls.empty();
+        if (!stop_reason.val()) {
+            return {
+                "stop_reason": has_calls ? (openai_vocab ? "tool_calls" : "tool_use") : NOTHING,
+                "tool_calls": has_calls ? tool_calls : NOTHING,
+            };
+        }
+        if (stop_reason == "end_turn" || stop_reason == "stop") {
+            return {
+                "stop_reason": has_calls ? (openai_vocab ? "tool_calls" : "tool_use") : stop_reason,
+                "tool_calls": has_calls ? tool_calls : NOTHING,
+            };
+        }
+        if (stop_reason == "tool_use" || stop_reason == "tool_calls") {
+            return {
+                "stop_reason": openai_vocab ? "tool_calls" : "tool_use",
+                "tool_calls": has_calls ? tool_calls : NOTHING,
+            };
+        }
+        return {
+            "stop_reason": stop_reason,
+            "tool_calls": NOTHING,
+        };
     }
 
     #! Reads the arguments of a tool call that a provider returned, as JSON text or as a hash

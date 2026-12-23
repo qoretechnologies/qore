@@ -142,8 +142,9 @@ public:
     //! Constructor: reads config
     /** @param config the Qore hash with processors list
         @param xsink exception sink
+        @param depth the number of \c Sequence components around this one
     */
-    SequencePostProcessor(const QoreHashNode* config, ExceptionSink* xsink);
+    SequencePostProcessor(const QoreHashNode* config, ExceptionSink* xsink, unsigned depth);
 
     EncodingResult process(
         const std::vector<int>& ids_a,

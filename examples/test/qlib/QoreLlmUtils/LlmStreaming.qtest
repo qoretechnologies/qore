@@ -1356,11 +1356,13 @@ public class LlmStreamingTest inherits QUnit::Test {
             {"choices": (), "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30}},
         ));
         server.script((reply, reply));
-        LlmBackend llm = mistralBackend();
+        LlmBackend llm = mistralBackend("none");
         list<hash<auto>> chunks = ();
         hash<auto> response = llm.chatCompletionsStream(
-            {"messages": ({"role": "user", "content": "multiply"},), "prompt_cache_key": "design-123"},
+            {"messages": ({"role": "user", "content": "multiply"},), "model": "mistral-large-4",
+                "prompt_cache_key": "design-123"},
             sub (hash<auto> chunk) { push chunks, chunk; });
+        assertEq("low", server.requests[0].body.reasoning_effort);
         assertEq("design-123", server.requests[0].body.prompt_cache_key);
         assertEq("391", response.choices[0].message.content);
         assertEq((thinking,), response.choices[0].message.reasoning_blocks);
@@ -1368,6 +1370,7 @@ public class LlmStreamingTest inherits QUnit::Test {
         assertEq((thinking,), chunks[-1].reasoning_blocks);
         assertEq(("39", "1", NOTHING), map $1.choices[0].delta.content, chunks);
         hash<ChatResponse> collected = llm.chatStreamCollect(userMessage("multiply"));
+        assertEq("none", server.requests[1].body.reasoning_effort);
         assertEq("391", collected.content);
         assertEq((thinking,), collected.reasoning_blocks);
         # An intervening callback gateway must retain terminal reasoning metadata.
@@ -1500,10 +1503,11 @@ public class LlmStreamingTest inherits QUnit::Test {
         assertEq(3, server.requests.size(), "validation errors never retry paid calls");
     }
 
-    private LlmBackend mistralBackend() {
+    private LlmBackend mistralBackend(*string effort = NOTHING) {
         return new LlmBackend(<LlmBackendConfig>{"mode": "mistral",
             "url": "http://127.0.0.1:" + port, "protocol": "h1",
-            "api_key": "test-key", "model": "mistral-medium-3-5", "max_retries": 0});
+            "api_key": "test-key", "model": "mistral-medium-3-5",
+            "reasoning_effort": effort, "max_retries": 0});
     }
 
     private facadeWaiting() {

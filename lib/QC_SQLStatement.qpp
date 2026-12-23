@@ -583,7 +583,7 @@ nothing SQLStatement::close() {
 stmt.commit();
     @endcode
 
-    @note For possible exceptions; see DBI driver docs for the commit() method
+    @note For possible exceptions; see DBI driver docs for the commit() method and Datasource::commit()
  */
 nothing SQLStatement::commit() {
    stmt->commit(xsink);
@@ -596,7 +596,7 @@ nothing SQLStatement::commit() {
 stmt.rollback();
     @endcode
 
-    @note For possible exceptions; see DBI driver docs for the rollback() method
+    @note For possible exceptions; see DBI driver docs for the rollback() method and Datasource::rollback()
  */
 nothing SQLStatement::rollback() {
    stmt->rollback(xsink);

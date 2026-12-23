@@ -1,0 +1,174 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A decoded message has only the member of a oneof that is set, so that it encodes to the same message (qore#9704).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires protobuf
+
+%exec-class ProtobufOneofTest
+
+class ProtobufOneofTest inherits QUnit::Test {
+    public {
+        const Members = "  oneof first_choice {\n"
+            "    uint64 num = 1;\n"
+            "    string str = 2;\n"
+            "    bytes bin = 3;\n"
+            "    bool flag = 4;\n"
+            "    double dbl = 5;\n"
+            "    Color color = 6;\n"
+            "    Sub sub = 7;\n"
+            "    int32 camel_name = 8;\n"
+            "  }\n"
+            "  oneof second_choice {\n"
+            "    int32 a = 11;\n"
+            "    int32 b = 12;\n"
+            "  }\n"
+            "  int32 plain = 21;\n"
+            "}\n";
+        const Types = "enum Color { RED = 0; BLUE = 1; }\n"
+            "message Sub { int32 x = 1; }\n"
+            "message M {\n" + Members
+            + "message Outer { M one = 1; repeated M many = 2; map<string, M> named = 3; }\n";
+
+        #! each member of the first oneof with a value and with its default value
+        const Values = (
+            {"num": 5}, {"num": 0}, {"str": "x"}, {"str": ""}, {"bin": <01>}, {"bin": binary()}, {"flag": True},
+            {"flag": False}, {"dbl": 1.5}, {"dbl": 0.0}, {"color": 1}, {"color": 0}, {"sub": {"x": 3}},
+            {"sub": {"x": 0}}, {"camel_name": 7}, {"camel_name": 0},
+        );
+    }
+
+    private {
+        ProtobufSchema schema("syntax = \"proto3\";\npackage t;\n" + Types);
+    }
+
+    constructor() : QUnit::Test("protobuf oneof", "1.0", \ARGV) {
+        addTestCase("decode and encode", \testRoundTrip());
+        addTestCase("nested messages", \testNested());
+        addTestCase("JSON", \testJson());
+        addTestCase("more than one member", \testConflict());
+        addTestCase("no member", \testNone());
+        addTestCase("proto2", \testProto2());
+        addTestCase("optional fields", \testOptional());
+        set_return_value(main());
+    }
+
+    #! a pattern that matches only the text
+    private static string conflict(string type, string f1, string f2, string oneof) {
+        return sprintf("^fields '%s' and '%s' of message type '%s' cannot both have a value: they are members of the "
+            "oneof '%s'$", f1, f2, replace(type, ".", "\\."), oneof);
+    }
+
+    testRoundTrip() {
+        foreach hash<auto> v in (Values) {
+            foreach hash<auto> other in ({}, {"a": 0}, {"b": 2}) {
+                hash<auto> msg = v + other;
+                binary data = schema.encode("t.M", msg);
+                hash<auto> decoded = schema.decode("t.M", data);
+                assertEq(msg + {"plain": 0}, decoded, sprintf("%y", msg));
+                assertEq(data, schema.encode("t.M", decoded), sprintf("%y: same message", msg));
+            }
+        }
+    }
+
+    testNested() {
+        foreach hash<auto> v in (Values) {
+            hash<auto> msg = {"one": v, "many": (v, {"num": 1}, v), "named": {"k": v}};
+            binary data = schema.encode("t.Outer", msg);
+            hash<auto> decoded = schema.decode("t.Outer", data);
+            hash<auto> exp = v + {"plain": 0};
+            assertEq({"one": exp, "many": (exp, {"num": 1, "plain": 0}, exp), "named": {"k": exp}}, decoded,
+                sprintf("%y", v));
+            assertEq(data, schema.encode("t.Outer", decoded), sprintf("%y: same message", v));
+        }
+    }
+
+    testJson() {
+        foreach hash<auto> v in (Values) {
+            binary data = schema.encode("t.M", v);
+            string json = schema.toJson("t.M", v);
+            assertEq(json, schema.toJson("t.M", schema.decode("t.M", data)), sprintf("%y: toJson(decode())", v));
+            hash<auto> parsed = schema.fromJson("t.M", json);
+            assertEq(v + {"plain": 0}, parsed, sprintf("%y: fromJson()", v));
+            assertEq(data, schema.encode("t.M", parsed), sprintf("%y: same message", v));
+        }
+    }
+
+    testConflict() {
+        string desc = conflict("t.M", "num", "str", "first_choice");
+        foreach hash<auto> msg in ({"num": 5, "str": "x"}, {"num": 0, "str": ""}, {"num": 5, "a": 1, "str": "x"}) {
+            assertThrows("PROTOBUF-FIELD-ERROR", desc, \schema.encode(), ("t.M", msg));
+            assertThrows("PROTOBUF-FIELD-ERROR", desc, \schema.toJson(), ("t.M", msg));
+        }
+        assertThrows("PROTOBUF-FIELD-ERROR", conflict("t.M", "str", "num", "first_choice"), \schema.encode(),
+            ("t.M", {"str": "x", "num": 5}));
+        assertThrows("PROTOBUF-FIELD-ERROR", conflict("t.M", "a", "b", "second_choice"), \schema.encode(),
+            ("t.M", {"num": 1, "a": 1, "b": 1}));
+        # an empty hash sets a message member
+        assertThrows("PROTOBUF-FIELD-ERROR", conflict("t.M", "num", "sub", "first_choice"), \schema.encode(),
+            ("t.M", {"num": 1, "sub": {}}));
+        # the JSON name of a field
+        assertThrows("PROTOBUF-FIELD-ERROR", conflict("t.M", "num", "camel_name", "first_choice"), \schema.encode(),
+            ("t.M", {"num": 1, "camelName": 1}));
+        foreach hash<auto> msg in ({"one": {"num": 5, "str": "x"}}, {"many": ({}, {"num": 5, "str": "x"})},
+                {"named": {"k": {"num": 5, "str": "x"}}}) {
+            assertThrows("PROTOBUF-FIELD-ERROR", desc, \schema.encode(), ("t.Outer", msg));
+            assertThrows("PROTOBUF-FIELD-ERROR", desc, \schema.toJson(), ("t.Outer", msg));
+        }
+        # protobuf's JSON parser refuses two members itself
+        assertThrows("PROTOBUF-JSON-ERROR", \schema.fromJson(), ("t.M", "{\"num\": \"5\", \"str\": \"x\"}"));
+        # in a message with two members of a oneof, the last one counts
+        binary data = schema.encode("t.M", {"num": 5}) + schema.encode("t.M", {"str": "x"});
+        assertEq({"str": "x", "plain": 0}, schema.decode("t.M", data));
+    }
+
+    testNone() {
+        assertEq({"plain": 0}, schema.decode("t.M", binary()));
+        assertEq({"plain": 0}, schema.defaultMessage("t.M"));
+        assertEq({"plain": 0}, schema.fromJson("t.M", "{}"));
+        # a message member with no value is not set, so it is in no conflict with another member
+        foreach auto v in (NOTHING, NULL) {
+            binary data = schema.encode("t.M", {"num": 5});
+            assertEq(data, schema.encode("t.M", {"num": 5, "sub": v}), "after: " + v.fullType());
+            assertEq(data, schema.encode("t.M", {"sub": v, "num": 5}), "before: " + v.fullType());
+            assertEq(binary(), schema.encode("t.M", {"sub": v}), "alone: " + v.fullType());
+        }
+    }
+
+    testProto2() {
+        ProtobufSchema p2("syntax = \"proto2\";\npackage t;\nmessage P {\n  oneof c {\n    int32 a = 1 [default = 7];\n"
+            "    string b = 2;\n  }\n}\n");
+        foreach hash<auto> msg in ({"a": 7}, {"a": 0}, {"b": ""}, {}) {
+            binary data = p2.encode("t.P", msg);
+            hash<auto> decoded = p2.decode("t.P", data);
+            assertEq(msg, decoded, sprintf("%y", msg));
+            assertEq(data, p2.encode("t.P", decoded), sprintf("%y: same message", msg));
+        }
+
+        # messages, groups and extensions beside a oneof
+        ProtobufSchema ext("syntax = \"proto2\";\npackage t;\nmessage S { optional int32 x = 1; }\nmessage Q {\n"
+            "  oneof c {\n    S s = 1;\n    group Grp = 2 { optional int32 z = 1; }\n    int32 a = 3;\n  }\n"
+            "  extensions 100 to 199;\n}\nextend Q { optional int32 e = 100; }\n");
+        foreach hash<auto> member in ({"s": {"x": 1}}, {"grp": {"z": 1}}, {"a": 0}, {}) {
+            hash<auto> msg = member + {"[t.e]": 4};
+            binary data = ext.encode("t.Q", msg);
+            hash<auto> decoded = ext.decode("t.Q", data);
+            assertEq(msg, decoded, sprintf("%y", msg));
+            assertEq(data, ext.encode("t.Q", decoded), sprintf("%y: same message", msg));
+        }
+    }
+
+    testOptional() {
+        # a proto3 optional field is in a oneof of its own that protobuf adds; it keeps its default value in the hash
+        ProtobufSchema opt("syntax = \"proto3\";\npackage t;\n"
+            "message O { optional int32 a = 1; optional string b = 2; }\n");
+        assertEq({"a": 0, "b": ""}, opt.decode("t.O", binary()));
+        assertEq({"a": 3, "b": "x"}, opt.decode("t.O", opt.encode("t.O", {"a": 3, "b": "x"})));
+    }
+}

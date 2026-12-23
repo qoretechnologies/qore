@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) UnleashedRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -87,7 +87,8 @@ module UnleashedDataProvider {
         # ========== CUSTOMER ACTIONS ==========
 
         # Search Customers
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/customers",
             "action": "search-customers",
@@ -101,10 +102,10 @@ module UnleashedDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("CustomerList", new UnleashedCustomerDataType(), True);
             },
-        });
+        };
 
         # Create Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/create-customer",
             "action": "create-customer",
@@ -117,10 +118,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedCreateCustomerRequestDataType::Fields),
             "output_type": UnleashedCreateCustomerDataProvider::ResponseType,
-        });
+        };
 
         # Get Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/get-customer",
             "action": "get-customer",
@@ -134,10 +135,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedGetCustomerRequestDataType::Fields),
             "output_type": UnleashedGetCustomerDataProvider::ResponseType,
-        });
+        };
 
         # Update Customer
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/update-customer",
             "action": "update-customer",
@@ -150,12 +151,12 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedUpdateCustomerRequestDataType::Fields),
             "output_type": UnleashedUpdateCustomerDataProvider::ResponseType,
-        });
+        };
 
         # ========== PRODUCT ACTIONS ==========
 
         # Search Products
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/products",
             "action": "search-products",
@@ -169,10 +170,10 @@ module UnleashedDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("ProductList", new UnleashedProductDataType(), True);
             },
-        });
+        };
 
         # Create Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/create-product",
             "action": "create-product",
@@ -185,10 +186,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedCreateProductRequestDataType::Fields),
             "output_type": UnleashedCreateProductDataProvider::ResponseType,
-        });
+        };
 
         # Get Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/get-product",
             "action": "get-product",
@@ -202,10 +203,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedGetProductRequestDataType::Fields),
             "output_type": UnleashedGetProductDataProvider::ResponseType,
-        });
+        };
 
         # Update Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/update-product",
             "action": "update-product",
@@ -218,10 +219,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedUpdateProductRequestDataType::Fields),
             "output_type": UnleashedUpdateProductDataProvider::ResponseType,
-        });
+        };
 
         # Obsolete Product
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/obsolete-product",
             "action": "obsolete-product",
@@ -234,12 +235,12 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedObsoleteProductRequestDataType::Fields),
             "output_type": UnleashedObsoleteProductDataProvider::ResponseType,
-        });
+        };
 
         # ========== SALES ORDER ACTIONS ==========
 
         # Search Sales Orders
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/sales-orders",
             "action": "search-sales-orders",
@@ -252,10 +253,10 @@ module UnleashedDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("SalesOrderList", new UnleashedSalesOrderDataType(), True);
             },
-        });
+        };
 
         # Create Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/create-sales-order",
             "action": "create-sales-order",
@@ -268,10 +269,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedCreateSalesOrderRequestDataType::Fields),
             "output_type": UnleashedCreateSalesOrderDataProvider::ResponseType,
-        });
+        };
 
         # Get Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/get-sales-order",
             "action": "get-sales-order",
@@ -285,10 +286,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedGetSalesOrderRequestDataType::Fields),
             "output_type": UnleashedGetSalesOrderDataProvider::ResponseType,
-        });
+        };
 
         # Update Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/update-sales-order",
             "action": "update-sales-order",
@@ -301,10 +302,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedUpdateSalesOrderRequestDataType::Fields),
             "output_type": UnleashedUpdateSalesOrderDataProvider::ResponseType,
-        });
+        };
 
         # Delete Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/delete-sales-order",
             "action": "delete-sales-order",
@@ -317,10 +318,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedDeleteSalesOrderRequestDataType::Fields),
             "output_type": UnleashedDeleteSalesOrderDataProvider::ResponseType,
-        });
+        };
 
         # Complete Sales Order
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/complete-sales-order",
             "action": "complete-sales-order",
@@ -333,12 +334,12 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedCompleteSalesOrderRequestDataType::Fields),
             "output_type": UnleashedCompleteSalesOrderDataProvider::ResponseType,
-        });
+        };
 
         # ========== CREDIT NOTE ACTIONS ==========
 
         # Search Credit Notes
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/credit-notes",
             "action": "search-credit-notes",
@@ -351,10 +352,10 @@ module UnleashedDataProvider {
             "get_output_type": AbstractDataProviderType sub () {
                 return new ListDataType("CreditNoteList", new UnleashedCreditNoteDataType(), True);
             },
-        });
+        };
 
         # Create Credit Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/create-credit-note",
             "action": "create-credit-note",
@@ -367,10 +368,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedCreateCreditNoteRequestDataType::Fields),
             "output_type": UnleashedCreateCreditNoteDataProvider::ResponseType,
-        });
+        };
 
         # Get Credit Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/get-credit-note",
             "action": "get-credit-note",
@@ -384,10 +385,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedGetCreditNoteRequestDataType::Fields),
             "output_type": UnleashedGetCreditNoteDataProvider::ResponseType,
-        });
+        };
 
         # Update Credit Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/update-credit-note",
             "action": "update-credit-note",
@@ -400,10 +401,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedUpdateCreditNoteRequestDataType::Fields),
             "output_type": UnleashedUpdateCreditNoteDataProvider::ResponseType,
-        });
+        };
 
         # Delete Credit Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/delete-credit-note",
             "action": "delete-credit-note",
@@ -416,10 +417,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedDeleteCreditNoteRequestDataType::Fields),
             "output_type": UnleashedDeleteCreditNoteDataProvider::ResponseType,
-        });
+        };
 
         # Complete Credit Note
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/complete-credit-note",
             "action": "complete-credit-note",
@@ -432,12 +433,12 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedCompleteCreditNoteRequestDataType::Fields),
             "output_type": UnleashedCompleteCreditNoteDataProvider::ResponseType,
-        });
+        };
 
         # ========== CREDIT NOTE LINE ACTIONS ==========
 
         # Create Credit Note Line
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/create-credit-note-line",
             "action": "create-credit-note-line",
@@ -450,10 +451,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedCreateCreditNoteLineRequestDataType::Fields),
             "output_type": UnleashedCreateCreditNoteLineDataProvider::ResponseType,
-        });
+        };
 
         # Update Credit Note Line
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/update-credit-note-line",
             "action": "update-credit-note-line",
@@ -466,10 +467,10 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedUpdateCreditNoteLineRequestDataType::Fields),
             "output_type": UnleashedUpdateCreditNoteLineDataProvider::ResponseType,
-        });
+        };
 
         # Delete Credit Note Line
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/delete-credit-note-line",
             "action": "delete-credit-note-line",
@@ -482,12 +483,12 @@ module UnleashedDataProvider {
             "options": DataProviderActionCatalog::getActionOptionFromFields(
                 UnleashedDeleteCreditNoteLineRequestDataType::Fields),
             "output_type": UnleashedDeleteCreditNoteLineDataProvider::ResponseType,
-        });
+        };
 
         # ========== TRIGGER ACTIONS (POLLING EVENTS) ==========
 
         # New Customer Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_CUSTOMER,
             "action": EVENT_NEW_CUSTOMER,
@@ -499,10 +500,10 @@ module UnleashedDataProvider {
             "action_val": EVENT_NEW_CUSTOMER,
             "data_provider_info": UnleashedNewCustomerEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new UnleashedCustomerDataType(); },
-        });
+        };
 
         # New Sales Order Trigger
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": UnleashedDataProvider::AppName,
             "path": "/events/" + EVENT_NEW_SALES_ORDER,
             "action": EVENT_NEW_SALES_ORDER,
@@ -514,7 +515,8 @@ module UnleashedDataProvider {
             "action_val": EVENT_NEW_SALES_ORDER,
             "data_provider_info": UnleashedNewSalesOrderEventDataProvider::ProviderInfo,
             "get_output_type": AbstractDataProviderType sub () { return new UnleashedSalesOrderDataType(); },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 

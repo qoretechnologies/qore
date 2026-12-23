@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires Logger >= 1.5
 %requires(reexport) WaveRestClient
 # masks the request and response data in debug output
@@ -74,7 +74,8 @@ module WaveDataProvider {
         });
 
         # Action 1: approve-invoice (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        list<hash<DataProviderActionInfo>> actions = ();
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/approve-invoice",
             "action": "approve-invoice",
@@ -96,10 +97,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveInvoiceDataType(),
-        });
+        };
 
         # Action 2: create-customer (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/create-customer",
             "action": "create-customer",
@@ -167,10 +168,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveCustomerDataType(),
-        });
+        };
 
         # Action 3: create-product (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/create-product",
             "action": "create-product",
@@ -214,10 +215,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveProductDataType(),
-        });
+        };
 
         # Action 4: create-sales-tax (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/create-sales-tax",
             "action": "create-sales-tax",
@@ -286,10 +287,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveSalesTaxDataType(),
-        });
+        };
 
         # Action 5: create-transaction (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/create-transaction",
             "action": "create-transaction",
@@ -333,10 +334,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveTransactionDataType(),
-        });
+        };
 
         # Action 6: create-account (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/create-account",
             "action": "create-account",
@@ -399,10 +400,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveAccountDataType(),
-        });
+        };
 
         # Action 7: create-income-expense (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/create-income-expense",
             "action": "create-income-expense",
@@ -454,10 +455,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveTransactionDataType(),
-        });
+        };
 
         # Action 8: create-invoice (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/create-invoice",
             "action": "create-invoice",
@@ -547,10 +548,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveInvoiceDataType(),
-        });
+        };
 
         # Action 9: delete-customer (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/delete-customer",
             "action": "delete-customer",
@@ -572,10 +573,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveDeleteCustomerResponseDataType(),
-        });
+        };
 
         # Action 10: send-invoice (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/send-invoice",
             "action": "send-invoice",
@@ -597,10 +598,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveInvoiceDataType(),
-        });
+        };
 
         # Action 11: update-customer (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/update-customer",
             "action": "update-customer",
@@ -664,10 +665,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveCustomerDataType(),
-        });
+        };
 
         # Action 12: update-product (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/update-product",
             "action": "update-product",
@@ -707,10 +708,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": new WaveProductDataType(),
-        });
+        };
 
         # Action 13: execute-graphql (DPAT_API)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/execute-graphql",
             "action": "execute-graphql",
@@ -738,10 +739,10 @@ module WaveDataProvider {
                 },
             },
             "output_type": AbstractDataProviderType::get(AutoHashType),
-        });
+        };
 
         # Action 14: search-customers (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/customers",
             "action": "search-customers",
@@ -770,10 +771,10 @@ module WaveDataProvider {
                     "example_value": 50,
                 },
             },
-        });
+        };
 
         # Action 15: search-invoices (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/invoices",
             "action": "search-invoices",
@@ -817,10 +818,10 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Action 16: search-products (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/products",
             "action": "search-products",
@@ -848,10 +849,10 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
 
         # Action 17: get-customer (DPAT_FIND_SINGLE)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/customers",
             "action": "get-customer",
@@ -882,10 +883,10 @@ module WaveDataProvider {
                     "ref_data": "customers",
                 },
             },
-        });
+        };
 
         # Action 18: get-customer-by-email (DPAT_FIND_SINGLE)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/customers",
             "action": "get-customer-by-email",
@@ -916,10 +917,10 @@ module WaveDataProvider {
                     "example_value": "customer@example.com",
                 },
             },
-        });
+        };
 
         # Action 19: invoice-created (DPAT_EVENT)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/events/invoice-created",
             "action": "invoice-created",
@@ -939,10 +940,10 @@ module WaveDataProvider {
                     "ref_data": "businesses",
                 },
             },
-        });
+        };
 
         # Action 20: get-invoice (DPAT_FIND_SINGLE)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/invoices",
             "action": "get-invoice",
@@ -973,10 +974,10 @@ module WaveDataProvider {
                     "ref_data": "invoices",
                 },
             },
-        });
+        };
 
         # Action 21: get-product (DPAT_FIND_SINGLE)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/products",
             "action": "get-product",
@@ -1007,10 +1008,10 @@ module WaveDataProvider {
                     "ref_data": "products",
                 },
             },
-        });
+        };
 
         # Action 22: search-accounts (DPAT_FIND)
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push actions, <DataProviderActionInfo>{
             "app": WaveDataProvider::AppName,
             "path": "/accounts",
             "action": "search-accounts",
@@ -1038,7 +1039,8 @@ module WaveDataProvider {
                     "type": AbstractDataProviderTypeMap."*int",
                 },
             },
-        });
+        };
+        DataProviderActionCatalog::registerActions(actions);
     };
 }
 
