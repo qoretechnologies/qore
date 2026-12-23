@@ -10042,6 +10042,12 @@ void ClosureVarValue::revokeFrameReference(ExceptionSink* xsink) {
     if (obj) {
         // after the variable's lock is released; see QoreLValue::revokeRealReference()
         qore_object_private::get(*obj)->unsetRealReference();
+#ifdef DEBUG
+        // tests hold the thread here; see qore_dbg_closure_var_release_hook
+        if (qore_dbg_closure_var_release_hook_t hook = qore_dbg_closure_var_release_hook.load()) {
+            hook(getName());
+        }
+#endif
         obj->deref(xsink);
     }
 }
@@ -10146,6 +10152,7 @@ void ClosureVarValue::ref() const {
 #ifdef DEBUG
 std::atomic<ClosureVarValue::dbg_after_rescan_t> ClosureVarValue::dbg_after_rescan{nullptr};
 std::atomic<qore_dbg_closure_var_decide_hook_t> qore_dbg_closure_var_decide_hook{nullptr};
+std::atomic<qore_dbg_closure_var_release_hook_t> qore_dbg_closure_var_release_hook{nullptr};
 std::atomic<qore_dbg_reference_lvalue_hook_t> qore_dbg_reference_lvalue_hook{nullptr};
 std::atomic<qore_dbg_weak_source_copy_hook_t> qore_dbg_weak_source_copy_hook{nullptr};
 std::atomic<qore_dbg_closure_var_collect_hook_t> qore_dbg_closure_var_collect_hook{nullptr};

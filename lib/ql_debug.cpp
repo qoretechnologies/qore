@@ -55805,13 +55805,13 @@ struct ClosureVarDerefHold {
     Counter* release = nullptr;
 };
 
-// never destroyed: code run at exit can use it (qore#8458)
-static QoreNeverDestroyed<ClosureVarDerefHold> closure_var_deref_hold_storage;
-ClosureVarDerefHold& closure_var_deref_hold = closure_var_deref_hold_storage.value;
+//! the time limit of a hold of a closure-bound variable, in milliseconds: the thread then continues, so that a test
+//! that does not release it fails with its own checks
+constexpr int DbgClosureVarHoldTimeout = 120000;
 
-//! runs in the thread that dereferences the variable, with no lock held; disarms itself, so it holds that thread once
-void dbg_hold_closure_var_deref_hook(const char* name) {
-    ClosureVarDerefHold& h = closure_var_deref_hold;
+//! holds the calling thread once if the hold is armed for the variable, and disarms the hold and its hook
+template <typename H>
+void dbg_closure_var_hold_thread(ClosureVarDerefHold& h, std::atomic<H>& hook, const char* name, const char* func) {
     ExceptionSink xsink;
     ReferenceHolder<Counter> held(&xsink);
     ReferenceHolder<Counter> release(&xsink);
@@ -55824,17 +55824,37 @@ void dbg_hold_closure_var_deref_hook(const char* name) {
         release = h.release;
         h.held = nullptr;
         h.release = nullptr;
-        qore_dbg_closure_var_decide_hook.store(nullptr);
+        hook.store(nullptr);
     }
     held->dec(&xsink);
-    if (!xsink) {
-        release->waitForZero(&xsink);
+    if (!xsink && release->waitForZero(&xsink, DbgClosureVarHoldTimeout) && !xsink) {
+        printd(0, "%s(): the hold of '%s' was not released\n", func, name);
     }
     // the thread is dereferencing a variable; a Counter deleted meanwhile is the test's error, not the dereference's
     if (xsink) {
-        printd(0, "dbg_hold_closure_var_deref(): %s\n", xsink.getExceptionErr().getTypeName());
+        printd(0, "%s(): %s\n", func, xsink.getExceptionErr().getTypeName());
         xsink.clear();
     }
+}
+
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<ClosureVarDerefHold> closure_var_deref_hold_storage;
+ClosureVarDerefHold& closure_var_deref_hold = closure_var_deref_hold_storage.value;
+
+//! runs in the thread that dereferences the variable, with no lock held; disarms itself, so it holds that thread once
+void dbg_hold_closure_var_deref_hook(const char* name) {
+    dbg_closure_var_hold_thread(closure_var_deref_hold, qore_dbg_closure_var_decide_hook, name,
+        "dbg_hold_closure_var_deref");
+}
+
+//! the armed hold of dbg_hold_closure_var_release(); never destroyed, as closure_var_deref_hold
+static QoreNeverDestroyed<ClosureVarDerefHold> closure_var_release_hold_storage;
+ClosureVarDerefHold& closure_var_release_hold = closure_var_release_hold_storage.value;
+
+//! runs in the thread whose frame releases the variable, with no lock held; holds that thread once
+void dbg_hold_closure_var_release_hook(const char* name) {
+    dbg_closure_var_hold_thread(closure_var_release_hold, qore_dbg_closure_var_release_hook, name,
+        "dbg_hold_closure_var_release");
 }
 
 //! the hold armed by dbg_hold_removed_object_scan()
@@ -55895,6 +55915,33 @@ void dbg_count_closure_var_collections_hook(const char* name) {
 }
 }
 
+//! arms the hold of a hold point of closure-bound variables with the arguments name, held and release
+/** @throw DBG-ARGUMENT-ERROR a hold is already armed
+*/
+template <typename H>
+static void dbg_arm_closure_var_hold(ClosureVarDerefHold& h, std::atomic<H>& hook, H func,
+        const QoreListNode* params, ExceptionSink* xsink) {
+    DbgStringNodeHelper name_param(get_param_value(params, 0));
+    const QoreStringNode* name = *name_param;
+    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
+    if (*xsink) {
+        return;
+    }
+    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
+    if (*xsink) {
+        return;
+    }
+    std::lock_guard<std::mutex> l(h.m);
+    if (h.held) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "a hold is already armed for variable '%s'", h.name.c_str());
+        return;
+    }
+    h.name = name->c_str();
+    h.held = held.release();
+    h.release = release.release();
+    hook.store(func);
+}
+
 //! holds the next thread that dereferences a closure-bound variable of the given name with a decision to make
 /** The hold is taken once, in ClosureVarValue::deref(), after the dereference has taken its count and before it
     decides collection, with no lock held: another thread can then release a reference to the variable and decide
@@ -55907,27 +55954,53 @@ void dbg_count_closure_var_collections_hook(const char* name) {
     @throw DBG-ARGUMENT-ERROR a hold is already armed
 */
 static QoreValue f_dbg_hold_closure_var_deref(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    DbgStringNodeHelper name_param(get_param_value(params, 0));
-    const QoreStringNode* name = *name_param;
-    ReferenceHolder<Counter> held(get_counter_arg(params, 1, xsink), xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    ReferenceHolder<Counter> release(get_counter_arg(params, 2, xsink), xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    ClosureVarDerefHold& h = closure_var_deref_hold;
-    std::lock_guard<std::mutex> l(h.m);
-    if (h.held) {
-        xsink->raiseException("DBG-ARGUMENT-ERROR", "a hold is already armed for variable '%s'", h.name.c_str());
-        return QoreValue();
-    }
-    h.name = name->c_str();
-    h.held = held.release();
-    h.release = release.release();
-    qore_dbg_closure_var_decide_hook.store(dbg_hold_closure_var_deref_hook);
+    dbg_arm_closure_var_hold(closure_var_deref_hold, qore_dbg_closure_var_decide_hook,
+        dbg_hold_closure_var_deref_hook, params, xsink);
     return QoreValue();
+}
+
+//! holds the next thread whose frame releases a closure-bound variable of the given name that holds an object
+/** The hold is taken once, in ClosureVarValue::revokeFrameReference(), when the frame that created the variable gives it
+    up and before the frame releases its own reference to the object that the variable holds, with no lock held.
+
+    @param name the name of the variable
+    @param held decremented once the thread is held
+    @param release the thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed
+*/
+static QoreValue f_dbg_hold_closure_var_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    dbg_arm_closure_var_hold(closure_var_release_hold, qore_dbg_closure_var_release_hook,
+        dbg_hold_closure_var_release_hook, params, xsink);
+    return QoreValue();
+}
+
+//! releases a variable that holds an object from a closure variable stack of its own, in each way that the runtime does
+/** The object is deleted by the release, in the calling thread; its destructor runs with the same stack.  While the
+    function runs, its own hook takes the place of a hold armed with dbg_hold_closure_var_release(), which is armed
+    again afterwards.
+
+    @param maker returns the object; it must keep no other reference to it
+    @param how 0: the variable is uninstantiated; 1: the frame boundary below it is removed with the variable left above
+    it; 2: the whole stack is released
+    @param below the number of variables below it (and below the boundary), which sets the place of its entry in the
+    block of the stack
+
+    @return the number of the variables below that were still there with their values afterwards (2: \a below if the
+    stack is empty)
+
+    @throw DBG-ARGUMENT-ERROR invalid \a how or \a below argument
+*/
+static QoreValue f_dbg_closure_stack_release(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* maker = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    int64 how = get_param_value(params, 1).getAsBigInt();
+    int64 below = get_param_value(params, 2).getAsBigInt();
+    if (how < QDCSR_UNINSTANTIATE || how > QDCSR_DEL || below < 0) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "invalid way " QLLD " or number of variables " QLLD, how, below);
+        return QoreValue();
+    }
+    return qore_dbg_closure_stack_release(*maker, static_cast<qore_dbg_closure_stack_release_t>(how), below, xsink);
 }
 
 //! holds the next thread that checks whether an object removed from an object in a recursive set needs a scan
@@ -65869,6 +65942,13 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
+    qns.addBuiltinVariant("dbg_hold_closure_var_release", f_dbg_hold_closure_var_release,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
+    qns.addBuiltinVariant("dbg_closure_stack_release", f_dbg_closure_stack_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 3, codeTypeInfo, QORE_PARAM_NO_ARG, "maker", bigIntTypeInfo, QORE_PARAM_NO_ARG, "how",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "below");
     qns.addBuiltinVariant("dbg_hold_removed_object_scan", f_dbg_hold_removed_object_scan,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "release");

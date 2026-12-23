@@ -171,6 +171,9 @@ a plain local variable gives:
   set, and that can need the variable's lock. The dereference that follows takes the scan the writes deferred: when
   a closure still holds the variable, it finds the cycle kept through it; when nothing does, the frame's own release
   then collects it.
+- The release can run code (a destructor), which uses the stack as any code does. `releaseEntry()` therefore works on a
+  copy of the entry, in each of its three forms (a variable, a frame boundary with variables left above it, the whole
+  stack): nothing that refers to a place of the stack is used across a release.
 
 A closure that outlives the frame, or an exception that unwinds it, ends the lending the same way: the release is the
 frame's, whatever made it leave. The writes made while the frame held the variable walked nothing; the one scan they
@@ -201,4 +204,8 @@ else holds it.
   threads through a closure - and the cycle is collected when it is released; a closure that outlives the frame, an
   exception that unwinds it, another thread replacing the value, and `remove` of the variable while the frame holds
   it; in each execution mode and a compiled module.
+- `examples/test/qore/closures/closure-stack-entry-release/closure-stack-entry-release.qtest` (debug builds): the
+  release of a variable whose object's destructor uses closure-bound variables, frames, more than a block of the stack
+  and more blocks than it keeps, for each form of the release (`dbg_hold_closure_var_release()`,
+  `dbg_closure_stack_release()`); in each execution mode, on the IR tier and in a compiled program.
 - ThreadSanitizer, with a module-free driver doing the same across threads, reports no race.

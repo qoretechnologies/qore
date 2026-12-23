@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ClosureStackEntryReleaseTest
+
+#! Tests the release of a closure-bound variable whose object is deleted by the release
+/** The release of a closure-bound variable works on a copy of its stack entry
+    (ThreadClosureVariableStack::releaseEntry()), so that code that runs in the release (a destructor) cannot change the
+    entry that is being released, and the caller's closure-bound variables keep their values.
+
+    closure-stack-entry-release.q checks this for each kind of variable, for each place of the entry in a block of the
+    stack, and with destructors that use closure-bound locals, only frames, more than a block, more blocks than the
+    stack keeps, and an exception.  dbg_hold_closure_var_release() orders the threads; dbg_closure_stack_release() runs
+    each form of the release (a variable, a frame boundary with a variable left above it, the whole stack).
+
+    The hold points are only in debug builds.
+*/
+class ClosureStackEntryReleaseTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string fixture = get_script_dir() + "/closure-stack-entry-release.q";
+    }
+
+    constructor() : QUnit::Test("closure variable stack entry release", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("execution mode " + mode, sub () {
+                skipWithoutDebugging();
+                assertEq(getExpected(), ExecModeHarness::run(command(execution_mode)));
+            });
+        }
+        addTestCase("IR tier", sub () {
+            skipWithoutDebugging();
+            assertEq(getExpected(), ExecModeHarness::run_ir_tier(command("tiered")));
+        });
+        addTestCase("qcc", \testQcc());
+
+        set_return_value(main());
+    }
+
+    #! the output of the fixture: every check of every line is good
+    private static string getExpected() {
+        list<string> kinds = ("locals", "frames", "block", "many", "exception");
+        string rv;
+        foreach string way in ("local", "others", "param", "block", "throw") {
+            foreach string kind in (kinds) {
+                # two callers for each of the 34 or, in steps of 11, 4 places
+                rv += sprintf("frame %s, destructor %s: %d\n", way, kind, way == "local" && kind != "many" ? 68 : 8);
+            }
+        }
+        foreach string way in ("uninstantiate", "frame boundary", "stack") {
+            foreach string kind in (kinds) {
+                rv += sprintf("release %s, destructor %s: 12\n", way, kind);
+            }
+        }
+        return rv + "errors in destructors: 0\n";
+    }
+
+    testQcc() {
+        skipWithoutDebugging();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string program = dir + "/closure-stack-entry-release";
+        string output = backquote(sprintf("%s -O2 --parse-option=PO_ENABLE_DEBUG -o %s %s 2>&1",
+            shellQuote(TestInterpreter::require_qcc_compiler()), shellQuote(program), shellQuote(fixture)));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program) + " --enable-debug");
+        assertEq(0, r.rc, "exit status");
+        assertEq(getExpected(), r.stdout);
+        assertEq("", r.stderr, "stderr");
+    }
+
+    private string command(string mode) {
+        return sprintf("%s --enable-debug --exec-mode=%s %s", shellQuote(qore_bin), mode, shellQuote(fixture));
+    }
+
+    #! the library that the children use is the one of this process
+    private skipWithoutDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points are only in debug builds");
+        }
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}
