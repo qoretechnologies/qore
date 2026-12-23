@@ -2536,13 +2536,13 @@ endif()
         string helper = tmp.path + "/prune-race";
         string before_delete = "foreach string path in (sort(stale_files.keys()))";
         write(helper, replace(read(get_script_dir() + "/../../../tools/qore-qo-prune"), before_delete,
-            "rename(ENV.PRUNE_PENDING, ENV.PRUNE_LIVE);\n    " + before_delete));
+            "rename(ENV.PRUNE_PENDING, ENV.PRUNE_CURRENT);\n    " + before_delete));
         string pending = tmp.path + "/pending";
         string live = initial_b[0] + ".d.tmp." + getpid();
         write(pending, "in progress");
         string manifest = build_dir + "/.qore-qcc-managed-outputs.manifest";
         string before_drop = read(manifest);
-        string raced = run(sprintf("PRUNE_PENDING=%s PRUNE_LIVE=%s %s -DPRUNE_TEST_HELPER=%s",
+        string raced = run(sprintf("PRUNE_PENDING=%s PRUNE_CURRENT=%s %s -DPRUNE_TEST_HELPER=%s",
             shellQuote(pending), shellQuote(live), drop_group, shellQuote(helper)));
         assertTrue(raced.find("cannot remove stale managed directory") != -1,
             "a file created after validation prevents directory removal: " + raced);
