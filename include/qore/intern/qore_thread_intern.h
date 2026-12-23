@@ -5677,6 +5677,20 @@ DLLLOCAL int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const cha
 */
 DLLLOCAL void clear_all_program_thread_local_data();
 
+//! identifies a Datasource or a DatasourcePool in the threads whose last commit with it failed (qore#9799)
+/** A pool gives its identity to its connections, as a thread can get another connection for its next call.  A thread
+    refers to the identity weakly, so neither a deleted datasource nor a thread that ends leaves anything behind, and
+    a new datasource at the same address is not taken for the deleted one
+*/
+typedef std::shared_ptr<const char> qore_ds_identity_t;
+
+//! records that a commit of the current thread failed
+DLLLOCAL void qore_thread_set_failed_commit(const qore_ds_identity_t& ds);
+//! returns true if a commit of the current thread failed and the thread did nothing with the datasource since
+DLLLOCAL bool qore_thread_has_failed_commit(const qore_ds_identity_t& ds);
+//! the current thread ended or repeated the work of a failed commit, if there was one
+DLLLOCAL void qore_thread_clear_failed_commit(const qore_ds_identity_t& ds);
+
 //! Returns true while the thread's thread-local data of the Programs is released for the last time between two tasks
 //! of a pool worker: save_thread_data() saves nothing then (qore#7398)
 DLLLOCAL bool thread_data_saves_refused();

@@ -403,6 +403,7 @@ void DatasourcePool::init(ExceptionSink* xsink) {
             if (*xsink) {
                 return;
             }
+            qore_ds_private::get(*ds)->identity = identity;
             ds->open(xsink);
             if (*xsink) {
                 return;
@@ -912,6 +913,7 @@ Datasource* DatasourcePool::getDSIntern(bool& new_ds, int64& wait_total, Excepti
                 if (*xsink) {
                     return nullptr;
                 }
+                qore_ds_private::get(*nds)->identity = identity;
                 tmap.get().emplace(tid, cmax);
                 ds = pool[cmax] = nds.release();
             } catch (const std::bad_alloc&) {
