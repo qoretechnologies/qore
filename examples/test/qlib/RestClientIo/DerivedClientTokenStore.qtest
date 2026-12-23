@@ -1,0 +1,226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires FileLocationHandler
+%requires ServiceNowRestClient
+%requires ServiceNowRestDataProvider
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires FhirRestClient
+%requires FhirRestDataProvider
+%requires DiscordRestClient
+%requires DiscordDataProvider
+%requires EmpathicBuildingDataProvider
+%requires json
+
+%exec-class DerivedClientTokenStoreTest
+
+#! a token endpoint that accepts each refresh token once and an API that accepts only the last token issued
+class SingleUseTokenServer inherits AbstractHttpRequestHandler {
+    private {
+        int count = 0;
+        int refused = 0;
+        string token = "token-0";
+        string refresh = "refresh-0";
+        list<string> api_tokens = ();
+    }
+
+    #! successful refreshes
+    synchronized int getRefreshes() {
+        return count;
+    }
+
+    #! refused refreshes: a refresh token that was used already
+    synchronized int getRefused() {
+        return refused;
+    }
+
+    #! the tokens of the API requests
+    synchronized list<string> getApiTokens() {
+        return api_tokens;
+    }
+
+    #! the last tokens issued
+    synchronized hash<string, string> getCurrent() {
+        return {"token": token, "refresh": refresh};
+    }
+
+    synchronized hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        if (hdr.method == "POST" && cx.url.path =~ /oauth\/token/) {
+            hash<auto> form = parse_uri_query("?" + body).params;
+            if (form.grant_type != "refresh_token" || form.refresh_token != refresh) {
+                ++refused;
+                return makeResponse(400, make_json({"error": "invalid_grant"}), {"Content-Type": MimeTypeJson});
+            }
+            ++count;
+            token = sprintf("token-%d", count);
+            refresh = sprintf("refresh-%d", count);
+            return makeResponse(200, make_json({"access_token": token, "token_type": "Bearer",
+                "refresh_token": refresh, "expires_in": 3600}), {"Content-Type": MimeTypeJson});
+        }
+        string auth = (hdr.authorization =~ x/^Bearer (.*)$/)[0] ?? "";
+        api_tokens += auth;
+        if (auth != token) {
+            return makeResponse(401, make_json({"error": "invalid_token"}), {"Content-Type": MimeTypeJson});
+        }
+        if (cx.url.path =~ /text$/) {
+            return makeResponse(200, "text", {"Content-Type": MimeTypeText});
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Tests that a token that an asynchronous client refreshes is stored in the connection when the client was made from a
+#! synchronous client of the connection (qore#9801)
+class DerivedClientTokenStoreTest inherits QUnit::Test {
+    private {
+        #! the options that are stored for the connection
+        hash<auto> stored;
+        #! the number of calls of the callback of the connection
+        int stores = 0;
+
+        #! the six conversions of a synchronous client: connection class and conversion
+        const Conversions = {
+            "FileLocationHandler": {
+                "connection": "RestClient::RestConnection",
+                "scheme": "rest",
+                "convert": "file",
+            },
+            "ServiceNow": {
+                "connection": "ServiceNowRestClient::ServiceNowRestConnection",
+                "scheme": "snrest",
+                "convert": "sn",
+            },
+            "CDS": {
+                "connection": "CdsRestClient::CdsRestConnection",
+                "scheme": "cdsrest",
+                "convert": "cds",
+                "opts": {"tenant": "tenant"},
+            },
+            "FHIR": {
+                "connection": "FhirRestClient::FhirRestConnection",
+                "scheme": "fhir",
+                "convert": "fhir",
+            },
+            "Discord": {
+                "connection": "DiscordRestClient::DiscordRestConnection",
+                "scheme": "discord",
+                "convert": "discord",
+            },
+            "EmpathicBuilding": {
+                "connection": "RestClient::RestConnection",
+                "scheme": "rest",
+                "convert": "eb",
+            },
+        };
+
+        const BorrowerCode = "%modern
+%requires FileLocationHandler
+%requires ServiceNowRestDataProvider
+%requires CdsRestDataProvider
+%requires FhirRestDataProvider
+%requires DiscordDataProvider
+%requires EmpathicBuildingDataProvider
+
+object sub convert(string how, object client) {
+    switch (how) {
+        case 'file': return FileLocationHandler::FileLocationHandler::getRestHandlerForClient(client);
+        case 'sn': return ServiceNowRestDataProvider::ServiceNowRestDataProviderBase::getAsyncClient(client);
+        case 'cds': return CdsRestDataProvider::CdsRestDataProviderBase::getAsyncClient(client);
+        case 'fhir': return FhirRestDataProvider::FhirRestDataProviderBase::getAsyncClient(client);
+        case 'discord': return DiscordDataProvider::DiscordDataProviderBase::getAsyncClient(client);
+        case 'eb': return EmpathicBuildingDataProvider::EmpathicBuildingDataProviderBase::getAsyncClient(client);
+    }
+    throw 'UNKNOWN', how;
+}
+
+object sub convert_conn(string how, object conn) {
+    return convert(how, conn.get(False));
+}
+
+sub request(object c) {
+    if (c instanceof AbstractFileLocationHandler) {
+        c.getTextFile('rest', 'text');
+    } else {
+        c.restGet('api');
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("DerivedClientTokenStore", "1.0", \ARGV) {
+        map addCases($1), keys Conversions;
+        set_return_value(main());
+    }
+
+    private addCases(string name) {
+        hash<auto> c = Conversions{name};
+        addTestCase(name + ": code of the host", sub () { conversionTest(name, c, False); });
+        addTestCase(name + ": sandboxed code that was lent the connection", sub () { conversionTest(name, c, True); });
+    }
+
+    private Program makeCaller(bool sandboxed) {
+        Program p(PO_NEW_STYLE);
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            p.setSandboxManager(sm);
+        }
+        p.parse(BorrowerCode, "caller");
+        return p;
+    }
+
+    private conversionTest(string name, hash<auto> c, bool sandboxed) {
+        SingleUseTokenServer handler();
+        HttpServer server(<HttpServerOptionInfo>{"idle_threads": 1});
+        on_exit server.stop();
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        string http_url = sprintf("http://127.0.0.1:%d", port);
+
+        hash<auto> opts = {
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_auth_url": http_url + "/oauth/authorize",
+            "oauth2_token_url": http_url + "/oauth/token",
+            "token": "token-0",
+            "oauth2_refresh_token": "refresh-0",
+            "oauth2_token_expiry": now_us() - 1m,
+        } + (c.opts ?? {});
+        AbstractConnection conn = cast<AbstractConnection>(create_object(c.connection, {
+            "name": name,
+            "desc": "test",
+            "url": sprintf("%s://127.0.0.1:%d", c.scheme, port),
+            "opts": opts,
+        }));
+        stored = opts;
+        stores = 0;
+        cast<UpdateOptionsInterface>(conn).setUpdateOptionsCode(sub (hash<auto> new_opts) {
+            stored += new_opts;
+            ++stores;
+        });
+
+        Program p = makeCaller(sandboxed);
+        object client = p.callFunction("convert_conn", c.convert, conn);
+        p.callFunction("request", client);
+        assertEq(0, handler.getRefused(), "no refresh token is used twice");
+        assertEq(1, handler.getRefreshes(), "the expired token is refreshed once");
+        assertEq((handler.getCurrent().token,), handler.getApiTokens(), "the request is made with the new token");
+        assertEq(1, stores, "the refreshed token is stored once");
+        assertEq(handler.getCurrent(), {"token": stored.token, "refresh": stored.oauth2_refresh_token},
+            "the last token is stored");
+    }
+}
