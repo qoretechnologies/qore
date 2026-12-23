@@ -113,7 +113,9 @@ public class AgUiHttpAgent {
             (since AgUi 1.5)
         @param opts options for the underlying
             @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", and the TLS client options
-            of @ref Qore::HTTPClient "HTTPClient" (see makeManagerOptions())
+            of @ref Qore::HTTPClient "HTTPClient" (see makeManagerOptions()); the \c proxy option gives the URL of an
+            HTTP proxy (ex: \c "http://user:pass@proxy:8080"): all connections are made through it, and the login in
+            the proxy URL is used for the proxy
         @param headers additional headers to send with every run
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when it is
         constructed, so the code that constructs it must be allowed to create one: code restricted from the \c NETWORK

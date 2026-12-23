@@ -597,8 +597,12 @@ public class McpClient {
         \c ssl_key_password and the others of the list) apply to every connection of the client, also after
         close() (see @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
         "HttpConnection::getAsyncTlsManagerOptions()"; the client certificate and key are read when the client is
-        created); the \c client_info option gives the @ref McpClientInfo "client information" that
-        @ref initializeIfNeeded() reports to the server when it is called without one
+        created); the \c proxy option gives the URL of an HTTP proxy (ex: \c "http://user:pass@proxy:8080"): all
+        connections of the client are made through it, also those made after close(), and the login in the proxy
+        URL is used for the proxy (see @ref HttpClientIo::HttpClientConnectionManagerOptions
+        "HttpClientConnectionManagerOptions"); the \c client_info option gives the
+        @ref McpClientInfo "client information" that @ref initializeIfNeeded() reports to the server when it is
+        called without one
 
         @throw MCP-CLIENT-ERROR if URL is invalid, or the \c client_info option is not a hash with string \c name and
         \c version members

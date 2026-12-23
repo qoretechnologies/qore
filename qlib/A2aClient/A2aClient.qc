@@ -664,6 +664,13 @@ public class A2aClient {
             - \c connect_timeout: connection timeout in milliseconds (default: 30000)
             - \c timeout: transfer timeout in milliseconds (default: 60000)
             - \c logger: a LoggerInterface object for logging
+            - \c headers: extra default headers as a hash
+            - \c username and \c password: the login sent as HTTP basic authentication, unless the URL has a login or
+              the headers have an \c Authorization field
+            - \c proxy: the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections of the client
+              are made through it, also those made after close(), and the login in the proxy URL is used for the
+              proxy (see
+              @ref HttpClientIo::HttpClientConnectionManagerOptions "HttpClientConnectionManagerOptions")
             - the TLS client options of @ref Qore::HTTPClient "HTTPClient" (@ref HttpClientIo::HttpClientTlsOptions
               "HttpClientTlsOptions": \c ssl_verify_cert, \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store,
               \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data,
