@@ -193,6 +193,7 @@ class BulkModifiersTest inherits Test {
         t.insert({"id": (1, 2), "v": (("abc", "z"), ("y",))});
         ds.commit();
         code update = t.getBulkUpdateClosure({"v": ("abc", "z")}, {"id": 1});
+        assertEq(0, update({"v": ()}, {"id": ()}));
         foreach string long_value in ("abcd", "é日猫x") {
             assertThrows("DBI:PGSQL:ERROR", sub () {
                 update({"v": ((long_value, "z"), ("y",))}, {"id": (1, 2)});
