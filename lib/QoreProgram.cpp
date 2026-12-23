@@ -3777,15 +3777,17 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
 
         // the constants are cleared after the variables, whose destructors can read them, also through a reference
         // to a constant compiled into the code (qore#8590); the values are released outside the lock, as releasing
-        // one can run a destructor, and the entries are deleted after the values are released, as such a
-        // destructor can read a constant too (see ConstantReleaseList)
+        // one can run a destructor. Keep the entries and their names until thread data is released too: its
+        // destructors can read a constant through a compiled reference or resolve it for the first time (#9826).
+        std::optional<ConstantReleaseList> constants;
         if (!ns_const) {
-            ConstantReleaseList l(xsink, &const_release_list);
+            constants.emplace(xsink, &const_release_list);
             {
                 AutoLocker al(plock);
-                qore_root_ns_private::clearConstants(*RootNS, l);
+                qore_root_ns_private::clearConstants(*RootNS, *constants);
                 ns_const = true;
             }
+            constants->releaseValues();
         }
 
         // clear thread init code reference if any
@@ -3804,6 +3806,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         freeFamilyThreadData(false, xsink);
 
         clearProgramThreadData(xsink);
+        constants.reset();
 
         {
             AutoLocker al(plock);
