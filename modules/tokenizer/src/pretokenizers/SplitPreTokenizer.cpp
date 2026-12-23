@@ -55,14 +55,19 @@ static size_t utf8CharLen(const std::string& s, size_t pos) {
     return 1; // invalid lead byte: advance one byte to make forward progress
 }
 
-static std::string extractPattern(const QoreHashNode* config, ExceptionSink* xsink) {
+static std::string extractPattern(const QoreHashNode* config, const std::string& path, ExceptionSink* xsink) {
     QoreValue pv = config->getKeyValue("pattern");
     if (pv.isNullOrNothing()) {
         xsink->raiseException("PRETOKENIZER-CONFIG-ERROR",
             "Split pre-tokenizer requires 'pattern' key");
         return "";
     }
-    const QoreHashNode* ph = pv.get<const QoreHashNode>();
+    const QoreHashNode* ph = safeGetHash(pv);
+    if (!ph && pv.getType() != NT_STRING) {
+        xsink->raiseException("PRETOKENIZER-CONFIG-ERROR", "%s.pattern must be a string or a hash; got type '%s' "
+            "instead", path.c_str(), pv.getFullTypeName());
+        return "";
+    }
     if (ph) {
         // {"Regex": "pattern_string"} or {"String": "literal"}
         QoreValue rv = ph->getKeyValue("Regex");
@@ -79,8 +84,8 @@ static std::string extractPattern(const QoreHashNode* config, ExceptionSink* xsi
     return configString(pv, "configuration value 'pattern'", xsink);
 }
 
-SplitPreTokenizer::SplitPreTokenizer(const QoreHashNode* config, ExceptionSink* xsink) {
-    std::string pat = extractPattern(config, xsink);
+SplitPreTokenizer::SplitPreTokenizer(const QoreHashNode* config, ExceptionSink* xsink, const std::string& path) {
+    std::string pat = extractPattern(config, path, xsink);
     if (*xsink) {
         return;
     }

@@ -23,8 +23,9 @@ public:
     //! Constructor: reads config from a parsed tokenizer.json "normalizer" hash
     /** @param config the Qore hash containing a "normalizers" list
         @param xsink exception sink
+        @param depth the number of \c Sequence components around this one
     */
-    SequenceNormalizer(const QoreHashNode* config, ExceptionSink* xsink);
+    SequenceNormalizer(const QoreHashNode* config, ExceptionSink* xsink, unsigned depth);
 
     std::string normalize(const std::string& input) const override;
 

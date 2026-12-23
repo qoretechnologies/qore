@@ -33,11 +33,13 @@ public:
     //! Constructs from config hash
     /** @param config config with "pattern" and "behavior" keys
         @param xsink exception sink
+        @param path the location of the configuration in tokenizer.json, for error messages
 
-        @throw PRETOKENIZER-CONFIG-ERROR if "pattern" is missing or the regex
+        @throw PRETOKENIZER-CONFIG-ERROR if "pattern" is missing or is neither a string nor a hash, or the regex
         fails to compile under PCRE2
     */
-    SplitPreTokenizer(const QoreHashNode* config, ExceptionSink* xsink);
+    SplitPreTokenizer(const QoreHashNode* config, ExceptionSink* xsink,
+        const std::string& path);
 
     ~SplitPreTokenizer() override;
 
