@@ -9638,7 +9638,9 @@ public:
 
     //! \a xsink: if not nullptr, the limits of the calling code's sandbox and the cancellation of the thread are
     //! checked every 4096 values, and a stop raises its exception there (see stopped())
-    QoreRegisteredValueCheck(std::string* desc, ExceptionSink* xsink = nullptr) : desc(desc), xsink(xsink) {
+    //! \a plain_only: no object passes (qore#9790)
+    QoreRegisteredValueCheck(std::string* desc, ExceptionSink* xsink = nullptr, bool plain_only = false) : desc(desc),
+            xsink(xsink), plain_only(plain_only) {
     }
 
     //! true if a limit or a cancellation stopped the check (its exception was raised)
@@ -9715,6 +9717,14 @@ public:
 
     //! returns true if \a obj passes: it is a constant of the whole process, or registered, done and detached
     bool checkObject(const QoreObject* obj) {
+        if (plain_only) {
+            if (desc) {
+                *desc = "an object of class '";
+                *desc += obj->getClassName();
+                *desc += "'";
+            }
+            return false;
+        }
         const qore_object_private* opriv = qore_object_private::get(*obj);
         if (opriv->process_constant) {
             return true;
@@ -9752,6 +9762,8 @@ public:
 private:
     std::string* desc;
     ExceptionSink* xsink;
+    //! no object passes (qore#9790)
+    bool plain_only;
     size_t count = 0;
     bool stopped_by_limit = false;
     //! the lists and hashes visited
@@ -9987,6 +9999,24 @@ int qore_registered_values_check_intern(const QoreValue* values, size_t count, b
     }
     return 0;
 }
+}
+
+int qore_plain_args_check(const QoreListNode* args, std::string* desc, ExceptionSink* xsink) {
+    if (!args) {
+        return 0;
+    }
+#ifdef DEBUG
+    QoreDbgChangeCheckStopReset stop_reset;
+#endif
+    QoreRegisteredValueCheck check(desc, xsink, true);
+    ConstListIterator i(args);
+    while (i.next()) {
+        const QoreValue v = i.getValue();
+        if (v.hasNode() && !check.check(v, 0)) {
+            return check.stopped() ? -2 : -1;
+        }
+    }
+    return 0;
 }
 
 int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,

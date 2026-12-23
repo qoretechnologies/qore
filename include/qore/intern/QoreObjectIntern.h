@@ -88,6 +88,12 @@ DLLLOCAL int qore_registered_caller_decision();
 */
 DLLLOCAL int qore_registered_values_check(const QoreValue* values, size_t count, bool attach, std::string* desc,
         ExceptionSink* xsink);
+//! Checks whether the arguments of a method hold no object, code or reference, also in their lists and hashes: plain
+//! data only, also not a registered object; otherwise as qore_registered_values_check() (qore#9790)
+/** @return 0 if the arguments are plain data, -1 if not or if they exceed a limit of the check (\a desc says why), -2
+    if a limit or a cancellation stopped the check (its exception was raised in \a xsink)
+*/
+DLLLOCAL int qore_plain_args_check(const QoreListNode* args, std::string* desc, ExceptionSink* xsink);
 //! Checks whether trusted (governed) code may replace the \a old_values of \a count members of a registered object
 //! with \a new_values (a member write, or a merge): qore_registered_values_check() for the new values, and no object
 //! or code that the old value of a member held strongly is dropped by the new value of the same member, unless that
@@ -660,6 +666,28 @@ DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t
 */
 DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed,
         const char* what, const char* class_name, ExceptionSink* xsink, bool no_wait = false) noexcept;
+
+//! Refuses a store of code or of an object in a Program that a process-wide registration accepted as a handle to code
+//! that a sandbox governs (qore#9790)
+/** The registration does not mark such a Program as registered, as its contents are its own, but a callback, a global
+    variable or another value that such code stores in it would run or be used for whoever reaches the Program through
+    the registry, as code attached by name would (see QoreRegisteredStore::checkHandle()).  Refused are an object, a
+    closure or call reference and a reference, also in a list or a hash; plain data passes.  Not refused: a store of
+    code that no sandbox governs, and one of the Program's own code, which can store the value without this Program
+    object (with set_global_var_value(), for example).
+
+    Called right before the store, after the other checks of the method.
+
+    @param self the Program object that the method was called on, or nullptr if it is not known (a ProgramControl)
+    @param p the Program changed
+    @param args the arguments of the method, with the values to store
+    @param what the change, phrased for an object (ex: \c "set a global variable of")
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the store is refused
+
+    @return 0 if the store is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
+        const char* what, ExceptionSink* xsink);
 
 //! Returns true if \a pd is the private data of a Program (\a cid) that is sandboxed (qore#6948)
 DLLLOCAL bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPrivateData* pd);
@@ -1492,7 +1520,8 @@ public:
     //! (0) at once (qore#6948)
     /** A marking walk of a registration of code that no sandbox governs leaves such an object unmarked: the Program is
         an opaque handle, whose entry points check the isolation of the caller, and its contents are not the contents
-        of the registry
+        of the registry.  The Program records that it was accepted as a handle if it is one (\c registered_handle of
+        qore_program_private; qore#9790)
     */
     DLLLOCAL int isSandboxedProgramHandle(bool wait = false);
 

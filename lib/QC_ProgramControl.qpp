@@ -750,6 +750,8 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     %Qore 3.0)
     @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
         Program that no sandbox governs through the debugging API (since %Qore 3.0; see @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR the %Program is registered in a process-wide registry, and code that a sandbox
+    governs stores code or an object in it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -770,6 +772,11 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
     }
    if (!p->checkAllowDebugging(xsink))
       return QoreValue();
+    // code that a sandbox governs stores no code and no object in a Program that a registration accepted as a handle
+    // (qore#9790)
+    if (qore_program_check_governed_store(nullptr, p, args, "set a global variable of", xsink)) {
+        return QoreValue();
+    }
    p->setGlobalVarValue(variable_name->c_str(), value.refSelf(), xsink);
 }
 

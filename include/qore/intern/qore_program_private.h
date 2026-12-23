@@ -914,8 +914,28 @@ public:
     // Published once by the creator. Readers hold the Program for the duration of a write.
     std::atomic<Queue*> output_queue{nullptr};
     std::mutex output_lock;
+    //! protects registered_handle; no other lock is taken and no Qore code runs while it is held
+    std::mutex handle_lock;
+    //! true if a process-wide registration of code that no sandbox governs accepted this sandboxed Program as a handle
+    //! (qore#9790); set once, never cleared
+    /** Kept here in addition to the mark of the Program object (qore_object_private::AG_REGISTERED_HANDLE), as code
+        can change the Program through another object (a ProgramControl)
+    */
+    bool registered_handle = false;
     // Set only in the single surviving thread of a child, before starting any new threads.
     bool inherited_output = false;
+    //! Records that a registration accepted the Program as a handle (see registered_handle)
+    DLLLOCAL void setRegisteredHandle() {
+        std::lock_guard<std::mutex> lk(handle_lock);
+        registered_handle = true;
+    }
+
+    //! Returns true if a registration accepted the Program as a handle (see registered_handle)
+    DLLLOCAL bool isRegisteredHandle() {
+        std::lock_guard<std::mutex> lk(handle_lock);
+        return registered_handle;
+    }
+
     //! the references released by threads that deleted this Program while running its code: tid -> count
     /** A thread that deletes the Program while it runs the Program's code, or while it holds its parse lock (code
         that the parse commit runs, a constant initializer for example), cannot wait for itself to leave that code or
