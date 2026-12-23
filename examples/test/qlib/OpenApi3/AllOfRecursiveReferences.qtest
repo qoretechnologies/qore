@@ -1,0 +1,311 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  AllOfRecursiveReferences.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires OpenApi3
+%requires Swagger
+
+%exec-class AllOfRecursiveReferencesTest
+
+#! An \c "allOf" member that refers to a schema that is still being read gives all of its properties (qore#9810)
+public class AllOfRecursiveReferencesTest inherits QUnit::Test {
+    private {
+        #! A string property
+        const S = {"type": "string"};
+
+        #! An integer property
+        const I = {"type": "integer"};
+    }
+
+    constructor() : Test("AllOfRecursiveReferences", "1.0", \ARGV) {
+        foreach string kind in (("OpenApi3", "Swagger")) {
+            addTestCase(kind + ": a property composed of its own object has all properties", \selfTest(), kind);
+            addTestCase(kind + ": the order of the properties does not matter", \orderTest(), kind);
+            addTestCase(kind + ": an object composed of one that refers back to it", \inheritanceTest(), kind);
+            addTestCase(kind + ": array items and additional properties composed of their own object",
+                \nestedTest(), kind);
+            addTestCase(kind + ": required names that are declared after the reference", \requiredTest(), kind);
+            addTestCase(kind + ": a property that two members declare is composed of the complete declarations",
+                \sharedPropertyTest(), kind);
+            addTestCase(kind + ": a reference with an XML description", \xmlTest(), kind);
+            addTestCase(kind + ": schemas composed of each other", \cycleTest(), kind);
+            addTestCase(kind + ": a described reference to the own object has the object's type",
+                \describedTest(), kind);
+            addTestCase(kind + ": the types check the later properties", \validationTest(), kind);
+            addTestCase(kind + ": a serialized document has the complete schemas", \serializationTest(), kind);
+        }
+        set_return_value(main());
+    }
+
+    selfTest(string kind) {
+        object doc = document(kind, {"A": obj({
+            "p0": S,
+            "p1": S,
+            "sibling": {"allOf": (ref(kind, "A"),), "minProperties": 1},
+            "extra": {"allOf": (ref(kind, "A"), obj({"x": S}))},
+            "extra_first": {"allOf": (obj({"x": S}), ref(kind, "A"))},
+            "last": S,
+        })});
+        list<string> all = ("extra", "extra_first", "last", "p0", "p1", "sibling");
+        assertEq(kind + "Schema", get_class_name(doc), "the case tests the module that it names");
+        assertEq(all, fields(schemaType(doc, "A")));
+        assertEq(all, fields(schemaType(doc, "A"), "sibling"));
+        assertEq(all + "x", fields(schemaType(doc, "A"), "extra"));
+        assertEq(all + "x", fields(schemaType(doc, "A"), "extra_first"));
+        # also from the composed type on
+        assertEq(all, fields(schemaType(doc, "A"), "sibling", "sibling"));
+    }
+
+    orderTest(string kind) {
+        hash<string, hash<auto>> props = {
+            "p0": S,
+            "self": {"allOf": (ref(kind, "A"),), "minProperties": 1},
+            "p1": I,
+        };
+        list<string> names = keys props;
+        foreach list<string> order in (names, reverse(names), ("self", "p0", "p1")) {
+            object doc = document(kind, {"A": obj((map {$1: props{$1}}, order))});
+            assertEq(("p0", "p1", "self"), fields(schemaType(doc, "A"), "self"), sprintf("%y", order));
+        }
+    }
+
+    inheritanceTest(string kind) {
+        hash<string, hash<auto>> schemas = {
+            "Parent": obj({"p0": S, "child": ref(kind, "Child"), "kind": S}),
+            "Child": {"allOf": (ref(kind, "Middle"), obj({"c": S}))},
+            "Middle": {"allOf": (ref(kind, "Parent"), obj({"m": S}))},
+        };
+        foreach list<string> order in (keys schemas, reverse(keys schemas), ("Middle", "Child", "Parent")) {
+            object doc = document(kind, (map {$1: schemas{$1}}, order));
+            assertEq(("child", "kind", "p0"), fields(schemaType(doc, "Parent")), sprintf("%y", order));
+            assertEq(("child", "kind", "m", "p0"), fields(schemaType(doc, "Middle")), sprintf("%y", order));
+            assertEq(("c", "child", "kind", "m", "p0"), fields(schemaType(doc, "Child")), sprintf("%y", order));
+            assertEq(("c", "child", "kind", "m", "p0"), fields(schemaType(doc, "Parent"), "child"),
+                sprintf("%y", order));
+        }
+    }
+
+    nestedTest(string kind) {
+        hash<auto> self_ref = {"allOf": (ref(kind, "A"),), "minProperties": 1};
+        object doc = document(kind, {"A": obj({
+            "p0": S,
+            "items": {"type": "array", "items": self_ref},
+            "map": {"type": "object", "additionalProperties": self_ref},
+            "last": S,
+        })});
+        AbstractDataProviderType items = schemaType(doc, "A").getFields()."items".getType();
+        assertEq(("items", "last", "map", "p0"), fields(items.getElementType()));
+        # a schema object of the document that no type of a field shows
+        assertEq(("items", "last", "map", "p0"),
+            sort(keys schema(doc, "A").properties."map".additionalProperties.properties));
+    }
+
+    requiredTest(string kind) {
+        # the name is declared: the schema is valid, and the property has its declared type
+        object doc = document(kind, {"A": obj({
+            "p0": S,
+            "closed": {
+                "allOf": (ref(kind, "A"),),
+                "type": "object",
+                "required": ("kind",),
+                "additionalProperties": False,
+            },
+            "open": {"allOf": (ref(kind, "A"),), "required": ("kind",)},
+            "kind": I,
+        })});
+        foreach string name in (("closed", "open")) {
+            AbstractDataProviderType t = schemaType(doc, "A").getFields(){name}.getType();
+            assertEq(("closed", "kind", "open", "p0"), fields(t), name);
+            assertTrue(t.getFields().kind.isMandatory(), name);
+            assertEq("int", t.getFields().kind.getType().getBaseTypeName(), name);
+        }
+        # a name that nothing declares is still an error
+        hash<string, hash<auto>> invalid = {"A": obj({
+            "p0": S,
+            "p2": {
+                "allOf": (ref(kind, "A"),),
+                "type": "object",
+                "required": ("other",),
+                "additionalProperties": False,
+            },
+            "kind": S,
+        })};
+        assertThrows("INVALID-FIELD-VALUE", "other", \document(), (kind, invalid));
+    }
+
+    sharedPropertyTest(string kind) {
+        object doc = document(kind, {"A": obj({
+            "p0": S,
+            "p2": {"allOf": (ref(kind, "A"), obj({"info": obj({"x": S})}))},
+            "info": obj({"k": S, "l": {"allOf": (ref(kind, "A"),), "minProperties": 1}}),
+        })});
+        assertEq(("k", "l"), fields(schemaType(doc, "A"), "info"), "the property of the object is not changed");
+        # OpenApi3 composes the declarations, Swagger keeps the first
+        assertEq(kind == "OpenApi3" ? ("k", "l", "x") : ("x",), fields(schemaType(doc, "A"), "p2", "info"));
+        if (kind == "OpenApi3") {
+            assertEq(("info", "p0", "p2"), fields(schemaType(doc, "A"), "p2", "info", "l"));
+            # a declaration that is itself composed, and declared after the reference
+            doc = document(kind, {"A": obj({
+                "p2": {"allOf": (ref(kind, "A"), obj({"info": obj({"x": S})}))},
+                "info": {"allOf": (obj({"k": S}), obj({"m": S}))},
+            })});
+            assertEq(("k", "m", "x"), fields(schemaType(doc, "A"), "p2", "info"));
+            assertEq(("k", "m"), fields(schemaType(doc, "A"), "info"));
+        }
+    }
+
+    xmlTest(string kind) {
+        object doc = document(kind, {
+            "A": obj({
+                "p0": S,
+                "own": ref(kind, "A") + {"xml": {"name": "own-name"}},
+                "b": ref(kind, "B"),
+                "last": S,
+            }) + {"xml": {"name": "a-name"}},
+            "B": {"allOf": (
+                ref(kind, "A"),
+                obj({"again": ref(kind, "B") + {"xml": {"name": "again-name"}}}),
+            )},
+        });
+        assertEq(("b", "last", "own", "p0"), fields(schemaType(doc, "A"), "own"));
+        assertEq(("again", "b", "last", "own", "p0"), fields(schemaType(doc, "B"), "again"));
+        assertEq("own-name", schema(doc, "A").properties.own.xml.name);
+        assertEq("again-name", schema(doc, "B").properties.again.xml.name);
+        assertEq("a-name", schema(doc, "A").xml.name, "the schema keeps its own XML description");
+        assertNothing(schema(doc, "B").xml, "the schema itself has no XML description");
+
+        # a schema refers to its document weakly: it does not keep it
+        object own = schema(doc, "A").properties.own;
+        hash<auto> weak;
+        weak.doc := doc;
+        *object alive = weak.doc;
+        assertTrue(exists alive);
+        remove alive;
+        remove doc;
+        alive = weak.doc;
+        assertFalse(exists alive, "the document is destroyed while a schema of it is in use");
+        assertEq("own-name", own.xml.name);
+    }
+
+    #! No value is described by such schemas; the document is read, and no property that a schema declares is lost
+    cycleTest(string kind) {
+        object doc = document(kind, {
+            "A": {"allOf": (ref(kind, "B"), obj({"a": S}))},
+            "B": {"allOf": (ref(kind, "A"), ref(kind, "E"), obj({"b": S}))},
+            "E": obj({"e": S}),
+        });
+        assertEq(("a", "b", "e"), fields(schemaType(doc, "A")));
+        assertEq(("a", "b", "e"), fields(schemaType(doc, "B")));
+        doc = document(kind, {
+            "A": {"allOf": (ref(kind, "B"), obj({"a": S}))},
+            "B": {"allOf": (ref(kind, "C"), obj({"b": S}))},
+            "C": {"allOf": (ref(kind, "A"), obj({"c": S}))},
+            "D": {"allOf": (ref(kind, "D"), obj({"d": S}))},
+        });
+        foreach string name in (("A", "B", "C", "D")) {
+            assertTrue(inlist(name.lwr(), fields(schemaType(doc, name))), name);
+        }
+    }
+
+    describedTest(string kind) {
+        object doc = document(kind, {"A": obj({
+            "p0": S,
+            "next": {"allOf": (ref(kind, "A"),), "description": "the next one"},
+            "last": S,
+        })});
+        AbstractDataField next = schemaType(doc, "A").getFields().next;
+        assertEq("the next one", next.getDescription());
+        assertTrue(next.getType() === schema(doc, "A").getDataType(False), "the type is the object's own");
+    }
+
+    validationTest(string kind) {
+        object doc = document(kind, {"A": obj({
+            "p0": S,
+            "self": {"allOf": (ref(kind, "A"),), "minProperties": 1},
+            "last": I,
+        })});
+        AbstractDataProviderType t = schemaType(doc, "A");
+        hash<auto> value = {"self": {"last": 1, "self": {"last": 2}}};
+        assertEq(value, t.acceptsValue(value));
+        assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), {"self": {"last": "x"}});
+        assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), {"self": {"self": {"last": "x"}}});
+    }
+
+    serializationTest(string kind) {
+        object doc = document(kind, {"A": obj({
+            "p0": S,
+            "self": {"allOf": (ref(kind, "A"),), "minProperties": 1},
+            "own": ref(kind, "A") + {"xml": {"name": "own-name"}},
+            "last": S,
+        })});
+        object copy = Serializable::deserialize(doc.serialize());
+        foreach string name in (("self", "own")) {
+            assertEq(("last", "own", "p0", "self"), fields(schemaType(copy, "A"), name), name);
+        }
+        assertEq("own-name", schema(copy, "A").properties.own.xml.name);
+    }
+
+    #! Returns an object schema
+    private static hash<auto> obj(hash<auto> properties) {
+        return {"type": "object", "properties": properties};
+    }
+
+    #! Returns a reference to a schema of the document
+    private static hash<auto> ref(string kind, string name) {
+        return {"$ref": (kind == "OpenApi3" ? "#/components/schemas/" : "#/definitions/") + name};
+    }
+
+    #! Returns a document with the given schemas
+    private static object document(string kind, hash<auto> schemas) {
+        hash<auto> info = {"info": {"title": "test", "version": "1"}, "paths": {}};
+        return kind == "OpenApi3"
+            ? new OpenApi3::OpenApi3Schema("", {"openapi": "3.0.0", "components": {"schemas": schemas}} + info)
+            : new Swagger::SwaggerSchema("", {"swagger": "2.0", "definitions": schemas} + info);
+    }
+
+    #! Returns a schema of the document
+    private static object schema(object doc, string name) {
+        return (doc instanceof OpenApi3::OpenApi3Schema ? doc.components.schemas : doc.definitions){name};
+    }
+
+    #! Returns the type of a schema of the document
+    private static AbstractDataProviderType schemaType(object doc, string name) {
+        return AllOfRecursiveReferencesTest::schema(doc, name).getDataType();
+    }
+
+    #! Returns the sorted names of the fields of the type at the end of a path of fields
+    private static list<string> fields(AbstractDataProviderType type) {
+        foreach string name in (argv) {
+            type = type.getFields(){name}.getType();
+        }
+        return sort(keys type.getFields());
+    }
+}
