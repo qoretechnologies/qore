@@ -702,13 +702,39 @@ DLLLOCAL bool qore_program_change_allowed(const QoreObject* self, const QoreProg
 DLLLOCAL int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
         const char* what, ExceptionSink* xsink);
 
-//! As qore_program_check_governed_store(), for text that becomes code of the Program: an expression with a closure
-//! (qore#9790)
+//! As qore_program_check_governed_store(), for one value (qore#9790)
+DLLLOCAL int qore_program_check_governed_store_value(QoreProgram* p, const QoreValue& val, const char* what,
+        ExceptionSink* xsink);
+
+//! As qore_program_check_governed_store(), for a change that attaches code to the Program or opens it to other code,
+//! whatever its arguments: a module load by a function, or a global variable shared with another Program (qore#9790)
+/** Refused after a registration; before it, the change is made, and no registration accepts the Program as a handle
+    after it.  The methods of the Program class that load modules use QoreRegisteredAttach, which needs the object.
+
+    @param p the Program changed
+    @param what the change, phrased for a Program (ex: \c "load a module in")
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_program_check_governed_change(QoreProgram* p, const char* what, ExceptionSink* xsink);
+
+//! As the check of Program::parse(), for the parse() function, which changes the calling Program (qore#9790)
+/** Refused only after a registration: a Program that code that a sandbox governs parses into before it is a sandboxed
+    Program, which a registration accepts as a handle, as after Program::parse().  Host code may also parse when it
+    acts for code that a sandbox governs (see qore_program_check_governed_text())
+
+    @return 0 if the parse is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_program_check_governed_parse(QoreProgram* p, ExceptionSink* xsink);
+
+//! As qore_program_check_governed_store(), for text that becomes code of the Program or that gives other code access to
+//! its data: an expression with a closure or a reference (qore#9790)
 /** Host code may add text also when it acts for code that a sandbox governs, unlike a store: an application compiles the
     code of its tenants so, and decides itself what it compiles where (see qore_unrestricted_code_makes_call())
 
     @param p the Program changed
-    @param what the change, phrased for a Program (ex: \c "create an expression with a closure in")
+    @param what the change, phrased for a Program (ex: \c "create an expression with a closure or a reference in")
     @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
 
     @return 0 if the change is allowed, -1 if an exception was raised

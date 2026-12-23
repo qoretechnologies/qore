@@ -6979,6 +6979,11 @@ exp_c:
             if (make_ref) {
                 const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @2.last_line, @1.first_col, @2.last_col);
                 //printd(5, "type=%s\n", v2.getTypeName());
+                // whoever gets the value of an expression with a reference can store in the Program (qore#9790)
+                qore_program_private* pp = qore_program_private::get(*getProgram());
+                if (pp->expression_mode) {
+                    pp->expression_closure = true;
+                }
                 $$ = (new ParseReferenceNode(loc, $2));
             }
         }

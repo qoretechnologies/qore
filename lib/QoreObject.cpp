@@ -3316,6 +3316,16 @@ int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, co
     return -1;
 }
 
+int qore_program_check_governed_store_value(QoreProgram* p, const QoreValue& val, const char* what,
+        ExceptionSink* xsink) {
+    if (!val.hasNode() || qore_program_change_allowed(nullptr, p)) {
+        return 0;
+    }
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+    args->push(val.refSelf(), xsink);
+    return *xsink ? -1 : qore_program_check_governed_store(nullptr, p, *args, what, xsink);
+}
+
 int qore_program_check_governed_text(QoreProgram* p, const char* what, ExceptionSink* xsink) {
     if (qore_program_change_allowed(nullptr, p) || qore_unrestricted_code_makes_call()
             || qore_program_private::get(*p)->noteGovernedStore(what, qore_program_change_caller(p))) {
@@ -3323,8 +3333,31 @@ int qore_program_check_governed_text(QoreProgram* p, const char* what, Exception
     }
     xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s a Program that a process-wide registration accepted "
         "as the handle of a sandboxed Program: the calling code is governed by a sandbox, and the closure would run as "
-        "the Program's own code for whoever reaches the Program through the registry; let code that no sandbox governs "
-        "make the change", what);
+        "the Program's own code, or the reference would change the Program's data, for whoever reaches the Program "
+        "through the registry; let code that no sandbox governs make the change", what);
+    return -1;
+}
+
+int qore_program_check_governed_change(QoreProgram* p, const char* what, ExceptionSink* xsink) {
+    if (qore_program_change_allowed(nullptr, p)
+            || qore_program_private::get(*p)->noteGovernedStore(what, qore_program_change_caller(p))) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s a Program that a process-wide registration accepted "
+        "as the handle of a sandboxed Program: the calling code is governed by a sandbox, and the change would affect "
+        "whoever reaches the Program through the registry; let code that no sandbox governs make the change", what);
+    return -1;
+}
+
+int qore_program_check_governed_parse(QoreProgram* p, ExceptionSink* xsink) {
+    if (qore_program_change_allowed(nullptr, p) || qore_unrestricted_code_makes_call()
+            || !qore_program_private::get(*p)->isRegisteredHandle()) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot parse code into a Program that a process-wide "
+        "registration accepted as the handle of a sandboxed Program: the calling code is governed by a sandbox, and "
+        "the code would run as the Program's own for whoever reaches the Program through the registry; let code that "
+        "no sandbox governs make the change");
     return -1;
 }
 

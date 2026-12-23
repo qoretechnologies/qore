@@ -101,6 +101,9 @@ m.setValue(val);
     @ref Qore::Program "Program" is sandboxed or has @ref Qore::PO_NO_PROCESS_CONTROL set (see
     @ref module_public_variables)
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program whose values the calling code may not read or write, or the calling code's or the class's Program's sandboxing restrictions do not allow the class (see @ref reflection_caller_privilege)
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs made the call through a
+    @ref Qore::Program "Program" that a process-wide registration accepted as a handle, and the value holds code
+    or an object (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 nothing StaticMember::setValue(auto val) {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)

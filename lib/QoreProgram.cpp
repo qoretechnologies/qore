@@ -5317,6 +5317,11 @@ void qore_program_private::exportGlobalVariable(ExceptionSink* xsink, const char
             "the same source and target Program objects", target_name);
         return;
     }
+    // the code of the other Program can store anything in a variable that it shares with this one, also later; code
+    // that a sandbox governs can make the call through a registered handle (qore#9790)
+    if (!readonly && qore_program_check_governed_change(pgm, "share a writable global variable of", xsink)) {
+        return;
+    }
 
     const qore_ns_private* vns = nullptr;
     Var* v;
@@ -8329,7 +8334,7 @@ q_exp_t qore_program_private::createExpression(const QoreStringNode& source, con
         return rv;
     }
     // checked before the expression can be evaluated, by the code that creates it (qore#9790)
-    if (qore_program_check_governed_text(pgm, "create an expression with a closure in", xsink)) {
+    if (qore_program_check_governed_text(pgm, "create an expression with a closure or a reference in", xsink)) {
         deleteExpression(rv);
         return nullptr;
     }

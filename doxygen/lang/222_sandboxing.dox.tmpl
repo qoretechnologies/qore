@@ -2478,25 +2478,26 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       object in it or changed it with the debugging API (the changes named below; not one that the %Program's own code
       made), while the parse is refused in a %Program registered before it.  A registration does not mark a %Program
       that it accepts as a handle as registered, as its contents belong to the %Program and are not part of the
-      registration, but such code cannot import into it, load a module into it, parse or commit code into it, create
-      an expression with a closure in it, store code or an object in it (a thread initialization or entry handler, a
-      global or thread-local variable, a parse define, a saved object, saved thread-local data, a queue), or attach a
-      debugger or a breakpoint to it, change one, or move one of its threads with the debugging API, from then on
-      (\c SANDBOX-REGISTRATION-ERROR): it would run or be used for whoever reaches the %Program through the registry;
-      plain data can be stored, and the %Program's own code is not affected.  An expression with a closure rules out a
-      registration that follows it, too, while a %Program of the host that holds only code that such code parsed into
-      it before the registration is accepted: it is a sandboxed %Program, whose own code its sandbox governs.  Host
-      code can parse code into such a %Program and create such an expression in it also when code that a sandbox
-      governs called it, as an application does that compiles the code of its tenants.  The code that makes the call
-      decides: a builtin function that such code calls through the %Program, with @ref Qore::Program::callFunction()
-      "Program::callFunction()", a call reference that the %Program gave or an expression of the %Program
-      (@ref Qore::set_global_var_value() "set_global_var_value()" or @ref Qore::set_thread_init() "set_thread_init()",
-      for example), is a call of that code, and so is a call through a reference or a closure that such code made, also
-      a reference to a function of the host, while a function of the %Program and its top-level code are the %Program's
-      own code, whoever calls or runs them.  A public method of a host's own subclass of
-      @ref Qore::Program "Program" that parses code or creates an expression is code of the host too, also when such
-      code calls it on the handle: the method has to check its caller.  Host code should not register a %Program that
-      code that a sandbox governs could parse code into before.
+      registration, but such code cannot import into it, load a module or issue a module command into it, parse or
+      commit code into it, create an expression with a closure or a reference to an lvalue in it, store code or an
+      object in it (a thread initialization or entry handler, a global or thread-local variable, a static class member,
+      a parse define, a saved object, saved thread-local data, a queue, the return value), share one of its global
+      variables with another %Program for writing, or attach a debugger or a breakpoint to it, change one, or move one
+      of its threads with the debugging API, from then on (\c SANDBOX-REGISTRATION-ERROR): it would run or be used for
+      whoever reaches the %Program through the registry; plain data can be stored, and the %Program's own code is not
+      affected.  An expression with a closure or a reference rules out a registration that follows it, too, while a
+      %Program of the host that holds only code that such code parsed into it before the registration is accepted: it
+      is a sandboxed %Program, whose own code its sandbox governs.  Host code can parse code into such a %Program and
+      create such an expression in it also when code that a sandbox governs called it, as an application does that
+      compiles the code of its tenants.  The code that makes the call decides: a builtin function that such code calls
+      through the %Program, with @ref Qore::Program::callFunction() "Program::callFunction()", a call reference that
+      the %Program gave or an expression of the %Program (@ref Qore::set_global_var_value() "set_global_var_value()",
+      @ref Qore::load_module() "load_module()" or @ref Qore::parse() "parse()", for example), is a call of that code,
+      and so is a call through a reference or a closure that such code made, also a reference to a function of the
+      host, while a function of the %Program and its top-level code are the %Program's own code, whoever calls or runs
+      them.  A public method of a host's own subclass of @ref Qore::Program "Program" that parses code or creates an
+      expression is code of the host too, also when such code calls it on the handle: the method has to check its
+      caller.  Host code should not register a %Program that code that a sandbox governs could parse code into before.
       A registration never waits for a builtin method that stores a value in an object that it reaches, or attaches code
       to it: it marks the object at once and reads the value that the method is storing with the contents of the
       object, or fails if code that a sandbox governs is attaching code to the object or removing code from it (the

@@ -952,6 +952,12 @@ public:
     */
     DLLLOCAL bool noteGovernedStore(const char* what, const QoreProgram* caller);
 
+    //! true if a process-wide registration accepted the Program as a handle (see registered_handle)
+    DLLLOCAL bool isRegisteredHandle() {
+        std::lock_guard<std::mutex> lk(handle_lock);
+        return registered_handle;
+    }
+
     //! the references released by threads that deleted this Program while running its code: tid -> count
     /** A thread that deletes the Program while it runs the Program's code, or while it holds its parse lock (code
         that the parse commit runs, a constant initializer for example), cannot wait for itself to leave that code or
@@ -1247,7 +1253,8 @@ public:
         ns_const : 1,
         ns_vars : 1,
         expression_mode : 1,
-        //! true if the text of the expression that is parsed, or was parsed last, has a closure (qore#9790)
+        //! true if the text of the expression that is parsed, or was parsed last, has a closure or a reference to an
+        //! lvalue (qore#9790)
         expression_closure : 1,
         parsing_stub_declarations : 1
         ;

@@ -2999,6 +2999,9 @@ pgm.importGlobalVariable("var");
     @ref default_encoding "default character encoding"
     @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
         governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the method through a %Program that a
+        process-wide registration accepted as a handle, and \a readonly is @ref False : the Program that gets the
+        variable could store anything in it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::importGlobalVariable(string variable_name, bool readonly = False) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -3050,6 +3053,9 @@ pgm.importGlobalVariable("var", "another_var");
     @ref default_encoding "default character encoding"
     @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
         governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the method through a %Program that a
+        process-wide registration accepted as a handle, and \a readonly is @ref False : the Program that gets the
+        variable could store anything in it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::importGlobalVariable(
         string variable_name, string import_as, bool readonly = False) [flags=NAMED_ARGS] {
@@ -6233,7 +6239,8 @@ code Program::getCallReference(string identifier) [flags=RET_VALUE_ONLY,NAMED_AR
     @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE"; the code must be committed or rolled back before an expression
     can be created in the Program (since %Qore 3.0)
     @throw SANDBOX-REGISTRATION-ERROR the calling code is governed by a sandbox and is not the Program's own, the
-    expression has a closure, and a process-wide registration accepted the Program as the handle of a sandboxed Program
+    expression has a closure or a @ref lvalue_references "reference" to an lvalue, and a process-wide registration
+    accepted the Program as the handle of a sandboxed Program
     (see @ref sandbox_process_wide_registries; since %Qore 3.0)
 
     @since %Qore 0.9.5
@@ -6394,8 +6401,9 @@ Program::issueModuleCmd("jni", "define-class " + java_class_path_name + " " + by
     can refuse the command with an exception of its own
 
     @since %Qore 2.0
-    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
-        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, or a process-wide
+        registration accepted it as a handle and code that a sandbox governs called the method through it, and such
+        code cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 static nothing Program::issueModuleCmd(string module_name, string command)
         [dom=MODULES; flags=NAMED_ARGS; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
@@ -6409,7 +6417,14 @@ static nothing Program::issueModuleCmd(string module_name, string command)
         return QoreValue();
     }
 
-    QMM.issueRuntimeCmd(tmp_module->c_str(), getProgram(), **tmp_cmd, xsink);
+    QoreProgram* pgm = getProgram();
+    // code that a sandbox governs can call this method through a registered handle; the command loads the module into
+    // the Program and can add code to it (qore#9790)
+    if (pgm && qore_program_check_governed_change(pgm, "issue a module command in", xsink)) {
+        return QoreValue();
+    }
+
+    QMM.issueRuntimeCmd(tmp_module->c_str(), pgm, **tmp_cmd, xsink);
 }
 
 //! Returns the capability mask of the current program
