@@ -272,7 +272,7 @@ nothing AbstractConnectionPool::init() {
 
     @throw CONNECTIONPOOL-ERROR if the pool is shut down or the timeout expires
     @throw THREAD-RESOURCE-ERROR the thread releases its values without an allocated resource, and the code of the
-    calling %Program stored new values in each of the last passes of the release (see @ref thread_release_passes)
+    calling %Program has used up its passes of the release (see @ref thread_release_passes)
 */
 AbstractPoolableResource AbstractConnectionPool::acquire() {
     QoreObject* rv = cp->acquire(xsink);

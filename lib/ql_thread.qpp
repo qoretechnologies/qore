@@ -519,11 +519,11 @@ save_thread_data(h);
     can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
     release (also the one of a worker thread of the @ref Qore::AsyncIoController "AsyncIoController" after a
-    callback) is repeated while data is left, and data saved during its last repetition is not saved (without an
-    exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
-    family had been released before (since %Qore 3.0; issue #7398), or when the cleanup of a
-    @ref thread_resources "thread resource" of the task saved the data.  See @ref thread_release_passes for the
-    limit of the repetitions.
+    callback) is repeated until no data is left, so that no data of a task reaches the next task of the worker
+    thread, also when the task's %Program family had been released before (since %Qore 3.0; issue #7398), or when the
+    cleanup of a @ref thread_resources "thread resource" of the task saved the data.  When the code of a
+    %Program has saved data in @ref thread_release_passes "100 passes" of this release, what it saves then is not saved
+    (without an exception); the code of other %Program objects can still save data.
 
     @note At the end of a thread and when a %Program is deleted, data saved by the destructors and the
     @ref thread_resources "thread resource" handlers that the release runs is released too, in passes, until no data
@@ -532,8 +532,8 @@ save_thread_data(h);
     \c DESTRUCTOR-ERROR; since %Qore 3.0)
 
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
-    are freed, or while the thread releases its values and the code of the calling %Program stored new values in
-    each of the last passes of the release
+    are freed, or while the thread releases its values and the code of the calling %Program has used up its
+    passes of the release (see @ref thread_release_passes; without an exception at the end of a task of a thread pool)
 
     @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
         process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
@@ -573,11 +573,11 @@ save_thread_data("key1", value);
     can save data in it; nothing can be saved while the values saved by those destructors are freed then (this
     function raises \c DESTRUCTOR-ERROR), so that the release ends.  At the end of a task of a thread pool, the
     release (also the one of a worker thread of the @ref Qore::AsyncIoController "AsyncIoController" after a
-    callback) is repeated while data is left, and data saved during its last repetition is not saved (without an
-    exception), so that no data of a task reaches the next task of the worker thread, also when the task's %Program
-    family had been released before (since %Qore 3.0; issue #7398), or when the cleanup of a
-    @ref thread_resources "thread resource" of the task saved the data.  See @ref thread_release_passes for the
-    limit of the repetitions.
+    callback) is repeated until no data is left, so that no data of a task reaches the next task of the worker
+    thread, also when the task's %Program family had been released before (since %Qore 3.0; issue #7398), or when the
+    cleanup of a @ref thread_resources "thread resource" of the task saved the data.  When the code of a
+    %Program has saved data in @ref thread_release_passes "100 passes" of this release, what it saves then is not saved
+    (without an exception); the code of other %Program objects can still save data.
 
     @note At the end of a thread and when a %Program is deleted, data saved by the destructors and the
     @ref thread_resources "thread resource" handlers that the release runs is released too, in passes, until no data
@@ -587,8 +587,8 @@ save_thread_data("key1", value);
 
     @throw HASH-KEY-ERROR a key has a NUL character, which a hash key cannot contain
     @throw DESTRUCTOR-ERROR the function was called while the values saved during the release of thread-local data
-    are freed, or while the thread releases its values and the code of the calling %Program stored new values in
-    each of the last passes of the release
+    are freed, or while the thread releases its values and the code of the calling %Program has used up its
+    passes of the release (see @ref thread_release_passes; without an exception at the end of a task of a thread pool)
 
     @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs called the function through a %Program that a
         process-wide registration accepted as a handle, and the value holds code or an object (since %Qore 3.0; see
@@ -731,8 +731,8 @@ delete_all_thread_data();
     of the values freed before are gone), and they can save values, which are freed after the values that the data
     had; while those are freed, nothing can be saved (save_thread_data() raises \c DESTRUCTOR-ERROR), so that the
     release ends also when destructors save values again and again; the same holds at the end of a task of a
-    thread pool, where the release is repeated while data is left, and the code of a %Program that saved data in 16
-    of its repetitions saves nothing more (without an exception; see @ref thread_release_passes)
+    thread pool, where the release is repeated until no data is left, and the code of a %Program that saved data in
+    @ref thread_release_passes "100 passes" of the release saves nothing more (without an exception)
 */
 nothing delete_all_thread_data() [dom=THREAD_CONTROL;flags=OWN_PROGRAM_STATE] {
     qore_program_private::get(*getProgram())->clearThreadData(xsink);
@@ -1157,8 +1157,8 @@ try {
     - throw_thread_resource_exceptions_to_mark()
     - @ref Qore::Thread::AbstractThreadResource "AbstractThreadResource"
 
-    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program stored new
-    values in each of the last passes of the release (see @ref thread_release_passes)
+    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program has used
+    up its passes of the release (see @ref thread_release_passes)
 
     @since %Qore 0.8.4
  */
@@ -1280,8 +1280,8 @@ set_thread_resource(obj);
 
     @param resource the thread resource to set
 
-    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program stored new
-    values in each of the last passes of the release (see @ref thread_release_passes)
+    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program has used
+    up its passes of the release (see @ref thread_release_passes)
 
     @see
     - @ref thread_resources
@@ -1338,8 +1338,8 @@ set_thread_resource(\func(), code);
     @param resource the thread resource handler to set
     @param argument an argument to use when calling the thread resource handler
 
-    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program stored new
-    values in each of the last passes of the release (see @ref thread_release_passes)
+    @throw THREAD-RESOURCE-ERROR the thread releases its values, and the code of the calling %Program has used
+    up its passes of the release (see @ref thread_release_passes)
 
     @see
     - @ref thread_resources
