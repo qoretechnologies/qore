@@ -31282,14 +31282,21 @@ class DLLLOCAL TlsDuplexPollTest {
                 && number(state, ", data last sent ") >= 0 && number(state, ", last received ") >= 0,
                 "transport state: the state of TCP on Linux");
 #endif
-            // the server does not read: the client fills both buffers
+            // the server does not read: the client fills both buffers; the transport can deliver what was sent after
+            // the send has returned (macOS), which makes room again: the buffers are full when no more room is made
             std::string data(256 * 1024, 'x');
             {
                 qore_socket_private::IoUseHelper use(*client.priv);
                 OptionalNonBlockingHelper nonblock(*client.priv, true, &xsink);
-                while (::send(client.priv->sock, data.data(), data.size(), 0) > 0) {
-                }
+                struct pollfd room = {client.priv->sock, POLLOUT, 0};
+                int rc;
+                do {
+                    while (::send(client.priv->sock, data.data(), data.size(), 0) > 0) {
+                    }
+                    rc = ::poll(&room, 1, 50);
+                } while ((rc < 0 && errno == EINTR) || (rc == 1 && room.revents == POLLOUT));
             }
+            UT_ASSERT(c, wait(server, SOCK_POLLIN), "transport state: the peer has input");
             state = describe(client);
             UT_ASSERT(c, number(state, " not acknowledged: ") > 0, "transport state: output that the peer did not take");
 #ifdef HAVE_TCP_INFO_TCPI_SND_WND
