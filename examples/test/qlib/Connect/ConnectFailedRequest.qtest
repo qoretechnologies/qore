@@ -235,12 +235,8 @@ public class ConnectFailedRequestTest inherits QUnit::Test {
                 addTestCase(label + "the server sees the abort", \abortTest(), (protocol, method));
                 addTestCase(label + "finish() after a message that the server did not take in time", \stallTest(),
                     (protocol, method, False));
-                # with HTTP/3 the error of a write() in a cancelled thread depends on where the thread is cancelled
-                # (qore#9738)
-                if (protocol == "h2") {
-                    addTestCase(label + "finish() after a write() in a cancelled thread", \stallTest(),
-                        (protocol, method, True));
-                }
+                addTestCase(label + "finish() after a write() in a cancelled thread", \stallTest(),
+                    (protocol, method, True));
             }
             addTestCase(protocol + " serverStream: data provider", \serverStreamTest(), (protocol,));
         }

@@ -324,6 +324,11 @@ if (state == HttpClientConnectionState::Draining) {
       whose pool keys are not changed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
+    @subsection httpclientio_v1_14 Version 1.14
+    - a cancelled send over HTTP/3 raises \c THREAD-CANCELLED and leaves the connection open; the trailers of a streamed
+      HTTP/2 or HTTP/3 request are sent once if a send is cancelled
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
+
     @subsection httpclientio_v1_13 Version 1.13
     - added
       @ref HttpClientIo::HttpClientConnectionManager::hasOtherProxy() "HttpClientConnectionManager::hasOtherProxy()"

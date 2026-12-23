@@ -554,6 +554,9 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         the flow-control credit for the data buffered, the send waits for it for the request timeout (twice the
         connect timeout without one); the data was not sent
 
+        @note only a send that raises \c HTTP2-FLOW-CONTROL can be made again; after any other error, such as a
+        cancellation of the thread, it is not known whether the data was sent: call @ref cancel() then
+
         @note a send waits while the stream's send buffer is full, so it must not be called on the I/O thread of the
         async I/O controller, nor in the \c continuePoll() of a poll operation that the controller runs (for example
         a \c WebSocketSendPollOperation), which raise \c SOCKET-SYNC-ON-IO-THREAD-ERROR then
@@ -596,9 +599,9 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             sid = stream_id;
         }
         # a send that ends the request write side ends it (see isRequestSideOpenLocked())
+        # a cancellation of the thread meanwhile does not make a complete send fail (qore#9738)
         on_success if (end_stream) {
-            AutoLock al(lock);
-            request_end_sent = True;
+            defer_thread_cancel(\recordRequestEnd());
         }
 
         # Check connection state (lock-free atomic read) AFTER the stream-level
@@ -624,24 +627,33 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         *hash<string, string> trailers;
         if (end_stream) {
             AutoLock al(lock);
-            trailers = remove send_trailers;
+            # they stay recorded until they are sent: a cancelled thread cannot take the lock to record them again
+            trailers = send_trailers;
         }
         log(LoggerLevel::DEBUG, "sending data on stream %d (end_stream=%y)", sid, end_stream);
+        bool sending_trailers;
         try {
             if (trailers) {
                 if (data) {
                     h2conn.sendStreamData(sid, data, False, getConnectWait());
                 }
-                h2conn.sendTrailers(sid, trailers);
+                # the trailers are sent and removed as one step for a cancellation of the thread: they cannot be sent
+                # twice (qore#9738)
+                sending_trailers = True;
+                defer_thread_cancel(sub () {
+                    h2conn.sendTrailers(sid, trailers);
+                    recordRequestEnd();
+                });
                 return;
             }
             # a half-close on a stream the server has already closed is a no-op in sendStreamData()
             h2conn.sendStreamData(sid, data, end_stream, getConnectWait());
         } catch (hash<ExceptionInfo> ex) {
-            # data that was not sent leaves the trailers to the send that is made again
-            if (trailers && ex.err == "HTTP2-FLOW-CONTROL") {
-                AutoLock al(lock);
-                send_trailers = trailers;
+            # data that was not sent leaves the trailers to the send that is made again, also if the thread was
+            # stopped while it waited to send it (qore#9738)
+            if (trailers && ex.err != "HTTP2-FLOW-CONTROL"
+                    && (sending_trailers || !HttpClientHandOutStopErrors{ex.err})) {
+                defer_thread_cancel(\removeTrailers());
             }
             if (ex.err == "HTTP2-CONNECTION-CLOSED") {
                 if (end_stream && data.empty()) {
@@ -659,6 +671,19 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
             rethrow;
         }
+    }
+
+    #! Records that the request write side ended with its trailers, if any (see isRequestSideOpenLocked())
+    private:internal recordRequestEnd() {
+        AutoLock al(lock);
+        request_end_sent = True;
+        remove send_trailers;
+    }
+
+    #! Removes the trailers that the next send would end the request with
+    private:internal removeTrailers() {
+        AutoLock al(lock);
+        remove send_trailers;
     }
 
     #! Returns trailers from the completed response

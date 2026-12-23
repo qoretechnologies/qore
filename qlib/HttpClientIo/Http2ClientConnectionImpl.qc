@@ -193,7 +193,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
         buffer makes no progress, not the total wait: the wait goes on after a period of the timeout in which the
         connection took more of the stream's buffered data (see
         @ref Qore::Socket::getHttp2StreamTakenBytes()), so that a large send that a slow or loaded peer takes does not
-        fail while it is taken.  A send that raises took none of the data, so it can be made again
+        fail while it is taken.  A send that raises \c HTTP2-FLOW-CONTROL took none of the data, so it can be made
+        again; after any other error it is not known whether the data was sent
 
         @throw HTTP2-CONNECTION-CLOSED if the connection or its HTTP/2 session is closed
         @throw HTTP2-ERROR if the stream ID is not found
@@ -251,6 +252,11 @@ public class Http2ClientConnection inherits HttpClientConnection {
                         taken_after = getSocketIntern().getHttp2StreamTakenBytes(stream_id);
                     }
                 } catch (hash<ExceptionInfo> wait_ex) {
+                    # a stop of the thread is not an error of the stream: it is raised, and nothing is sent after it
+                    # (qore#9738)
+                    if (HttpClientHandOutStopErrors{wait_ex.err}) {
+                        rethrow;
+                    }
                     # the wait failed (for example, the session is gone, or the wait was made on the I/O thread):
                     # the send is made once more, so that it reports the stream's state, or the data is sent; if
                     # the buffer is still full, HTTP2-FLOW-CONTROL is raised with the reason the wait failed
