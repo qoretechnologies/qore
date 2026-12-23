@@ -27,14 +27,14 @@
 %requires qore >= 2.3
 %requires(reexport) DataProvider >= 3.8
 %requires(reexport) ConnectionProvider >= 3.1
-%requires Connect
+%requires Connect >= 1.7
 %requires Mime >= 1.7
 
 module ConnectDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the background thread of its datagram event provider
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "Data provider module for Connect RPC protocol, providing DataProvider and "
         "ConnectionProvider integration for Connect services including datagram support";
     author = "Qore Technologies, s.r.o.";
@@ -227,6 +227,11 @@ auto result = provider.getChildProvider("Greeter/SayHello").doRequest({"name": "
       observable event data provider for datagram RPC methods
 
     @section connectdataproviderrelnotes Release Notes
+
+    @subsection connectdataprovider_v1_2 ConnectDataProvider Module Version 1.2
+    - a streaming call is cancelled if one of its messages cannot be sent or a response cannot be read; before, the
+      server could take the messages sent until then as the complete request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9738">issue 9738</a>)
 
     @subsection connectdataprovider_v1_1 ConnectDataProvider Module Version 1.1
     - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
