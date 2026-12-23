@@ -362,11 +362,14 @@ public:
         if (mode == QORE_URL_PARSE_STRICT) {
             return parseMode(url, options, true, xsink);
         }
-        // the compatibility reading is the result; in the mode Warn, a URL that it accepts and that the strict reading
-        // refuses or reads differently is reported; parseCompat() returns 0 only when it raised no exception, so a
-        // URL with an exception (ex: a part whose percent-decoding fails) is not reported
-        if (!parseCompat(url, options, xsink)) {
-            if (mode == QORE_URL_PARSE_WARN) {
+        // the reading of parseCompat() is the result; in the mode Warn, a URL that it accepts and that the strict
+        // reading refuses is reported; parseCompat() returns 0 only when it raised no exception, so a URL with an
+        // exception (ex: a part whose percent-decoding fails) is not reported
+        // a URL that the strict reading accepts is read as it reads it, so it is not reported, and it is not parsed
+        // again for the report
+        bool strict_reading = false;
+        if (!parseCompat(url, options, xsink, strict_reading)) {
+            if (mode == QORE_URL_PARSE_WARN && !strict_reading) {
                 warnStrictReading(url, options);
             }
             return 0;
@@ -374,40 +377,64 @@ public:
         return -1;
     }
 
-    //! parses the URL with the compatibility reading, or with the strict reading if only the strict reading accepts it
-    /** A URL that the compatibility reading refuses and that the strict reading accepts is read as the strict reading
-        reads it, so that the mode Compat refuses no URL that the strict reading of Qore 3 accepts (qore#8827); such a
-        URL cannot be in stored configuration that Qore 2 read, as Qore 2 refused it, so no URL that Qore 2 accepted is
-        read differently; no warning is given for it, also not in the mode Warn
+    //! parses the URL in the modes Compat and Warn (qore#8827, qore#9640)
+    /** -# a URL that the strict reading accepts is read as the strict reading reads it
+        -# otherwise a URL whose text before its path (see getTextAuthority()) is an authority that does not give the
+           host, port and user information of the compatibility reading of the whole URL, or is no authority but
+           names another host than that reading (a host in brackets that is not valid there, a port of digits that
+           is not valid), or whose text that the compatibility reading takes for the scheme has an '@', is refused,
+           with a fixed message that gives no text of the URL (see compatRefusesTextAuthority())
+        -# otherwise the URL is read as %Qore 2 read it
+
+        So the compatibility reading and the strict reading never read one URL differently, and a URL is read with
+        another server than the one named by the text before its path only if that text is no authority and none of
+        the forms above (ex: "a.example:80;/p?next=http://b.example/", read with the host "b.example" and a scheme
+        that is no scheme, or "http://a.example:8o80/x:y@b.example/", read with the host "b.example" and the
+        password "8o80/x:y", as a password with a raw '/' was read)
     */
-    DLLLOCAL int parseCompat(const char* url, int options, ExceptionSink* xsink) {
-        // the exceptions of the compatibility reading: passed to the caller's sink if the strict reading refuses the
-        // URL too, or cleared when the URL is read as the strict reading reads it
-        ExceptionSink compat_sink;
-        if (!parseMode(url, options, false, xsink ? &compat_sink : nullptr)) {
-            // parseMode() fails for every exception (ex: URL-ENCODING-ERROR for a part whose percent-decoding fails,
-            // which leaves the other parts), so none is lost here (the independent review of the qore#8827 fix-up,
-            // BL2)
-            assert(!compat_sink);
-            return 0;
-        }
+    DLLLOCAL int parseCompat(const char* url, int options, ExceptionSink* xsink, bool& strict_reading) {
         // the strict reading, without the options that decode parts, decides whether the URL is read as it reads it;
-        // its exceptions are not the caller's: if it refuses the URL too, the URL is refused with the exceptions of
-        // the compatibility reading; if it accepts it, the URL is parsed again with the options of the caller, whose
+        // if it accepts it and the caller gave none of these options, its result is the result (one parse, with no
+        // exception, as before the rule); otherwise the URL is parsed again with the options of the caller, whose
         // exceptions are the caller's (ex: URL-ENCODING-ERROR for a part whose percent-decoding fails)
         ExceptionSink strict_sink;
-        if (!parseMode(url, options & ~(QURL_DECODE | QURL_DECODE_PATH | QURL_KEEP_BRACKETS), true, &strict_sink)) {
+        int form_options = QURL_DECODE | QURL_DECODE_PATH | QURL_KEEP_BRACKETS;
+        if (!parseMode(url, options & ~form_options, true, &strict_sink)) {
             assert(!strict_sink);
-            compat_sink.clear();
+            strict_reading = true;
+            if (!(options & form_options)) {
+                return 0;
+            }
             return parseMode(url, options, true, xsink);
         }
-        strict_sink.clear();
-        reset();
-        zero();
-        if (xsink) {
-            xsink->assimilate(compat_sink);
+        // the exceptions of the compatibility reading: passed to the caller's sink if it refuses the URL
+        ExceptionSink compat_sink;
+        if (parseMode(url, options, false, xsink ? &compat_sink : nullptr)) {
+            strict_sink.clear();
+            if (xsink) {
+                xsink->assimilate(compat_sink);
+            }
+            return -1;
         }
-        return -1;
+        // parseMode() fails for every exception (ex: URL-ENCODING-ERROR for a part whose percent-decoding fails,
+        // which leaves the other parts), so none is lost here (the independent review of the qore#8827 fix-up, BL2)
+        assert(!compat_sink);
+        if (compatRefusesTextAuthority(url, options)) {
+            reset();
+            zero();
+            strict_sink.clear();
+            if (xsink) {
+                // a fixed text that names the way out and gives no text of the URL (qore#9640, issue 3457)
+                xsink->raiseException("PARSE-URL-ERROR", "URL has an ambiguous authority: the text before its path "
+                    "does not give the same host, port and user information as the whole URL; percent-encode '@', "
+                    "'/', '?' and '#' in a user name or a password, and '@' in a path, a query or a fragment, as "
+                    "\"%%40\", \"%%2F\", \"%%3F\" and \"%%23\" (ex: user@example.com/token:key@host -> "
+                    "user%%40example.com%%2Ftoken:key@host)");
+            }
+            return -1;
+        }
+        strict_sink.clear();
+        return 0;
     }
 
     //! parses the URL with the strict reading (\a strict true) or the compatibility reading of %Qore 2
@@ -1183,16 +1210,143 @@ private:
         return path_start;
     }
 
-    //! returns true if the two strings are both missing or are equal
-    static bool sameString(const QoreStringNode* a, const QoreStringNode* b) {
+    //! returns the text authority of a URL: the text after the first "://" if the text before it has none of '/',
+    //! '?', '#', '@' and ':' (the compatibility reading takes any such text for the scheme, also one that is not valid
+    //! by RFC 3986, as "my_app", or an empty one), otherwise from the start of the URL, up to the first '/', '?' or '#'
+    /** @param url the URL
+        @param prefix the text up to and with that "://", or "http://" if the text authority starts at the start of
+        the URL, to parse the authority with
+        @param authority the text authority
+        @param rest the text of the URL after the authority
+    */
+    static void getTextAuthority(const std::string& url, std::string& prefix, std::string& authority,
+            std::string& rest) {
+        size_t start = 0;
+        size_t sep = url.find("://");
+        if (sep != std::string::npos && url.find_first_of("/?#@:") >= sep) {
+            start = sep + 3;
+        }
+        size_t end = url.find_first_of("/?#", start);
+        prefix = start ? url.substr(0, start) : std::string("http://");
+        authority = url.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        rest = end == std::string::npos ? std::string() : url.substr(end);
+    }
+
+    //! returns true if the strings are both missing or equal
+    static bool sameText(const QoreStringNode* a, const QoreStringNode* b) {
         if (!a || !b) {
             return !a && !b;
         }
         return a->size() == b->size() && !memcmp(a->c_str(), b->c_str(), a->size());
     }
 
-    //! reports the URL that this object read with the compatibility reading if the strict reading refuses it or reads
-    //! it differently (the URL parse mode Warn; qore#8827)
+    //! returns true if the host, the port and the user information of two readings are the same text
+    static bool sameServerText(const qore_url_private& a, const qore_url_private& b) {
+        return sameText(a.host, b.host) && a.port == b.port && sameText(a.username, b.username)
+            && sameText(a.password, b.password);
+    }
+
+    //! returns 1 if \a authority, given with \a prefix and a "/", is an authority with a host in the compatibility
+    //! reading that gives another host, port or user information than \a compat, 0 if it gives the same, and -1 if it
+    //! is no authority with a host in that reading
+    static int authorityDiffers(const std::string& prefix, const std::string& authority,
+            const qore_url_private& compat, int options) {
+        qore_url_private text;
+        if (text.parseMode((prefix + authority + "/").c_str(), options, false, nullptr)
+                || !text.host || !text.host->size()) {
+            return -1;
+        }
+        return sameServerText(text, compat) ? 0 : 1;
+    }
+
+    //! returns true if the host of \a compat is not the text \a host
+    static bool otherHost(const qore_url_private& compat, const std::string& host) {
+        return compat.host->size() != host.size() || memcmp(compat.host->c_str(), host.data(), host.size());
+    }
+
+public:
+    //! returns true if the compatibility reading of a URL that the strict reading refuses is refused by the rule of
+    //! its text authority (qore#9640; see parseCompat())
+    /** The text authority is given by getTextAuthority(); the URL is refused if this text, followed by a '/':
+        - is an authority with a host in the compatibility reading that gives another host, port or user information
+          than the compatibility reading of the URL (an authority that the strict reading accepts is read alike by the
+          compatibility reading, so it is not parsed again in the strict reading); an authority that gives the same is
+          the authority of the URL, and the URL is read (ex: "my_app://u:p@h:8080/a@b"); or
+        - ends with ':' (an empty port) and is such an authority without it in the strict reading; or
+        - is no authority in the compatibility reading, has no '@', and names another host than that reading: it
+          starts with '[' and is followed by a '/', a '?' or a '#' (the host is the text in the brackets), or it is a
+          host and a port of digits only, followed by an '@'; or
+        - has an '@' with text after it, the URL has an '@' after the text authority (after a '/', a '?' or a '#'
+          alike), and the compatibility reading has another host than that text, or a port; or
+        - the compatibility reading takes a text with an '@' for the scheme (the text before the first "://"): such a
+          text is no scheme (see getTextAuthority()), and the server of that reading is the one after the later "://"
+          (ex: "u\\:p@a.example/p?next=http://b.example/", read with the host "b.example"), whatever makes the text
+          before the path no authority
+
+        The parts are compared as they are written (not percent-decoded): both readings take them from the text
+    */
+    static bool compatRefusesTextAuthority(const char* url, int options) {
+        options &= ~(QURL_DECODE | QURL_DECODE_PATH | QURL_KEEP_BRACKETS | QURL_MODE_MASK);
+        qore_url_private compat;
+        if (compat.parseMode(url, options, false, nullptr) || !compat.host || !compat.host->size()) {
+            return false;
+        }
+        // a text with an '@' taken for the scheme: the user information and the host before the path are in it
+        if (compat.protocol && strchr(compat.protocol->c_str(), '@')) {
+            return true;
+        }
+        std::string str(url);
+        std::string prefix, authority, rest;
+        getTextAuthority(str, prefix, authority, rest);
+        int text_authority = authorityDiffers(prefix, authority, compat, options);
+        // 1: another server, 0: the same server, which is the authority of the URL, -1: no authority with a host, for
+        // which the rules below apply
+        if (text_authority >= 0) {
+            return text_authority > 0;
+        }
+        // an empty port counts as a valid one
+        if (!authority.empty() && authority.back() == ':') {
+            qore_url_private text;
+            if (!text.parseMode(("http://" + authority.substr(0, authority.size() - 1) + "/").c_str(), options, true,
+                    nullptr) && text.host && text.host->size()) {
+                return true;
+            }
+        }
+        // a text that is no authority in the reading, but names a host: a host in brackets that is not valid there
+        // (ex: "[a.example]", "[::1]x", "[fe80::1%]"), or a host with a port that is not valid (ex:
+        // "a.example:99999"); the reading of the URL must have the same host
+        if (text_authority < 0 && !authority.empty() && authority.find('@') == std::string::npos) {
+            if (authority[0] == '[') {
+                // the text in the brackets, or after the '[' if there is no ']'
+                size_t close = authority.find(']');
+                if (!rest.empty() && otherHost(compat, authority.substr(1, close == std::string::npos
+                        ? std::string::npos : close - 1))) {
+                    return true;
+                }
+            } else {
+                size_t colon = authority.find(':');
+                if (colon && colon != std::string::npos && colon + 1 < authority.size()
+                        && authority.find_first_not_of("0123456789", colon + 1) == std::string::npos
+                        && rest.find('@') != std::string::npos && otherHost(compat, authority.substr(0, colon))) {
+                    return true;
+                }
+            }
+        }
+        // user information that ends in the text authority, whatever the host and the port after it
+        size_t at = authority.rfind('@');
+        // (the URL has an '@' after the text authority, in its path, its query or its fragment)
+        if (at != std::string::npos && at + 1 < authority.size() && rest.find('@') != std::string::npos) {
+            std::string after = authority.substr(at + 1);
+            if (compat.port || otherHost(compat, after)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    //! reports the URL that this object read with the compatibility reading if the strict reading refuses it (the URL
+    //! parse mode Warn; qore#8827)
     DLLLOCAL void warnStrictReading(const char* url, int options) const {
         qore_url_private strict_url;
         // the exception of the strict reading only gives the description of the warning: it is not the caller's,
@@ -1213,37 +1367,10 @@ private:
                 desc = "URL cannot be parsed";
             }
         } else {
-            std::string parts;
-            auto add = [&parts] (const char* name) {
-                if (!parts.empty()) {
-                    parts += ", ";
-                }
-                parts += name;
-            };
-            if (!sameString(protocol, strict_url.protocol)) {
-                add("protocol");
-            }
-            if (!sameString(username, strict_url.username)) {
-                add("username");
-            }
-            if (!sameString(password, strict_url.password)) {
-                add("password");
-            }
-            if (!sameString(host, strict_url.host)) {
-                add("host");
-            }
-            if (port != strict_url.port || port_given != strict_url.port_given) {
-                add("port");
-            }
-            if (!sameString(path, strict_url.path)) {
-                add("path");
-            }
-            if (parts.empty()) {
-                strict_sink.clear();
-                return;
-            }
-            err = "URL-STRICT-DIFFERS";
-            desc = "strict URL parsing reads the " + parts + " of the URL differently";
+            // a URL that the strict reading accepts is read as it reads it, so it is never reported (qore#9640):
+            // parse() calls this only for a URL that the strict reading refuses
+            strict_sink.clear();
+            return;
         }
         strict_sink.clear();
         q_url_report_parse_warning(err, desc, getWarningOrigin(strict_url, url), url);
@@ -1478,7 +1605,42 @@ const char q_url_invalid_userinfo_text[] = "has an invalid character in user inf
 const char q_url_invalid_host_text[] = "has an invalid character in the host: '\\' and control characters are not "
     "allowed";
 
+// returns true if the text is an IPv6 address in brackets, with an optional zone and an optional port from 1 to 65535
+static bool q_url_is_bracketed_ip_literal_authority(const std::string& text) {
+    if (text.size() < 3 || text[0] != '[') {
+        return false;
+    }
+    size_t close = text.find(']');
+    if (close == std::string::npos || !q_url_is_ip_literal(text.c_str() + 1, close - 1)) {
+        return false;
+    }
+    if (close + 1 == text.size()) {
+        return true;
+    }
+    size_t digits = text.size() - close - 2;
+    if (text[close + 1] != ':' || !digits || digits > 5
+            || text.find_first_not_of("0123456789", close + 2) != std::string::npos) {
+        return false;
+    }
+    int port = 0;
+    for (size_t i = close + 2; i < text.size(); ++i) {
+        port = port * 10 + (text[i] - '0');
+    }
+    return port > 0 && port <= 65535;
+}
+
 bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end) {
+    // an authority that is an IPv6 address in brackets, with an optional port, and no '@' gives no user information
+    // that release 2.2.1 could have read in it: the ':' in the brackets does not start a password (ex:
+    // "http://[::1]/@scope/pkg", which has the host "::1" and the path "/@scope/pkg")
+    size_t sep = url.find("://");
+    size_t start = sep != std::string::npos && sep + 3 <= authority_end ? sep + 3 : 0;
+    if (authority_end <= url.size() && start < authority_end) {
+        std::string text = url.substr(start, authority_end - start);
+        if (text.find('@') == std::string::npos && q_url_is_bracketed_ip_literal_authority(text)) {
+            return false;
+        }
+    }
     size_t at, pw_pos, pw_len;
     return q_url_legacy_userinfo(url, at, pw_pos, pw_len) && at >= authority_end;
 }
@@ -1645,14 +1807,27 @@ bool q_url_legacy_password_differs(const std::string& url) {
     return len != legacy_len || pos != legacy_pos;
 }
 
+bool q_url_compat_refuses_text_authority(const std::string& url) {
+    if (url.find('\0') != std::string::npos) {
+        return false;
+    }
+    qore_url_private strict;
+    return strict.parseMode(url.c_str(), 0, true, nullptr)
+        && qore_url_private::compatRefusesTextAuthority(url.c_str(), 0);
+}
+
 bool q_url_compat_host_masked(const std::string& url, int options) {
     options &= ~QURL_MODE_MASK;
     // the compatibility reading, in every URL parse mode: a URL is masked where it is displayed, whose mode can differ
     // from the mode of the code that reads it, and the compatibility reading is the reading that can take text of the
     // user information for the host; an explicit mode is read without a warning and without the check of a
     // restricting sandbox, which only applies to the mode in effect
-    QoreURL compat(url, options | QURL_MODE_COMPAT);
-    const QoreString* host = compat.isValid() ? compat.getHost() : nullptr;
+    // the masking takes the compatibility reading of Qore 2 itself, without the rule that reads a URL whose text
+    // authority it reads otherwise with the strict reading or refuses it (qore#9640): a password that this reading
+    // takes for part of the host is masked also where the URL is refused
+    qore_url_private compat;
+    const QoreString* host = (url.find('\0') == std::string::npos
+        && !compat.parseMode(url.c_str(), options, false, nullptr)) ? compat.host : nullptr;
     if (!host || !qore_msg_host_masked(*host)) {
         return false;
     }
@@ -2241,9 +2416,9 @@ static void q_url_report_parse_warning_intern(const char* err, const std::string
             queue = rec.queue;
         }
     }
-    // the description is a fixed text of the library (a message of the strict reading, or the names of the parts
-    // of the URL that it reads differently), with no text of the URL: it is one line of bounded length as it is,
-    // and it is given whole (a cap would cut a message of the proxy URL parser, which is longer than 256 bytes)
+    // the description is a fixed text of the library (a message of the strict reading), with no text of the URL: it
+    // is one line of bounded length as it is, and it is given whole (a cap would cut a message of the proxy URL
+    // parser, which is longer than 256 bytes)
 #ifndef NDEBUG
     for (char ch : desc) {
         assert(static_cast<unsigned char>(ch) >= 0x20 && ch != 0x7f);

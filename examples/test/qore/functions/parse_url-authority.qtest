@@ -28,6 +28,14 @@ class ParseUrlAuthorityTest inherits QUnit::Test {
             # N20: IPv6 host with userinfo and "@" in path
             ("http://u:p@[::1]:8080/a@b.example", {"protocol": "http", "username": "u", "password": "p",
                 "host": "::1", "port": 8080, "path": "/a@b.example"}),
+            # N16-N19: a valid IPv6 address in brackets ends the host, so that the delimiter after it ends the
+            # authority and a later "@" is a part of the path, the query or the fragment
+            ("http://[::1]:8080/p?r=x:y@[::2]:81", {"protocol": "http", "host": "::1", "port": 8080,
+                "path": "/p?r=x:y@[::2]:81"}),
+            ("http://[::1]/p@b.example:81", {"protocol": "http", "host": "::1", "path": "/p@b.example:81"}),
+            ("http://[::1]?x@[::2]:81", {"protocol": "http", "host": "::1", "path": "?x@[::2]:81"}),
+            ("http://[::1]:8080#x@[::2]:81", {"protocol": "http", "host": "::1", "port": 8080,
+                "path": "#x@[::2]:81"}),
         );
 
         #! Ambiguous URLs refused fail-closed under #8827 fu7 (PARSE-URL-ERROR "ambiguous authority")
@@ -47,12 +55,11 @@ class ParseUrlAuthorityTest inherits QUnit::Test {
             "http://user:pass@a.example#x@b.example",
             # N11: userinfo + ":" and "@" in query
             "http://user:pass@a.example:81/p?q=x:y@b.example",
-            # N16-N19, N21: IPv6 with ambiguous authority delimiters before "@"
-            "http://[::1]:8080/p?r=x:y@[::2]:81",
-            "http://[::1]/p@b.example:81",
-            "http://[::1]?x@[::2]:81",
-            "http://[::1]:8080#x@[::2]:81",
+            # N21: an IPv6 host after user information with an "@", and an "@" in the query
             "http://u:p@ss@[::1]:8080?a@[::2]:81",
+            # brackets that do not hold an IPv6 address, with ambiguous authority delimiters before "@"
+            "http://[::1x]:8080/p?r=x:y@[::2]:81",
+            "http://[::1x]?x@[::2]:81",
             # N22-N23, N25: without a scheme (":" before "/" and "@")
             "user:pass@site:1001/p?x@b.example:2",
             "a.example/p?x:y@b.example:81",

@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.13";
+    version = "2.14";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -431,12 +431,14 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
 
-    @section wsc_v2_13 v2.13
-    - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
-      building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
+    @section wsc_v2_14 v2.14
     - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
       connection timeout errors of the client
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+
+    @section wsc_v2_13 v2.13
+    - a non-empty \c proxy option such as \c "0" or a non-string value is no longer ignored by a truth test when
+      building connection manager options (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
 
     @section wsc_v2_12 v2.12
     - @ref WebSocketClient::WebSocketClient::setAsyncApiValidator() "WebSocketClient::setAsyncApiValidator()" and

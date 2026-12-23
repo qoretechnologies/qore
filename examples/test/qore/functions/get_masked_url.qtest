@@ -387,13 +387,22 @@ class GetMaskedUrlTest inherits QUnit::Test {
             "http://user:12#SECRET@proxy", "http://user:12#SECRET@proxy:80/p", "user:12#SECRET@proxy",
             "http://user:pw@host:1#SECRET@proxy", "http://host#user:SECRET@proxy", "http://user:12#a://SECRET@proxy",
             "http://user:@#SECRET@proxy:3128", "http://[u:SECRET]#x@proxy:3128", "mailto:x#a@b",
-            "http://host/a:b#c@d", "http://host/p?t=1:2#x@y", "http://[::1]/p#a@b", "http://[fe80::1]#a@b",
+            "http://host/a:b#c@d", "http://host/p?t=1:2#x@y", "http://[::1x]/p#a@b", "http://[fe80::1x]#a@b",
             "http://host#a@b", "http://user:pw@host#x@y",
             # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
             "http://[#user:SECRET@proxy]", "http://[bad#u:SECRET@h]x",
             # a string with a NUL character cannot be parsed
             "http://[u:SECRET]#x@proxy:3128\x00z", "http://user:SECRET@host/\x00z",
         );
+        # a valid IPv6 address in brackets ends the host, so that the parser reads an '@' after it as a part of the
+        # path or the fragment; the password that release 2.2.1 read (the rest of the address and the text up to the
+        # '@') is masked in place, and the "[" and the text after the '@' that are left are the user name and the
+        # host that release 2.2.1 read, which are not masked, as in any URL
+        map assertEq($1.value, get_masked_url(replace($1.key, "SECRET", secret)), $1.key), {
+            "http://[::1]/p#a@b": "http://[:<masked>@b",
+            "http://[fe80::1]#a@b": "http://[fe80:<masked>@b",
+            "http://[::1]/p#u:SECRET@b": "http://[:<masked>@b",
+        }.pairIterator();
         # nothing to mask
         map assertEq($1, get_masked_url($1), $1), ("https://user@host/p", "https://host/p", "http://host:8080/a@b",
             "not a url", "", "https://host/p?q=1",

@@ -7,8 +7,8 @@
     %Qore reads URLs in one of three modes, given by the @ref Qore::UrlParseMode "UrlParseMode" enum:
 
     |!Mode|!Reading|!Refusals
-    |@ref Qore::UrlParseMode "UrlParseMode::Compat" (the default)|as %Qore 2 read URLs|those of %Qore 2 that the strict reading refuses too (see @ref url_parse_mode_compat_accepted), and the @ref url_parse_mode_always "rules for hosts" of every mode
-    |@ref Qore::UrlParseMode "UrlParseMode::Warn"|as in \c Compat|as in \c Compat; each URL that \c Strict would refuse or read differently is reported once (see @ref url_parse_mode_warn)
+    |@ref Qore::UrlParseMode "UrlParseMode::Compat" (the default)|as the strict reading reads a URL that it accepts, otherwise as %Qore 2 read URLs (see @ref url_parse_mode_compat_accepted)|those of %Qore 2 that the strict reading refuses too, URLs with an ambiguous authority (see @ref url_parse_mode_text_authority), and the @ref url_parse_mode_always "rules for hosts" of every mode
+    |@ref Qore::UrlParseMode "UrlParseMode::Warn"|as in \c Compat|as in \c Compat; each URL that \c Strict would refuse is reported once (see @ref url_parse_mode_warn)
     |@ref Qore::UrlParseMode "UrlParseMode::Strict"|the strict reading (see @ref url_parse_mode_strict)|every URL that the strict reading cannot read unambiguously
 
     The mode applies to parse_url(), parseURL(), the URLs of @ref Qore::HTTPClient "HTTPClient",
@@ -80,10 +80,11 @@
 
     @subsection url_parse_mode_compat_accepted URLs Read with the Strict Reading in Every Mode
 
-    In the modes \c Compat and \c Warn, a URL that the compatibility reading refuses and that the strict reading
-    accepts is read as the strict reading reads it, and no warning is given for it, so these modes refuse no URL that
-    \c Strict accepts.  %Qore 2 refused such a URL or read it by dropping a fragment, so no URL that stored
-    configuration read with %Qore 2 is read differently.  Examples:
+    In the modes \c Compat and \c Warn, a URL that the strict reading accepts is read as the strict reading reads it,
+    and no warning is given for it, so the modes never read one URL differently and these modes refuse no URL that
+    \c Strict accepts (issue 9640).  %Qore 2 refused some of these URLs, read some by dropping a fragment, and took a
+    fragment or a query after a host without a port or a path for part of the host (ex: the host \c "host\#frag" of
+    <tt>http://host\#frag</tt>, which is now read with the host \c "host" and the path \c "\#frag").  Examples:
 
     |!Class|!Example|!%Qore 2|!Read as
     |a fragment after a port|<tt>http://host:8080\#frag</tt>, <tt>http://[::1]:8080\#frag</tt>|an invalid port|the host \c "host", the port \c 8080 and the path \c "\#frag"
@@ -93,9 +94,41 @@
     |a \c "/" in a query after a port, without a path|<tt>http://host:8080?x=a/b</tt>|an invalid port|the host \c "host", the port \c 8080 and the path \c "?x=a/b"
     |a \c "\\" in a fragment after a host without a port|<tt>http://host\#x\\y</tt>|the host \c "host\#x\\y"|the host \c "host" and the path \c "\#x\\y"
 
-    A URL that both readings refuse is refused in these modes, and a URL that the compatibility reading accepts is
-    read as %Qore 2 read it (ex: <tt>http://host\#frag</tt> has the host \c "host\#frag" in \c Compat), except a
-    URL that the rules in @ref url_parse_mode_always refuse.
+    A URL that both readings refuse is refused in these modes.  A URL that only the compatibility reading accepts is
+    read as %Qore 2 read it, except a URL that the rules in @ref url_parse_mode_always or
+    @ref url_parse_mode_text_authority refuse.
+
+    @subsection url_parse_mode_text_authority URLs With an Ambiguous Authority Are Refused
+
+    In the modes \c Compat and \c Warn, a URL that the strict reading refuses is refused if the text before its path
+    (after the first \c "://" if the text before it has none of \c "/", \c "?", \c "\#", \c "\@" and \c ":", as
+    after \c "my_app://", otherwise from the start of the URL, up to the first \c "/", \c "?" or \c "\#") is an
+    authority, and the compatibility reading of the whole URL gives another host, port or user information; an empty
+    port counts as a port, and so does user information that ends in that text with a host after it, when the URL
+    has another \c "\@" after the text.  A text that is no authority but names a host that a client would take for
+    the server is refused alike when the compatibility reading gives another host: a host in brackets that is not
+    valid there (ex: <tt>http://[a.example]/x:y\@b.example/</tt>), and a host with a port of digits that is not
+    valid, followed by an \c "\@" (ex: <tt>http://a.example:99999/x:y\@b.example/</tt>).  So is a URL whose text
+    before the first \c "://" has an \c "\@", which the compatibility reading takes for the scheme, with the server
+    after that \c "://" (ex: <tt>u:pw\@a:.example/p?next=http://b.example/</tt>).  A client, a connection,
+    a file location and every other reader of the URL refuse it alike, as they all read it with parse_url() (issues
+    9640,
+    <a href="https://github.com/qoretechnologies/qore/issues/3457">3457</a>).  The error gives no text of the URL,
+    and names the way out: percent-encode \c "\@", \c "/", \c "?" and \c "\#" in a user name or a password, and
+    \c "\@" in a path, a query or a fragment, as \c "%40", \c "%2F", \c "%3F" and \c "%23", and read the URL with
+    \c QURL_DECODE to get the decoded user information.
+
+    |!Form|!Example|!Percent-encoded form
+    |a \c ":" and an \c "\@" in the path, the query or the fragment|<tt>http://a.example/user:pw\@b.example/p</tt>|<tt>http://a.example/user:pw%40b.example/p</tt>
+    |an \c "\@" and a \c "/" in the user name|<tt>https://user\@example.com/token:key\@host</tt>|<tt>https://user%40example.com%2Ftoken:key\@host</tt>
+    |a password that starts like a port, before a \c "/", \c "?" or \c "\#"|<tt>http://user:12/pw\@host:80/</tt>|<tt>http://user:12%2Fpw\@host:80/</tt>
+    |an empty port|<tt>http://a.example:/x:y\@b.example/</tt>|<tt>http://a.example:/x:y%40b.example/</tt>
+    |an IPv6 address without brackets, or a \c "]" outside of brackets|<tt>http://::1:80/x:y\@b.example/</tt>|<tt>http://[::1]:80/x:y%40b.example/</tt>
+
+    The same applies to the URLs of other schemes that are read with parse_url() (ex:
+    <tt>ftp://user:12/pw\@host:21/</tt>) and to schemes that are not valid by RFC 3986 (ex:
+    <tt>my_app://a.example/x:y\@b.example/</tt>).  A URL whose text before the path is not an authority is read as
+    %Qore 2 read it.
 
     @section url_parse_mode_setting Setting the Mode
 
@@ -151,7 +184,10 @@ hash<UrlInfo> h = parse_url(url, QURL_MODE_COMPAT);
     unambiguously, rather than read a part of it as another part:
     - the text before the first \c "://" must be a valid scheme;
     - the authority ends at the first \c "/" or \c "?", and a URL whose user information could also be read to end at
-      a later \c "@" (for example with a raw \c "/", \c "?" or \c "#" in a password) is refused;
+      a later \c "@" (for example with a raw \c "/", \c "?" or \c "#" in a password) is refused; an authority that is
+      an IPv6 address in brackets, with an optional port, and has no \c "@" is not such a text: an \c "@" after it
+      is part of the path (ex: <tt>http://[::1]/\@scope/pkg</tt> has the host \c "::1" and the path
+      \c "/\@scope/pkg");
     - a fragment (from the first \c "#") is set aside before the URL is read;
     - an IPv6 address must be given in brackets (only an IPv6 address may be given in brackets, in every mode); a
       \c "[" or \c "]" outside of brackets is refused.
@@ -161,12 +197,9 @@ hash<UrlInfo> h = parse_url(url, QURL_MODE_COMPAT);
 
     @section url_parse_mode_warn The Warn Mode
 
-    In the mode \c Warn, URLs are read as in \c Compat, and each URL that the strict reading would refuse or read
-    differently is reported:
-    - \c URL-STRICT-REFUSED: the strict reading refuses the URL;
-    - \c URL-STRICT-DIFFERS: the strict reading reads a part of the URL (the protocol, the user name, the password,
-      the host, the port or the path) differently; this is a silent change of meaning when the mode becomes
-      \c Strict, and so the more important one to resolve.
+    In the mode \c Warn, URLs are read as in \c Compat, and each URL that the compatibility reading accepts and the
+    strict reading refuses is reported with the code \c URL-STRICT-REFUSED; a URL that the strict reading accepts is
+    read as it reads it in every mode, and so is not reported.
 
     Each warning is given as a @ref Qore::UrlParseWarningInfo "UrlParseWarningInfo" hash, whose \c origin gives only
     the scheme, the host and the port of the URL, with \c "<masked>" for any part that could hold a password (also a

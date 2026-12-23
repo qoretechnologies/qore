@@ -31,10 +31,10 @@
 %requires HttpServerUtil >= 1.6
 %requires HttpUtil >= 1.1
 %requires Mime
-%requires Util
+%requires Util >= 3.9
 
 module HttpClientIo {
-    version = "1.11";
+    version = "1.12";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -317,17 +317,19 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_12 Version 1.12
+    - the origins that TLS client credentials are bound to and the URLs checked against them are read strictly in
+      every @ref url_parse_modes "URL parse mode", and a host that can hold credentials (see
+      @ref Qore::get_masked_host() "get_masked_host()") is masked in the errors and logs of the connection manager,
+      whose pool keys are not changed
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+
     @subsection httpclientio_v1_11 Version 1.11
     - @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" and
       @ref HttpClientIo::get_proxy_url_from_environment() "get_proxy_url_from_environment()" reject non-empty proxy
       URLs with no host (including whitespace-only hosts and unparseable environment values) with
       \c HTTPCLIENT-OPTION-ERROR instead of silently connecting directly
       (<a href="https://github.com/qoretechnologies/qore/issues/9707">issue 9707</a>)
-    - the origins that TLS client credentials are bound to and the URLs checked against them are read strictly in
-      every @ref url_parse_modes "URL parse mode", and a host that can hold credentials (see
-      @ref Qore::get_masked_host() "get_masked_host()") is masked in the errors and logs of the connection manager,
-      whose pool keys are not changed
-      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
 
     @subsection httpclientio_v1_10 Version 1.10
     - @ref HttpClientIo::HttpClientConnectionManager::setFirstConnectionCallback() "setFirstConnectionCallback()" raises

@@ -196,6 +196,13 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
         // parse_url() reads user information only in the authority that is checked here, and a URL in which it reads
         // any is refused, so that a change of either parser cannot make them read a URL differently (qore#8827)
         // (this is a rule of the strict reading: see url_mode above)
+        // in every mode, a URL that parse_url() refuses in the compatibility reading for its ambiguous authority (the
+        // text before its path gives another host, port or user information than that reading) is refused with the
+        // same message (qore#9640)
+        if (q_url_compat_refuses_text_authority(opts_.proxy_url)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_ambiguous_authority_text);
+            return;
+        }
         if (url_mode != QORE_URL_PARSE_COMPAT
                 && (q_url_authority_is_ambiguous(opts_.proxy_url, (host_start - url) + hostport.size())
                     || q_url_parser_reads_user_info(opts_.proxy_url))) {

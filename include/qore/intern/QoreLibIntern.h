@@ -2448,7 +2448,7 @@ DLLLOCAL extern std::atomic<int> qore_global_tls_verify_mode;
 enum qore_url_parse_mode_e : int {
     //! the compatibility reading of %Qore 2
     QORE_URL_PARSE_COMPAT = 0,
-    //! the compatibility reading, and a warning for a URL that the strict reading refuses or reads differently
+    //! the compatibility reading, and a warning for a URL that the strict reading refuses
     QORE_URL_PARSE_WARN = 1,
     //! the strict reading
     QORE_URL_PARSE_STRICT = 2,
@@ -2507,13 +2507,13 @@ DLLLOCAL void qore_program_set_url_parse_mode(QoreProgram* pgm, int mode, bool f
 */
 DLLLOCAL int qore_check_url_parse_mode_change(int current, int requested, const char* what, ExceptionSink* xsink);
 
-//! Reports a URL that the strict reading refuses or reads differently in the URL parse mode Warn (qore#8827)
+//! Reports a URL that the strict reading refuses in the URL parse mode Warn (qore#8827)
 /** The URL is reported once while it is remembered (see QORE_URL_PARSE_WARNING_RECORD_SIZE): a hash of the type
     UrlParseWarningInfo is pushed to the queue set with set_url_parse_warning_queue(), or else a line is written on
     stderr, unless the calling code is governed by a restricting sandbox (qore_caller_restricts_process_control()):
     its warning is then dropped and the URL is not recorded; never fails, never blocks.
 
-    @param err the warning code: \c "URL-STRICT-REFUSED" or \c "URL-STRICT-DIFFERS"
+    @param err the warning code: \c "URL-STRICT-REFUSED"
     @param desc the description: a fixed text of the library, which gives no text of the URL, and which is therefore
     one line of bounded length (with no control character); it is given whole
     @param origin the scheme, host and port of the compatibility reading, without user information
@@ -4478,6 +4478,15 @@ DLLLOCAL bool q_url_masked_text_hides_more(const std::string& url, const QoreStr
     Used by q_url_message_text() (get_masked_url()) and get_safe_url()
 */
 DLLLOCAL bool q_url_compat_host_masked(const std::string& url, int options = 0);
+//! returns true if the compatibility reading refuses a URL by the rule of its text authority (qore#9640)
+/** The strict reading refuses the whole URL, and the text of the URL before its path (after the first "://" if the
+    text before it has none of '/', '?', '#', '@' and ':', otherwise from its start, up to the first '/', '?' or '#')
+    is an authority whose host, port or user information is not that of the compatibility reading of the whole URL
+    (an empty port and user information with an '@' after the text count too); for a parser of its own that takes
+    the authority from the text of a URL (ex: the proxy URL of a connection manager), so that it refuses what
+    parse_url() refuses in the compatibility reading
+*/
+DLLLOCAL bool q_url_compat_refuses_text_authority(const std::string& url);
 
 //! Gives the text of a URL string in UTF-8, for parsing and masking it (qore#9022)
 /** The bytes of a string are the text of the URL only in an encoding in which every ASCII character is the same
@@ -4649,7 +4658,8 @@ DLLLOCAL extern const char q_url_invalid_zone_text[];
     port, which would be read as the host and the port, and the text after it a fragment, a query or a path with an
     '@', which would be read as user information followed by another host.  Such a URL is refused by parse_url() and
     by the proxy URL parser of the HTTP client connection manager, so that the two cannot read it differently
-    (qore#8827).
+    (qore#8827).  An authority that is an IPv6 address in brackets, with an optional port, and no '@' is not
+    ambiguous: the ':' in the brackets starts no password.
 
     @param url the URL as given, without a NUL character
     @param authority_end the offset in \a url of the end of the authority as the caller's parser ends it

@@ -86,8 +86,7 @@ class EndpointUrlTest inherits QUnit::Test {
         }
         # the same host with another port, and with other user information, which the client would send
         foreach string url in ("http://example.com/x:y@example.com:8080/", "http://example.com/x:y@example.com/",
-                "http://example.com:80/x:y@example.com:8080/", "http://u:p@example.com/x:y@example.com/",
-                "http://[::1]:80/x:y@z/") {
+                "http://example.com:80/x:y@example.com:8080/", "http://u:p@example.com/x:y@example.com/") {
             assertThrows("HTTP-ENDPOINT-URL-ERROR", "ambiguous authority", \get_http_endpoint_url(), (url, "/RPC2"));
         }
         # a password with a raw '/' or '?' ends the authority before an invalid port
@@ -104,6 +103,11 @@ class EndpointUrlTest inherits QUnit::Test {
         assertEq("http://example.com:80/a@b", get_http_endpoint_url("http://example.com:80/a@b", "/RPC2"));
         assertEq("http://[::1]:8080/x", get_http_endpoint_url("http://[::1]:8080/x", "/RPC2"));
         assertEq("http://[::1]:8080/RPC2?a=1", get_http_endpoint_url("http://[::1]:8080?a=1", "/RPC2"));
+        # a valid IPv6 address in brackets ends the host, so that an '@' in the path after it is a part of the path
+        assertEq("http://[::1]:80/x:y@z/", get_http_endpoint_url("http://[::1]:80/x:y@z/", "/RPC2"));
+        # brackets that do not hold an IPv6 address do not end the host
+        assertThrows("HTTP-ENDPOINT-URL-ERROR", "invalid authority", \get_http_endpoint_url(),
+            ("http://[::1x]:80/x:y@z/", "/RPC2"));
         assertThrows("HTTP-ENDPOINT-URL-ERROR", "ambiguous authority", \get_http_endpoint_url(), ("http://example.com/a@b:c", "/RPC2"));
         assertEq("http://example.com/RPC2?q=a%40b", get_http_endpoint_url("http://example.com?q=a%40b", "/RPC2"));
     }

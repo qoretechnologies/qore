@@ -34,7 +34,7 @@
 %requires FileLocationHandler
 %requires(reexport) HttpClientIo
 %requires HttpServerUtil >= 1.12
-%requires Util >= 3.8
+%requires Util >= 3.9
 
 module HttpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

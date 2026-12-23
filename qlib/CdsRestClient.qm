@@ -38,10 +38,10 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.3
-%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) ConnectionProvider >= 3.16
 
 module CdsRestClient {
-    version = "2.3";
+    version = "2.4";
     desc = "user module for calling Microsoft Dynamics 365 Common Data Service REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -146,6 +146,11 @@ printf("%Y\n", ans.body);
     does to any URL that the user gives.
 
     @section cdsrestclientrelnotes Release Notes
+
+    @subsection cdsrestclientv2_4 CdsRestClient v2.4
+    - the host of a URL, also the one that is compared with the host of the Global Discovery Service, is the host of the
+      reading of @ref Qore::parse_url() "parse_url()", which names the server, and a URL that it refuses has no host
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @subsection cdsrestclientv2_3 CdsRestClient v2.3
     - the Business Central connection keeps an explicit URL host and port (issue 9264)
@@ -495,6 +500,19 @@ public class CdsRestClientBase {
         if (!url.val()) {
             return;
         }
+        # the host of the reading of parse_url(), which gives the server: the text before the path is not the authority
+        # where the reading takes user information past it (ex: a raw '/' in a password) (qore#9640)
+        if (url =~ /^[a-z]+:\/\//i) {
+            try {
+                *hash<HttpUrlReading> r = get_http_url_reading(url);
+                if (r) {
+                    url = r.origin;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a URL that parse_url() refuses has no host
+                return;
+            }
+        }
         *list<*string> m = (url =~ x/^[a-z]+:\/\/([^\/:]+)/i);
         return m[0];
     }
@@ -513,8 +531,7 @@ public class CdsRestClientBase {
         }
         # compared as a host rather than matched as a pattern, so that the dots in the host name are not
         # wildcards and a look-alike host cannot pass for the discovery service
-        *list<*string> m = (url =~ x/^[a-z]+:\/\/([^\/:]+)/i);
-        return m[0].lwr() == GlobalDiscoveryHost;
+        return (CdsRestClientBase::getHost(url) ?? "").lwr() == GlobalDiscoveryHost;
     }
 
     #! Asks the Global Discovery Service which environments a credential reaches

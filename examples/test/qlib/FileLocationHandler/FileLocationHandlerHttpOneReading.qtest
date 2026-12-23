@@ -40,6 +40,7 @@
 %requires HttpServer
 %requires FileLocationHandler
 %requires HttpClientIo
+%requires RestClientIo
 %requires Util
 %requires ConnectionProvider
 %requires HttpClientDataProvider
@@ -87,6 +88,7 @@ public class FileLocationHandlerHttpOneReadingTest inherits QUnit::Test {
         addTestCase("handler bound to a connection manager", \boundManagerTest());
         addTestCase("ordinary URLs", \ordinaryTest());
         addTestCase("REST location", \restTest());
+        addTestCase("the origin of a bound REST client without a scheme", \restNoSchemeTest());
         addTestCase("HTTP client data provider", \dataProviderTest());
         addTestCase("HTTP connection", \connectionTest());
         addTestCase("endpoint URLs", \endpointTest());
@@ -241,14 +243,22 @@ public class FileLocationHandlerHttpOneReadingTest inherits QUnit::Test {
 
     unboundTest() {
         AbstractFileLocationHandler h = FileLocationHandler::getHandler("http");
-        int to_b;
+        # the locations whose readings name different servers are refused in every mode: check() checks that no
+        # request is made
         foreach string loc in (getPathLocations()) {
+            check(h, loc, "http://" + loc, "unbound handler");
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(), ("http://" + loc, QURL_MODE_COMPAT),
+                replace(loc, Pass, "<pw>"));
+        }
+        # the same text with the '@' percent-encoded is a path on B in every reading: B gets the request, and A
+        # nothing
+        int to_b;
+        foreach string loc in (b + "/a:" + Pass + "%40" + a + "/p", b + "/x/a:" + Pass + "%40" + a + "/p?q=1") {
             check(h, loc, "http://" + loc, "unbound handler");
             hash<UrlInfo> uh = parse_url("http://" + loc);
             to_b += sprintf("%s:%d", uh.host, uh.port) == b ? 1 : 0;
         }
-        # the locations are ones whose compatibility reading names B
-        assertGt(0, to_b);
+        assertEq(2, to_b);
     }
 
     boundManagerTest() {
@@ -295,6 +305,28 @@ public class FileLocationHandlerHttpOneReadingTest inherits QUnit::Test {
         AbstractFileLocationHandler h = FileLocationHandler::getHandler("rest");
         foreach string loc in (getLocations()) {
             checkOneRequest("http://" + loc, "REST location", sub () { h.getTextFile("rest", loc); }, True);
+        }
+    }
+
+    #! The goal of a request of a bound REST client gives no origin for a client URL without a scheme
+    restNoSchemeTest() {
+        foreach list<auto> row in ((("fake-user:" + Pass + "@" + a + "/x", "^REST GET <masked>/"),
+                ("http://fake-user:" + Pass + "@" + a + "/x", "^REST GET http://127\\.0\\.0\\.1:[0-9]+/"))) {
+            AbstractFileLocationHandler h = FileLocationHandler::getRestHandlerForClient(new RestClientIo({
+                "url": row[0],
+                "connect_timeout": 1000,
+                "timeout": 1000,
+            }));
+            AbstractPollOperation op = h.getIoPollerForLocation("rest", "p", NOTHING);
+            on_exit {
+                op.abort();
+            }
+            string goal = op.getGoal();
+            assertRegex(row[1], goal, row[0]);
+            assertFalse(goal.contains(Pass), row[0]);
+            if (row[0] !~ /^http:/) {
+                assertFalse(goal.contains("http://"), row[0]);
+            }
         }
     }
 
@@ -429,8 +461,29 @@ public class FileLocationHandlerHttpOneReadingTest inherits QUnit::Test {
                     ("rest://" + url.substr(7) + "/p",), msg + ": REST location");
             }
         }
-        # a host with a '#' after a port is the host of the compatibility reading, not the text before the '#'
-        assertFalse(get_http_url_reading("http://127.0.0.1:8080#:3128").same);
-        assertEq("http://127.0.0.1:8080#:3128", get_http_url_reading("http://127.0.0.1:8080#:3128").origin);
+        # a '#' after a port: the strict reading accepts the URL, so the fragment is not part of the host in any mode
+        # (qore#9640)
+        foreach hash<auto> mi in (getModes().pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            hash<HttpUrlReading> r = get_http_url_reading("http://127.0.0.1:8080#:3128");
+            assertTrue(r.same, mi.key + ": the text of the URL");
+            assertEq("http://127.0.0.1:8080", r.origin, mi.key + ": the origin before the '#'");
+            assertEq("", r.target, mi.key + ": no target");
+        }
+        # the Qore 2 reading of a raw '/' in a password, which Strict refuses: the origin and the target of the reading
+        string url = "http://u:pa/" + Pass + "@h/p";
+        foreach hash<auto> mi in (getModes().pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            if (mi.key == "Strict") {
+                assertThrows("PARSE-URL-ERROR", \get_http_url_reading(), url, mi.key);
+                continue;
+            }
+            hash<HttpUrlReading> r = get_http_url_reading(url);
+            assertFalse(r.same, mi.key + ": not the text of the URL");
+            assertEq(("http://h", "/p", "u", "pa/" + Pass), (r.origin, r.target, r.username, r.password),
+                mi.key + ": the reading of parse_url()");
+        }
     }
 }

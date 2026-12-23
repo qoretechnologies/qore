@@ -389,8 +389,9 @@ nothing sub set_program_mode(Program p, UrlParseMode mode) {
         Queue q();
         set_url_parse_warning_queue(q);
         set_global_url_parse_mode(UrlParseMode::Warn);
-        # a URL that the strict reading reads differently: the host code reports it once
-        string url = "http://record-host#f";
+        # a URL that only the compatibility reading accepts (a raw '/' in the password; a URL that the strict reading
+        # accepts is read with it without a warning, qore#9640): the host code reports it once
+        string url = "http://u:pa/x@record-host/";
         parse_url(url);
         assertEq(1, q.size(), "the URL is reported");
         q.clear();

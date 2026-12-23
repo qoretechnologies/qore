@@ -1,0 +1,720 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A URL whose text before its path is an authority that the compatibility reading would read with another server is
+    refused by parse_url() in every URL parse mode (qore#9640), and so by every caller that contacts a server from a
+    URL: no request is made to either server, and the error gives no password.  A URL that is accepted is sent to the
+    server and with the user information that parse_url() reads, by every caller alike; an ordinary URL is the control.
+    Two listeners: A, the server of the text, and B, the server after the last '@'.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires FileLocationHandler
+%requires HttpClientIo
+%requires Util
+%requires ConnectionProvider
+%requires HttpClientDataProvider
+%requires BigCommerceRestClient
+%requires RestClient
+%requires RestClientIo
+%requires UrlDownloader
+%requires ServerSentEventClient
+%requires WebSocketClient
+%requires FsUtil
+%requires CdsRestClient
+%requires SalesforceRestClient
+
+%exec-class HttpAmbiguousUrlRefusedTest
+
+class RequestRecorder inherits AbstractHttpRequestHandler {
+    public {
+        # the authorization header of each request received, or "-"
+        Queue q();
+        # the raw request target of each request received
+        list<string> paths();
+        # a redirect location to answer with, if any
+        *string redirect;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        if (redirect) {
+            return <HttpResponseInfo>{"code": 302, "hdr": {"Location": redirect}};
+        }
+        paths += cx.raw_path ?? "";
+        q.push(hdr.authorization ?? "-");
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+public class HttpAmbiguousUrlRefusedTest inherits QUnit::Test {
+    private {
+        HttpServer sa;
+        HttpServer sb;
+        HttpServer sr;
+        RequestRecorder ha();
+        RequestRecorder hb();
+        RequestRecorder hr();
+        # host:port of the servers
+        string a;
+        string b;
+        string r;
+        int pa;
+        int pb;
+        HttpClientConnectionManager mgr;
+        TmpDir tmp("hau");
+    }
+
+    # the fake password of the URLs
+    const Pass = "FAKEPW8827";
+
+    # the URL parse modes
+    const Modes = {
+        "Compat": UrlParseMode::Compat,
+        "Warn": UrlParseMode::Warn,
+        "Strict": UrlParseMode::Strict,
+    };
+
+    constructor() : QUnit::Test("HttpAmbiguousUrlRefused", "1.0", \ARGV) {
+        addTestCase("HTTP location", \httpTest());
+        addTestCase("handler bound to a connection manager", \boundManagerTest());
+        addTestCase("handler bound to an HTTPClient", \boundClientTest());
+        addTestCase("REST location", \restTest());
+        addTestCase("HTTP client data provider", \dataProviderTest());
+        addTestCase("HTTP connection ping", \connectionPingTest());
+        addTestCase("HTTP connection request", \connectionRequestTest());
+        addTestCase("HTTP connection client (get())", \connectionClientTest());
+        addTestCase("REST connection client (get())", \restConnectionClientTest());
+        addTestCase("an absolute URL as the request path of a connection", \absolutePathTest());
+        addTestCase("store URLs", \storeUrlTest());
+        addTestCase("hosts and paths of REST clients", \restClientPartsTest());
+        addTestCase("endpoint URLs", \endpointTest());
+        addTestCase("HTTPClient URL", \httpClientTest());
+        addTestCase("HTTPClient setURL()", \httpClientSetUrlTest());
+        addTestCase("HTTPClient proxy", \httpClientProxyTest());
+        addTestCase("HTTPClient redirect", \httpClientRedirectTest());
+        addTestCase("connection manager request", \managerTest());
+        addTestCase("connection manager HTTP/2 request", \managerH2Test());
+        addTestCase("connection manager proxy", \managerProxyTest());
+        addTestCase("RestClient", \restClientTest());
+        addTestCase("RestClientIo", \restClientIoTest());
+        addTestCase("UrlDownloader", \urlDownloaderTest());
+        addTestCase("SSE connect", \sseTest());
+        addTestCase("WebSocket ping", \webSocketPingTest());
+        addTestCase("WebSocketClient", \webSocketClientTest());
+        addTestCase("parse_url()", \parseUrlTest());
+        addTestCase("schemes that are not valid by RFC 3986", \invalidSchemeTest());
+        addTestCase("connections with a refused URL", \refusedConnectionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        sa = new HttpServer(<HttpServerOptionInfo>{});
+        sb = new HttpServer(<HttpServerOptionInfo>{});
+        sr = new HttpServer(<HttpServerOptionInfo>{});
+        sa.setDefaultHandler("a", ha);
+        sb.setDefaultHandler("b", hb);
+        sr.setDefaultHandler("r", hr);
+        pa = sa.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        pb = sb.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        a = sprintf("127.0.0.1:%d", pa);
+        b = sprintf("127.0.0.1:%d", pb);
+        r = sprintf("127.0.0.1:%d", sr.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        mgr = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+    }
+
+    globalTearDown() {
+        set_global_url_parse_mode(UrlParseMode::Compat);
+        if (mgr) {
+            mgr.closeAll();
+        }
+        delete sa;
+        delete sb;
+        delete sr;
+    }
+
+    setUp() {
+        ha.q.clear();
+        hb.q.clear();
+        hr.q.clear();
+        remove hr.redirect;
+    }
+
+    # locations (without the scheme) that are refused in every mode: their text before the path is an authority (of
+    # server A, also with an empty port or user information), and the compatibility reading of Qore 2 takes the text
+    # up to the '@' after it for user information and B for the server
+    private list<string> getRefusedLocations() {
+        return (
+            a + "/a:" + Pass + "@" + b + "/p",
+            a + "/x/a:" + Pass + "@" + b + "/p?q=1",
+            a + "/users/urn:x:bob@" + b + "/items",
+            a + "/x?next=http://u:" + Pass + "@" + b + "/p",
+            a + "/m:gen?email=a@" + b,
+            a + "?t=a:" + Pass + "@" + b + "/p",
+            a + "?t=12:30&email=a@" + b,
+            a + "/a#sec:1@" + b,
+            a + "#u:" + Pass + "@" + b + "/p",
+            "u:" + Pass + "@" + a + "/a:b@" + b + "/p",
+            "u:" + Pass + "@" + a + "#@" + b + "/p",
+            "u:" + Pass + "@" + a + "?x=y@" + b + "/p",
+            "u@" + a + "/x@" + b + "/p",
+            "u:" + Pass + "@" + b + "/x:y@" + a + "/p",
+            # a password that starts like a port: the text before the '/', '?' or '#' is a host and a port
+            sprintf("127.0.0.1:%d/%s@%s/", pa, Pass, b),
+            sprintf("127.0.0.1:%d#%s@%s/p", pa, Pass, b),
+            sprintf("127.0.0.1:%d?%s@%s/", pa, Pass, b),
+            # an empty port counts as a port
+            "127.0.0.1:/a:" + Pass + "@" + b + "/p",
+            # user information in the text, with an empty port
+            "u:" + Pass + "@127.0.0.1:/a:b@" + b + "/p",
+            # user information in the text with a port that is not valid, and a '#': treated as a '/' is
+            "u:" + Pass + "@" + a + "x#a:b@" + b + "/p",
+            # no authority in the reading, but a host that a client would take for the server
+            "[a.example]/x:" + Pass + "@" + b + "/p",
+            "[::1]x/x:" + Pass + "@" + b + "/p",
+            "a.example:99999/x:" + Pass + "@" + b + "/p",
+        );
+    }
+
+    # locations (without the scheme) that are accepted: the location, the server ("a" or "b") and the user information
+    # that the server gets; the text before the path is no authority (a raw '/' in a password that does not start like
+    # a port: the reading of Qore 2) or the only one
+    private list<list<auto>> getAcceptedLocations() {
+        return (
+            ("u:" + Pass + "@" + a + "/p", "a", "u:" + Pass),
+            (a + "/p", "a", NOTHING),
+            (a + "/users/a@b.example", "a", NOTHING),
+            (a + "/@scope/pkg", "a", NOTHING),
+            (a + "/v1/models/m:generateContent", "a", NOTHING),
+            (a + "/a?email=a@b.example", "a", NOTHING),
+            # a raw '/' in a password: read as Qore 2 read it
+            ("u:pa/" + Pass + "@" + a + "/p", "a", "u:pa/" + Pass),
+            # a password whose text before the '/' looks like the port of B followed by other text: the server is A,
+            # whose port no parser may take from the text of the password
+            (sprintf("127.0.0.1:%dx/%s@%s/p", pb, Pass, a), "a", sprintf("127.0.0.1:%dx/%s", pb, Pass)),
+        );
+    }
+
+    # checks in every URL parse mode that the call refuses the refused locations with no request and no password in
+    # the error, and that it sends the accepted ones to their server with their user information (if \a login)
+    private check(string label, code<nothing (string)> call, bool login = True, *list<string> refused,
+            *list<list<auto>> accepted) {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+
+            # a location that the mode refuses (a raw '/' in a password in the strict reading) is checked as a refused
+            # one
+            list<string> refused_here = refused ?? getRefusedLocations();
+            foreach list<auto> row in (accepted ?? getAcceptedLocations()) {
+                try {
+                    parse_url("http://" + row[0]);
+                } catch (hash<ExceptionInfo> ex) {
+                    refused_here += row[0];
+                    continue;
+                }
+                string msg = sprintf("%s %s %y", label, mi.key, replace(row[0], Pass, "<pw>"));
+                ha.q.clear();
+                hb.q.clear();
+                ha.paths = hb.paths = ();
+                try {
+                    call(row[0]);
+                } catch (hash<ExceptionInfo> ex) {
+                    # a response that is not the one that the client expects (ex: text for a REST client)
+                    if (!(ha.q.size() + hb.q.size())) {
+                        fail(sprintf("%s: %s: %s", msg, ex.err, replace(ex.desc, Pass, "<pw>")));
+                        continue;
+                    }
+                }
+                RequestRecorder want = row[1] == "a" ? ha : hb;
+                RequestRecorder other = row[1] == "a" ? hb : ha;
+                *string auth;
+                try {
+                    auth = want.q.get(30s);
+                } catch (hash<ExceptionInfo> ex) {
+                    fail(msg + ": no request to the server of the URL");
+                    continue;
+                }
+                if (login) {
+                    assertEq(exists row[2] ? "Basic " + make_base64_string(row[2]) : "-", auth,
+                        msg + ": the user information");
+                }
+                assertEq(0, other.q.size(), msg + ": no request to the other server");
+                # the request target is that of the reading, never text of the user information
+                foreach string path in (want.paths) {
+                    assertEq(-1, path.find(Pass), msg + ": the request target does not give the password");
+                }
+            }
+
+            foreach string loc in (refused_here) {
+                string msg = sprintf("%s %s %y", label, mi.key, replace(loc, Pass, "<pw>"));
+                ha.q.clear();
+                hb.q.clear();
+                *hash<ExceptionInfo> ex;
+                try {
+                    call(loc);
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertTrue(exists ex, msg + ": refused");
+                string text = sprintf("%s %y", ex.desc ?? "", ex.arg);
+                for (*hash<ExceptionInfo> e = ex.next; e; e = e.next) {
+                    text += sprintf(" %s %y", e.desc ?? "", e.arg);
+                }
+                assertEq(-1, text.find(Pass), msg + ": the error does not give the password");
+                assertEq(0, ha.q.size() + hb.q.size(), msg + ": no request");
+            }
+        }
+    }
+
+    httpTest() {
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("http");
+        check("getTextFile()", sub (string loc) { h.getTextFile("http", loc); });
+        check("writeFile()", sub (string loc) { h.writeFile("http", loc, "w"); });
+    }
+
+    boundManagerTest() {
+        check("bound handler", sub (string loc) {
+            FileLocationHandler::getHttpHandlerForClient(mgr, "http://" + loc).getTextFile("http", "/f");
+        });
+    }
+
+    boundClientTest() {
+        check("bound HTTPClient", sub (string loc) {
+            HTTPClient hc({"url": "http://" + loc});
+            FileLocationHandler::getHttpHandlerForClient(hc).getTextFile("http", "/f");
+        });
+    }
+
+    restTest() {
+        AbstractFileLocationHandler h = FileLocationHandler::getHandler("rest");
+        check("REST location", sub (string loc) { h.getTextFile("rest", loc); });
+    }
+
+    dataProviderTest() {
+        check("data provider", sub (string loc) {
+            HttpClientDataProvider prov({"url": "http://" + loc});
+            prov.getChildProviderEx("get").doRequest({"path": ""});
+        });
+        # a URL is parsed with parse_url() when the provider is created, also without a login: it is refused there if
+        # parse_url() refuses it, with no text of it in the error
+        list<string> odd = (
+            "http://@%@12ü[#",
+            "http://a/" + Pass + ":x@b/p",
+            "http://" + a + "/a:" + Pass + "@" + b + "/p",
+            "http://:" + Pass + "@/p",
+            "http://[" + Pass + "@" + a + "]/",
+            "http://" + a + ":/x:" + Pass + "@" + b + "/",
+        );
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string url in (odd) {
+                string label = sprintf("data provider %s %y", mi.key, replace(url, Pass, "<pw>"));
+                bool parsed = True;
+                try {
+                    parse_url(url);
+                } catch (hash<ExceptionInfo> ex) {
+                    parsed = False;
+                }
+                hash<ExceptionInfo> err;
+                try {
+                    HttpClientDataProvider prov({"url": url});
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+                if (!parsed) {
+                    assertTrue(exists err, label + ": refused when it is created");
+                }
+                if (err) {
+                    assertEq(-1, sprintf("%s %y %y", err.desc, err.arg, err.next).find(Pass), label + ": no password");
+                }
+            }
+        }
+    }
+
+    connectionPingTest() {
+        check("ping", sub (string loc) {
+            HttpConnection c("c", "c", "http://" + loc, {"monitor": False}, {"ping_method": "GET", "ping_path": "/p"});
+            HttpAmbiguousUrlRefusedTest::runPoller(c.startPollConnect());
+        });
+    }
+
+    connectionRequestTest() {
+        foreach string path in ("", "/p", "r") {
+            check(sprintf("request %y", path), sub (string loc) {
+                HttpConnection c("c", "c", "http://" + loc, {"monitor": False});
+                HttpAmbiguousUrlRefusedTest::runPoller(c.startPollRequest("GET", path, NOTHING));
+            });
+        }
+    }
+
+    connectionClientTest() {
+        check("HttpConnection::get()", sub (string loc) {
+            HttpConnection c("c", "c", "http://" + loc, {"monitor": False});
+            HTTPClient hc = c.get();
+            hc.get("/p");
+        });
+    }
+
+    restConnectionClientTest() {
+        check("RestConnection::get()", sub (string loc) {
+            RestConnection c("c", "c", "rest://" + loc, {"monitor": False});
+            RestClient rc = c.get();
+            rc.get("/p");
+        });
+    }
+
+    # an absolute URL as the request path is read with parse_url() as any URL: B, the server of the connection, gets
+    # nothing; A, the server of the path, gets the request with the connection's login, as for any absolute URL
+    absolutePathTest() {
+        check("absolute path", sub (string loc) {
+            HttpConnection c("c", "c", "http://v:" + Pass + "@" + b + "/", {"monitor": False});
+            HttpAmbiguousUrlRefusedTest::runPoller(c.startPollRequest("GET", "http://" + loc, NOTHING));
+        }, False, NOTHING, (("u:" + Pass + "@" + a + "/p", "a"), (a + "/p", "a")));
+    }
+
+    storeUrlTest() {
+        check("store URL", sub (string loc) {
+            BigCommerceRestClient rc({"url": "http://" + loc, "store_hash": "S", "access_token": "x"}, True);
+            rc.get("/v3/catalog");
+        }, False);
+        # the store URL is made from the reading of the original URL, which is parsed first
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string loc in (getRefusedLocations()) {
+                string label = sprintf("getStoreUrl() %s %y", mi.key, replace(loc, Pass, "<pw>"));
+                try {
+                    BigCommerceRestClient::getStoreUrl("http://" + loc, "S");
+                    fail(label + ": refused");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("PARSE-URL-ERROR", ex.err, label);
+                    assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(Pass), label + ": no password");
+                }
+            }
+            assertEq("http://" + a + "/x/stores/S", BigCommerceRestClient::getStoreUrl("http://" + a + "/x", "S"),
+                mi.key + ": an ordinary URL");
+            if (mi.key != "Strict") {
+                # the Qore 2 reading: the server after the '@', with its login
+                assertEq("http://u:pa%2F" + Pass + "@" + a + "/p/stores/S",
+                    BigCommerceRestClient::getStoreUrl("http://u:pa/" + Pass + "@" + a + "/p", "S"),
+                    mi.key + ": a '/' in the password");
+            }
+        }
+    }
+
+    # the REST clients that take a host or a path from a URL take them from the reading of parse_url(): a raw '/' in a
+    # password, which the reading takes for user information, is not part of the host or the path
+    restClientPartsTest() {
+        # the path has no digits before a '/' or at its end, which the reading of Qore 2 takes for a port
+        string url = "https://u:pa/" + Pass + "@h.example/services/data/v5x";
+        assertEq("h.example", CdsRestClientBase::getHost(url), "CDS host");
+        assertTrue(CdsRestClientBase::isDiscoveryUrl("https://u:pa/x@globaldisco.crm.dynamics.com/"),
+            "CDS discovery host: the server of the reading");
+        assertEq("https://u:pa%2F" + Pass + "@h.example/services/async/5x", SalesforceRestClient::getBulkUrl(url),
+            "Salesforce bulk URL");
+        # ordinary URLs keep their text
+        assertEq("h.example", CdsRestClientBase::getHost("https://h.example:443/x"), "CDS host of an ordinary URL");
+        assertEq("https://u:p@h.example/services/async/50.0",
+            SalesforceRestClient::getBulkUrl("https://u:p@h.example/services/data/v50.0"),
+            "Salesforce bulk URL of an ordinary URL");
+        # the Strict mode refuses the URL: the host is not taken from its text
+        set_global_url_parse_mode(UrlParseMode::Strict);
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        assertNothing(CdsRestClientBase::getHost(url), "CDS host in Strict");
+    }
+
+    endpointTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string loc in (getRefusedLocations()) {
+                assertThrows("HTTP-ENDPOINT-URL-ERROR", \get_http_endpoint_url(), ("http://" + loc, "/RPC2"),
+                    sprintf("%s %y", mi.key, replace(loc, Pass, "<pw>")));
+            }
+            assertEq("http://" + a + "/RPC2", get_http_endpoint_url("http://" + a, "/RPC2"), mi.key);
+            assertEq("http://" + a + "/RPC2", get_http_endpoint_url("http://" + a + "#:3128", "/RPC2"), mi.key);
+        }
+    }
+
+    httpClientTest() {
+        check("HTTPClient", sub (string loc) {
+            HTTPClient hc({"url": "http://" + loc});
+            hc.get("");
+        });
+    }
+
+    httpClientSetUrlTest() {
+        check("HTTPClient::setURL()", sub (string loc) {
+            HTTPClient hc({"url": "http://127.0.0.1:1"});
+            hc.setURL("http://" + loc);
+            hc.get("");
+        });
+    }
+
+    # a proxy URL has no user information for the request (only the proxy's own, which is not checked here); the
+    # proxy gets the request for the target
+    httpClientProxyTest() {
+        check("HTTPClient proxy", sub (string loc) {
+            HTTPClient hc({"url": "http://proxied.invalid/x", "proxy": "http://" + loc});
+            hc.get("/x");
+        }, False);
+    }
+
+    # the location of a redirect is read as its text gives it: B never gets a request
+    httpClientRedirectTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string loc in (getRefusedLocations()) {
+                string msg = sprintf("%s %y", mi.key, replace(loc, Pass, "<pw>"));
+                hr.redirect = "http://" + loc;
+                ha.q.clear();
+                hb.q.clear();
+                foreach string cls in ("HTTPClient", "manager") {
+                    try {
+                        if (cls == "HTTPClient") {
+                            HTTPClient hc({"url": "http://" + r});
+                            hc.get("/");
+                        } else {
+                            mgr.request("http://" + r, "GET", "/");
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(Pass), msg + " " + cls
+                            + ": no password in the error");
+                    }
+                    # the server after the last '@' gets nothing, unless the text names it (the swapped row)
+                    RequestRecorder other = textServer(loc) == b ? ha : hb;
+                    assertEq(0, other.q.size(), msg + " " + cls + ": the server after the '@' gets nothing");
+                }
+            }
+            remove hr.redirect;
+        }
+    }
+
+    managerTest() {
+        check("manager request", sub (string loc) {
+            mgr.request("http://" + loc, "GET", "");
+        });
+    }
+
+    # the URL is refused before a connection of any protocol is made
+    managerH2Test() {
+        HttpClientConnectionManager m2(<HttpClientConnectionManagerOptions>{"protocol": "h2"});
+        on_exit m2.closeAll();
+        check("HTTP/2 manager request", sub (string loc) {
+            m2.request("http://" + loc, "GET", "");
+        }, True, NOTHING, ());
+    }
+
+    managerProxyTest() {
+        check("manager proxy", sub (string loc) {
+            HttpClientConnectionManager m(<HttpClientConnectionManagerOptions>{"protocol": "h1",
+                "proxy_url": "http://" + loc});
+            on_exit m.closeAll();
+            m.request("http://proxied.invalid/x", "GET", "/x");
+        }, False, NOTHING, ((a + "/p", "a"), (a, "a")));
+    }
+
+    restClientTest() {
+        check("RestClient", sub (string loc) {
+            RestClient rc({"url": "http://" + loc}, True);
+            rc.get("");
+        });
+    }
+
+    restClientIoTest() {
+        check("RestClientIo", sub (string loc) {
+            RestClientIo rc({"url": "http://" + loc});
+            rc.restDoRequest("GET", "");
+        # an API root of RestClientIo has no query
+        }, True, NOTHING, select getAcceptedLocations(), $1[0] !~ /\?/);
+    }
+
+    urlDownloaderTest() {
+        check("UrlDownloader", sub (string loc) {
+            UrlDownloader dl(<UrlDownloadOptions>{"output_dir": tmp.path});
+            dl.download("http://" + loc);
+        });
+    }
+
+    sseTest() {
+        check("SSE connect", sub (string loc) {
+            HttpAmbiguousUrlRefusedTest::runPoller(new SseConnectPollOperation("http://" + loc, {}, NOTHING,
+                NOTHING));
+        });
+    }
+
+    webSocketPingTest() {
+        check("WebSocket ping", sub (string loc) {
+            HttpAmbiguousUrlRefusedTest::runPoller(new WebSocketPingPollOperation("ws://" + loc, {}, NOTHING,
+                NOTHING));
+        });
+    }
+
+    webSocketClientTest() {
+        check("WebSocketClient", sub (string loc) {
+            WebSocketClient wsc(sub (*data msg) {}, {"url": "ws://" + loc});
+            on_exit wsc.disconnect();
+            wsc.connect();
+        }, False);
+    }
+
+    # the text authority of a URL whose scheme is not valid by RFC 3986 starts after the "://": such a URL is read as
+    # Qore 2 read it unless its text authority gives another server (qore#9640)
+    invalidSchemeTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string scheme in ("my_x", "1abc") {
+                string url = scheme + "://u:" + Pass + "@" + a + "/p";
+                if (mi.key == "Strict") {
+                    assertThrows("PARSE-URL-ERROR", \parse_url(), url, mi.key + " " + scheme + ": refused");
+                    continue;
+                }
+                hash<UrlInfo> h = parse_url(url);
+                assertEq((scheme, "127.0.0.1", pa, "u", Pass, "/p"),
+                    (h.protocol, h.host, h.port, h.username, h.password, h.path), mi.key + " " + scheme);
+            }
+            string refused = "my_x://" + a + "/x:" + Pass + "@" + b + "/";
+            *hash<ExceptionInfo> ex;
+            try {
+                parse_url(refused);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("PARSE-URL-ERROR", ex.err, mi.key + ": another server after the text authority");
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(Pass), mi.key + ": no password in the error");
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find("127.0.0.1"), mi.key + ": no host in the error");
+        }
+    }
+
+    # a connection cannot be made with a refused URL with the base parser, and an invalid connection with one shows no
+    # text of it
+    refusedConnectionTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string url in ((map "http://" + $1, getRefusedLocations()) + getRefusedUrls()) {
+                string label = mi.key + " " + replace(url, Pass, "<pw>");
+                *hash<ExceptionInfo> ex;
+                try {
+                    new HttpConnection("c", "c", url, {"monitor": False});
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertEq("PARSE-URL-ERROR", ex.err, label + ": no connection");
+                assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(Pass), label + ": no password in the error");
+                InvalidConnection ic("c", "c", url);
+                assertEq("<masked>", ic.getSafeUrl(), label + ": the safe URL");
+                hash<ConnectionInfo> info = ic.getInfo();
+                assertEq("<masked>", info.url, label + ": the URL of the information");
+                assertEq(-1, sprintf("%y", info).find(Pass), label + ": no password in the information");
+                assertEq(0, ha.q.size() + hb.q.size(), label + ": no request");
+            }
+        }
+    }
+
+    # the readings of parse_url(), with and without the options that decode parts and keep brackets
+    parseUrlTest() {
+        foreach hash<auto> mi in (Modes.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            foreach string loc in (getRefusedLocations()) {
+                foreach int opt in (0, QURL_DECODE, QURL_KEEP_BRACKETS, QURL_DECODE | QURL_KEEP_BRACKETS) {
+                    string msg = sprintf("%s %d %y", mi.key, opt, replace(loc, Pass, "<pw>"));
+                    *hash<ExceptionInfo> ex;
+                    try {
+                        parse_url("http://" + loc, opt);
+                    } catch (hash<ExceptionInfo> ex0) {
+                        ex = ex0;
+                    }
+                    assertEq("PARSE-URL-ERROR", ex.err, msg);
+                    assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(Pass), msg + ": no password in the error");
+                    assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find("127.0.0.1"), msg + ": no host in the error");
+                }
+            }
+            foreach list<auto> row in (getAcceptedLocations()) {
+                *hash<UrlInfo> h;
+                try {
+                    h = parse_url("http://" + row[0], QURL_DECODE);
+                } catch (hash<ExceptionInfo> ex) {
+                    # only the strict reading refuses an accepted location: a raw '/' in a password
+                    assertEq("Strict", mi.key, row[0] + ": refused only in the strict reading");
+                    assertRegex("/", row[2] ?? "", row[0] + ": a raw '/' in the password");
+                    continue;
+                }
+                assertEq(row[1] == "a" ? pa : pb, h.port, mi.key + " " + row[0]);
+                assertEq(row[2], exists h.username ? h.username + (exists h.password ? ":" + h.password : "") : NOTHING,
+                    mi.key + " " + row[0]);
+            }
+        }
+    }
+
+    #! Returns refused URLs that are not given after a scheme
+    /** The compatibility reading takes the text before a later "://" for the scheme and the text after it for the
+        server; the text before the path has the user information and names server A
+    */
+    private list<string> getRefusedUrls() {
+        return (
+            "u:" + Pass + "@" + a + "\\x/p?next=http://" + b + "/",
+        );
+    }
+
+    #! Returns the host and port of the text of a location before its path, after any user information
+    private string textServer(string loc) {
+        string auth = (loc =~ x/^([^\/?#]*)/)[0] ?? "";
+        int at = auth.rfind("@");
+        return at >= 0 ? auth.substr(at + 1) : auth;
+    }
+
+    #! Drives a poll operation on this thread until it completes
+    static runPoller(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(30s);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete", op.getGoal());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+    }
+}

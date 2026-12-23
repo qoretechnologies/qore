@@ -37,12 +37,12 @@
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.18
 %requires(reexport) RestClientIo
-%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) ConnectionProvider >= 3.16
 
 %requires json
 
 module SalesforceRestClient {
-    version = "2.3";
+    version = "2.4";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -147,6 +147,11 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_4 SalesforceRestClient v2.4
+    - the origin and the path of the URL of an asynchronous request are those of the reading of
+      @ref Qore::parse_url() "parse_url()", which names the server
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @subsection salesforcerestclientv2_3 SalesforceRestClient v2.3
     - code that is lent a client or connection now gets its options and OAuth2 options and may compare its credential
@@ -862,6 +867,19 @@ hash<auto> ans = rest.doRequest("GET", "sobjects");
         *list<*string> m = (url =~ x/^([^:\/?#]+:\/\/[^\/?#]*)(.*)$/s);
         string prefix = m ? m[0] : "";
         string path = m ? (m[1] ?? "") : url;
+        # the origin and the path of the reading of parse_url(), which gives the server: the text after the authority
+        # is not the path where the reading takes user information past it (ex: a raw '/' in a password) (qore#9640)
+        if (m) {
+            try {
+                *hash<HttpUrlReading> r = get_http_url_reading(url);
+                if (r && !r.same) {
+                    prefix = r.userinfo_origin;
+                    path = r.target;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a URL that parse_url() refuses is refused when it is used
+            }
+        }
         path =~ s/data/async/;
         path =~ s/\/v([0-9])/\/$1/;
         return prefix + path;

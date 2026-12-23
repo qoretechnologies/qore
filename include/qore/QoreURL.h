@@ -50,7 +50,7 @@
     @since %Qore 3.0
 */
 #define QURL_MODE_COMPAT   (1 << 4)
-//! QoreURL option: parse the URL as @ref QURL_MODE_COMPAT does, and report a URL that @ref QURL_MODE_STRICT refuses or reads differently
+//! QoreURL option: parse the URL as @ref QURL_MODE_COMPAT does, and report a URL that @ref QURL_MODE_STRICT refuses
 /** @since %Qore 3.0
 */
 #define QURL_MODE_WARN     (2 << 4)

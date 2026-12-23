@@ -55,7 +55,7 @@
 %requires json
 
 module RestClient {
-    version = "2.19";
+    version = "2.20";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -352,6 +352,19 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
+    @section restclientv2_20 RestClient v2.20
+    - the origins that the TLS credentials of a REST connection are bound to and the URLs checked against them are
+      read strictly in every @ref url_parse_modes "URL parse mode", and a host that can hold credentials (see
+      @ref Qore::get_masked_host() "get_masked_host()") is masked in the URL that its errors give
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - security fix: @ref RestClient::RestDiagnostics::headers() "RestDiagnostics::headers()" and
+      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" mask a host that can hold credentials in
+      the \c Host header of the request information of a failed request and of its debug log,
+      and @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" gives a URL of the request
+      information whose host can hold credentials (see @ref Qore::get_masked_url() "get_masked_url()") as
+      \c "<masked>"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
+
     @section restclientv2_19 RestClient v2.19
     - the constructors of a REST connection take the token signer in the \c alt_token_signer and
       \c alt_token_signer_header attributes, so that host code that sandboxed code calls can give a connection that
@@ -366,17 +379,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       unknown content type, the error no longer shows the signature or a secret of the request that the answer
       returns; the error of another answer that cannot be used can still quote its body or the names of its keys
       (<a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
-    - the origins that the TLS credentials of a REST connection are bound to and the URLs checked against them are
-      read strictly in every @ref url_parse_modes "URL parse mode", and a host that can hold credentials (see
-      @ref Qore::get_masked_host() "get_masked_host()") is masked in the URL that its errors give
-      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
-    - security fix: @ref RestClient::RestDiagnostics::headers() "RestDiagnostics::headers()" and
-      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" mask a host that can hold credentials in
-      the \c Host header of the request information of a failed request and of its debug log,
-      and @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" gives a URL of the request
-      information whose host can hold credentials (see @ref Qore::get_masked_url() "get_masked_url()") as
-      \c "<masked>"
-      (<a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>)
 
     @section restclientv2_18 RestClient v2.18
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
@@ -1100,7 +1102,7 @@ public class RestDiagnostics {
         /** a URL whose host can hold credentials (see @ref Qore::get_masked_url() "get_masked_url()") is given as
             \c "<masked>"
 
-            @since RestClient 2.19
+            @since RestClient 2.20
         */
         const UrlInfoKeys = {"effective-url": True, "request_url": True, "target_url": True};
     }
@@ -1244,7 +1246,7 @@ public class RestDiagnostics {
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
 
-        @since RestClient 2.19 the host of the \c Host header is masked if it can hold credentials
+        @since RestClient 2.20 the host of the \c Host header is masked if it can hold credentials
     */
     static *hash<auto> headers(*hash<auto> headers, *hash<string, bool> extra) {
         if (!exists headers) { return headers; }
@@ -1271,10 +1273,10 @@ public class RestDiagnostics {
         @ref MinimumEchoedSecretLength characters) are replaced in every string and binary value, whatever its
         encoding, as are their encoded forms; outside of message bodies, the host of a \c Host value (a string or a
         list; a value that is not text or a hash is given as \c "<masked>") is masked if it can hold credentials, as by
-        @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()" (since RestClient 2.19), and a URL in a
+        @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()" (since RestClient 2.20), and a URL in a
         \c Location header, in \c effective-url, \c redirect-<i>n</i>, \c request_url or \c target_url whose host can
         hold credentials is given as \c "<masked>", as by @ref Qore::get_masked_url() "get_masked_url()" (since
-        RestClient 2.19)
+        RestClient 2.20)
 
         @note Values shorter than @ref MinimumEchoedSecretLength (4 characters) are not scrubbed by value to avoid
         over-redacting common short tokens; a \c key=value or \c user:pass sub-value of a header value is scrubbed
@@ -7974,7 +7976,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @note this method does not throw exceptions; it is called in exception handlers, where an exception would
         replace the one that is handled
     */
-    private string getDiagnosticRequestUrl(string path) {
+    private:internal string getDiagnosticRequestUrl(string path) {
         try {
             string safe = getSafeURL();
             if (safe == "<masked>") {

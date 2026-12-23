@@ -2305,6 +2305,12 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
         if (s =~ /=<masked>/) {
             return "sensitive-value";
         }
+        # a query or a fragment right after an IPv6 address in brackets (and its port), with an '@' that release
+        # 2.2.1 took for the end of user information: it is masked whole, as a path is in "path-userinfo", and the
+        # host before it is the one that the parser reads
+        if (s =~ /:\/\/\[[0-9A-Fa-f:.]+(%25[^\]]+)?\](:[0-9]+)?<masked>$/) {
+            return "ipv6-query-userinfo";
+        }
         return "other";
     }
 

@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.8";
+    version = "3.9";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -115,11 +115,7 @@ module Util {
 /** @page utilrelnotes Release Notes
 
 
-    @section util_3_8 Util 3.8
-    - @ref Util::substitute_env_vars() "substitute_env_vars()" now raises an \c ENV-SUBSTITUTION-ERROR exception instead
-      of not ending or using all memory for variables that refer to each other in a cycle or grow without limit; a plain
-      \c $VAR reference is now replaced only as a whole name, so \c $A is no longer replaced inside \c $AB
-      (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
+    @section util_3_9 Util 3.9
     - new function: @ref Util::get_http_url_reading() "get_http_url_reading()", which gives the origin, the request
       target and the user information of an HTTP URL from one reading of it
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
@@ -130,6 +126,12 @@ module Util {
       \c "\@" that follows a \c ":" in every @ref url_parse_modes "URL parse mode": the compatibility reading, the
       default mode, takes the text after it for the host, so that the clients would connect to another host than the
       one that was checked (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+
+    @section util_3_8 Util 3.8
+    - @ref Util::substitute_env_vars() "substitute_env_vars()" now raises an \c ENV-SUBSTITUTION-ERROR exception instead
+      of not ending or using all memory for variables that refer to each other in a cycle or grow without limit; a plain
+      \c $VAR reference is now replaced only as a whole name, so \c $A is no longer replaced inside \c $AB
+      (<a href="https://github.com/qoretechnologies/qore/issues/9667">issue 9667</a>)
 
     @section util_3_7 Util 3.7
     - @ref Util::get_file_from_url() "get_file_from_url()" expands an unset file path variable to an empty string
@@ -3351,7 +3353,7 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
 #! The origin, the request target and the user information of an HTTP URL from one reading of it
 /** @see get_http_url_reading()
 
-    @since Util 3.8
+    @since Util 3.9
 */
 public hashdecl HttpUrlReading {
     #! the origin: the scheme in lower case, the host and any port, without user information
@@ -3380,17 +3382,18 @@ public hashdecl HttpUrlReading {
     @ref url_parse_modes "URL parse mode" of the caller.  If the text of the URL up to the first \c "/", \c "?" or
     \c "#" after the \c "//" gives the host, the port and the user information of the reading, and the rest gives its
     path, the origin and the target are the text of the URL; otherwise they are made from the reading, so that one
-    reading of the URL gives the origin and the user information (ex: <tt>http://a.example/x:y\@b.example/p</tt> in
-    the compatibility reading has the origin <tt>http://b.example</tt>, the target \c "/p" and the user name
-    \c "a.example/x")
+    reading of the URL gives the origin and the user information (ex: <tt>http://u:pa%2Fss\@b.example/p</tt> has
+    the origin <tt>http://b.example</tt>, the target \c "/p", the user name \c "u" and the password \c "pa%2Fss", as
+    @ref Qore::parse_url() "parse_url()" gives it without \c QURL_DECODE)
 
     @param url an absolute URL with a host
 
-    @return the origin, the target and the user information of the URL, or @ref nothing if the reading has no host;
-    a host that starts with \c "#" or \c "?" is no host, and a host with a \c "#" or \c "?" after its first
-    character, which the compatibility reading gives for a URL without a port, a path or a query
-    (ex: \c "h#f" for <tt>http://h#f</tt>), is the text before it as in the strict reading, if that reading has the same
-    user information
+    @return the origin, the target and the user information of the URL, or @ref nothing if the reading has no host
+
+    @note this function only gives the reading of @ref Qore::parse_url() "parse_url()" in another form (the origin, the
+    target and the user information); it has no rule of its own for reading a URL, and none must be added here: a
+    rule for reading URLs belongs to parse_url(), so that every reader of a URL reads it alike (see
+    @ref url_parse_modes)
 
     @note the host of the origin keeps its spelling in the URL and no default port is added: two origins must not be
     compared as text; compare the scheme and the host in lower case and the effective port from the \c info member
@@ -3404,33 +3407,11 @@ public hashdecl HttpUrlReading {
 # r.origin = "https://api.example.com:8443", r.target = "/v1?x=1", r.username = "u", r.password = "p"
     @endcode
 
-    @since Util 3.8
+    @since Util 3.9
 */
 public *hash<HttpUrlReading> sub get_http_url_reading(string url) {
     hash<UrlInfo> info = parse_url(url);
-    # a URL with no path, query or port can have the fragment or the query in the host of its compatibility reading
-    # (ex: "h#f" for "http://h#f"): the URL has no host if the host starts with it, otherwise the host is the text
-    # before it as in the strict reading, if that reading has the same user information
-    if (*string h = info.host) {
-        int i = h.find("#");
-        int q = h.find("?");
-        if (q >= 0 && (i < 0 || q < i)) {
-            i = q;
-        }
-        if (!i) {
-            return;
-        }
-        if (i > 0) {
-            try {
-                hash<UrlInfo> strict = parse_url(url, QURL_MODE_STRICT);
-                if (strict.host === h.substr(0, i) && strict.username === info.username
-                        && strict.password === info.password) {
-                    info = strict;
-                }
-            } catch (hash<ExceptionInfo> ex) {
-            }
-        }
-    }
+    # the reading of parse_url() only, given in another form: no rule of its own reads the URL otherwise (qore#9640)
     if (!info.host.val()) {
         return;
     }

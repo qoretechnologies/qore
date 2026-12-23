@@ -575,9 +575,9 @@ enum TlsVerifyMode : int {
     @since %Qore 3.0
 */
 enum UrlParseMode : int {
-    //! The reading of %Qore 2 (default): a URL is parsed as %Qore 2 parsed it, without the refusals of the strict reading
+    //! The default: the strict reading where it accepts a URL, else %Qore 2's (see @ref url_parse_mode_compat_accepted)
     Compat = 0,
-    //! The reading of %Qore 2, and a warning for each URL that the strict reading refuses or reads differently (see @ref url_parse_mode_warn)
+    //! As \c Compat, and a warning for each URL that the strict reading refuses (see @ref url_parse_mode_warn)
     Warn = 1,
     //! The strict reading: the authority ends at the first \c "/", \c "?" or \c "#", and ambiguous URLs are refused (see @ref url_parse_mode_strict)
     Strict = 2,

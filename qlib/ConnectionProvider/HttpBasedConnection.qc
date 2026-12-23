@@ -449,8 +449,18 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
     static hash<auto> splitUrl(string url) {
         # the origin and the path come from the reading of the URL that gives the user information of the request
         # (getRequestHeaders()), in the URL parse mode in effect (qore#8827)
+        # the scheme is checked first, as the text of the URL gives it, so that a URL with another scheme is refused
+        # for its scheme also if parse_url() refuses it (ex: for its port)
+        *string scheme = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\//)[0];
+        if (exists scheme) {
+            scheme = scheme.lwr();
+            if (scheme != "http" && scheme != "https") {
+                throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has unsupported scheme %y; expecting \"http\" or "
+                    "\"https\"", http_mask_url(get_masked_url(url)), scheme);
+            }
+        }
         *hash<HttpUrlReading> r;
-        if (url =~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\//) {
+        if (exists scheme) {
             try {
                 r = get_http_url_reading(url);
             } catch (hash<ExceptionInfo> ex) {
@@ -461,11 +471,6 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             # reliably (qore#8959)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host",
                 http_mask_url(get_masked_url(url)));
-        }
-        string scheme = r.origin.substr(0, r.origin.find("://"));
-        if (scheme != "http" && scheme != "https") {
-            throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has unsupported scheme %y; expecting \"http\" or "
-                "\"https\"", http_mask_url(get_masked_url(url)), scheme);
         }
         # user information is never part of the origin
         string path = HttpClientIoPollOperation::encodeRequestTarget(r.target);

@@ -38,7 +38,7 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
-%requires Util >= 3.8
+%requires Util >= 3.9
 
 module BigCommerceRestClient {
     version = "1.2";

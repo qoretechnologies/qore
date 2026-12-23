@@ -426,6 +426,7 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         addTestCase("connect timeout through a stalled proxy", \stalledProxyConnectTimeoutTest());
         addTestCase("errors and logs of every client in every URL parse mode", \messageAuditTest());
         addTestCase("the proxy of HTTPClient is read as parse_url() reads it", \proxyReadingTest());
+        addTestCase("an IPv6 proxy with an '@' in its path is read as parse_url() reads it", \proxyIpv6PathAtTest());
         addTestCase("a WebSocket connect whose time runs out after a failed attempt", \webSocketAttemptTimeoutTest());
         addTestCase("safe URLs in every URL parse mode", \safeUrlTest());
         addTestCase("errors and logs of the server-sent event client", \sseClientTest());
@@ -1003,29 +1004,46 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
     }
 
     #! HTTPClient connects to the proxy host and port that parse_url() reads in the URL parse mode of the code that
-    #! sets the proxy: in Compat, "http://127.0.0.1:<port>#:9" has the host "127.0.0.1:<port>#" and the port 9, which
-    #! no proxy URL can give, so no connection is made to the listener (it connected to it, as the strict reading
-    #! reads the URL; qore#8827); in Strict, it is the listener
+    #! sets the proxy (qore#8827): "http://127.0.0.1:<port>#:9" is accepted by the strict reading, so it is read as
+    #! the strict reading reads it in every mode, with the host "127.0.0.1" and the port of the listener, and the
+    #! request goes to the listener in every mode (%Qore 2 read the host "127.0.0.1:<port>#" and the port 9; qore#9640)
     proxyReadingTest() {
         string proxy = sprintf("http://127.0.0.1:%d#:9", port);
-        hash<UrlInfo> compat = parse_url(proxy, QURL_MODE_COMPAT);
-        assertEq((sprintf("127.0.0.1:%d#", port), 9), (compat.host, compat.port), "the Compat reading");
-        hash<UrlInfo> strict = parse_url(proxy, QURL_MODE_STRICT);
-        assertEq(("127.0.0.1", port), (strict.host, strict.port), "the strict reading");
-
-        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn}.pairIterator()) {
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
             set_global_url_parse_mode(mi.value);
             on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            hash<UrlInfo> h = parse_url(proxy);
+            assertEq(("127.0.0.1", port), (h.host, h.port), mi.key + ": the reading");
             HTTPClient hc({"url": "http://nx.example.invalid/", "proxy": proxy, "connect_timeout": 2s,
                 "timeout": 5s});
-            assertThrows("HTTPCLIENT-OPTION-ERROR", "the host of the proxy URL cannot be used for a proxy",
-                \hc.get(), "/", mi.key + ": no connection to the strict reading's host");
+            # the body is that of the listener
+            assertEq("ok", hc.get("/"), mi.key + ": the request goes to the listener");
         }
-        set_global_url_parse_mode(UrlParseMode::Strict);
-        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
-        HTTPClient hc({"url": "http://nx.example.invalid/", "proxy": proxy, "connect_timeout": 2s, "timeout": 5s});
-        # the body is that of the listener
-        assertEq("ok", hc.get("/"), "Strict: the request goes to the listener");
+    }
+
+    #! An authority that is an IPv6 address in brackets with a port and no '@' is the authority of the proxy URL: an
+    #! '@' after it is in the path, in every mode, for parse_url() and the connection manager of HTTPClient alike
+    proxyIpv6PathAtTest() {
+        int port6;
+        try {
+            port6 = server.addListener(<HttpListenerOptionInfo>{"node": "::1", "service": 0}).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("no IPv6 loopback address: " + ex.err);
+        }
+        string proxy = sprintf("http://[::1]:%d/@x", port6);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
+                "Strict": UrlParseMode::Strict}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+            hash<UrlInfo> h = parse_url(proxy);
+            assertEq(("::1", port6, "/@x"), (h.host, h.port, h.path), mi.key + ": the reading");
+            assertEq(NOTHING, h.username, mi.key + ": no user information");
+            HTTPClient hc({"url": "http://nx.example.invalid/", "proxy": proxy, "connect_timeout": 2s,
+                "timeout": 5s});
+            # the body is that of the listener on the IPv6 loopback address
+            assertEq("ok", hc.get("/"), mi.key + ": the request goes to the listener");
+        }
     }
 
     #! The timeout of a WebSocket connect whose time runs out after an attempt failed names the target with the host
@@ -1173,6 +1191,15 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         return (text.split(SecretA).size() - 1) + (text.split(SecretB).size() - 1);
     }
 
+    #! Returns the exception that a call raises, if any
+    private static *hash<ExceptionInfo> getException(code c, *list<auto> args) {
+        try {
+            call_function_args(c, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
     #! the safe URL that an API gives for a URL, or the text of the exception that it raises
     private static string safeText(code api, string u) {
         try {
@@ -1255,31 +1282,55 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
                     assertEq(pi.value, ai.value(pi.key), label + "the URL");
                 }
             }
-            # the clients of the compatibility reading accept the URLs, which Qore 2 accepted too
+            # the clients of the compatibility reading accept the URLs with a host whose readings agree on the
+            # authority, which Qore 2 accepted too, and give them as get_masked_url() gives them
             if (mi.key != "Strict") {
-                assertEq("<masked>", (new HTTPClient({"url": urls[0]})).getSafeURL(), mi.key + ": the first URL");
-                assertEq("<masked>", (new HTTPClient({"url": urls[1]})).getSafeURL(), mi.key + ": the second URL");
-                foreach string u in (urls) {
+                foreach string u in (urls[1..2]) {
                     string label = sprintf("%s: %s: ", mi.key, replace(u, s, "<pw>"));
-                    assertEq(get_masked_url(u), (new HTTPClient({"url": u})).getSafeURL(), label + "HTTPClient");
+                    assertEq("<masked>", (new HTTPClient({"url": u})).getSafeURL(), label + "HTTPClient");
                     assertEq(get_masked_url(u), (new HTTPClient({"url": "http://127.0.0.1:1/", "proxy": u}))
                         .getSafeProxyURL(), label + "the proxy of HTTPClient");
+                }
+                # an '@' after a ':' in the path makes the authority ambiguous: the URL is refused in every mode, with
+                # a message that gives no text of it
+                foreach string u in (urls[0], urls[5]) {
+                    string label = sprintf("%s: %s: ", mi.key, replace(u, s, "<pw>"));
+                    *hash<ExceptionInfo> ex = getException(sub () { new HTTPClient({"url": u}); });
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label + "HTTPClient");
+                    assertRegex("^URL has an ambiguous authority", ex.desc, label + "HTTPClient");
+                    assertEq(0, halves(ex.desc), label + "HTTPClient: no text of the password");
+                    ex = getException(sub () { new HTTPClient({"url": "http://127.0.0.1:1/", "proxy": u}); });
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label + "the proxy of HTTPClient");
+                    assertRegex("^proxy URL has an ambiguous authority", ex.desc, label + "the proxy of HTTPClient");
+                    assertEq(0, halves(ex.desc), label + "the proxy of HTTPClient: no text of the password");
+                }
+                # a URL without a scheme and a host gives no safe URL
+                foreach string u in (urls[3..4]) {
+                    string label = sprintf("%s: %s: ", mi.key, replace(u, s, "<pw>"));
+                    assertNothing((new HTTPClient({"url": u})).getSafeURL(), label + "HTTPClient");
                 }
             }
         }
 
-        # a user name with a '#' and an empty password, after which Qore 2 read another password: get_safe_url() gives
-        # the URL as get_masked_url() gives it
+        # a user name with a '#' or a '?' and an empty password, after which Qore 2 read another password: the URL is
+        # refused in every mode, as its authority is ambiguous, with a message that gives no text of it; after an IPv6
+        # address in brackets, the '#' or the '?' starts a fragment or a query, and get_safe_url() gives the URL as
+        # get_masked_url() gives it, which masks the password that Qore 2 read
         foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn,
                 "Strict": UrlParseMode::Strict}.pairIterator()) {
             set_global_url_parse_mode(mi.value);
             foreach string u in ("http://u#:@" + s + "/@host", "http://u?:@" + SecretA + "/" + SecretB + "@host") {
                 string label = sprintf("%s: get_safe_url(): %s: ", mi.key, replace(u, s, "<pw>"));
-                assertEq(0, halves(get_masked_url(u)), label + "get_masked_url() hides the password");
-                assertEq(0, halves(safeText(\get_safe_url(), u)), label + "no text of the password");
-                if (mi.key == "Compat") {
-                    assertEq(get_masked_url(u), get_safe_url(u), label + "the safe URL");
-                }
+                assertEq("<masked>", get_masked_url(u), label + "get_masked_url()");
+                *hash<ExceptionInfo> ex = getException(\get_safe_url(), (u,));
+                assertEq("PARSE-URL-ERROR", ex.err, label + "refused");
+                assertEq(0, halves(ex.desc), label + "no text of the password");
+            }
+            foreach string u in ("http://[::1]#:@" + s + "/@host",
+                    "http://[::1]?:@" + SecretA + "/" + SecretB + "@host") {
+                string label = sprintf("%s: get_safe_url(): %s: ", mi.key, replace(u, s, "<pw>"));
+                assertEq("http://[:<masked>@host", get_masked_url(u), label + "get_masked_url() hides the password");
+                assertEq(get_masked_url(u), get_safe_url(u), label + "the safe URL");
             }
         }
         set_global_url_parse_mode(UrlParseMode::Compat);
@@ -1296,16 +1347,22 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
 
         # the URL given for the text of a URL is not given once a part of the connection is changed: it is not the
         # URL of the connection then
+        # (the URL has an IPv6 address in brackets as its host, after which the parser reads no user information and
+        # get_masked_url() masks the password that Qore 2 read; "//user:<pw>@h/<pw>@host" has no host in either
+        # reading now, so that HTTPClient gives no safe URL for it)
         set_global_url_parse_mode(UrlParseMode::Compat);
-        string u = "//user:" + SecretA + "@h/" + SecretB + "@host";
-        assertNeq("<masked>", get_masked_url(u), "the masked text of the URL is not only the mask");
+        assertNothing((new HTTPClient({"url": "//user:" + SecretA + "@h/" + SecretB + "@host"})).getSafeURL(),
+            "a URL without a host");
+        string u = "http://[::1]/x:" + SecretA + "@h/" + SecretB + "@host";
+        assertEq("http://[:<masked>@host", get_masked_url(u), "the masked text of the URL is not only the mask");
         HTTPClient hc({"url": u});
         assertEq(get_masked_url(u), hc.getSafeURL(), "before the change");
         hc.setUserPassword("other", Secret + "C");
         assertEq("<masked>", hc.getSafeURL(), "after setUserPassword()");
+        # the URL has no user information to clear: nothing is changed
         hc = new HTTPClient({"url": u});
         hc.clearUserPassword();
-        assertEq("<masked>", hc.getSafeURL(), "after clearUserPassword()");
+        assertEq(get_masked_url(u), hc.getSafeURL(), "after clearUserPassword()");
         hc = new HTTPClient({"url": u});
         hc.setSecure();
         assertEq("<masked>", hc.getSafeURL(), "after setSecure()");
@@ -1322,8 +1379,8 @@ public class HttpClientHostMaskedErrorsTest inherits QUnit::Test {
         skipWithoutDns();
         foreach string mode in ("Compat", "Warn") {
             set_global_url_parse_mode(mode == "Compat" ? UrlParseMode::Compat : UrlParseMode::Warn);
-            # the URLs with a host, which is not found
-            foreach string url in ((urls[0], urls[1], urls[3], urls[4])) {
+            # the URLs with a host that is not found, or with none (the first and the last URL are refused, see above)
+            foreach string url in ((urls[1], urls[2], urls[3], urls[4])) {
                 string label = sprintf("%s: RestClient: %s: ", mode, replace(url, s, "<pw>"));
                 RestClient rc({"url": url, "connect_timeout": 5s, "timeout": 5s}, True);
                 hash<ExceptionInfo> ex = checkNoSecret(sub () { rc.get("/x"); }, label + "the error", False);

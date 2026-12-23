@@ -2161,10 +2161,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
     @par Strict URL Parsing Is Planned to Become the Default
-    URLs are read as %Qore 2 read them by default (@ref Qore::UrlParseMode "UrlParseMode::Compat"); the default is
-    planned to become @ref Qore::UrlParseMode "UrlParseMode::Strict", which refuses URLs that it cannot read
-    unambiguously, so use @ref Qore::UrlParseMode "UrlParseMode::Warn" to find the URLs that it would affect (see
-    @ref url_parse_modes; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
+    By default (@ref Qore::UrlParseMode "UrlParseMode::Compat"), URLs that the strict reading refuses are read as
+    %Qore 2 read them, or refused; the default is planned to become @ref Qore::UrlParseMode "UrlParseMode::Strict",
+    which refuses them, so use @ref Qore::UrlParseMode "UrlParseMode::Warn" to find them (see @ref url_parse_modes;
+    <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @par URLs Read the RFC 6874 Zone Delimiter of an IPv6 Host
     @ref Qore::parse_url() "parse_url()" reads \c "%25" in an IPv6 host as the RFC 6874 zone delimiter (also in a zone
@@ -2203,16 +2203,21 @@
     <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @par Malformed Hosts in Brackets Are Refused in Every URL Parse Mode
-    @parblock
     A host in brackets that is not an IPv6 address with an optional valid zone (ex: <tt>http://[user:password]/</tt>),
     followed by text other than a port, or without a \c "]" is refused in every mode, also in \c Compat, where %Qore 2
     took it for the host or dropped text silently (see @ref url_parse_mode_always;
     <a href="https://github.com/qoretechnologies/qore/issues/8673">issue 8673</a>, <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
-    In \c Compat and \c Warn, a URL that the compatibility reading refuses and the strict reading accepts (ex:
-    <tt>http://[::1]?a=b/c</tt> or <tt>http://[fe80::1%25lo]\#frag</tt>) is read as the strict reading reads it
-    (see @ref url_parse_mode_compat_accepted).
-    @endparblock
+    @par URLs That the Strict Reading Accepts Are Read as It Reads Them in Every Mode
+    By default, a URL that the strict reading accepts is read as it reads it (ex: <tt>http://host\#frag</tt> has the
+    host \c "host", where %Qore 2 read the host \c "host\#frag"; see @ref url_parse_mode_compat_accepted;
+    <a href="https://github.com/qoretechnologies/qore/issues/9640">issue 9640</a>).
+
+    @par URLs With an Ambiguous Authority Are Refused
+    In \c Compat, a URL whose text before the path gives another host, port or user information is refused; give
+    it percent-encoded (ex: <tt>user\@example.com/token:key\@host</tt> as <tt>user%40example.com%2Ftoken:key\@host</tt>;
+    see @ref url_parse_mode_text_authority; issues <a href="https://github.com/qoretechnologies/qore/issues/9640">9640</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/3457">3457</a>).
 
     @par Hosts That Can Hold Credentials Are Masked in Errors, Logs and Safe URLs
     The errors, log messages and safe URLs (ex: @ref Qore::get_safe_url() "get_safe_url()") of the sockets, clients and
@@ -4240,7 +4245,7 @@
     - @ref restclientintro "RestClient" module
       - the origins that TLS credentials are bound to are read strictly in every URL parse mode, and a host that can
         hold credentials is masked in its errors
-        (@ref restclientv2_19; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+        (@ref restclientv2_20; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the \c oauth2_token_args connection option is declared sensitive and masked in the information of a
         connection (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
@@ -4294,8 +4299,8 @@
       - the \c setAltTokenSigner() and \c clearAltTokenSigner() methods of REST clients and connections raise
         \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the object, or host code that it
         calls (see @ref restclientv2_18)
-      - see @ref restclientv2_19, @ref restclientv2_18, @ref restclientv2_15, @ref restclientv2_14,
-        @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
+      - see @ref restclientv2_20, @ref restclientv2_19, @ref restclientv2_18, @ref restclientv2_15,
+        @ref restclientv2_14, @ref restclientv2_13, @ref restclientv2_12, @ref restclientv2_11,
         @ref restclientv2_10, @ref restclientv2_9,
         @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
@@ -4493,7 +4498,7 @@
     - @ref utilintro "Util" module
       - the new @ref Util::get_http_url_reading() "get_http_url_reading()" gives the origin, the target and the user
         information of an HTTP URL from one reading of it, and @ref Util::get_http_endpoint_url()
-        "get_http_endpoint_url()" uses it (see @ref util_3_8; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+        "get_http_endpoint_url()" uses it (see @ref util_3_9; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
         @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -4526,8 +4531,8 @@
       - @ref Util::string_ends_with() "string_ends_with()" finds a suffix that ends with a multi-byte character
         (ex: <tt>string_ends_with("café", "é")</tt> is @ref True "True"), through the fix of
         @ref <string>::rfind() "<string>::rfind()" (issue #6246)
-      - see @ref util_3_8, @ref util_3_6, @ref util_3_5, @ref util_3_4, @ref util_3_3, @ref util_3_2, @ref util_3_1 and
-        @ref util_3_0 for all changes
+      - see @ref util_3_9, @ref util_3_8, @ref util_3_6, @ref util_3_5, @ref util_3_4, @ref util_3_3, @ref util_3_2,
+        @ref util_3_1 and @ref util_3_0 for all changes
 
     - @ref vscdebugadapterintro "VscDebugAdapter" module
       - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints, data
@@ -4536,7 +4541,7 @@
 
     - @ref websocketclientintro "WebSocketClient" module
       - a host that can hold credentials is masked in the connection timeout errors of the client
-        (@ref wsc_v2_13; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+        (@ref wsc_v2_14; <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
       - the \c updateConnectionObjects() method of a data provider raises
         \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
         @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
@@ -4570,7 +4575,7 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8795">issue
         8795</a>)
-      - see @ref wsc_v2_13, @ref wsc_v2_8, @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
+      - see @ref wsc_v2_14, @ref wsc_v2_13, @ref wsc_v2_8, @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
       - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data;

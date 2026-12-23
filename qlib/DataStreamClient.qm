@@ -27,7 +27,7 @@
 
 %requires Util >= 3.0
 %requires(reexport) DataStreamUtil >= 1.4
-%requires RestClient >= 2.19
+%requires RestClient >= 2.20
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
