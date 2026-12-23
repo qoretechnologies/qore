@@ -43,6 +43,7 @@
 
 class QoreSandboxManager;
 class ExceptionSink;
+class QoreProgramDeletionBudgetScope;
 class QoreSandboxCallBudget;
 
 //! a per-call limit: the wall-time limit (see QoreSandboxManager::setWallTimeLimit())
@@ -162,19 +163,65 @@ public:
 
     //! Records that the code that ran under this budget ended with the time of another budget of the same sandbox, so
     //! that no other code of the sandbox runs under this one (qore#9751)
-    /** Belongs to the budget, as several deletions can share it.  The code that runs under it already is not stopped
+    /** Belongs to the budget, as several deletions can share it.  The code that runs under it already is not stopped.
+        @param kind the limit kind (@ref QSB_LIMIT_WALL_TIME or @ref QSB_LIMIT_CPU_TIME) that expired on the other
+        budget, so raise() can report the right limit if called on a used-up budget (qore#9788)
     */
-    DLLLOCAL void setUsedUp() {
-        used_up.store(true, std::memory_order_relaxed);
+    DLLLOCAL void setUsedUp(unsigned kind) {
+        used_up_kind.store(kind, std::memory_order_relaxed);
+        used_up.store(true, std::memory_order_release);
     }
 
     //! Returns true if the budget has expired or is used up (see setUsedUp())
     DLLLOCAL bool isOver() const {
-        return isExpired() || used_up.load(std::memory_order_relaxed);
+        return isExpired() || used_up.load(std::memory_order_acquire);
+    }
+
+    //! Returns the process-unique monotonic ID of this budget (never 0, never reused; qore#9788)
+    DLLLOCAL uint64_t getId() const {
+        return id;
+    }
+
+    //! Returns true if allocating the one-time cleanup budget failed (refuse post-expiry operations; qore#9788)
+    DLLLOCAL bool isCleanupAllocFailed() const {
+        return cleanup_alloc_failed.load(std::memory_order_acquire);
     }
 
     //! Returns the remaining time in microseconds for a timed or lost wall/CPU budget, or -1 if untimed
     DLLLOCAL int64 remainingTimeUs() const;
+
+    //! Records that this budget's expiration has been reported to a caller (qore#9788)
+    DLLLOCAL void setReported() const {
+        reported.store(true, std::memory_order_relaxed);
+    }
+
+    //! Returns true if this budget's expiration has already been reported (qore#9788)
+    DLLLOCAL bool isReported() const {
+        return reported.load(std::memory_order_acquire);
+    }
+
+    //! Atomically marks this budget as reported; returns true if this call was the first to mark it (qore#9788)
+    DLLLOCAL bool tryMarkReported() const {
+        return !reported.exchange(true, std::memory_order_acq_rel);
+    }
+
+    //! Returns true if this budget is a one-time post-expiry cleanup budget (qore#9788)
+    DLLLOCAL bool isCleanup() const {
+        return is_cleanup;
+    }
+
+    //! Returns the one-time cleanup budget for this budget if already created, or nullptr (qore#9788)
+    DLLLOCAL QoreSandboxCallBudget* getCleanupBudget() const {
+        return cleanup_budget.load(std::memory_order_acquire);
+    }
+
+    //! Returns or lazily creates the one-time cleanup budget for an uncontrolled sandbox (qore#9788)
+    /** Returns nullptr if this budget is itself a cleanup budget, is a lost-budget marker, has no time limits,
+        or its manager is a restricted sandbox (!getUncontrolledApiPolicy()).
+        @param created if non-null, set to true if this call created the cleanup budget (so the caller must
+        schedule it with QoreSandboxBudgetTimer::attach(..., true))
+    */
+    DLLLOCAL QoreSandboxCallBudget* getOrCreateCleanupBudget(bool* created = nullptr) const;
 
     //! References the budget for the watchdog; see QoreTimedEvent
     DLLLOCAL bool tryRefEvent() override {
@@ -222,8 +269,21 @@ private:
     std::atomic<bool> expired{false};
     //! the limit that expired the budget (@ref QSB_LIMIT_WALL_TIME or @ref QSB_LIMIT_CPU_TIME); set before expired
     unsigned expired_kind = 0;
+    //! the limit kind recorded when setUsedUp() is called (@ref QSB_LIMIT_WALL_TIME or @ref QSB_LIMIT_CPU_TIME;
+    //! qore#9788)
+    std::atomic<unsigned> used_up_kind{0};
     //! true once the budget is used up without having expired (see setUsedUp()); other threads can hold the budget
     std::atomic<bool> used_up{false};
+    //! process-unique monotonic ID of this budget (never 0, never reused; qore#9788)
+    uint64_t id = 0;
+    //! true once this budget's expiration has been reported via SANDBOX-TIMEOUT (qore#9788)
+    mutable std::atomic<bool> reported{false};
+    //! one-time post-expiry cleanup budget owned by this budget (referenced; qore#9788)
+    mutable std::atomic<QoreSandboxCallBudget*> cleanup_budget{nullptr};
+    //! true if allocating cleanup_budget failed (fails closed by refusing post-expiry operations; qore#9788)
+    mutable std::atomic<bool> cleanup_alloc_failed{false};
+    //! true if this budget is itself a one-time cleanup budget (qore#9788)
+    bool is_cleanup = false;
     //! true for the budget that carries the charge of an entry into a sandbox in a trusted build (see
     //! QoreSandboxBudgetStack::enterInBuild()); set before the budget is shared
     bool carrier = false;
@@ -460,17 +520,74 @@ public:
     */
     DLLLOCAL void separateEntries(const void* owner);
 
+    //! Adds a reference to each budget of the frames that \a owner pushed to \a out unless \a out already holds that
+    //! budget or another budget of the same sandbox manager; may throw std::bad_alloc (qore#9788)
+    DLLLOCAL void captureOwnerUnique(const void* owner, QoreSandboxBudgetList& out) const;
+
+    //! Returns the first budget in \a in that belongs to \a own or \a creator (or to one of their constituents) and is
+    //! over (QoreSandboxCallBudget::isOver(), qore#9751, qore#9788), or nullptr
+    DLLLOCAL static QoreSandboxCallBudget* findOverFor(const QoreSandboxBudgetList& in, const QoreSandboxManager* own,
+            const QoreSandboxManager* creator);
+
     //! Returns true if a budget in \a in that belongs to \a own or \a creator (or to one of their constituents) is over
     //! (QoreSandboxCallBudget::isOver(), qore#9751)
     DLLLOCAL static bool overFor(const QoreSandboxBudgetList& in, const QoreSandboxManager* own,
-            const QoreSandboxManager* creator);
+            const QoreSandboxManager* creator) {
+        return findOverFor(in, own, creator) != nullptr;
+    }
+
+    //! Returns true if a budget of the thread's frames belongs to \a own or \a creator (or to one of their
+    //! constituents), whether expired or not (qore#9788)
+    DLLLOCAL bool hasActiveFor(const QoreSandboxManager* own, const QoreSandboxManager* creator) const;
+
+    //! Returns true if \a budget is currently attached on the thread's frames (qore#9788)
+    DLLLOCAL bool hasBudgetOnFrames(const QoreSandboxCallBudget* budget) const;
+
+    //! Fast-path check: returns true if any budget on the thread's frames is over (expired or used up; qore#9788)
+    DLLLOCAL bool hasAnyFramesOver() const {
+        for (const Frame& frame : frames) {
+            if (frame.budget->isOver()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! Finds an expired or used-up budget belonging to \a own or \a creator on frames or \a del_scope (qore#9788)
+    DLLLOCAL QoreSandboxCallBudget* findExpiredFor(const QoreSandboxManager* own, const QoreSandboxManager* creator,
+            const QoreProgramDeletionBudgetScope* del_scope) const;
+
+    //! Attaches the one-time cleanup budget if an uncontrolled sandbox's first budget expired, or refuses if the
+    //! cleanup budget is also over (or failed to allocate) and \a refuse_on_cleanup_over is true (qore#9788)
+    /** @return true if the operation was refused (SANDBOX-TIMEOUT raised in \a xsink)
+    */
+    DLLLOCAL bool attachCleanupOrCheckRefuse(int tid, const QoreSandboxManager* own,
+            const QoreSandboxManager* creator, const void* owner, const QoreProgramDeletionBudgetScope* del_scope,
+            ExceptionSink* xsink, bool refuse_on_cleanup_over, const char* operation);
+
+    //! Checks whether a post-expiry operation (object construction/copy/deserialization or thread start) for
+    //! \a own / \a creator is refused; if so raises SANDBOX-TIMEOUT in \a xsink and returns true (qore#9788)
+    DLLLOCAL bool checkPostExpiryFor(const QoreSandboxManager* own, const QoreSandboxManager* creator,
+            const QoreProgramDeletionBudgetScope* del_scope, ExceptionSink* xsink, const char* operation) const;
+
+    //! Fail-closed post-expiry check when a non-builtin class's source Program cannot be loaded or referenced
+    //! (qore#9788): refuses if any sandbox budget on the thread or \a del_scope is over
+    DLLLOCAL bool checkPostExpiryAny(const QoreProgramDeletionBudgetScope* del_scope, ExceptionSink* xsink,
+            const char* operation) const;
+
+    //! Returns the first budget of the thread's frames that belongs to \a own or \a creator (or to one of their
+    //! constituents) and has expired, or nullptr (qore#9751, qore#9788)
+    DLLLOCAL QoreSandboxCallBudget* findFrameExpiredFor(const QoreSandboxManager* own,
+            const QoreSandboxManager* creator) const;
 
     //! Returns true if a budget of the thread's frames that belongs to \a own or \a creator (or to one of their
     //! constituents) has expired: the budget of a call of the sandbox in which a deletion runs, for example (qore#9751)
     /** A budget that is used up without having expired does not count: the thread can continue a call that another
         thread runs in a deletion, and only that deletion ends with it (see overFor())
     */
-    DLLLOCAL bool frameExpiredFor(const QoreSandboxManager* own, const QoreSandboxManager* creator) const;
+    DLLLOCAL bool frameExpiredFor(const QoreSandboxManager* own, const QoreSandboxManager* creator) const {
+        return findFrameExpiredFor(own, creator) != nullptr;
+    }
 
     //! Records for the frames of \a owner that another budget of the same sandbox on the thread had expired already
     //! when they were attached (qore#9751)
@@ -484,6 +601,9 @@ public:
     /** See QoreProgramDeletionBudgetScope::governedEnd()
     */
     DLLLOCAL void markUsedUp(const void* owner, const QoreSandboxBudgetList& in) const;
+
+    //! Returns true if the current memory charge already includes \a sm's memory account (qore#9788)
+    DLLLOCAL bool hasMemoryChargeFor(const QoreSandboxManager* sm) const;
 
     //! Adds a reference to each budget of \a in that \a own or \a creator (or one of their constituents) has to
     //! \a out, unless the thread has the budget already or \a out has one of its sandbox; may throw std::bad_alloc

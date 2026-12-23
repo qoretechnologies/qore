@@ -582,29 +582,68 @@ void qore_sandbox_watchdog_after_fork() {
     qore_cancel_after_fork();
 }
 
+static std::atomic<uint64_t> qore_sandbox_next_budget_id{1};
+
 QoreSandboxCallBudget::QoreSandboxCallBudget(QoreSandboxManager* manager, int64 limit_ms, int64 cpu_limit_ms,
         int64 stack_bytes, int64 memory_limit, QoreSandboxCharge* charge) : manager(manager),
         limit_ms(limit_ms > 0 ? limit_ms : 0), cpu_limit_ms(cpu_limit_ms > 0 ? cpu_limit_ms : 0),
         stack_bytes(stack_bytes > 0 ? stack_bytes : 0), memory_limit(memory_limit > 0 ? memory_limit : 0),
-        charge(charge), deadline_us(limit_ms > 0 ? q_get_monotonic_us() + limit_ms * 1000 : 0) {
+        charge(charge), deadline_us(limit_ms > 0 ? q_get_monotonic_us() + limit_ms * 1000 : 0),
+        id(qore_sandbox_next_budget_id.fetch_add(1, std::memory_order_relaxed)) {
     assert(manager);
     assert(limit_ms > 0 || cpu_limit_ms > 0 || stack_bytes > 0 || charge);
     manager->ref();
 }
 
 QoreSandboxCallBudget::QoreSandboxCallBudget(unsigned kinds) : manager(nullptr), limit_ms(0), cpu_limit_ms(0),
-        stack_bytes(0), memory_limit(0), charge(nullptr), deadline_us(0), expired(true), lost_kinds(kinds) {
+        stack_bytes(0), memory_limit(0), charge(nullptr), deadline_us(0), expired(true),
+        id(qore_sandbox_next_budget_id.fetch_add(1, std::memory_order_relaxed)), lost_kinds(kinds) {
     assert(kinds);
 }
 
 QoreSandboxCallBudget::~QoreSandboxCallBudget() {
     assert(attachments.empty());
+    if (QoreSandboxCallBudget* cb = cleanup_budget.load(std::memory_order_relaxed)) {
+        cb->deref();
+    }
     if (charge) {
         charge->deref();
     }
     if (manager) {
         manager->deref(nullptr);
     }
+}
+
+QoreSandboxCallBudget* QoreSandboxCallBudget::getOrCreateCleanupBudget(bool* created) const {
+    if (created) {
+        *created = false;
+    }
+    if (is_cleanup || lost_kinds || !manager || !manager->getUncontrolledApiPolicy()) {
+        return nullptr;
+    }
+    if (limit_ms <= 0 && cpu_limit_ms <= 0) {
+        return nullptr;
+    }
+    if (QoreSandboxCallBudget* existing = cleanup_budget.load(std::memory_order_acquire)) {
+        return existing;
+    }
+    QoreSandboxCallBudget* fresh = new (std::nothrow) QoreSandboxCallBudget(manager, limit_ms, cpu_limit_ms,
+        stack_bytes, memory_limit, nullptr);
+    if (!fresh) {
+        cleanup_alloc_failed.store(true, std::memory_order_release);
+        return nullptr;
+    }
+    fresh->is_cleanup = true;
+    QoreSandboxCallBudget* expected = nullptr;
+    if (cleanup_budget.compare_exchange_strong(expected, fresh, std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
+        if (created) {
+            *created = true;
+        }
+        return fresh;
+    }
+    fresh->deref();
+    return expected;
 }
 
 bool QoreSandboxCallBudget::tryRef() {
@@ -917,6 +956,23 @@ bool QoreSandboxBudgetStack::checkIsolation(int tid, QoreSandboxManager* sm, con
     return false;
 }
 
+bool QoreSandboxBudgetStack::hasMemoryChargeFor(const QoreSandboxManager* sm) const {
+    if (!sm) {
+        return false;
+    }
+    QoreSandboxCharge* cur = qore_sb_mem.charge;
+    if (!cur) {
+        return false;
+    }
+    const QoreSandboxMemoryAccount* acct = sm->getMemoryAccount();
+    for (const QoreSandboxMemoryAccount* a : cur->accounts) {
+        if (a == acct) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void QoreSandboxBudgetStack::enter(int tid, QoreSandboxManager* sm, const void* owner) {
     assert(sm);
     // inside a call whose entry was refused, nothing more is recorded until it is left
@@ -943,10 +999,20 @@ void QoreSandboxBudgetStack::enter(int tid, QoreSandboxManager* sm, const void* 
             int64 cpu = member->getCPUTimeLimit();
             int64 stack = member->getMaxStackSize();
             int64 memory = member->getMemoryLimit();
-            if ((limit > 0 || cpu > 0 || stack > 0 || memory > 0) && !hasBudgetFor(member)) {
-                startBudget(tid, member, limit, cpu, stack, memory, owner);
-                if (lost_owner) {
-                    return;
+            if (limit > 0 || cpu > 0 || stack > 0 || memory > 0) {
+                if (!hasBudgetFor(member)) {
+                    startBudget(tid, member, limit, cpu, stack, memory, owner);
+                    if (lost_owner) {
+                        return;
+                    }
+                } else if (memory > 0 && !hasMemoryChargeFor(member)) {
+                    // A shared cleanup budget (charge == nullptr) is already on the stack; install a fresh
+                    // per-entry memory charge so the sandbox's memory limit and any enclosing call's accounts are
+                    // enforced (qore#9788).
+                    startBudget(tid, member, 0, 0, 0, memory, owner);
+                    if (lost_owner) {
+                        return;
+                    }
                 }
             }
         }
@@ -956,8 +1022,12 @@ void QoreSandboxBudgetStack::enter(int tid, QoreSandboxManager* sm, const void* 
     int64 cpu = sm->getCPUTimeLimit();
     int64 stack = sm->getMaxStackSize();
     int64 memory = sm->getMemoryLimit();
-    if ((limit > 0 || cpu > 0 || stack > 0 || memory > 0) && !hasBudgetFor(sm)) {
-        startBudget(tid, sm, limit, cpu, stack, memory, owner);
+    if (limit > 0 || cpu > 0 || stack > 0 || memory > 0) {
+        if (!hasBudgetFor(sm)) {
+            startBudget(tid, sm, limit, cpu, stack, memory, owner);
+        } else if (memory > 0 && !hasMemoryChargeFor(sm)) {
+            startBudget(tid, sm, 0, 0, 0, memory, owner);
+        }
     }
 }
 
@@ -1456,9 +1526,13 @@ void QoreSandboxBudgetStack::leaveIntern(int tid, const void* owner) {
         lost_limit_ms = lost_cpu_limit_ms = lost_stack_bytes = lost_memory_limit = 0;
         limited = true;
     }
+    bool left_cleanup = false;
     while (!frames.empty() && frames.back().owner == owner) {
         const bool shared = frames.back().shared;
         QoreSandboxCallBudget* budget = popFrame();
+        if (budget->isCleanup()) {
+            left_cleanup = true;
+        }
         if (!shared && budget->isTimed()) {
             QoreSandboxBudgetTimer::detach(budget, tid);
         }
@@ -1466,6 +1540,11 @@ void QoreSandboxBudgetStack::leaveIntern(int tid, const void* owner) {
             limited = true;
         }
         budget->deref();
+    }
+    // if a cleanup budget that superseded an expired outer budget was just popped, re-assert the limit bit
+    // so the outer call's expired budget is observed immediately on return (qore#9788)
+    if (left_cleanup && !lost_owner && !refused_owner && findExpired()) {
+        thread_list.requestSandboxLimit(tid);
     }
     // the floor of a continuation in a trusted build (see attach())
     if (!charge_floors.empty() && charge_floors.back().owner == owner) {
@@ -1511,6 +1590,29 @@ void QoreSandboxBudgetStack::captureOwner(const void* owner, QoreSandboxBudgetLi
         if (frame.owner == owner) {
             out.push_back(frame.budget);
             frame.budget->ref();
+        }
+    }
+}
+
+void QoreSandboxBudgetStack::captureOwnerUnique(const void* owner, QoreSandboxBudgetList& out) const {
+    auto add_unique = [&out](QoreSandboxCallBudget* b) {
+        for (const QoreSandboxCallBudget* existing : out) {
+            if (existing == b || (!b->lost_kinds && !existing->lost_kinds
+                    && existing->manager == b->manager)) {
+                return;
+            }
+        }
+        out.push_back(b);
+        b->ref();
+    };
+    if (lost_owner == owner) {
+        // do not record a lost-budget marker into a shared release scope: selectFor() applies lost markers to every
+        // sandbox in the scope, which would cause unrelated sandboxes in the same release to raise SANDBOX-ERROR
+        return;
+    }
+    for (const Frame& frame : frames) {
+        if (frame.owner == owner && !frame.budget->lost_kinds) {
+            add_unique(frame.budget);
         }
     }
 }
@@ -1561,27 +1663,259 @@ void QoreSandboxBudgetStack::selectFor(const QoreSandboxBudgetList& in, const Qo
     }
 }
 
-bool QoreSandboxBudgetStack::overFor(const QoreSandboxBudgetList& in, const QoreSandboxManager* own,
-        const QoreSandboxManager* creator) {
-    for (const QoreSandboxCallBudget* budget : in) {
+QoreSandboxCallBudget* QoreSandboxBudgetStack::findOverFor(const QoreSandboxBudgetList& in,
+        const QoreSandboxManager* own, const QoreSandboxManager* creator) {
+    for (QoreSandboxCallBudget* budget : in) {
         // the budget of a call whose limits cannot be enforced never expires: each entry raises SANDBOX-ERROR
         if (!budget->lost_kinds && budget->isOver() && (qore_sandbox_budget_of(budget->manager, own)
                 || qore_sandbox_budget_of(budget->manager, creator))) {
+            return budget;
+        }
+    }
+    return nullptr;
+}
+
+bool QoreSandboxBudgetStack::hasActiveFor(const QoreSandboxManager* own,
+        const QoreSandboxManager* creator) const {
+    for (const Frame& frame : frames) {
+        if (!frame.budget->lost_kinds && (qore_sandbox_budget_of(frame.budget->manager, own)
+                || qore_sandbox_budget_of(frame.budget->manager, creator))) {
             return true;
         }
     }
     return false;
 }
 
-bool QoreSandboxBudgetStack::frameExpiredFor(const QoreSandboxManager* own, const QoreSandboxManager* creator) const {
+bool QoreSandboxBudgetStack::hasBudgetOnFrames(const QoreSandboxCallBudget* budget) const {
     for (const Frame& frame : frames) {
-        const QoreSandboxCallBudget* budget = frame.budget;
-        if (!budget->lost_kinds && budget->isExpired() && (qore_sandbox_budget_of(budget->manager, own)
-                || qore_sandbox_budget_of(budget->manager, creator))) {
+        if (frame.budget == budget) {
             return true;
         }
     }
     return false;
+}
+
+QoreSandboxCallBudget* QoreSandboxBudgetStack::findExpiredFor(const QoreSandboxManager* own,
+        const QoreSandboxManager* creator, const QoreProgramDeletionBudgetScope* del_scope) const {
+    for (auto i = frames.rbegin(), e = frames.rend(); i != e; ++i) {
+        QoreSandboxCallBudget* b = i->budget;
+        if (!b->lost_kinds && !b->isCleanup() && b->isOver()
+                && (qore_sandbox_budget_of(b->manager, own) || qore_sandbox_budget_of(b->manager, creator))) {
+            return b;
+        }
+    }
+    for (const QoreProgramDeletionBudgetScope* s = del_scope; s; s = s->getPrev()) {
+        for (QoreSandboxCallBudget* b : s->getBudgets()) {
+            if (!b->lost_kinds && !b->isCleanup() && b->isOver()
+                    && (qore_sandbox_budget_of(b->manager, own) || qore_sandbox_budget_of(b->manager, creator))) {
+                return b;
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool QoreSandboxBudgetStack::attachCleanupOrCheckRefuse(int tid, const QoreSandboxManager* own,
+        const QoreSandboxManager* creator, const void* owner, const QoreProgramDeletionBudgetScope* del_scope,
+        ExceptionSink* xsink, bool refuse_on_cleanup_over, const char* operation) {
+    if ((!own && !creator) || refused_owner || lost_owner) {
+        return false;
+    }
+    const QoreSandboxManager* mgrs[2] = {own, creator};
+    for (const QoreSandboxManager* sm : mgrs) {
+        if (!sm || !sm->getUncontrolledApiPolicy()) {
+            continue;
+        }
+        QoreSandboxCallBudget* b1 = findExpiredFor(sm, nullptr, del_scope);
+        if (!b1) {
+            continue;
+        }
+        bool newly_created = false;
+        QoreSandboxCallBudget* b2 = b1->getOrCreateCleanupBudget(&newly_created);
+        if (!b2) {
+            if (b1->isCleanupAllocFailed() && refuse_on_cleanup_over) {
+                if (xsink) {
+                    raise(b1, xsink, operation);
+                }
+                return true;
+            }
+            continue;
+        }
+        if (b2->isOver()) {
+            if (refuse_on_cleanup_over) {
+                if (xsink) {
+                    raise(b2, xsink, operation);
+                }
+                return true;
+            }
+            // for an existing object's destructor, attach b2 so any loop/wait stops immediately
+            if (!hasBudgetOnFrames(b2)) {
+                try {
+                    pushFrame(b2, owner);
+                } catch (std::bad_alloc&) {
+                    if (newly_created) {
+                        b2->setUsedUp(b1->expired_kind);
+                    }
+                    lose(tid, owner, b2);
+                    return false;
+                }
+                frames.back().attached = true;
+                b2->ref();
+                if (b2->isTimed()
+                        && QoreSandboxBudgetTimer::attach(b2, tid, newly_created) != QoreSandboxBudgetTimer::ATTACHED) {
+                    popFrame()->deref();
+                    if (newly_created) {
+                        b2->setUsedUp(b1->expired_kind);
+                    }
+                    lose(tid, owner, b2);
+                    return false;
+                }
+                if (b2->isExpired()) {
+                    thread_list.requestSandboxLimit(tid);
+                }
+            }
+            QoreSandboxManager* b2_sm = b2->manager;
+            if (b2->memory_limit > 0 && b2_sm && charge_floors.empty() && !lost_owner
+                    && !hasMemoryChargeFor(b2_sm)) {
+                startBudget(tid, b2_sm, 0, 0, 0, b2->memory_limit, owner);
+                if (lost_owner) {
+                    return false;
+                }
+            }
+            continue;
+        }
+        if (!hasBudgetOnFrames(b2)) {
+            try {
+                pushFrame(b2, owner);
+            } catch (std::bad_alloc&) {
+                if (newly_created) {
+                    b2->setUsedUp(b1->expired_kind);
+                }
+                lose(tid, owner, b2);
+                return false;
+            }
+            frames.back().attached = true;
+            b2->ref();
+            if (b2->isTimed()
+                    && QoreSandboxBudgetTimer::attach(b2, tid, newly_created) != QoreSandboxBudgetTimer::ATTACHED) {
+                popFrame()->deref();
+                if (newly_created) {
+                    b2->setUsedUp(b1->expired_kind);
+                }
+                lose(tid, owner, b2);
+                return false;
+            }
+            if (b2->isExpired()) {
+                thread_list.requestSandboxLimit(tid);
+            } else if (!lost_owner && !refused_owner && !findExpired()) {
+                // clear QCR_SANDBOX_LIMIT while b2 supersedes expired b1 so cleanup runs without false hits
+                thread_list.clearSandboxLimit(tid, *this);
+            }
+        }
+        // b2 carries charge == nullptr so it can be shared across calls without freezing an earlier call's
+        // outer memory accounts; install a fresh per-entry memory charge on b2's own manager when the sandbox
+        // has a memory limit (qore#9788).
+        QoreSandboxManager* b2_sm = b2->manager;
+        if (b2->memory_limit > 0 && b2_sm && charge_floors.empty() && !lost_owner && !hasMemoryChargeFor(b2_sm)) {
+            startBudget(tid, b2_sm, 0, 0, 0, b2->memory_limit, owner);
+            if (lost_owner) {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+bool QoreSandboxBudgetStack::checkPostExpiryFor(const QoreSandboxManager* own, const QoreSandboxManager* creator,
+        const QoreProgramDeletionBudgetScope* del_scope, ExceptionSink* xsink, const char* operation) const {
+    if (!own && !creator) {
+        return false;
+    }
+    const QoreSandboxManager* mgrs[2] = {own, creator};
+    for (const QoreSandboxManager* sm : mgrs) {
+        if (!sm) {
+            continue;
+        }
+        QoreSandboxCallBudget* b1 = findExpiredFor(sm, nullptr, del_scope);
+        if (!b1) {
+            continue;
+        }
+        if (sm->getUncontrolledApiPolicy()) {
+            QoreSandboxCallBudget* b2 = b1->getCleanupBudget();
+            if (b2 && b2->isOver()) {
+                if (xsink) {
+                    raise(b2, xsink, operation);
+                }
+                return true;
+            }
+            if (b1->isCleanupAllocFailed()) {
+                if (xsink) {
+                    raise(b1, xsink, operation);
+                }
+                return true;
+            }
+        } else {
+            if (xsink) {
+                raise(b1, xsink, operation);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QoreSandboxBudgetStack::checkPostExpiryAny(const QoreProgramDeletionBudgetScope* del_scope,
+        ExceptionSink* xsink, const char* operation) const {
+    auto check_budget = [this, xsink, operation](QoreSandboxCallBudget* b1) -> bool {
+        if (!b1 || b1->lost_kinds || b1->isCleanup() || !b1->isOver()) {
+            return false;
+        }
+        if (b1->manager && b1->manager->getUncontrolledApiPolicy()) {
+            QoreSandboxCallBudget* b2 = b1->getCleanupBudget();
+            if (b2 && b2->isOver()) {
+                if (xsink) {
+                    raise(b2, xsink, operation);
+                }
+                return true;
+            }
+            if (b1->isCleanupAllocFailed()) {
+                if (xsink) {
+                    raise(b1, xsink, operation);
+                }
+                return true;
+            }
+            return false;
+        }
+        if (xsink) {
+            raise(b1, xsink, operation);
+        }
+        return true;
+    };
+    for (const Frame& frame : frames) {
+        if (check_budget(frame.budget)) {
+            return true;
+        }
+    }
+    for (const QoreProgramDeletionBudgetScope* d = del_scope; d; d = d->getPrev()) {
+        for (QoreSandboxCallBudget* b : d->getBudgets()) {
+            if (check_budget(b)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+QoreSandboxCallBudget* QoreSandboxBudgetStack::findFrameExpiredFor(const QoreSandboxManager* own,
+        const QoreSandboxManager* creator) const {
+    for (const Frame& frame : frames) {
+        QoreSandboxCallBudget* budget = frame.budget;
+        if (!budget->lost_kinds && budget->isExpired() && (qore_sandbox_budget_of(budget->manager, own)
+                || qore_sandbox_budget_of(budget->manager, creator))) {
+            return budget;
+        }
+    }
+    return nullptr;
 }
 
 bool QoreSandboxBudgetStack::otherExpired(const QoreSandboxCallBudget* budget) const {
@@ -1602,9 +1936,30 @@ void QoreSandboxBudgetStack::noteExpiredBefore(const void* owner) {
 
 void QoreSandboxBudgetStack::markUsedUp(const void* owner, const QoreSandboxBudgetList& in) const {
     for (auto i = frames.rbegin(), e = frames.rend(); i != e && i->owner == owner; ++i) {
-        if (!i->budget->lost_kinds && !i->expired_before && !i->budget->isOver()
-                && std::find(in.begin(), in.end(), i->budget) != in.end() && otherExpired(i->budget)) {
-            i->budget->setUsedUp();
+        if (!i->budget->lost_kinds && !i->expired_before
+                && std::find(in.begin(), in.end(), i->budget) != in.end()) {
+            const QoreSandboxCallBudget* other = nullptr;
+            for (const Frame& frame : frames) {
+                if (frame.budget != i->budget && frame.budget->manager == i->budget->manager
+                        && !frame.budget->lost_kinds && frame.budget->isExpired()) {
+                    other = frame.budget;
+                    if (frame.budget->isReported()) {
+                        break;
+                    }
+                }
+            }
+            if (!other) {
+                continue;
+            }
+            if (!i->budget->isOver()) {
+                i->budget->setUsedUp(other->expired_kind);
+            }
+            // if another expired budget of the same sandbox already reported SANDBOX-TIMEOUT during this destructor,
+            // mark this deletion/release budget reported too so it does not raise a second SANDBOX-TIMEOUT if it
+            // also expired (qore#9751, qore#9788)
+            if (other->isReported()) {
+                i->budget->setReported();
+            }
         }
     }
 }
@@ -1615,6 +1970,19 @@ const QoreSandboxCallBudget* QoreSandboxBudgetStack::findExpired() const {
     }
     for (const Frame& frame : frames) {
         if (frame.budget->isExpired()) {
+            // an unexpired cleanup budget currently on the stack supersedes this expired budget during
+            // post-expiry cleanup of an uncontrolled sandbox; if the cleanup budget itself expired on the
+            // stack, report the cleanup budget so its exact budget ID is carried (qore#9788)
+            if (const QoreSandboxCallBudget* cb = frame.budget->getCleanupBudget()) {
+                if (hasBudgetOnFrames(cb)) {
+                    if (!cb->isOver()) {
+                        continue;
+                    }
+                    if (cb->isExpired()) {
+                        return cb;
+                    }
+                }
+            }
             return frame.budget;
         }
     }
@@ -1836,17 +2204,25 @@ void QoreSandboxBudgetStack::raise(const QoreSandboxCallBudget* budget, Exceptio
         raiseLost(xsink, operation);
         return;
     }
+    budget->setReported();
+    unsigned kind = budget->isExpired() ? budget->expired_kind
+        : budget->used_up_kind.load(std::memory_order_relaxed);
+    if (!kind) {
+        kind = (budget->cpu_limit_ms > 0 && budget->limit_ms <= 0) ? QSB_LIMIT_CPU_TIME : QSB_LIMIT_WALL_TIME;
+    }
+    const QoreException* prev_tail = qore_es_private::getTail(xsink);
     ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
-    if (budget->expired_kind == QSB_LIMIT_CPU_TIME) {
+    if (kind == QSB_LIMIT_CPU_TIME) {
         arg->setKeyValue("cpu_time_limit", budget->cpu_limit_ms, xsink);
         xsink->raiseExceptionArg("SANDBOX-TIMEOUT", arg.release(), new QoreStringNodeMaker("%s: the sandbox CPU "
             "time limit of " QLLD " ms was exceeded", operation, budget->cpu_limit_ms));
-        return;
+    } else {
+        assert(kind == QSB_LIMIT_WALL_TIME);
+        arg->setKeyValue("wall_time_limit", budget->limit_ms, xsink);
+        xsink->raiseExceptionArg("SANDBOX-TIMEOUT", arg.release(), new QoreStringNodeMaker("%s: the sandbox wall time "
+            "limit of " QLLD " ms was exceeded", operation, budget->limit_ms));
     }
-    assert(budget->expired_kind == QSB_LIMIT_WALL_TIME);
-    arg->setKeyValue("wall_time_limit", budget->limit_ms, xsink);
-    xsink->raiseExceptionArg("SANDBOX-TIMEOUT", arg.release(), new QoreStringNodeMaker("%s: the sandbox wall time "
-        "limit of " QLLD " ms was exceeded", operation, budget->limit_ms));
+    qore_es_private::markSandboxTimeoutException(xsink, budget->getId(), prev_tail);
 }
 
 void QoreSandboxBudgetStack::raiseLost(ExceptionSink* xsink, const char* operation) const {

@@ -6135,6 +6135,32 @@ try {
     A deletion takes as long as the destructors that it runs, up to the time limits that are set (see also
     @ref thread_release_passes).
 
+    Outside the deletion of a %Program and outside a running call of its sandbox, releasing an object that a sandbox
+    governs also shares one budget of each limit of its sandbox across the destructors run while releasing that
+    object's members (including objects created during those destructors and any deferred deletions they trigger).
+    The wall time counts from the first governed destructor that starts a budget in that release (host member
+    destructors released before any governed destructor do not count toward it, while host member destructors run
+    after it do), and CPU time counts only while governed code runs.  Inside an already-running call of the sandbox,
+    no separate release scope is started and the call's own budget applies.  For a restricted sandbox (default,
+    without @ref Qore::SandboxManager::setUncontrolledApiPolicy() "setUncontrolledApiPolicy(True)"), once that budget
+    expires, \c SANDBOX-TIMEOUT is reported once and remaining destructors of classes governed by that sandbox in the
+    same release are skipped, while destructors of host classes, native builtin cleanup, member release, and
+    destructors governed by other sandboxes continue normally.  For an uncontrolled sandbox
+    (\c setUncontrolledApiPolicy(True)), destructors of objects that already existed are never skipped, so the time
+    spent after expiry grows with the number of existing objects (bounded by the sandbox's memory limit); straight-line
+    cleanup code runs, while loops or waits can still be cut short once the budget is over.  To allow ordinary cleanup
+    (such as constructing a guard class of the sandbox's own or running cleanup callbacks through a host helper) after
+    the first budget expires, one further budget with the same limit is granted once per outermost call, release, or
+    Program deletion.  This second budget is not restricted to cleanup: sandboxed code that catches \c SANDBOX-TIMEOUT
+    and calls a host function that calls back into the sandbox can also use it, so the total time remains bounded by
+    two limits.  Once that second budget expires as well (or if it cannot be allocated), creating any new object whose
+    class hierarchy has a destructor and at least one class governed by that sandbox (via construction, \c copy(), or
+    deserialization), starting new threads from code governed by that sandbox, and host-to-sandbox calls all fail with
+    \c SANDBOX-TIMEOUT.  Host classes starting threads for their own work continue normally.  \c SANDBOX-TIMEOUT is
+    reported once per expired budget.  Host objects do not start
+    such a scope, and ordinary calls made from host destructors into a sandbox (including host objects held as members
+    of a governed object) and independent sandbox objects held by a host object or container each keep their own limits.
+
     @subsection sandbox_cpu_limit CPU Time Limit
 
     @ref Qore::SandboxManager::setCPUTimeLimit() "SandboxManager::setCPUTimeLimit()" limits the CPU time of each

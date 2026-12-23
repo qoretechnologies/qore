@@ -1265,7 +1265,8 @@ int SandboxManager::getCPUTimeLimit() {
     governed by the sandbox created and that are still alive, wherever they are now: data passed out of the sandbox
     stays charged to it until it is freed.  Memory allocated inside third-party libraries or by the interpreter itself
     is not counted.  With nested sandboxes, the memory is also charged to every enclosing sandbox call with a memory
-    limit.
+    limit; if a memory limit is set while a call into the sandbox is already running without one, nested entries into
+    the sandbox start enforcing it.
 
     When the memory in use exceeds the limit, the thread that exceeded it raises \c SANDBOX-MEMORY-LIMIT at its next
     cancellation point, and again at every cancellation point until the memory in use is below the limit, so code

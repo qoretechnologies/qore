@@ -3588,6 +3588,8 @@ public:
         doDeleteIntern(xsink, true);
     }
 
+    DLLLOCAL void activateReleaseBudget(QoreObjectReleaseBudgetGuard& guard) const override;
+
     DLLLOCAL void fastDeref();
 
     //! starts a call of the method @a mname of the class @a cls on the object
