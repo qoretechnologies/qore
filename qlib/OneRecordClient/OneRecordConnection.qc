@@ -51,7 +51,7 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
             "desc": "A connection to an IATA ONE Record server for air cargo data sharing via "
                 "REST/JSON-LD",
             "cls": Class::forName("OneRecordClient::OneRecordConnection"),
-            "options": HttpConnection::ConnectionScheme.options,
+            "options": HttpConnection::ConnectionScheme.options - HttpConnection::HttpClientIoUnsupportedOptionNames,
             "schemes": {
                 "onerecords": True,
                 "onerecord": True,
@@ -119,11 +119,20 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
         hash<auto> client_opts = real_opts - "url";
         client_opts.url = http_url;
 
-        # the TLS client and proxy options of the connection (qore#9130, qore#9722)
+        # the TLS client, proxy, and HTTP options of the connection (qore#9130, qore#9722, qore#9749)
         hash<OneRecordClientOptions> opts = cast<hash<OneRecordClientOptions>>({
             "connect_timeout": client_opts.connect_timeout,
             "timeout": client_opts.timeout,
             "proxy": client_opts.proxy,
+            "headers": client_opts.headers,
+            "max_response_body_size": client_opts.max_response_body_size,
+            "sensitive_headers": client_opts.sensitive_headers,
+            "max_redirects": client_opts.max_redirects,
+            "redirect_passthru": client_opts.redirect_passthru,
+            "assume_encoding": client_opts.assume_encoding,
+            "http_version": client_opts.http_version,
+            "username": client_opts.username,
+            "password": client_opts.password,
         } + HttpClientIo::http_client_tls_client_options(client_opts));
         OneRecordClient client(http_url, opts);
 

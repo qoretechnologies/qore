@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.3";
+    version = "1.4";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -194,6 +194,12 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_4 McpClient v1.4
+    - forwarded \c max_response_body_size, \c max_redirects, \c redirect_passthru, \c assume_encoding,
+      \c http_version, and \c username/\c password in @ref McpClient::McpClient "McpClient" and removed unsupported
+      HTTP options from @ref McpClient::McpConnection "McpConnection"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
 
     @subsection McpClient_1_3 McpClient v1.3
     - fixed a bug where the \c proxy option on @ref McpClient::McpClient "McpClient" and

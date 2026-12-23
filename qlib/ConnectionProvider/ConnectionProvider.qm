@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.15";
+    version = "3.16";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -415,6 +415,13 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_16 ConnectionProvider 3.16
+    - added @ref ConnectionProvider::HttpConnection::HttpClientIoConnectionOptions "HttpConnection::HttpClientIoConnectionOptions"
+      excluding HTTP options unsupported by \c HttpClientIo (\c encode_chars, \c error_passthru, \c pre_encoded_urls,
+      and \c negotiate_*), and removed HTTP-only options from @ref ConnectionProvider::FtpConnection "FtpConnection"
+      (previously accepted HTTP-only options on stored FTP connections now log a warning instead of failing;
+      <a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
 
     @section connectionprovider_3_15 ConnectionProvider 3.15
     - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached, so that

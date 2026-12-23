@@ -49,7 +49,7 @@ public class A2aConnection inherits ConnectionProvider::HttpBasedConnection {
             "short_desc": "A connection to an A2A (Agent-to-Agent) agent",
             "desc": "A connection to an A2A agent for agent-to-agent collaboration via JSON-RPC 2.0",
             "cls": Class::forName("A2aClient::A2aConnection"),
-            "options": HttpConnection::ConnectionScheme.options,
+            "options": HttpConnection::ConnectionScheme.options - HttpConnection::HttpClientIoUnsupportedOptionNames,
             "schemes": {
                 "a2as": True,
                 "a2a": True,

@@ -149,6 +149,19 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             "negotiate_delegation_mode",
         );
 
+        #! HTTPConnection option names not supported by HttpClientIo-backed protocol clients (qore#9749)
+        /** @since ConnectionProvider 3.16 */
+        const list<string> HttpClientIoUnsupportedOptionNames = NegotiateOptionNames + (
+            "encode_chars",
+            "error_passthru",
+            "pre_encoded_urls",
+        );
+
+        #! HTTPConnection options supported by HttpClientIo-backed protocol connections (qore#9749)
+        /** @since ConnectionProvider 3.16 */
+        const hash<string, hash<ConnectionOptionInfo>> HttpClientIoConnectionOptions =
+            ConnectionScheme.options - HttpClientIoUnsupportedOptionNames;
+
         #! The names of the options that give the CA certificates and the trust store that verify the server
         /** Connection types that reuse the options of this one with a client that does not take them leave them
             out (qore#9124)

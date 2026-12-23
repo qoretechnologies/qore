@@ -33,7 +33,7 @@
 %modern
 
 module JsonRpcClientIo {
-    version = "1.1";
+    version = "1.2";
     desc = "Pure-Qore JSON-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,12 @@ client.close();
     @endcode
 
     @section jsonrpcclientio_relnotes Release History
+
+    @subsection jsonrpcclientio_v1_2 JsonRpcClientIo v1.2
+    - forwarded \c max_response_body_size, \c sensitive_headers, \c max_redirects, \c redirect_passthru,
+      \c assume_encoding, \c http_version, and \c username/\c password in @ref JsonRpcClientIo::JsonRpcClientIo
+      "JsonRpcClientIo" and removed unsupported HTTP options from @ref JsonRpcClientIo::JsonRpcIoConnection
+      "JsonRpcIoConnection" (<a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
 
     @subsection jsonrpcclientio_v1_1 JsonRpcClientIo v1.1
     - fixed a bug where the \c proxy option on @ref JsonRpcClientIo::JsonRpcClientIo "JsonRpcClientIo" and

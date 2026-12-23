@@ -37,7 +37,7 @@
 %modern
 
 module A2aClient {
-    version = "1.2";
+    version = "1.3";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,12 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_3 A2aClient v1.3
+    - forwarded \c max_response_body_size, \c sensitive_headers, \c max_redirects, \c redirect_passthru,
+      \c assume_encoding, \c http_version, and \c username/\c password in @ref A2aClient::A2aClient "A2aClient" and
+      removed unsupported HTTP options from @ref A2aClient::A2aConnection "A2aConnection"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9749">issue 9749</a>)
 
     @subsection A2aClient_1_2 A2aClient v1.2
     - fixed a bug where the \c proxy option on @ref A2aClient::A2aClient "A2aClient" and

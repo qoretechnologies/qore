@@ -349,6 +349,8 @@ public class McpClient {
             manager that the client creates, also the managers that close() creates again (qore#9124)
         */
         hash<auto> tls_mgr_opts = {};
+        #! HTTP-level connection manager options forwarded from opts (qore#9749)
+        hash<auto> http_mgr_opts = {};
         #! Proxy URL forwarded to every connection manager of the client (qore#9722)
         *string proxy_url;
     }
@@ -653,6 +655,13 @@ public class McpClient {
         }
         if (opts.headers.typeCode() == NT_HASH) {
             default_headers += opts.headers;
+        }
+        http_mgr_opts = HttpClientIo::http_client_http_manager_options(opts);
+        if (!exists http_protocol && http_mgr_opts.protocol) {
+            http_protocol = http_mgr_opts.protocol;
+        }
+        if (*string auth = HttpClientIo::http_client_basic_auth_header(opts, default_headers, self.url)) {
+            default_headers."Authorization" = auth;
         }
         if (exists opts.sensitive_headers) {
             # an invalid name is rejected here, not only when the connection manager is created on connecting
@@ -3114,6 +3123,8 @@ public class McpClient {
             };
         # the caller's TLS client options, for every manager of the client (qore#9124)
         mgr_opts += tls_mgr_opts;
+        # HTTP-level connection manager options (qore#9749); preserve McpSessionHeader in sensitive_headers
+        mgr_opts += http_mgr_opts - ("sensitive_headers", "protocol");
         if (proxy_url.val()) {
             mgr_opts.proxy_url = proxy_url;
         }

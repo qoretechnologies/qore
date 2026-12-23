@@ -1,0 +1,565 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP servers verifying connection option effects across HttpClientIo-backed clients
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires ConnectionProvider
+%requires HttpClientIo
+%requires SmtpClient
+%requires A2aClient
+%requires McpClient
+%requires JsonRpcClientIo
+%requires YamlRpcClientIo
+%requires OneRecordClient
+%requires AgUi
+
+%exec-class ConnectionHttpOptionsTest
+
+class CapturingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            push messages, string(params);
+        }
+    }
+}
+
+class OriginHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex lck();
+        list<hash<auto>> seen = ();
+        string mode = "ok";
+        *string redirect_target;
+    }
+
+    reset(string new_mode, *string target) {
+        AutoLock al(lck);
+        seen = ();
+        mode = new_mode;
+        redirect_target = target;
+    }
+
+    list<hash<auto>> getSeen() {
+        AutoLock al(lck);
+        return seen;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string cur_mode;
+        *string cur_target;
+        {
+            AutoLock al(lck);
+            push seen, {
+                "method": hdr.method,
+                "path": hdr.path,
+                "hdr": hdr,
+            };
+            cur_mode = mode;
+            cur_target = redirect_target;
+        }
+        if (cur_mode == "redirect") {
+            return <HttpResponseInfo>{
+                "code": 307,
+                "hdr": {
+                    "Location": cur_target,
+                },
+                "body": "",
+            };
+        }
+        if (cur_mode == "large") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {
+                    "Content-Type": "application/json",
+                },
+                "body": "{\"result\":\"" + strmul("A", 512) + "\"}",
+            };
+        }
+        if (cur_mode == "sse") {
+            string sse = "data: {\"type\":\"RUN_STARTED\",\"threadId\":\"t1\",\"runId\":\"r1\"}\n\n"
+                + "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"t1\",\"runId\":\"r1\"}\n\n";
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {
+                    "Content-Type": "text/event-stream",
+                },
+                "body": sse,
+            };
+        }
+        if (cur_mode == "yaml") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {
+                    "Content-Type": "application/x-yaml",
+                },
+                "body": "result: ok\n",
+            };
+        }
+        if (cur_mode == "onerecord") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {
+                    "Content-Type": "application/ld+json",
+                },
+                "body": "{\"@id\":\"http://127.0.0.1/\",\"@type\":\"api:ServerInformation\"}",
+            };
+        }
+        # default JSON-RPC / A2A / MCP response
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": "application/json",
+            },
+            "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-03-26\","
+                "\"capabilities\":{},\"serverInfo\":{\"name\":\"t\",\"version\":\"1\"},\"ok\":true}}",
+        };
+    }
+}
+
+class ConnectionHttpOptionsTest inherits QUnit::Test {
+    private {
+        const list<string> CommonHttpIoOptions = (
+            "assume_encoding",
+            "connect_timeout",
+            "disable_automatic_pings",
+            "headers",
+            "http_version",
+            "max_redirects",
+            "max_response_body_size",
+            "password",
+            "ping_body",
+            "ping_headers",
+            "ping_method",
+            "ping_path",
+            "proxy",
+            "redirect_passthru",
+            "sensitive_headers",
+            "ssl_ca_cert_data",
+            "ssl_ca_file",
+            "ssl_ca_path",
+            "ssl_cert_data",
+            "ssl_cert_path",
+            "ssl_key_data",
+            "ssl_key_path",
+            "ssl_key_password",
+            "ssl_pinned_cert",
+            "ssl_trust_store",
+            "ssl_verify_cert",
+            "timeout",
+            "username",
+        );
+
+        const list<string> UnsupportedHttpIoOptions = (
+            "encode_chars",
+            "error_passthru",
+            "negotiate_auth",
+            "negotiate_credential_cache",
+            "negotiate_delegation_mode",
+            "negotiate_keytab",
+            "negotiate_preemptive",
+            "negotiate_service_principal",
+            "pre_encoded_urls",
+        );
+    }
+
+    constructor() : Test("ConnectionHttpOptionsTest", "1.0", \ARGV) {
+        addTestCase("declared options match effective options", \declaredOptionsMatchEffectiveTest());
+        addTestCase("HTTP options have effect on all 6 HttpClientIo-backed connections", \httpOptionsEffectTest());
+        addTestCase("FTP and SMTP drop HTTP-only options with stored-connection warning", \ftpAndSmtpOptionsTest());
+        addTestCase("negative option validation", \negativeOptionValidationTest());
+        set_return_value(main());
+    }
+
+    private declaredOptionsMatchEffectiveTest() {
+        # Every HttpConnection option must be either in CommonHttpIoOptions or in UnsupportedHttpIoOptions
+        list<string> all_http = sort(keys HttpConnection::ConnectionScheme.options);
+        list<string> partitioned = sort(CommonHttpIoOptions + UnsupportedHttpIoOptions);
+        assertEq(all_http, partitioned, "every HttpConnection option is classified for HttpClientIo-backed connections");
+
+        hash<string, hash<auto>> schemes = {
+            "a2a": {
+                "scheme": A2aClient::A2aConnection::ConnectionScheme,
+                "expected": sort(CommonHttpIoOptions),
+            },
+            "mcp": {
+                "scheme": McpClient::McpConnection::ConnectionScheme,
+                "expected": sort(CommonHttpIoOptions + ("client_name", "client_version")),
+            },
+            "jsonrpcio": {
+                "scheme": JsonRpcClientIo::JsonRpcIoConnection::ConnectionScheme,
+                "expected": sort(CommonHttpIoOptions + ("version",)),
+            },
+            "yamlrpcio": {
+                "scheme": YamlRpcClientIo::YamlRpcIoConnection::ConnectionScheme,
+                "expected": sort(CommonHttpIoOptions),
+            },
+            "onerecord": {
+                "scheme": OneRecordClient::OneRecordConnection::ConnectionScheme,
+                "expected": sort(CommonHttpIoOptions),
+            },
+            "agui": {
+                "scheme": AgUi::AgUiConnection::ConnectionScheme,
+                "expected": sort((select CommonHttpIoOptions,
+                    !inlist($1, ("assume_encoding", "max_redirects", "max_response_body_size", "redirect_passthru")))),
+            },
+            "ftp": {
+                "scheme": ConnectionProvider::FtpConnection::ConnectionScheme,
+                "expected": sort(("disable_automatic_pings", "password", "ssl_verify_cert", "username")),
+            },
+            "smtp": {
+                "scheme": SmtpClient::SmtpConnection::ConnectionScheme,
+                "expected": sort(("auth_mechanism", "disable_automatic_pings", "password", "security",
+                    "ssl_ca_cert_data", "ssl_ca_file", "ssl_verify_cert", "token", "username")),
+            },
+        };
+
+        foreach hash<auto> i in (schemes.pairIterator()) {
+            list<string> declared = sort(keys i.value.scheme.options);
+            assertEq(i.value.expected, declared, sprintf("%s declared options match effective options", i.key));
+        }
+
+        # Every unsupported HTTP option must raise CONNECTION-OPTION-ERROR on all 6 HttpClientIo-backed types
+        foreach string bad_opt in (("error_passthru", "encode_chars", "pre_encoded_urls", "negotiate_auth")) {
+            auto val = bad_opt == "encode_chars" ? "x" : True;
+            assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                new A2aClient::A2aConnection("a2a", "desc", "a2a://127.0.0.1:8080/", {}, {bad_opt: val});
+            });
+            assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                new McpClient::McpConnection("mcp", "desc", "mcp://127.0.0.1:8080/", {}, {bad_opt: val});
+            });
+            assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                new JsonRpcClientIo::JsonRpcIoConnection("jrpc", "desc", "jsonrpcio://127.0.0.1:8080/JSON", {},
+                    {bad_opt: val});
+            });
+            assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                new YamlRpcClientIo::YamlRpcIoConnection("yrpc", "desc", "yamlrpcio://127.0.0.1:8080/YAML", {},
+                    {bad_opt: val});
+            });
+            assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                new OneRecordClient::OneRecordConnection("1r", "desc", "onerecord://127.0.0.1:8080/", {},
+                    {bad_opt: val});
+            });
+            assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                new AgUi::AgUiConnection("agui", "desc", "agui://127.0.0.1:8080/agent", {}, {bad_opt: val});
+            });
+        }
+    }
+
+    private AbstractConnection makeConn(string kind, int port, hash<auto> opts) {
+        switch (kind) {
+            case "a2a":
+                return new A2aClient::A2aConnection("a2a", "desc", sprintf("a2a://127.0.0.1:%d/", port), {}, opts);
+            case "mcp":
+                return new McpClient::McpConnection("mcp", "desc", sprintf("mcp://127.0.0.1:%d/", port), {}, opts);
+            case "jsonrpcio":
+                return new JsonRpcClientIo::JsonRpcIoConnection("jrpc", "desc",
+                    sprintf("jsonrpcio://127.0.0.1:%d/JSON", port), {}, opts);
+            case "yamlrpcio":
+                return new YamlRpcClientIo::YamlRpcIoConnection("yrpc", "desc",
+                    sprintf("yamlrpcio://127.0.0.1:%d/YAML", port), {}, opts);
+            case "onerecord":
+                return new OneRecordClient::OneRecordConnection("1r", "desc",
+                    sprintf("onerecord://127.0.0.1:%d/", port), {}, opts);
+            case "agui":
+                return new AgUi::AgUiConnection("agui", "desc", sprintf("agui://127.0.0.1:%d/agent", port), {}, opts);
+        }
+        throw "TEST-ERROR", sprintf("unknown kind %y", kind);
+    }
+
+    private string okModeFor(string kind) {
+        switch (kind) {
+            case "yamlrpcio": return "yaml";
+            case "onerecord": return "onerecord";
+            case "agui": return "sse";
+        }
+        return "ok";
+    }
+
+    private doRequest(string kind, auto client) {
+        switch (kind) {
+            case "a2a":
+                client.getAgentCard();
+                return;
+            case "mcp":
+                client.initialize(<McpClient::McpClientInfo>{"name": "t", "version": "1"});
+                return;
+            case "jsonrpcio":
+                client.call("test.ping");
+                return;
+            case "yamlrpcio":
+                client.call("test.ping");
+                return;
+            case "onerecord":
+                client.getServerInfo();
+                return;
+            case "agui":
+                client.run(<AgUi::AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"});
+                return;
+        }
+        throw "TEST-ERROR", sprintf("unknown kind %y", kind);
+    }
+
+    private httpOptionsEffectTest() {
+        HttpServer srv_a(<HttpServerOptionInfo>{"logger": new Logger("http-a", LoggerLevel::getLevelError())});
+        on_exit srv_a.stop();
+        OriginHandler h_a();
+        srv_a.setDefaultHandler("origin-a", h_a);
+        int port_a = srv_a.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        HttpServer srv_b(<HttpServerOptionInfo>{"logger": new Logger("http-b", LoggerLevel::getLevelError())});
+        on_exit srv_b.stop();
+        OriginHandler h_b();
+        srv_b.setDefaultHandler("origin-b", h_b);
+        int port_b = srv_b.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        string expected_basic = "Basic " + make_base64_string("alice:s3cr3t");
+
+        foreach string kind in (("a2a", "mcp", "jsonrpcio", "yamlrpcio", "onerecord", "agui")) {
+            string ok_mode = okModeFor(kind);
+
+            # 1. username/password -> Basic auth + headers + http_version + connect_timeout + timeout
+            h_a.reset(ok_mode);
+            hash<auto> c1_opts = {
+                "username": "alice",
+                "password": "s3cr3t",
+                "headers": {"X-Trace-Id": "trace-1"},
+                "http_version": "1.1",
+                "connect_timeout": 5000,
+                "timeout": 5000,
+            };
+            if (kind != "agui") {
+                c1_opts.assume_encoding = "UTF-8";
+            }
+            AbstractConnection c1 = makeConn(kind, port_a, c1_opts);
+            auto cl1 = c1.get(False);
+            on_exit if (kind != "agui") { cl1.close(); }
+            doRequest(kind, cl1);
+            list<hash<auto>> seen_a = h_a.getSeen();
+            assertTrue(seen_a.size() >= 1, sprintf("%s: origin A saw request", kind));
+            assertEq(expected_basic, seen_a[0].hdr.authorization, sprintf("%s: Basic auth header sent", kind));
+            assertEq("trace-1", seen_a[0].hdr."x-trace-id", sprintf("%s: custom header sent", kind));
+
+            # 2. Explicit Authorization header is NOT overwritten by username/password
+            h_a.reset(ok_mode);
+            AbstractConnection c2 = makeConn(kind, port_a, {
+                "username": "alice",
+                "password": "s3cr3t",
+                "headers": {"Authorization": "Bearer explicit-tok"},
+            });
+            auto cl2 = c2.get(False);
+            on_exit if (kind != "agui") { cl2.close(); }
+            doRequest(kind, cl2);
+            seen_a = h_a.getSeen();
+            assertEq("Bearer explicit-tok", seen_a[0].hdr.authorization,
+                sprintf("%s: explicit Authorization preserved", kind));
+
+            if (kind == "agui") {
+                # AG-UI uses streaming SSE (no redirect following / whole-body buffering); verify sensitive_headers
+                # redaction in connection info and refusal of undeclared whole-body/redirect options
+                AbstractConnection c_sh = makeConn(kind, port_a, {
+                    "headers": {"X-Tenant-Marker": "agui-secret-val", "X-Trace-Id": "keep-me"},
+                    "sensitive_headers": ("X-Tenant-Marker",),
+                });
+                hash<auto> info = c_sh.getInfo();
+                assertEq("<redacted>", info.opts.headers."X-Tenant-Marker", "agui: sensitive_headers redacted in getInfo");
+                assertEq("keep-me", info.opts.headers."X-Trace-Id", "agui: non-sensitive header kept in getInfo");
+                foreach string omitted in (("max_redirects", "redirect_passthru", "max_response_body_size",
+                        "assume_encoding")) {
+                    assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                        makeConn(kind, port_a, {omitted: omitted == "assume_encoding" ? "UTF-8"
+                            : (omitted == "redirect_passthru" ? True : 1)});
+                    });
+                }
+                continue;
+            }
+
+            # 3. sensitive_headers + Basic auth stripped on cross-origin redirect (origin A -> origin B)
+            string target_b = sprintf("http://127.0.0.1:%d/redirected", port_b);
+            h_a.reset("redirect", target_b);
+            h_b.reset(ok_mode);
+            AbstractConnection c3 = makeConn(kind, port_a, {
+                "username": "alice",
+                "password": "s3cr3t",
+                "headers": {
+                    "X-Tenant-Marker": "do-not-forward",
+                    "X-Trace-Id": "keep-me",
+                },
+                "sensitive_headers": ("X-Tenant-Marker",),
+            });
+            auto cl3 = c3.get(False);
+            on_exit cl3.close();
+            doRequest(kind, cl3);
+            seen_a = h_a.getSeen();
+            list<hash<auto>> seen_b = h_b.getSeen();
+            assertTrue(seen_a.size() >= 1 && seen_b.size() >= 1, sprintf("%s: cross-origin redirect followed", kind));
+            assertEq("do-not-forward", seen_a[0].hdr."x-tenant-marker",
+                sprintf("%s: sensitive header sent to origin A", kind));
+            assertFalse(seen_b[0].hdr.hasKey("x-tenant-marker"),
+                sprintf("%s: sensitive header stripped on cross-origin redirect", kind));
+            assertFalse(seen_b[0].hdr.hasKey("authorization"),
+                sprintf("%s: Authorization stripped on cross-origin redirect", kind));
+            assertEq("keep-me", seen_b[0].hdr."x-trace-id",
+                sprintf("%s: non-sensitive header kept across redirect", kind));
+
+            # 4. max_redirects: 0 refuses redirect
+            h_a.reset("redirect", target_b);
+            h_b.reset(ok_mode);
+            AbstractConnection c4 = makeConn(kind, port_a, {"max_redirects": 0});
+            auto cl4 = c4.get(False);
+            on_exit cl4.close();
+            bool got_redir_err = False;
+            try {
+                doRequest(kind, cl4);
+            } catch (hash<ExceptionInfo> ex) {
+                got_redir_err = ex.err == "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED"
+                    || ex.desc.contains("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED");
+                assertTrue(got_redir_err, sprintf("%s: expected redirect limit error, got %s: %s",
+                    kind, ex.err, ex.desc));
+            }
+            assertTrue(got_redir_err, sprintf("%s: max_redirects=0 raised redirect limit error", kind));
+            assertEq(0, h_b.getSeen().size(), sprintf("%s: origin B not reached when max_redirects=0", kind));
+
+            # 5. redirect_passthru: True does not follow redirect to origin B
+            h_a.reset("redirect", target_b);
+            h_b.reset(ok_mode);
+            AbstractConnection c5 = makeConn(kind, port_a, {"redirect_passthru": True});
+            auto cl5 = c5.get(False);
+            on_exit cl5.close();
+            try {
+                doRequest(kind, cl5);
+            } catch () {
+                # protocol clients reject non-200 307 response, which is expected
+            }
+            assertEq(0, h_b.getSeen().size(), sprintf("%s: redirect_passthru=True does not follow to origin B", kind));
+
+            # 6. max_response_body_size enforced on whole-body clients (agui streams SSE)
+            if (kind != "agui") {
+                h_a.reset("large");
+                AbstractConnection c6 = makeConn(kind, port_a, {"max_response_body_size": 32});
+                auto cl6 = c6.get(False);
+                on_exit cl6.close();
+                bool got_size_err = False;
+                try {
+                    doRequest(kind, cl6);
+                } catch (hash<ExceptionInfo> ex) {
+                    got_size_err = ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE"
+                        || ex.desc.contains("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE");
+                    assertTrue(got_size_err, sprintf("%s: expected body size error, got %s: %s",
+                        kind, ex.err, ex.desc));
+                }
+                assertTrue(got_size_err, sprintf("%s: max_response_body_size enforced", kind));
+            }
+        }
+    }
+
+    private ftpAndSmtpOptionsTest() {
+        # Stored FTP connection with previously accepted HTTP-only options still opens with a warning
+        CapturingAppender ftp_app();
+        Logger ftp_logger("ftp-test", LoggerLevel::getLevelWarn());
+        ftp_logger.addAppender(ftp_app);
+        FtpConnection ftp({
+            "name": "stored-ftp",
+            "desc": "stored ftp connection",
+            "url": "ftp://127.0.0.1:21/",
+            "logger": ftp_logger,
+            "opts": {
+                "username": "u",
+                "password": "p",
+                "ssl_verify_cert": True,
+                "proxy": "http://secret-proxy-val:8080",
+                "headers": {"X-Api-Key": "secret-hdr-val"},
+                "max_redirects": 3,
+                "sensitive_headers": ("X-Api-Key",),
+            },
+        });
+        assertEq("ftp", ftp.getType());
+        assertTrue(ftp_app.messages.size() >= 1, "FTP logged warning for deprecated HTTP options");
+        string ftp_warn = ftp_app.messages.join("\n");
+        assertTrue(ftp_warn.contains("proxy") && ftp_warn.contains("headers") && ftp_warn.contains("max_redirects"),
+            "FTP warning names ignored options");
+        assertFalse(ftp_warn.contains("secret-proxy-val") || ftp_warn.contains("secret-hdr-val"),
+            "FTP warning never logs option values");
+
+        # Truly unknown options and previously refused options still fail on FTP
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new FtpConnection("bad-ftp", "desc", "ftp://127.0.0.1:21/", {}, {"totally_unknown_opt": 1});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new FtpConnection("bad-ftp-ca", "desc", "ftp://127.0.0.1:21/", {}, {"ssl_ca_file": "/nonexistent"});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new FtpConnection("bad-ftp-neg", "desc", "ftp://127.0.0.1:21/", {}, {"negotiate_auth": True});
+        });
+
+        # Stored SMTP connection with previously accepted HTTP-only options still opens with a warning
+        CapturingAppender smtp_app();
+        Logger smtp_logger("smtp-test", LoggerLevel::getLevelWarn());
+        smtp_logger.addAppender(smtp_app);
+        SmtpConnection smtp({
+            "name": "stored-smtp",
+            "desc": "stored smtp connection",
+            "url": "smtp://127.0.0.1:25/",
+            "logger": smtp_logger,
+            "opts": {
+                "username": "u",
+                "password": "p",
+                "ssl_verify_cert": True,
+                "proxy": "http://secret-smtp-proxy:8080",
+                "headers": {"X-Secret": "secret-smtp-hdr"},
+                "negotiate_auth": True,
+                "max_response_body_size": 1024,
+            },
+        });
+        assertEq("smtp", smtp.getType());
+        assertTrue(smtp_app.messages.size() >= 1, "SMTP logged warning for deprecated HTTP options");
+        string smtp_warn = smtp_app.messages.join("\n");
+        assertTrue(smtp_warn.contains("proxy") && smtp_warn.contains("headers") && smtp_warn.contains("negotiate_auth"),
+            "SMTP warning names ignored options");
+        assertFalse(smtp_warn.contains("secret-smtp-proxy") || smtp_warn.contains("secret-smtp-hdr"),
+            "SMTP warning never logs option values");
+
+        # Truly unknown options and previously refused trust options still fail on SMTP
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new SmtpConnection("bad-smtp", "desc", "smtp://127.0.0.1:25/", {}, {"totally_unknown_opt": 1});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", sub () {
+            new SmtpConnection("bad-smtp-capath", "desc", "smtp://127.0.0.1:25/", {}, {"ssl_ca_path": "/nonexistent"});
+        });
+    }
+
+    private negativeOptionValidationTest() {
+        assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            new A2aClient::A2aClient("http://127.0.0.1:8080/", {"max_response_body_size": -1});
+        });
+        assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            new A2aClient::A2aClient("http://127.0.0.1:8080/", {"max_redirects": -2});
+        });
+        assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            new A2aClient::A2aClient("http://127.0.0.1:8080/", {"http_version": "9.9"});
+        });
+        assertThrows("SENSITIVE-HEADER-ERROR", sub () {
+            new A2aClient::A2aClient("http://127.0.0.1:8080/", {"sensitive_headers": ("bad\r\nheader",)});
+        });
+        try {
+            new A2aClient::A2aClient("http://127.0.0.1:8080/", {"username": "u", "password": 12345});
+            fail("expected HTTPCLIENT-OPTION-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-OPTION-ERROR", ex.err);
+            assertFalse(ex.desc.contains("12345"), "password value never appears in error message");
+        }
+    }
+}
