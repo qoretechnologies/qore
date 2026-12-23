@@ -35,7 +35,7 @@
 %requires Util
 
 module WebSocketUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "user module providing common client and server support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -64,6 +64,10 @@ module WebSocketUtil {
     - @ref opcodes
 
     @section websocketutil_relnotes WebSocketUtil Module Release History
+
+    @subsection wsu_v17 v1.7
+    - made @ref ws_close_code_valid() public
+      (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
 
     @subsection wsu_v16 v1.6
     - added @ref ws_transform_failure(), which maps the exception of an incoming extension transform to the close
@@ -298,12 +302,18 @@ public namespace WebSocketUtil {
         return ws_encode_frame(msg, op, masked ?? False, fin, rsv_bits);
     }
 
-    #! Returns True if a received close frame may have the given status code (RFC 6455 section 7.4; qore#6755)
+    #! Returns True if a close frame may have the given status code (RFC 6455 section 7.4; qore#6755)
     /** The codes 1000 - 1003 and 1007 - 1014 of the IANA registry and 3000 - 4999 for libraries, frameworks and
         applications; not the reserved code 1004, the codes that must not be sent in a close frame (1005, 1006, 1015),
         the unused codes below 1000, or the codes 1016 - 2999 and above 4999, which are not defined
+
+        @param code the status code
+
+        @return @ref True if the code may be sent and received in a close frame
+
+        @since WebSocketUtil 1.7
     */
-    bool sub ws_close_code_valid(int code) {
+    public bool sub ws_close_code_valid(int code) {
         if (code >= 3000) {
             return code <= 4999;
         }

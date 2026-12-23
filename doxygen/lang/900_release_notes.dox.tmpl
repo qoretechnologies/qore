@@ -4769,13 +4769,17 @@
         once on the monotonic clock, so that a step of the system clock does not change it; new
         @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
         waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
+      - a server can tell a client why it closes the connection: variants of
+        @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()" and
+        @ref WebSocketHandler::WebSocketHandler::stopOne() "WebSocketHandler::stopOne()" take a close code and a
+        reason (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
       - see @ref websockethandler_v2_13, @ref websockethandler_v2_12, @ref websockethandler_v2_11,
         @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>)
-      - see @ref wsu_v16 for all changes
+      - see @ref wsu_v17 and @ref wsu_v16 for all changes
 
     - @ref webutilintro "WebUtil" module
       - @ref WebUtil::FileHandler "FileHandler" sends caching headers, answers conditional and range requests, and

@@ -153,6 +153,10 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     - the listener of a stream is removed when the stream ends
     - an HTTP/2 or HTTP/3 connection that the server closes while it is being set up, for example for its first message,
       waits for the client's close frame up to the close timeout, as at any other time
+    - @ref WebSocketHandler::WebSocketConnection::stop() "WebSocketConnection::stop()" and
+      @ref WebSocketHandler::WebSocketHandler::stopOne() "WebSocketHandler::stopOne()" take a close code and a reason
+      in new variants, so that a client knows why the server closed the connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
     - the settings of a connection (the maximum message size, the minimum send rate, the heartbeat, and the idle, send
       and close timeouts) are read with the methods of the handler, such as
       @ref WebSocketHandler::WebSocketHandler::getMaxMessageSize() "WebSocketHandler::getMaxMessageSize()", so that an
@@ -490,6 +494,9 @@ public class WebSocketConnection {
 
         # wait a maximum of 1/4 second for data
         const DefaultQueuePollingInterval = 250ms;
+
+        #! The maximum size of the reason of a close frame in bytes (RFC 6455 section 5.5: 125 bytes with the code)
+        const MaxCloseReasonSize = 123;
     }
 
     private {
@@ -532,6 +539,16 @@ public class WebSocketConnection {
             @since WebSocketHandler 2.8
         */
         bool force_stop = False;
+
+        #! The code of the close frame of @ref stop() or @ref forceStop(): the first call sets it
+        /** Set and read under @ref io_mutex.
+
+            @since WebSocketHandler 2.13
+        */
+        *int stop_code;
+
+        #! The reason of the close frame of @ref stop(), in UTF-8; set with @ref stop_code
+        string stop_reason = "";
 
         #! True once the transport has been closed without delivering the queued frames
         /** Set by @ref signalTransportClose() under @ref io_mutex.
@@ -1645,6 +1662,54 @@ stop();
         stopIntern(False);
     }
 
+    #! Closes the connection with a close code and a reason after delivering the messages already sent on it
+    /** Works as @ref stop(), which always sends the code 1001 (going away), but tells the client why the server closes
+        the connection, so that it can decide if it is useful to connect again.  On all transports, the client gets the
+        messages sent before this call, then the close frame with the code and the reason.
+
+        The first call of any stop method decides the code and the reason: a later call does not change them.
+
+        @par Example:
+        @code{.py}
+# an application code (4000 - 4999) that the client knows
+conn.stop(4001, "login expired");
+        @endcode
+
+        @param code the close code: 1000 - 1003 or 1007 - 1014 except the reserved code 1004, for example
+        @ref WebSocketUtil::WSCC_PolicyViolation "WSCC_PolicyViolation" (1008), or 3000 - 4999 for libraries,
+        frameworks and applications (RFC 6455 section 7.4); 1005, 1006 and 1015 are never sent in a close frame
+        @param reason the reason, at most 123 bytes in UTF-8 (RFC 6455 section 5.5); a reason in another encoding is
+        converted
+
+        @throw WEBSOCKET-CLOSE-ERROR the code may not be sent in a close frame, or the reason is too long or is not
+        valid in its encoding; the connection is not closed then
+        @throw ENCODING-CONVERSION-ERROR the reason cannot be converted to UTF-8; the connection is not closed then
+
+        @note a subclass that overrides @ref stop() to observe the closes of the connection must override this variant
+        too
+
+        @since %WebSocketHandler 2.13
+    */
+    stop(int code, *string reason) {
+        if (!ws_close_code_valid(code)) {
+            throw "WEBSOCKET-CLOSE-ERROR", sprintf("the code %d may not be sent in a WebSocket close frame; expecting "
+                "1000 - 1003, 1007 - 1014, or 3000 - 4999", code);
+        }
+        string utf8_reason = "";
+        if (reason.val()) {
+            if (!reason.isEncodingValid()) {
+                throw "WEBSOCKET-CLOSE-ERROR", sprintf("the reason of a WebSocket close frame is not valid %s",
+                    reason.encoding());
+            }
+            utf8_reason = convert_encoding(reason, "UTF-8");
+            if (utf8_reason.size() > MaxCloseReasonSize) {
+                throw "WEBSOCKET-CLOSE-ERROR", sprintf("the reason of a WebSocket close frame has %d bytes in UTF-8; "
+                    "the maximum is %d", utf8_reason.size(), MaxCloseReasonSize);
+            }
+        }
+        stopIntern(False, code, utf8_reason);
+    }
+
     #! Closes the connection immediately, discarding the messages not yet delivered to the client
     /** The handler uses this when its listener or the server stops, and to drop a client that does not read its
         messages; a connection still delivering its messages after @ref stop() is closed at once.
@@ -1667,10 +1732,21 @@ stop();
     }
 
     #! Stops the connection; delivers the messages already sent first unless \a force is @ref True
-    private stopIntern(bool force) {
-        if (force) {
+    /** @param force discard the messages not yet delivered
+        @param code the close code, unless an earlier call has set it
+        @param reason the close reason, in UTF-8; used with \a code
+    */
+    private stopIntern(bool force, int code = WSCC_GoingAway, string reason = "") {
+        {
             AutoLock al(io_mutex);
-            force_stop = True;
+            if (force) {
+                force_stop = True;
+            }
+            # the first call decides the code and the reason
+            if (!exists stop_code) {
+                stop_code = code;
+                stop_reason = reason;
+            }
         }
         stop_flag = True;
         # initiate the transport close (no-op if the async transport is not wired yet — the
@@ -1708,6 +1784,8 @@ stop();
     signalTransportClose() {
         bool force;
         bool queue_close;
+        int code;
+        string reason;
         {
             AutoLock al(io_mutex);
             if (!async_ws_poll_op && !stream_processor) {
@@ -1725,6 +1803,8 @@ stop();
             }
             queue_close = !transport_close_signaled;
             transport_close_signaled = True;
+            code = stop_code ?? WSCC_GoingAway;
+            reason = stop_reason;
         }
         # For async H1 WebSocket: initiate close handshake via poll op
         if (async_ws_poll_op) {
@@ -1734,7 +1814,7 @@ stop();
                 # thread already holding send_lock (a send that drops a slow client)
                 if (force) {
                     try {
-                        async_ws_poll_op.sendClose(WSCC_GoingAway);
+                        async_ws_poll_op.sendClose(code, reason);
                     } catch () {}
                 } else {
                     AutoLock al(send_lock);
@@ -1749,7 +1829,7 @@ stop();
                     flushBufferedFramesLocked();
                     close_frame_queued = True;
                     try {
-                        async_ws_poll_op.sendClose(WSCC_GoingAway);
+                        async_ws_poll_op.sendClose(code, reason);
                     } catch () {}
                 }
             }
@@ -1794,7 +1874,7 @@ stop();
                     return;
                 }
                 try {
-                    startStreamCloseLocked(WSCC_GoingAway, "");
+                    startStreamCloseLocked(code, reason);
                 } catch (hash<ExceptionInfo> ex) {
                     handler.logError("error closing WebSocket stream: %s", log_get_masked_exception_string(ex));
                     try {
@@ -5006,6 +5086,33 @@ handler.setCloseTimeout(2s);
         *WebSocketConnection wsc = getConnection(id);
         on_exit releaseEndedConnection(\wsc);
         wsc.stop();
+    }
+
+    #! Closes the given connection with a close code and a reason after delivering the messages already sent on it
+    /** @par Example:
+        @code{.py}
+handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
+        @endcode
+
+        @param id the connection ID
+        @param code the close code; see @ref WebSocketConnection::stop() for the codes accepted
+        @param reason the reason, at most 123 bytes in UTF-8
+
+        @throw WEBSOCKET-CONNECTION-ERROR the connection does not exist
+        @throw WEBSOCKET-CLOSE-ERROR the code may not be sent in a close frame, or the reason is too long or is not
+        valid in its encoding; the connection is not closed then
+
+        @since WebSocketHandler 2.13
+    */
+    stopOne(softstring id, int code, *string reason) {
+        rwl.readLock();
+        on_exit rwl.readUnlock();
+
+        if (!exists ch{id}) {
+            throw "WEBSOCKET-CONNECTION-ERROR", sprintf("connection %y does not exist (valid connections: %y)", id,
+                keys ch);
+        }
+        ch{id}.stop(code, reason);
     }
 
     #! Called when a specific listener is stopped; signals all connections to wake up blocked threads
