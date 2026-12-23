@@ -28,7 +28,7 @@
 
 %requires(reexport) QoreLlmUtils
 %requires json
-%requires ProducerClose
+%requires ProducerClose >= 1.1
 
 module QoreAgentStrategies {
     version = "1.0.0";
@@ -118,5 +118,7 @@ ParallelToolDispatcher dispatcher({
     @section qoreagentstrategiesrelnotes QoreAgentStrategies Module Release Notes
 
     @subsection qoreagentstrategies_1_0 QoreAgentStrategies Module Version 1.0
+    - a parallel call reports a tool worker discarded by the thread starter
+      (<a href="https://github.com/qoretechnologies/qore/issues/9807">issue 9807</a>)
     - initial release
 */

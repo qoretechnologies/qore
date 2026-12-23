@@ -166,6 +166,8 @@ class ProducerCloseTest inherits QUnit::Test {
         addTestCase("misuse is refused", \misuseTest());
         addTestCase("the host's registration and completion cannot be reached from outside the classes",
             \privateMembersTest());
+        addTestCase("a submission ends once on release or starter failure", \submissionTest());
+        addTestCase("a cancelled worker releases its submission", \cancelSubmissionTest());
         set_return_value(main());
     }
 
@@ -303,6 +305,78 @@ class ProducerCloseTest inherits QUnit::Test {
         assertEq(0, order.get());
         assertEq("completed 1", host.log.get());
         assertEq("signal", st.signals.get());
+    }
+
+    #! A pool keeps the submission until it drops it. A starter that throws can also have saved or run the code.
+    submissionTest() {
+        ProducerCloseControl ctl();
+        TestState st();
+        ProducerCloseRun run = openRun(ctl, st);
+        Queue held();
+        Queue events();
+        code<nothing()> body = sub () { events.push("body"); };
+        code<nothing(bool)> done = sub (bool ran) { events.push(ran ? "ended" : "dropped"); };
+
+        assertTrue(run.threadStarted());
+        assertEq(42, run.startCountedThread(int sub (code fn) {
+            held.push(fn);
+            return 42;
+        }, body, done));
+        assertEq(1, run.getInfo().threads);
+        assertEq(0, events.size());
+        held.get();
+        assertEq(0, run.getInfo().threads);
+        assertEq("dropped", events.get(1s));
+
+        foreach bool started in (False, True) {
+            assertTrue(run.threadStarted());
+            code starter = int sub (code fn) {
+                held.push(fn);
+                if (started) {
+                    fn();
+                }
+                throw "START-ERROR", "refused";
+            };
+            assertThrows("START-ERROR", "refused", \run.startCountedThread(), (starter, body, done));
+            assertEq(0, run.getInfo().threads);
+            code late = held.get();
+            late();
+            if (started) {
+                assertEq("body", events.get(1s));
+            }
+            assertEq(started ? "ended" : "dropped", events.get(1s));
+            assertEq(0, events.size(), "a late or duplicate invocation does nothing");
+        }
+        run.finish();
+        assertTrue(run.isClosed());
+    }
+
+    #! Cancellation can interrupt the invocation itself. Release the queued reference in either case.
+    cancelSubmissionTest() {
+        foreach bool execute in (True, False) {
+            ProducerCloseControl ctl();
+            TestState st();
+            ProducerCloseRun run = openRun(ctl, st);
+            Queue held();
+            Queue ended();
+            assertTrue(run.threadStarted());
+            run.startCountedThread(int sub (code fn) {
+                held.push(fn);
+                return 42;
+            }, sub () {}, sub (bool ran) { ended.push(ran); });
+            run.finish();
+            assertEq(1, run.getInfo().threads);
+            ProducerCloseTest::runCancelled(sub () {
+                *code fn;
+                defer_thread_cancel(sub () { fn = held.get(); });
+                if (execute) {
+                    fn();
+                }
+            });
+            assertTrue(run.waitClosed(2s));
+            assertEq(0, run.getInfo().threads);
+            assertEq(1, ended.size());
+        }
     }
 
     threadTest() {

@@ -227,8 +227,33 @@ class FtpPollerCloseTest inherits QUnit::Test {
         addTestCase("a poll in the caller's thread after a run delivers its files", \runOnceAfterRunTest());
         addTestCase("a poller data provider keeps the contract of the host in which it is created",
             \dataProviderTest());
+        addTestCase("a dropped thread ends its run and reports the error", \droppedThreadTest());
         set_return_value(main());
     }
+
+    droppedThreadTest() {
+        TestHost host();
+        code<int(code<nothing()>)> drop = int sub (code c) {
+            return -1;
+        };
+        TmpDir dir("DroppedPoller-");
+        ClosePoller fp = makePoller(host, dir, NOTHING, NOTHING, {"start_thread": drop});
+        fp.start();
+        assertThrows("THREAD-ERROR", "the polling thread did not run", \fp.stop());
+        fp.stop();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        fp.start();
+        assertThrows("THREAD-ERROR", "the polling thread did not run", \fp.waitStop());
+        assertEq("registered 2", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard));
+        fp.start();
+        delete fp;
+        assertEq("registered 3", host.log.get(HangGuard));
+        assertEq("completed 3", host.log.get(HangGuard));
+        assertEq(0, host.log.size());
+    }
+
 
     globalSetUp() {
         # PORT only supports IPv4

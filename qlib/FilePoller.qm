@@ -25,13 +25,13 @@
 %requires qore >= 2.0
 %modern
 
-%requires ProducerClose
+%requires ProducerClose >= 1.1
 %requires Logger >= 1.3
 
 module FilePoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.2";
+    version = "2.3";
     desc = "Filesystem polling solution";
     author = "Petr Vanek <petr@yarpen.cz>";
     url = "http://qore.org";
@@ -192,6 +192,10 @@ module FilePoller {
 
     @section file_poller_relnotes FilePoller Release Notes
 
+    @subsection file_poller_2_3 FilePoller v2.3
+    - stop() and waitStop() report a polling thread that the starter discarded without running
+      (<a href="https://github.com/qoretechnologies/qore/issues/9807">issue 9807</a>)
+
     @subsection file_poller_2_2 FilePoller v2.2
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
@@ -345,6 +349,7 @@ public hashdecl FilePollerFileEventInfo {
 class FilePollerRunState {
     public {
         bool run = False;
+        bool dropped = False;
     }
 }
 
@@ -606,7 +611,7 @@ public class FilePoller {
             stopNoWait();
             return;
         }
-        stop();
+        stopImpl(False);
     }
 
     #! Changes the polling path
@@ -829,6 +834,8 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         on_error {
             AutoLock al(sleep_m);
             state.run = False;
+            state.dropped = False;
+            sleep_cond.broadcast();
         }
 
         # the run is registered with the host before the thread is started; a host that is closing refuses it with
@@ -846,14 +853,6 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         }
 
         sc.add();
-        # a thread that is not started leaves the poller stopped, so that stop() does not wait for it, and its run
-        # completed
-        on_error {
-            sc.done();
-            run.threadNotStarted();
-            run.finish();
-        }
-
         # the thread holds the poller only by a weak reference between its polls, so that the poller's destructor
         # runs, and stops it, when the owner drops its last reference
         # the test hook is honored only with debugging enabled
@@ -862,9 +861,7 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
             end_hook = run_end_hook;
         }
         FilePollerThreadRef ref(self, state, sc, sleep_m, sleep_cond, run, end_hook);
-        return tid = (start_thread
-            ? call_function(start_thread, FilePoller::threadBody(ref))
-            : FilePoller::startThread(ref));
+        return tid = run.startCountedThread(start_thread, FilePoller::threadBody(ref), FilePoller::threadDone(ref));
     }
 
     #! for tests: returns @ref True if the module's code calls \c run_end_hook (it was parsed with debugging enabled)
@@ -886,6 +883,8 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         stopped had ended, is stopped too; that run completes as a run that ended by itself, not as one closed by
         the request (see @ref filepoller_close)
 
+        @throw THREAD-ERROR the starter released the polling code without running it and this is the first
+        wait for that failed run
         @throw THREAD-ERROR this exception is thrown if this method is called from the polling thread since it would
         result in a deadlock
 
@@ -894,6 +893,11 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         - waitStop()
     */
     stop() {
+        stopImpl(True);
+    }
+
+    #! Destruction waits too, without raising an unobserved error from the dropped submission
+    private stopImpl(bool report) {
         if (gettid() == tid && sc.getCount()) {
             throw "THREAD-ERROR", sprintf("cannot call %s::stop() from the event thread (%d)", self.className(), tid);
         }
@@ -914,6 +918,9 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         }
 
         sc.wait();
+        if (report) {
+            checkDropped();
+        }
     }
 
     #! stops the polling operation, returns immediately
@@ -965,6 +972,8 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
     #! Waits indefinitely for the polling operation to stop
     /** If polling was not in progress then this method returns immediately
 
+        @throw THREAD-ERROR the starter released the polling code without running it and this is the first
+        wait for that failed run
         @throw THREAD-ERROR this exception is thrown if this method is called from the event thread since it would
         result in a deadlock
 
@@ -973,9 +982,19 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         - stopNoWait()
     */
     waitStop() {
-        if (gettid() == tid)
+        if (gettid() == tid && sc.getCount())
             throw "THREAD-ERROR", sprintf("cannot call FilePoller::waitStop() from the event thread (%d)", tid);
         sc.wait();
+        checkDropped();
+    }
+
+    #! Report a dropped thread once, so a later stop or the destructor does not raise it again
+    private checkDropped() {
+        AutoLock al(sleep_m);
+        if (run_state.dropped) {
+            run_state.dropped = False;
+            throw "THREAD-ERROR", "the polling thread did not run";
+        }
     }
 
     #! starts the polling operation inline (not in a background thread)
@@ -1095,9 +1114,20 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         };
     }
 
-    #! starts the polling thread from a static method, so that the thread refers to no poller
-    private static int startThread(FilePollerThreadRef ref) {
-        return background FilePoller::pollThread(ref);
+    #! Ends the wait even if the starter released the thread's code without running it
+    private static code<nothing(bool)> threadDone(FilePollerThreadRef ref) {
+        return sub (bool ran) {
+            on_exit ref.run.finish();
+            {
+                AutoLock al(ref.sleep_m);
+                ref.state.run = False;
+                ref.state.dropped = !ran;
+            }
+            ref.sc.done();
+            if (ran && ref.end_hook) {
+                ref.end_hook();
+            }
+        };
     }
 
     #! the polling thread: takes a strong reference to the poller for each poll and sleeps without it
@@ -1108,21 +1138,6 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         destructor has run, so a subclass that cannot poll then stops the poller in its own destructor.
     */
     private static pollThread(FilePollerThreadRef ref) {
-        ref.run.threadRunning();
-        # the run completes after the thread has released the poller and the stop wait (qore#8815): the last on_exit
-        # runs first
-        on_exit {
-            ref.run.finish();
-            ref.run.threadEnded();
-        }
-        # for tests: in the window in which a new run can be started while this run has not ended
-        on_exit if (ref.end_hook) {
-            ref.end_hook();
-        }
-        on_exit ref.sc.done();
-        # a thread that ends with an exception leaves the poller stopped, so that it can be started again
-        on_error FilePoller::clearRun(ref);
-
         while (ref.state.run) {
             int interval;
             *code<nothing(int)> sleep_code;

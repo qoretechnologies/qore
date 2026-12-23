@@ -100,6 +100,7 @@ class PtdBatchResults {
             wait of a later batch (its thread still holds the run)
         */
         int pending = 0;
+        bool dropped = False;
         list<hash<auto>> results = ();
         #! set when the caller has taken the results
         bool collected = False;
@@ -185,6 +186,7 @@ public class ParallelToolDispatcher {
 
         @throw AGENT-TIMEOUT if the total time budget is exceeded before a batch is started
         @throw PARALLEL-DISPATCH-CLOSED the dispatcher was closed (close()) or the host asked it to close
+        @throw THREAD-ERROR the starter released the code of a tool worker without running it
         @throw LOCK-ERROR (with Qorus; any exception of the host's registration) the host is closing and refuses the
         dispatch
     */
@@ -238,18 +240,7 @@ public class ParallelToolDispatcher {
                 }
                 code<nothing()> worker = ParallelToolDispatcher::makeWorker(run, state, batch_results, i, batch[i],
                     tool_dispatch);
-                try {
-                    if (start_thread) {
-                        call_function(start_thread, worker);
-                    } else {
-                        background worker();
-                    }
-                } catch (hash<ExceptionInfo> ex) {
-                    run.threadNotStarted();
-                    AutoLock al(state.m);
-                    --batch_results.pending;
-                    rethrow;
-                }
+                run.startCountedThread(start_thread, worker, ParallelToolDispatcher::threadDone(state, batch_results));
             }
 
             # wait for the batch: up to the per-tool timeout, within the total time budget; the close request ends
@@ -270,6 +261,9 @@ public class ParallelToolDispatcher {
                 batch_results.collected = True;
                 if (state.closing) {
                     ParallelToolDispatcher::throwClosed();
+                }
+                if (batch_results.dropped) {
+                    throw "THREAD-ERROR", "a tool thread did not run";
                 }
             }
             # the tools that have not returned keep running; their results are given up
@@ -374,6 +368,18 @@ public class ParallelToolDispatcher {
         };
     }
 
+    #! Ends the wait for one worker, including a submission released without running it
+    private static code<nothing(bool)> threadDone(PtdRunState state, PtdBatchResults batch_results) {
+        return sub (bool ran) {
+            AutoLock al(state.m);
+            if (!ran) {
+                batch_results.dropped = True;
+            }
+            --batch_results.pending;
+            state.cond.broadcast();
+        };
+    }
+
     #! Returns the code of a tool's thread
     /** The thread is a thread of the run; the tool is a callback of the run, which is not called once the run is
         closing; the result is stored unless the caller has given it up
@@ -381,14 +387,6 @@ public class ParallelToolDispatcher {
     private static code<nothing()> makeWorker(ProducerClose::ProducerCloseRun run, PtdRunState state,
             PtdBatchResults batch_results, int idx, hash<auto> tc, code tool_dispatch) {
         return sub () {
-            # the thread's end is recorded last, after the batch's count, so that the run completes after it
-            on_exit run.threadEnded();
-            run.threadRunning();
-            on_exit {
-                AutoLock al(state.m);
-                --batch_results.pending;
-                state.cond.broadcast();
-            }
             if (!run.enter()) {
                 return;
             }
