@@ -732,7 +732,8 @@ sends its events over HTTP:
 A registration by host code waits for these locks, which are held only for the change of a field, so a request in
 progress does not refuse it.  A publication, such as `AsyncIoController::setLogger()`, waits for no lock: it can be
 refused with `SANDBOX-REGISTRATION-BUSY` while another thread uses the object, as with the locks of object members, and
-can be repeated.
+can be repeated.  A connection that was opened by a call of sandboxed code records that sandbox, so an object that
+reaches it, such as a logger that a tenant used first, is still refused.
 
 The FTP operations, `PollPipeline` and `FilePollOperation` declare no rule yet and stay refused;
 `test_private_data_rules.py` names them and fails for any other poll operation class without the rule.

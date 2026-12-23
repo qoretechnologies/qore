@@ -129,6 +129,7 @@ string sub register(string key) {
         addTestCase("HTTP/2 operation: the values of requests and stream queues", \h2ValuesTest());
         addTestCase("HTTP/2 operation: a stream queue that is not applied yet", \h2PendingTest());
         addTestCase("HTTP/2 operation: the queue of a frame decoder", \frameStateTest());
+        addTestCase("HTTP/2 operation: the queues and notifiers of event stream decoders", \eventStreamTest());
         addTestCase("HTTP/3 operation: the values of requests", \h3ValuesTest());
         addTestCase("WebSocket operation", \webSocketTest());
         addTestCase("ping operation: the inner operation", \pingTest());
@@ -314,6 +315,11 @@ string sub register(string key) {
         checkValue(op, "queue", sub (auto v) { q.push(v); });
         op.cancelStream(sid);
 
+        sid = op.submitRequestSse("GET", "/hold", hdr, NOTHING, new Queue(), 100,
+            tenant.callFunction("tenant_object", "notifier"));
+        assertRefused(op, "the notifier of an SSE queue", "TenantNotifier");
+        op.cancelStream(sid);
+
         sid = op.submitRequest("GET", "/hold", hdr, NOTHING, tenant.callFunction("tenant_object", "promise"), 100);
         assertRefused(op, "a promise of sandboxed code", "Promise");
         op.cancelStream(sid);
@@ -378,6 +384,36 @@ string sub register(string key) {
         op.installFrameState(sid, q);
         checkValue(op, "frame queue", sub (auto v) { q.push(v); });
         op.cancelStream(sid);
+    }
+
+    #! the queues and notifiers of the decoders of an event stream, installed on a request in progress
+    eventStreamTest() {
+        hash<auto> env = startServer();
+        on_exit stopServer(env);
+        HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code);
+        HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+        Http2ClientPollOperationBase op = getOperation(stream);
+        foreach string method in ("installEventStreamState", "installSseState") {
+            foreach bool host_notifier in (True, False) {
+                int sid = op.submitRequestStreaming("GET", "/hold-events", {"host": "127.0.0.1"}, NOTHING,
+                    new Channel(4), 100);
+                on_exit env.handler.release.push(True);
+                waitEntered(env, "/hold-events");
+                Queue q();
+                EventNotifier n = host_notifier
+                    ? new EventNotifier()
+                    : tenant.callFunction("tenant_object", "notifier");
+                call_object_method(op, method, sid, q, n);
+                if (host_notifier) {
+                    checkValue(op, method, sub (auto v) { q.push(v); });
+                } else {
+                    assertRefused(op, method + ": the notifier", "TenantNotifier");
+                }
+                op.cancelStream(sid);
+            }
+        }
     }
 
     h3ValuesTest() {
