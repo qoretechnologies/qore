@@ -1878,7 +1878,7 @@ struct QoreLentProgramRecord {
     lent call refuses (qore_lent_call_check_program_control()) would fail in its callbacks, as would the DEBUGGER domain
     of the code of the Program of the call.  The records are restored when it is destroyed; the lent calls that the
     code makes meanwhile have their own records.  Nothing is allocated: it cannot fail.  In the debugger callbacks it is
-    declared after the reference to the debugger (qore_debug_program_private::CallbackRef), so the records are restored
+    declared after the reference to the debugger (qore_debug_program_private::CallbackGuard), so the records are restored
     before that reference is released: if the release is the last one, the destructor of the debugger's class runs in
     the context of the lent call, which refuses no destructor
 */

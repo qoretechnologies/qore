@@ -3086,6 +3086,8 @@ private:
 //! counts a call in progress into a debug program; see QoreForkCountedHold
 class AutoQoreCounterDec {
 public:
+    DLLLOCAL AutoQoreCounterDec() : cnt(nullptr), incFlag(false) {}
+
     DLLLOCAL AutoQoreCounterDec(QoreCounter* n_cnt, bool incNow = true): cnt(n_cnt), incFlag(false) {
         if (incNow) {
             inc();
@@ -3093,16 +3095,32 @@ public:
     }
 
     DLLLOCAL ~AutoQoreCounterDec() {
-        if (incFlag) {
-            fork_hold.release();
-            qore_counter_ops(cnt).dec();
-        }
+        dec();
     }
 
     DLLLOCAL void inc() {
+        assert(!incFlag);
+        assert(cnt);
         cnt->inc();
         fork_hold.hold(cnt);
         incFlag = true;
+    }
+
+    DLLLOCAL void inc(QoreCounter* n_cnt) {
+        assert(!incFlag);
+        assert(n_cnt);
+        cnt = n_cnt;
+        cnt->inc();
+        fork_hold.hold(cnt);
+        incFlag = true;
+    }
+
+    DLLLOCAL void dec() {
+        if (incFlag) {
+            incFlag = false;
+            fork_hold.release();
+            qore_counter_ops(cnt).dec();
+        }
     }
 
 private:
@@ -3110,9 +3128,19 @@ private:
     bool incFlag;
     //! the hold that a child created with fork() keeps for the forking thread
     QoreForkCountedHold fork_hold;
-
-    DLLLOCAL AutoQoreCounterDec() {}
 };
+
+#ifdef DEBUG
+DLLLOCAL void qore_dbg_debug_call_gap_enter(const qore_debug_program_private* dpgm);
+DLLLOCAL void qore_dbg_debug_call_gap_before_wait(const qore_debug_program_private* dpgm, int count);
+DLLLOCAL void qore_dbg_debug_call_gap_arm();
+DLLLOCAL bool qore_dbg_debug_call_gap_wait_enter(int timeout_ms);
+DLLLOCAL void qore_dbg_debug_call_gap_release();
+DLLLOCAL void qore_dbg_debug_call_gap_disarm();
+DLLLOCAL int qore_dbg_debug_call_gap_count_at_wait();
+DLLLOCAL int qore_dbg_debug_call_gap_enter_count();
+DLLLOCAL void qore_dbg_debug_call_gap_fixup_after_fork();
+#endif
 
 class QoreBreakpoint;
 
@@ -10100,23 +10128,9 @@ private:
         instance and may stay a very long time.
     */
 
-    DLLLOCAL qore_debug_program_private* getDebugProgram(AutoQoreCounterDec& ad) {
-        // a Program without a debug program takes no lock: this runs on every entry of a thread into the Program, and
-        // a debug program attached concurrently is found as if the lock had been taken just before it was attached
-        // (attachDebug() marks the thread's data for a pending attach under the lock in any case)
-        if (!dpgm.load(std::memory_order_acquire)) {
-            return nullptr;
-        }
-        QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_CALL_UNCOUNTED, this);
-        AutoLocker al(tlock);
-        //QoreAutoRWReadLocker al(&lck_debug_program);
-        qore_debug_program_private* ret = dpgm.load(std::memory_order_relaxed);
-        if (ret) {
-            // new debug call in progress
-            ad.inc();
-        }
-        return ret;
-    }
+    DLLLOCAL void detachFromDebugProgram(ExceptionSink* xsink);
+
+    DLLLOCAL qore_debug_program_private* getDebugProgram(AutoQoreCounterDec& ad, AutoQoreCounterDec& dpgm_ad);
 
     // lck_breakpoint lock should be aquired
     DLLLOCAL bool isBreakpointRegistered(const QoreBreakpoint* bkpt) const {
@@ -10318,25 +10332,76 @@ class QoreDebugProgram;
 
 class qore_debug_program_private {
 private:
-    class CallbackRef {
+    //! Holds the callback object reference across a debugger callback and releases the debugger call
+    //! count in the safe order (qore#9831):
+    //! - For a QoreDebugProgramWithQoreObject (callback_obj != nullptr), dpgm_ad is released BEFORE
+    //!   qo->deref(xsink) with no further touch of `this` or `dpgm`: another thread waiting in
+    //!   DebugProgram::destructor() can safely free `dpgm` while our strong ref keeps `qo` allocated,
+    //!   and if `qo->deref(xsink)` drops the last reference on THIS thread and enters
+    //!   DebugProgram::destructor(), debug_program_counter is already 0 so waitForZero() does not
+    //!   self-deadlock.
+    //! - For a pure C++ QoreDebugProgram subclass (callback_obj == nullptr), derefForCallback() runs
+    //!   before dpgm_ad is released so `dpgm` stays alive through derefForCallback().
+    class CallbackGuard {
     public:
-        DLLLOCAL CallbackRef(QoreDebugProgram* n_dpgm, ExceptionSink* n_xsink)
-                : dpgm(n_dpgm), xsink(n_xsink) {
-            dpgm->refForCallback();
+        DLLLOCAL CallbackGuard(qore_debug_program_private* n_priv, AutoQoreCounterDec& n_dpgm_ad,
+                ExceptionSink* n_xsink)
+                : qo(n_priv->callback_obj), dpgm(qo ? nullptr : n_priv->dpgm),
+                  dpgm_ad(n_dpgm_ad), xsink(n_xsink) {
+            if (qo) {
+                // Hold a weak reference across qo->ref() so an abandoning deleter racing with
+                // references 0->1 cannot release the last weak reference before customRefIntern()
+                // takes its own weak reference (qore#9831).
+                qo->tRef();
+                qo->ref();
+                qo->tDeref();
+            } else {
+                dpgm->refForCallback();
+            }
         }
 
-        DLLLOCAL ~CallbackRef() {
-            dpgm->derefForCallback(xsink);
+        DLLLOCAL ~CallbackGuard() {
+            if (qo) {
+                dpgm_ad.dec();
+                if (xsink) {
+                    qo->deref(xsink);
+                } else {
+                    ExceptionSink xsink2;
+                    qo->deref(&xsink2);
+                    xsink2.clear();
+                }
+            } else {
+                if (xsink) {
+                    dpgm->derefForCallback(xsink);
+                } else {
+                    ExceptionSink xsink2;
+                    dpgm->derefForCallback(&xsink2);
+                    xsink2.clear();
+                }
+                dpgm_ad.dec();
+            }
         }
 
     private:
+        QoreObject* qo;
         QoreDebugProgram* dpgm;
+        AutoQoreCounterDec& dpgm_ad;
         ExceptionSink* xsink;
     };
 
 public:
     DLLLOCAL qore_debug_program_private(QoreDebugProgram* n_dpgm) : dpgm(n_dpgm) {
         qore_program_private::registerDebugProgram(this);
+    }
+
+    //! Records the owning QoreObject for a QoreDebugProgramWithQoreObject (qore#9831)
+    DLLLOCAL static void setCallbackObject(QoreDebugProgram* dpgm, QoreObject* qo) {
+        dpgm->priv->callback_obj = qo;
+    }
+
+    //! Counts an active callback on this debugger's counter under the Program's tlock (qore#9831)
+    DLLLOCAL void incCallCount(AutoQoreCounterDec& dpgm_ad) {
+        dpgm_ad.inc(&debug_program_counter);
     }
 
     DLLLOCAL ~qore_debug_program_private() {
@@ -10505,18 +10570,16 @@ public:
     }
 
     DLLLOCAL void onAttach(QoreProgram* pgm, DebugRunStateEnum& rs, const AbstractStatement*& rts,
-            ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onAttach(pgm, rs, rts, xsink);
     }
 
     DLLLOCAL void onDetach(QoreProgram* pgm, DebugRunStateEnum& rs, const AbstractStatement*& rts,
-            ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDetach(pgm, rs, rts, xsink);
@@ -10530,18 +10593,17 @@ public:
         @param flow
     */
     DLLLOCAL void onStep(QoreProgram* pgm, const StatementBlock* blockStatement, const AbstractStatement* statement,
-            unsigned bkptId, int& flow, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            unsigned bkptId, int& flow, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink,
+            AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
     }
 
     DLLLOCAL void onFunctionEnter(QoreProgram* pgm, const StatementBlock* statement, DebugRunStateEnum& rs,
-            const AbstractStatement*& rts, ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onFunctionEnter(pgm, statement, rs, rts, xsink);
@@ -10551,9 +10613,8 @@ public:
         Executed when a function is exited.
     */
     DLLLOCAL void onFunctionExit(QoreProgram* pgm, const StatementBlock* statement, QoreValue& returnValue,
-            DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
@@ -10562,9 +10623,8 @@ public:
         Executed when an exception is raised.
     */
     DLLLOCAL void onException(QoreProgram* pgm, const AbstractStatement* statement, DebugRunStateEnum& rs,
-            const AbstractStatement*& rts, ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onException(pgm, statement, rs, rts, xsink);
@@ -10573,9 +10633,8 @@ public:
         Executed when a thread/program is exited.
     */
     DLLLOCAL void onExit(QoreProgram* pgm, const StatementBlock* statement, QoreValue& returnValue,
-            DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onExit(pgm, statement, returnValue, rs, rts, xsink);
@@ -10583,9 +10642,8 @@ public:
 
     //! gives the debugger a warning about the Program (qore#7789)
     DLLLOCAL void onWarning(QoreProgram* pgm, const char* err, const char* desc, const QoreHashNode* info,
-            ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onWarning(pgm, err, desc, info, xsink);
@@ -10593,9 +10651,8 @@ public:
 
     //! stops the thread for data breakpoints whose watched values changed (qore#5565)
     DLLLOCAL void onDataBreakpoint(QoreProgram* pgm, const AbstractStatement* statement, const QoreListNode* hits,
-            DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
@@ -10603,9 +10660,9 @@ public:
 
     //! tells the debugger that data breakpoints of local variables ended with the scope of their variables
     //! (qore#5565)
-    DLLLOCAL void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+    DLLLOCAL void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink,
+            AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointExpired(pgm, ids, xsink);
@@ -10614,9 +10671,8 @@ public:
     //! tells the debugger that writers that cannot be stopped changed values watched by data breakpoints
     //! (qore#5565)
     DLLLOCAL void onDataBreakpointForeignChange(QoreProgram* pgm, const AbstractStatement* statement,
-            const QoreListNode* hits, ExceptionSink* xsink) {
-        CallbackRef cr(dpgm, xsink);
-        AutoQoreCounterDec ad(&debug_program_counter);
+            const QoreListNode* hits, ExceptionSink* xsink, AutoQoreCounterDec& dpgm_ad) {
+        CallbackGuard cg(this, dpgm_ad, xsink);
         // the debugger's code is not a part of a lent call running on the thread (qore#8782)
         QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
@@ -10778,6 +10834,9 @@ public:
 
     DLLLOCAL void waitForTerminationAndClear(ExceptionSink* xsink) {
         removeAllPrograms();
+#ifdef DEBUG
+        qore_dbg_debug_call_gap_before_wait(this, debug_program_counter.getCount());
+#endif
         // wait till all debug calls finished, avoid deadlock as it might be handled in current thread
         qore_counter_ops(debug_program_counter).waitForZero();
     }
@@ -10790,9 +10849,40 @@ private:
     // thread variable data lock, for accessing the program list variable
     mutable QoreRWLock tlock;
     QoreDebugProgram* dpgm;
+    QoreObject* callback_obj = nullptr;
     qore_program_map_t qore_program_map;
     mutable QoreCounter debug_program_counter;  // number of thread calls from program instance.
 };
+
+inline qore_debug_program_private* qore_program_private::getDebugProgram(AutoQoreCounterDec& ad,
+        AutoQoreCounterDec& dpgm_ad) {
+    // a Program without a debug program takes no lock: this runs on every entry of a thread into the Program, and
+    // a debug program attached concurrently is found as if the lock had been taken just before it was attached
+    // (attachDebug() marks the thread's data for a pending attach under the lock in any case)
+    if (!dpgm.load(std::memory_order_acquire)) {
+        return nullptr;
+    }
+    QORE_DBG_RECORD_CHANGE(QPRS_DEBUG_CALL_UNCOUNTED, this);
+    qore_debug_program_private* ret;
+    {
+        AutoLocker al(tlock);
+        //QoreAutoRWReadLocker al(&lck_debug_program);
+        ret = dpgm.load(std::memory_order_relaxed);
+        if (ret) {
+            // Count the call on BOTH the Program and the debugger before releasing tlock so that
+            // detachDebug() + DebugProgram::destructor()::waitForZero() cannot delete ret in the
+            // gap between getDebugProgram() and onXxx() (qore#9831).
+            ad.inc();
+            ret->incCallCount(dpgm_ad);
+        }
+    }
+#ifdef DEBUG
+    if (ret) {
+        qore_dbg_debug_call_gap_enter(ret);
+    }
+#endif
+    return ret;
+}
 
 DLLLOCAL TypedHashDecl* init_hashdecl_SourceLocationInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_ParseDiagnosticSpanInfo(QoreNamespace& ns);
