@@ -3430,16 +3430,36 @@ printf("server negotiated HTTP/%s\n", ver ?? "unknown");
 
             @since RestClientIo 1.9
         */
-        final setValidatorFor(object access, RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
+        final setValidatorFor(object access, RestSchemaValidator::AbstractRestSchemaValidator new_validator,
+                *string base_path) {
             RestClientIoCookieAccess::check(access);
-            setValidatorIntern(new_validator);
+            setValidatorIntern(new_validator, base_path);
+        }
+
+        #! Validates a ping response in this client's validator view for the code of this module (qore#9708)
+        final parsePingResponseFor(object access, RestSchemaValidator::AbstractRestSchemaValidator v,
+                string method, string path, int status_code, auto resp_body, *hash<auto> resp_headers) {
+            RestClientIoCookieAccess::check(access);
+            *string base_path;
+            {
+                AutoReadLock al(config_lock);
+                if (v === validator) {
+                    base_path = validator_view_base_path;
+                }
+            }
+            RestClientIo::runInValidatorView(v, base_path, sub () {
+                v.parseResponse(method, path, status_code, resp_body, resp_headers);
+            });
         }
 
         #! The body of setValidator(), for the callers that were checked
-        private:internal setValidatorIntern(RestSchemaValidator::AbstractRestSchemaValidator new_validator) {
+        private:internal setValidatorIntern(RestSchemaValidator::AbstractRestSchemaValidator new_validator,
+                *string base_path) {
             AutoWriteLock al(config_lock);
-            # the base path of the options was given for the validator replaced; a new one uses its own
-            if (new_validator !== validator) {
+            if (exists base_path) {
+                validator_view_base_path = base_path;
+            } else if (new_validator !== validator) {
+                # the base path of the options was given for the validator replaced; a new one uses its own
                 remove validator_view_base_path;
             }
             validator = new_validator;
@@ -8975,9 +8995,16 @@ class RestClientIoCookieAccess {
         client.storeClientCookiesFor(token, url, path, resp_headers);
     }
 
-    #! Sets the validator of a client that a connection created for the code of this module (qore#9686)
-    static setValidator(RestClientIo client, RestSchemaValidator::AbstractRestSchemaValidator validator) {
-        client.setValidatorFor(token, validator);
+    #! Sets the validator of a client that a connection created for the code of this module (qore#9686, qore#9708)
+    static setValidator(RestClientIo client, RestSchemaValidator::AbstractRestSchemaValidator validator,
+            *string base_path) {
+        client.setValidatorFor(token, validator, base_path);
+    }
+
+    #! Validates a ping response in the client's validator view (qore#9708)
+    static parsePingResponse(RestClientIo client, RestSchemaValidator::AbstractRestSchemaValidator validator,
+            string method, string path, int status_code, auto resp_body, *hash<auto> resp_headers) {
+        client.parsePingResponseFor(token, validator, method, path, status_code, resp_body, resp_headers);
     }
 }
 
@@ -10657,14 +10684,6 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         ping_body = ping_method != "GET" ? ping_opts.ping_body : NOTHING;
         ping_headers = ping_opts.ping_headers;
 
-        # Load schema synchronously in the constructor (safe: constructor runs on a user
-        # thread, not the I/O event thread).
-        if (ping_opts.openapi3) {
-            schema_validator = OpenApi3Loader::fromUrl(ping_opts.openapi3);
-        } else if (ping_opts.swagger) {
-            schema_validator = SwaggerLoader::fromUrl(ping_opts.swagger);
-        }
-
         # Create RestClientIo with skip_login to avoid blocking OAuth2 I/O in the
         # constructor — token refresh is handled by the state machine if needed.
         rcio = cast<RestClientIo>(conn.getAsync(False, {"skip_login": True}));
@@ -10707,15 +10726,29 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             target.mode = RestClient::RestPathMode::OriginAbsolute;
         }
 
-        if (schema_validator) {
-            if (!SandboxManager::isFromSandboxedProgram(conn)) {
-                # the connection created the client for the ping; the caller can be sandboxed code that was lent it
-                RestClientIoCookieAccess::setValidator(rcio, schema_validator);
-            } else if (SandboxManager::isObjectOwnedByCaller(rcio)) {
-                rcio.setValidator(schema_validator);
-            } else {
-                # the connection class of sandboxed code can return a client that it was lent (qore#9686)
-                rcio = cast<RestClientIo>(rcio.copyWithValidator(schema_validator));
+        # Only load and install the schema when conn.getAsync() did not already configure a schema validator
+        # on rcio; otherwise keep rcio's validator and its swagger_base_path / validator_base_path (qore#9708)
+        if (rcio.getValidator().managesUriPath()) {
+            schema_validator = rcio.getValidator();
+        } else {
+            *hash<auto> loader_opts = ping_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+            if (ping_opts.openapi3) {
+                schema_validator = OpenApi3Loader::fromUrl(ping_opts.openapi3, NOTHING, loader_opts);
+            } else if (ping_opts.swagger) {
+                schema_validator = SwaggerLoader::fromUrl(ping_opts.swagger, NOTHING, loader_opts);
+            }
+            if (schema_validator) {
+                *string base_path = ping_opts.swagger_base_path ?? ping_opts.validator_base_path;
+                if (!SandboxManager::isFromSandboxedProgram(conn) || SandboxManager::isObjectOwnedByCaller(rcio)) {
+                    # the connection created the client for the ping; the caller can be sandboxed code that was lent it
+                    RestClientIoCookieAccess::setValidator(rcio, schema_validator, base_path);
+                } else {
+                    # the connection class of sandboxed code can return a client that it was lent (qore#9686)
+                    rcio = cast<RestClientIo>(rcio.copyWithValidator(schema_validator));
+                    if (base_path) {
+                        RestClientIoCookieAccess::setValidator(rcio, schema_validator, base_path);
+                    }
+                }
             }
         }
         ping_context = rcio.resolveRequestTarget(target, ping_method);
@@ -10970,8 +11003,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                             }
                             rethrow mex.err, mex.desc, mex.arg;
                         }
-                        schema_validator.parseResponse(ping_method, ping_path, status_code,
-                            resp_body, resp.headers);
+                        RestClientIoCookieAccess::parsePingResponse(rcio, schema_validator, ping_method, ping_path,
+                            status_code, resp_body, resp.headers);
                     }
                     {
                         on_error conn.authFailure();

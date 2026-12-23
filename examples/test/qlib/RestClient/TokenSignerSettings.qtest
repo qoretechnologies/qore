@@ -162,7 +162,8 @@ class TokenSignerSettingsTest inherits QUnit::Test {
                 "setTimeout", "setConnectTimeout", "setUseConnectionManager", "setUserPassword", "clearUserPassword",
                 "setUrlPathMask", "setValidator", "setValidatorOf", "setToken", "clearToken", "setUpdateOptionsCode",
                 "setLogger", "setLevel", "setServerOwned", "setAltTokenSigner", "clearAltTokenSigner",
-                "setAltTokenSignerFor", "setAltTokenSignerOriginFor", "setValidatorFor", "setFirstConnectionCallback",
+                "setAltTokenSignerFor", "setAltTokenSignerOriginFor", "setValidatorFor", "setPingValidatorFor",
+                "setFirstConnectionCallback",
             ),
             "for the socket of this client, which a signed request does not use": (
                 "acceptSSL", "clearStats", "clearWarningQueue", "setWarningQueue", "setEventQueue", "setCharset",

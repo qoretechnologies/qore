@@ -4118,6 +4118,12 @@ class RestClientSignerAccess {
         client.noteConnectionTransportFor(token);
     }
 
+    #! Sets the schema validator and its base path on a polling-ping client (qore#9708)
+    static setPingValidator(RestClient client, RestSchemaValidator::AbstractRestSchemaValidator validator,
+            *string base_path) {
+        client.setPingValidatorFor(token, validator, base_path);
+    }
+
     #! Returns @ref True if a connection gave the client the given signer
     static bool hasSigner(AbstractRestClient client, code signer) {
         return client.hasAltTokenSignerFor(token, signer);
@@ -8082,6 +8088,36 @@ hash<auto> ans = rest.del("/orders/1");
         remove token_validator_base_path;
         old = self.validator;
         self.validator = validator;
+    }
+
+    #! Sets the schema validator and its base path for a polling ping created by this module (qore#9708)
+    /** @param access the token of the module
+        @param validator the schema validator loaded for the ping
+        @param base_path optional base path override (\c swagger_base_path)
+
+        @throw PERMISSION-DENIED the object is not the token
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+    */
+    final setPingValidatorFor(object access, RestSchemaValidator::AbstractRestSchemaValidator validator,
+            *string base_path) {
+        RestClientSignerAccess::check(access);
+        SandboxManager::checkObjectOwnedByCaller(self, "change the validator of");
+        bool restricted = !LoggerWrapper::callerMayReceiveHostLoggers();
+        {
+            AutoLock al(log_mask_lock);
+            validator_logger_restricted = restricted;
+            remove token_validator;
+            remove token_validator_base_path;
+            if (exists base_path) {
+                validator_base_path = base_path;
+            } else if (validator !== self.validator) {
+                remove validator_base_path;
+            }
+            self.validator = validator;
+        }
+        if (validator.managesUriPath()) {
+            clearConnectionPath();
+        }
     }
 
     #! Returns the base path that the client uses with a schema validator; see AbstractRestClient::getValidatorBasePath()
@@ -14511,8 +14547,12 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
             }
 
             if (state == SPS_GET_OPENAPI3) {
-                # create OpenAPI 3 validator from file
-                rc.setValidator(OpenApi3Loader::fromString(RestClient::getSchemaText(poller.getOutput())));
+                # create OpenAPI 3 validator from file and preserve swagger_base_path (qore#9708)
+                *hash<auto> loader_opts = real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+                AbstractRestSchemaValidator v = OpenApi3Loader::fromString(
+                    RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
+                RestClientSignerAccess::setPingValidator(rc, v,
+                    real_opts.swagger_base_path ?? real_opts.validator_base_path);
                 rc.debug("RestConnection ping: set OpenApi 3 schema for %y", rc.getValidator().getTargetUrl());
                 if (rc.requiresOAuth2Token()) {
                     doStartGetToken();
@@ -14525,8 +14565,12 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
             }
 
             if (state == SPS_GET_SWAGGER) {
-                # create Swagger validator from file
-                rc.setValidator(SwaggerLoader::fromString(RestClient::getSchemaText(poller.getOutput())));
+                # create Swagger validator from file and preserve swagger_base_path (qore#9708)
+                *hash<auto> loader_opts = real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+                AbstractRestSchemaValidator v = SwaggerLoader::fromString(
+                    RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
+                RestClientSignerAccess::setPingValidator(rc, v,
+                    real_opts.swagger_base_path ?? real_opts.validator_base_path);
                 rc.debug("RestConnection ping: set Swagger schema for %y", rc.getValidator().getTargetUrl());
                 if (rc.requiresOAuth2Token()) {
                     doStartGetToken();
