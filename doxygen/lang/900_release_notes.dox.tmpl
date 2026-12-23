@@ -7115,8 +7115,8 @@
     - fixed parsing of namespaced typed hash literals like \c <Qore::StatInfo>{}
       (<a href="https://github.com/qoretechnologies/qore/issues/5147">issue 5147</a>)
 
-    - every object on the path of an assignment to a nested value is notified (see @ref memberNotification_methods),
-      also when the notification of another one changes the path
+    - every object on the path of an assignment to a nested value that is still used is notified (see
+      @ref memberNotification_methods), also when the notification of another one changes the path
       (<a href="https://github.com/qoretechnologies/qore/issues/9791">issue 9791</a>)
     - the cleanup of a @ref thread_resources "thread resource" can remove and set other thread resources and call the
       cleanup functions, and an exception in one no longer keeps the others from being run (see

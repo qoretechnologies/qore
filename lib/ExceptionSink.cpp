@@ -1574,6 +1574,9 @@ void qore_raise_deleted_object(ExceptionSink* xsink, const char* fmt, ...) {
 }
 
 void qore_raise_deleted_object_for(ExceptionSink* xsink, const QoreObject* obj, const char* fmt, ...) {
+    if (obj) {
+        qore_note_deleted_object_error(obj);
+    }
     if (!xsink) {
         return;
     }
