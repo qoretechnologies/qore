@@ -3664,6 +3664,8 @@
       - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
         a ping and can be stopped with a timeout that reports the ping tasks still running (see
         @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
+      - stopping a monitor or removing or replacing a connection leaves other monitors polling connections of
+        the same name (see @ref connectionprovider_3_18)
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
