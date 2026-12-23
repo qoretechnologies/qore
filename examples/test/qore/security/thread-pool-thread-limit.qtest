@@ -562,9 +562,9 @@ list<auto> sub start_blocked(int n, Queue gate) {
         assertEq("host", busy.get(60s));
         Queue started = blockSandbox(full, tp, gate);
         on_exit {
-            # the queued task is canceled if it did not run
-            tp.stop();
+            # stop() waits for the running tasks, so every task is released first; one that is still queued is canceled
             release(gate, 5);
+            tp.stop();
         }
         # the queue is never empty: what the pool found out about the sandboxes is kept from one task to the next
         for (int i = 0; i < 2; ++i) {
@@ -693,9 +693,10 @@ sub submit_canceled(ThreadPool tp, Queue result, Counter hold, int n) {
         assertEq("host", busy.get(60s));
         Queue started = blockSandbox(p, tp, gate);
         on_exit {
-            # the queued tasks are canceled
+            # stop() waits for the running tasks, so every task is released first, also the waiting ones, which a worker
+            # that becomes free can take; those that are still queued are canceled
+            release(gate, Waiting + Tasks + 4);
             tp.stop();
-            release(gate, Tasks + 3);
         }
         for (int i = 0; i < Waiting; ++i) {
             p.callFunction("submit_named", tp, "waiting", started, gate);
