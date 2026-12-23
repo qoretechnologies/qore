@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - Program teardown with values nested deeper than the stack of a thread
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ConstantTeardownDeepTest
+
+#! Constant values of any depth are visited without recursion when a Program is deleted
+/** The script next to the test (constant-teardown-deep/deep.q) deletes Programs with constants whose values are nested
+    through hashes, lists, both, and closures, with and without a sandbox manager, in the thread that created them and in
+    another one, and has such a constant itself.  The objects in the values are destroyed in the same order as in values
+    that are not nested deeply.
+*/
+class ConstantTeardownDeepTest inherits QUnit::Test {
+    public {
+        #! the objects in the order of their destruction
+        /** first the object that a variable of the Program holds too, and the one that the values hold twice, then the
+            others in the order in which they are found
+        */
+        const Objects = ("held by a variable too", "in two places", "first", "deep 1", "deep 2", "deep 3", "after 1",
+            "second deep", "after 2", "last");
+
+        #! the same with closures: the objects in the variables that closures captured come last
+        const ClosureObjects = ("held by a variable too", "in two places", "first", "after 1", "after 2", "last",
+            "deep 1", "deep 2", "deep 3", "second deep");
+
+        #! the kinds of nesting
+        const Kinds = ("hash", "list", "mixed", "closure");
+
+        #! more levels than a recursive visit has stack for
+        const Levels = 100000;
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("constant teardown with deep values", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        # the script is not called often enough for native code in tiered execution
+        ExecModeHarness::set_default_check(NativeCheck::Jit);
+
+        addTestCase("order of destruction", \orderTest());
+        addTestCase("deep values", \deepTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! values with a few levels
+    private orderTest() {
+        checkModes(6);
+    }
+
+    #! values with more levels than the stack holds
+    private deepTest() {
+        checkModes(Levels);
+    }
+
+    #! runs the script in every execution mode
+    private checkModes(int levels) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected(), lines(ExecModeHarness::run_stdout(sprintf("%s DEEP_LEVELS=%d %s --exec-mode=%s %s",
+                env, levels, qore_bin, mode, scriptPath()))), sprintf("%s: %d levels", mode, levels));
+        }
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks the output of the executables
+    /** the constant of the script itself has a few levels when it is compiled, and gets the others when it runs: it is
+        initialized by a function call then
+    */
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("constant-teardown-deep-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/deep%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s DEEP_LEVELS=6 %s %s -o %s %s", env, qcc_bin, opt, exe,
+                scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s DEEP_LEVELS=%d %s", env, Levels, exe));
+            assertEq(0, r.rc, sprintf("AOT %s: exit status; stderr: %s", opt, r.stderr));
+            assertEq(expected(), lines(r.stdout), "AOT " + opt);
+        }
+    }
+
+    #! returns the lines that the script prints
+    private static list<string> expected() {
+        list<string> rv();
+        foreach string kind in (Kinds) {
+            list<string> objects = kind == "closure" ? ClosureObjects : Objects;
+            foreach bool other_thread in (False, True) {
+                foreach bool sandboxed in (False, True) {
+                    push rv, kind + ": keys: first,deep,after,last";
+                    rv += (map sprintf("%s: destroyed: %s", kind, $1), objects);
+                    push rv, sprintf("%s: deleted, sandboxed: %y, in another thread: %y", kind, sandboxed,
+                        other_thread);
+                }
+            }
+        }
+        return rv + ("script: hash", "script: destroyed");
+    }
+
+    #! returns the path of the script
+    private string scriptPath() {
+        return get_script_dir() + "/constant-teardown-deep/deep.q";
+    }
+
+    #! returns the lines of the output
+    private static list<string> lines(string out) {
+        return cast<list<string>>(select out.split("\n"), $1 != "");
+    }
+}
