@@ -1018,7 +1018,7 @@ private:
     /** Releases the send operation, enters @ref SendState::ABANDONED and saves the send error, which setError()
         reports if no response arrives (see @ref send_failure_pending).  The response read is left as it is.  For a
         streaming send, data that the application pushes afterwards is discarded with the queue when the exchange
-        ends (resetSendState()).
+        ends (see dispatchResponse() and dispatchStreamingEnd()).
 
         @param err the error code of the failed send
         @param desc the error description of the failed send
@@ -1380,7 +1380,10 @@ private:
     //! Releases the concurrent request-body send operation
     DLLLOCAL void releaseSendOp(ExceptionSink* xsink);
 
-    //! Tears down full-duplex send state (send op, queue, trailers, sub-state)
+    //! Tears down the full-duplex send state of the I/O thread (send op, sub-state)
+    /** The queue and the trailers are taken when the request's stream is released, as they are those of the next request
+        from then on (qore#9729)
+    */
     DLLLOCAL void resetSendState(ExceptionSink* xsink);
 
     //! Convert binary body to string based on Content-Type charset

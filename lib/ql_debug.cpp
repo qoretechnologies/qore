@@ -58989,7 +58989,10 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     no lock held; qore#9677); \c "h1-cancel-in-flight": an HTTP/1.1 client poll operation gave up a request in progress
     and has not closed its connection yet (the cancelling thread, with no lock held; qore#9723);
     \c "stream-cancel-error": simulates an error of the reset of a stream of an HTTP/2 or HTTP/3 client connection whose
-    request is given up (qore#9723);
+    request is given up (qore#9723); \c "h1-stream-released": an HTTP/1.1 client poll operation received a whole response
+    and released its stream, so that another thread can submit the next request, and has not reset its own state yet
+    (the I/O thread, with no lock held; qore#9729); \c "h1-body-end-queued": the end of a streamed request body was
+    queued for the I/O thread of an HTTP/1.1 client poll operation (the sending thread, with no lock held; qore#9729);
     \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
@@ -59065,7 +59068,7 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
     \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
     \c "h2-register", \c "h2-submit", \c "h2-wake-error", \c "operation-closed", \c "h1-last-part",
-    \c "h1-cancel-in-flight",
+    \c "h1-cancel-in-flight", \c "h1-stream-released", \c "h1-body-end-queued",
     \c "h3-end-unclaimed" and \c "h3-session-ended" points, the HTTP/3 client poll operation of the
     \c "quic-client-sent", \c "quic-client-abort-lock" and \c "quic-client-output" points (a target given for them
     must be one; without one, the point holds the first thread that reaches it for any operation), the
@@ -59136,6 +59139,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1CancelInFlight);
     } else if (!strcmp(name->c_str(), "stream-cancel-error")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamCancelError);
+    } else if (!strcmp(name->c_str(), "h1-stream-released")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1StreamReleased);
+    } else if (!strcmp(name->c_str(), "h1-body-end-queued")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http1BodyEndQueued);
     } else if (!strcmp(name->c_str(), "h2-draining")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http2Draining);
     } else if (!strcmp(name->c_str(), "h2-client-send")) {

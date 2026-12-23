@@ -1006,6 +1006,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! simulate an error of the reset of a stream of an HTTP/2 or HTTP/3 client connection whose request is given up
     //! (the cancelling thread, with no lock of the connection held; qore#9723)
     StreamCancelError,
+    //! an HTTP/1.1 client poll operation received a whole response and released its stream, so that another thread can
+    //! submit the next request, and has not reset its own state yet (the I/O thread, with no lock held; qore#9729)
+    Http1StreamReleased,
+    //! the end of a streamed request body was queued for the I/O thread of an HTTP/1.1 client poll operation (the
+    //! sending thread, with no lock held; qore#9729)
+    Http1BodyEndQueued,
     //! the number of hold points
     Count,
 };
