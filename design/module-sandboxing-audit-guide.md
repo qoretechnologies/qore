@@ -688,8 +688,9 @@ judges the C++ operation, not the class, as a `SocketPollOperation` object holds
 - the contents of a queue are read with its object by the rule of `Queue`.  `Http3ServerPollOperation` keeps the
   objects in members and registers the queues without them: a registration whose object is not in the member is
   reported as busy, except for a queue that has been deleted, which has no values.  The visitor gives all objects that
-  the members have, as one can be stored after the walk has read the members and before its queue is registered.  A check that must not wait reports it as busy as long as a stream or session queue is
-  registered, so repeating such a check does not help while the connection has one
+  the members have, as one can be stored after the walk has read the members and before its queue is registered.  A
+  check that must not wait reports it as busy as long as a stream or session queue is registered, so repeating such a
+  check does not help while the connection has one
 
 Three gaps remain:
 
