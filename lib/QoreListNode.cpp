@@ -37,6 +37,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreParseListNode.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QoreListNodeEvalOptionalRefHolder.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/VarRefNode.h"
@@ -1416,19 +1417,19 @@ constinit thread_local unsigned qore_container_free_depth = 0;
 
 namespace {
 
-// a list or hash whose entries are freed by free_nested_containers()
+// a list, a hash or a reference to a pseudo-method whose entries are freed by free_nested_containers()
 struct ContainerFreeFrame {
     AbstractQoreNode* container;
-    // the index of the next entry of a list
+    // the index of the next entry of a list, or 1 after the value of a reference to a pseudo-method was freed
     size_t next;
 };
 
 // the stack of the innermost free_nested_containers() call in this thread, if any
 thread_local std::vector<ContainerFreeFrame>* container_free_stack = nullptr;
-// the list or hash entry that the innermost free_nested_containers() call is freeing, if any
+// the entry that the innermost free_nested_containers() call is freeing, if it is one that the loop can free
 thread_local const AbstractQoreNode* container_free_entry = nullptr;
 
-// frees the entries of a list or hash and of its nested lists and hashes in depth-first order without recursion
+// frees the entries of a container and of its nested containers in depth-first order without recursion
 void free_nested_containers(AbstractQoreNode* container, ExceptionSink* xsink) {
     std::vector<ContainerFreeFrame> stack;
     stack.push_back({container, 0});
@@ -1454,12 +1455,18 @@ void free_nested_containers(AbstractQoreNode* container, ExceptionSink* xsink) {
                 stack.pop_back();
                 qore_list_private::finishFree(*l);
             }
-        } else {
-            assert(c->getType() == NT_HASH);
+        } else if (c->getType() == NT_HASH) {
             QoreHashNode* h = static_cast<QoreHashNode*>(c);
             if (!qore_hash_private::freeNextMember(*h, xsink)) {
                 stack.pop_back();
                 qore_hash_private::finishFree(*h);
+            }
+        } else {
+            assert(RunTimePseudoMethodReferenceNode::isInstance(c));
+            RunTimePseudoMethodReferenceNode* r = static_cast<RunTimePseudoMethodReferenceNode*>(c);
+            if (!RunTimePseudoMethodReferenceNode::freeValue(*r, frame.next, xsink)) {
+                stack.pop_back();
+                RunTimePseudoMethodReferenceNode::finishFree(*r, xsink);
             }
         }
     }
@@ -1467,7 +1474,8 @@ void free_nested_containers(AbstractQoreNode* container, ExceptionSink* xsink) {
 }
 
 qore_container_free_helper::qore_container_free_helper(AbstractQoreNode* container, ExceptionSink* xsink) {
-    assert(container->getType() == NT_LIST || container->getType() == NT_HASH);
+    assert(container->getType() == NT_LIST || container->getType() == NT_HASH
+        || RunTimePseudoMethodReferenceNode::isInstance(container));
     if (container_free_entry == container) {
         // the entry is freed by the loop that is freeing its container
         container_free_entry = nullptr;
@@ -1491,7 +1499,8 @@ qore_container_free_helper::~qore_container_free_helper() {
 
 void qore_container_free_helper::freeEntry(QoreValue& entry, ExceptionSink* xsink) {
     qore_type_t t = entry.getType();
-    if (t == NT_LIST || t == NT_HASH) {
+    if (t == NT_LIST || t == NT_HASH
+            || (t == NT_FUNCREF && RunTimePseudoMethodReferenceNode::isInstance(entry.getInternalNode()))) {
         container_free_entry = entry.getInternalNode();
         entry.discard(xsink);
         container_free_entry = nullptr;

@@ -52,6 +52,7 @@
 #include "qore/intern/QC_ThreadCapabilityScope.h"
 
 #include <type_traits>
+#include <typeinfo>
 #include <cstring>
 #include <set>
 #include <shared_mutex>
@@ -1978,9 +1979,35 @@ RunTimePseudoMethodReferenceNode::~RunTimePseudoMethodReferenceNode() {
 }
 
 bool RunTimePseudoMethodReferenceNode::derefImpl(ExceptionSink* xsink) {
-    val.discard(xsink);
-    val.clear();
-    return ResolvedCallReferenceNodeIntern::derefImpl(xsink);
+    qore_container_free_helper cfh(this, xsink);
+    if (cfh.freeEntries()) {
+        val.discard(xsink);
+        val.clear();
+        finishFree(*this, xsink);
+    }
+    return false;
+}
+
+bool RunTimePseudoMethodReferenceNode::isInstance(const AbstractQoreNode* n) {
+    return n->getType() == NT_FUNCREF && typeid(*n) == typeid(RunTimePseudoMethodReferenceNode);
+}
+
+bool RunTimePseudoMethodReferenceNode::freeValue(RunTimePseudoMethodReferenceNode& r, size_t& freed,
+        ExceptionSink* xsink) {
+    if (freed) {
+        return false;
+    }
+    freed = 1;
+    qore_container_free_helper::freeEntry(r.val, xsink);
+    r.val.clear();
+    return true;
+}
+
+void RunTimePseudoMethodReferenceNode::finishFree(RunTimePseudoMethodReferenceNode& r, ExceptionSink* xsink) {
+    assert(r.val.isNothing());
+    // releases the reference's own weak reference; the node is deleted with the last one
+    [[maybe_unused]] bool del = r.ResolvedCallReferenceNodeIntern::derefImpl(xsink);
+    assert(!del);
 }
 
 const ResolvedCallReferenceNode* RunTimePseudoMethodReferenceNode::getHashMember(

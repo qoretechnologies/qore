@@ -1262,6 +1262,21 @@ public:
         return val;
     }
 
+    //! returns true if \a n is a reference to a pseudo-method
+    DLLLOCAL static bool isInstance(const AbstractQoreNode* n);
+
+    //! Frees the value of a reference whose reference count has reached zero; see qore_container_free_helper
+    /** @param r the reference
+        @param freed set to 1 before the value is freed
+        @param xsink for exceptions raised while freeing the value
+
+        @return false if the value was freed already
+    */
+    DLLLOCAL static bool freeValue(RunTimePseudoMethodReferenceNode& r, size_t& freed, ExceptionSink* xsink);
+
+    //! Finishes freeing a reference after its value was freed
+    DLLLOCAL static void finishFree(RunTimePseudoMethodReferenceNode& r, ExceptionSink* xsink);
+
     //! two references are equal if they refer to the same pseudo-method of the same value (hard comparison)
     DLLLOCAL virtual bool is_equal_hard(const AbstractQoreNode* v, ExceptionSink* xsink) const override;
 
@@ -1270,6 +1285,9 @@ public:
 
 protected:
     //! releases the value, which can hold objects, with the ExceptionSink of the dereference
+    /** the value can be nested to any depth through further references to pseudo-methods, so it is released as the
+        entries of lists and hashes are; see qore_container_free_helper
+    */
     DLLLOCAL virtual bool derefImpl(ExceptionSink* xsink) override;
 
 private:

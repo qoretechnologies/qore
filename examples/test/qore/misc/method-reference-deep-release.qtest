@@ -1,0 +1,103 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - the release of values nested deeper than the stack of a thread
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MethodReferenceDeepReleaseTest
+
+#! Values of any depth that are nested through references to pseudo-methods are released without recursion
+/** A reference to a pseudo-method (\list.size()) holds the value of the method, which can hold further such references.
+    The script next to the test (method-reference-deep-release/release.q) releases such values and checks that the
+    objects in them are destroyed in the order of a recursive release, at any depth.  See design/deferred-release.md.
+*/
+class MethodReferenceDeepReleaseTest inherits QUnit::Test {
+    public {
+        #! levels that are released recursively, some more than that, and more than a recursive release has stack for
+        const Levels = (3, 15, 16, 17, 40, 1000, 20000);
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("deep release of references to pseudo-methods", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        # the script is not called often enough for native code in tiered execution
+        ExecModeHarness::set_default_check(NativeCheck::Jit);
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! runs the script in every execution mode
+    private modesTest() {
+        foreach int levels in (Levels) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                assertEq(expected(levels), lines(ExecModeHarness::run_stdout(sprintf(
+                    "%s DEEP_LEVELS=%d %s --exec-mode=%s %s", env, levels, qore_bin, mode, scriptPath()))),
+                    sprintf("%s: %d levels", mode, levels));
+            }
+        }
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks the output of the executables
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("method-reference-deep-release-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/release%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            foreach int levels in (40, 20000) {
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s DEEP_LEVELS=%d %s", env, levels,
+                    exe));
+                assertEq(0, r.rc, sprintf("AOT %s: %d levels: exit status; stderr: %s", opt, levels, r.stderr));
+                assertEq(expected(levels), lines(r.stdout), sprintf("AOT %s: %d levels", opt, levels));
+            }
+        }
+    }
+
+    #! returns the lines that the script prints
+    private static list<string> expected(int levels) {
+        list<string> rv();
+        foreach bool sandboxed in (False, True) {
+            foreach string kind in ("list", "hash", "mixed") {
+                foreach string how in ("variable", "shared", "entry") {
+                    push rv, sprintf("%s, %s, sandboxed: %y: in order: %d", kind, how, sandboxed, 2 * levels + 1);
+                }
+            }
+            push rv, sprintf("mixed, in another thread, sandboxed: %y: in order: %d", sandboxed,
+                2 * min(levels, 1000) + 1);
+            push rv, sprintf("direct, in another thread, sandboxed: %y: in order: 1", sandboxed);
+        }
+        return rv;
+    }
+
+    #! returns the path of the script
+    private string scriptPath() {
+        return get_script_dir() + "/method-reference-deep-release/release.q";
+    }
+
+    #! returns the lines of the output
+    private static list<string> lines(string out) {
+        return cast<list<string>>(select out.split("\n"), $1 != "");
+    }
+}
