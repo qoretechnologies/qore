@@ -7009,9 +7009,16 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         uint64_t reset_code = app_error_code;
         if (!session->is_server_) {
             auto sit = session->streams_.find(stream_id);
-            if (sit != session->streams_.end() && sit->second->peer_reset_received) {
-                reset_code = sit->second->peer_reset_error_code;
-                peer_reset = reset_code != NGHTTP3_H3_NO_ERROR;
+            if (sit != session->streams_.end()) {
+                if (sit->second->peer_reset_received) {
+                    reset_code = sit->second->peer_reset_error_code;
+                    peer_reset = reset_code != NGHTTP3_H3_NO_ERROR;
+                } else if (sit->second->fin_received) {
+                    // RFC 9114 section 4.1: clients must not discard complete responses as a result of having their
+                    // request terminated abruptly (e.g., server STOP_SENDING with an error code such as
+                    // H3_REQUEST_CANCELLED before sending a complete response with FIN; issue #9821)
+                    peer_reset = false;
+                }
             }
         }
 
