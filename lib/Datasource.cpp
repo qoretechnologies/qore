@@ -2523,7 +2523,8 @@ static void ds_mutation_read_post(qore_ds_private* priv, ExceptionSink* xsink) {
         SqlMutationEvent ev(SQL_MUTATION_EVENT_POST_EXEC, SQL_STMT_CLASS_READ);
         if (priv->connection_aborted) {
             ev.outcome = SQL_MUTATION_OUTCOME_LOST_CONNECTION;
-            ev.replay_safe = 1;
+            // SQL text given to a select method can also change data
+            ev.replay_safe = priv->lostWorkReplaySafe();
         } else {
             ev.outcome = *xsink ? SQL_MUTATION_OUTCOME_ERROR : SQL_MUTATION_OUTCOME_OK;
         }
@@ -2751,10 +2752,7 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
             if (b->priv->observes(SQL_MUTATION_MASK_EXEC)) {
                 SqlMutationEvent ev(SQL_MUTATION_EVENT_POST_EXEC, SQL_STMT_CLASS_EXEC);
                 ev.outcome = SQL_MUTATION_OUTCOME_LOST_CONNECTION;
-                // no commit was in flight, so the operation can be replayed, unless the server has committed a
-                // statement that it had completed before
-                ev.replay_safe = !completed || !b->priv->getAutoCommit()
-                    || qore_dbi_private::get(*b->priv->dsl)->commitsInLibrary();
+                ev.replay_safe = b->priv->lostWorkReplaySafe();
                 ev.driver_xsink = xsink;
                 b->priv->dispatchMutationEvent(ev, xsink);
             }

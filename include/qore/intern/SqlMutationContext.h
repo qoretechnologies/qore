@@ -167,7 +167,8 @@ struct QoreReceiverLocationView;
 //! no fault is armed
 #define SQL_MUTATION_FAULT_NONE             0
 //! abort the connection after the statement has been executed and before any commit
-/** the operation is reported with \c LOST_CONNECTION and \c replay_safe \c True
+/** the operation is reported with \c LOST_CONNECTION; \c replay_safe is \c True, but in autocommit mode with a driver
+    whose server commits each statement itself it is \c False
 */
 #define SQL_MUTATION_FAULT_AFTER_EXEC       1
 //! abort the connection while a commit is in flight

@@ -1647,6 +1647,14 @@ struct qore_ds_private : public QoreDbiForkObject {
         tx_seq = 0;
     }
 
+    //! returns true if work that was lost with the connection, with no commit in flight, can be replayed
+    /** In autocommit mode, a server that commits each statement itself can have stored the work before the connection
+        was lost.
+    */
+    DLLLOCAL bool lostWorkReplaySafe() const {
+        return !getAutoCommit() || qore_dbi_private::get(*dsl)->commitsInLibrary();
+    }
+
     //! reports a connection loss recorded by the driver at the next core boundary
     /** The event is not emitted from Datasource::connectionAborted()/connectionLost() because
         those are called by the driver from inside a driver call; emitting there would run observer
@@ -1657,8 +1665,8 @@ struct qore_ds_private : public QoreDbiForkObject {
         if (!mutation_conn_lost) {
             return;
         }
-        // no commit was in flight, so no commit can have been applied: the operation can be replayed
-        dispatchMutationOutcome(SQL_STMT_CLASS_ROLLBACK, SQL_MUTATION_OUTCOME_LOST_CONNECTION, 1, xsink, xsink);
+        dispatchMutationOutcome(SQL_STMT_CLASS_ROLLBACK, SQL_MUTATION_OUTCOME_LOST_CONNECTION, lostWorkReplaySafe(),
+            xsink, xsink);
     }
 
     DLLLOCAL void addStatement(QoreSQLStatement* stmt) {

@@ -62,6 +62,7 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
             addTestCase("work of the observer after a loss in autocommit mode: " + driver, \autocommitLossTest(),
                 (driver,));
             addTestCase("a completed stream: " + driver, \completedStreamTest(), (driver,));
+            addTestCase("lost work in autocommit mode: " + driver, \lostAutocommitWorkTest(), (driver,));
             # for a pool, see also pool-release-once.qtest
             addTestCase("a lost connection: " + driver, \lostTest(), (driver,));
         }
@@ -1030,6 +1031,74 @@ public class MutationObserverTransactionTest inherits QUnit::Test {
         outcome = NOTHING;
         assertGt(0, getErrs(sub () { ds.exec("tx:1"); }).size());
         assertEq((SQL_MUTATION_OUTCOME_ROLLBACK, True), (outcome.outcome, outcome.replay_safe));
+    }
+
+    #! in autocommit mode the server can have stored a statement whose connection was lost
+    lostAutocommitWorkTest(string driver) {
+        # the fault, the name of the stored work, and the call that loses the connection
+        hash<string, list<auto>> calls = {
+            "exec": ("store-abort", "tx:1", sub (Datasource ds) { ds.exec("tx:1"); }),
+            "exec that is not stored": ("abort-on-exec", NOTHING, sub (Datasource ds) { ds.exec("tx:1"); }),
+            "select": ("store-abort", "tx:1", sub (Datasource ds) {
+                # a select does not start a transaction itself
+                if (!ds.getAutoCommit()) {
+                    ds.beginTransaction();
+                }
+                ds.select("tx:1");
+            }),
+            "statement": ("store-abort", "tx:1", sub (Datasource ds) {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.exec();
+            }),
+            "fetch": ("abort-on-next", "tx:1", sub (Datasource ds) {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:1");
+                stmt.exec();
+                stmt.next();
+            }),
+            "bulk load": ("abort-on-bulk", "tx:bulk", sub (Datasource ds) {
+                ds.bulkLoadBegin("tx:bulk", ("a",));
+                ds.bulkLoadRows({"a": (1,)});
+            }),
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            foreach bool autocommit in ((True, False)) {
+                string info = sprintf("%s, autocommit %y", i.key, autocommit);
+                Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+                ds.setAutoCommit(autocommit);
+                list<hash<auto>> lost = ();
+                ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+                    if (ev.outcome == SQL_MUTATION_OUTCOME_LOST_CONNECTION) {
+                        push lost, {"event": ev.event, "safe": ev.replay_safe, "op": ev.info.op_id};
+                    }
+                    return NOTHING;
+                }, SQL_MUTATION_MASK_ALL);
+                Qore::DbiTest::take_committed();
+                {
+                    SqlMutationDeclaration decl(ds, <SqlMutationInfo>{
+                        "op_id": "op-1",
+                        "path_id": "test",
+                        "op_code": 1,
+                        "effect": SQL_MUTATION_EFFECT_MAY_GROW,
+                        "max_growth_bytes": 100,
+                    });
+                    ds.setOption("fault", i.value[0]);
+                    list<string> errs = getErrs(sub () { call_function(i.value[2], ds); });
+                    assertEq("DBI-TEST-CONNECTION-ERROR", errs.first(), info);
+                    ds.setOption("fault", "");
+                }
+                # only a server that commits itself has stored the work
+                bool server_commits = autocommit && driver == "dbitesttx";
+                assertEq(server_commits && i.value[1] ? (i.value[1],) : (), Qore::DbiTest::take_committed(), info);
+                assertEq(SQL_MUTATION_EVENT_OUTCOME, lost.last().event, info);
+                foreach hash<auto> ev in (lost) {
+                    assertEq((!server_commits, "op-1"), (ev.safe, ev.op), info + sprintf(": %y", ev));
+                }
+                ds.setAutoCommit(False);
+                checkNextUser(ds, info);
+            }
+        }
     }
 
     #! in autocommit mode, what the observer does after the work of the observed call was lost is committed at once

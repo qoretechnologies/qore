@@ -258,12 +258,15 @@ the driver `commit` call.  No error text is examined.
 | commit raised, or the connection was lost during commit | `SQL_MUTATION_OUTCOME_COMMIT_AMBIGUOUS` | `False` |
 | rollback returned 0 | `SQL_MUTATION_OUTCOME_ROLLBACK` | `True` |
 | rollback raised | `SQL_MUTATION_OUTCOME_ROLLBACK_ERROR` | `True` |
-| connection lost or aborted with no commit in flight | `SQL_MUTATION_OUTCOME_LOST_CONNECTION` | `True` |
+| connection lost or aborted with no commit in flight | `SQL_MUTATION_OUTCOME_LOST_CONNECTION` | `True`; in autocommit mode `False` if the server commits by itself |
 | admission rejected the operation or the stream | `SQL_MUTATION_OUTCOME_NOT_EXECUTED` | `True` |
 
 An exception of an observer at the end of a stream does not make the statement fail: the driver has completed it.  In
-autocommit mode its outcome is then `COMMIT_AMBIGUOUS`, not `ROLLBACK`, and if the connection is lost there and the
-server commits by itself, `replay_safe` is `False`.
+autocommit mode its outcome is then `COMMIT_AMBIGUOUS`, not `ROLLBACK`.
+
+In autocommit mode, a server that commits each statement itself (that of a driver with a `begin` method) can have stored
+a statement whose answer was lost with the connection, so `replay_safe` is `False` for every connection lost there, also
+if the statement did not reach the server.
 
 A commit that raises is **always** ambiguous.  It is never reported as a rollback, because the core
 cannot know whether the server applied it.  This is the single most important rule in this design: a
@@ -272,6 +275,11 @@ consumer that released a reservation on a false rollback would undercount storag
 `replay_safe` is `True` only when the core can structurally prove that no commit was attempted.  A
 consumer replaying an operation may therefore reuse the reservation associated with `op_id` when
 `replay_safe` is `True`, and must not create a second reservation when it is `False`.
+
+One case is not covered: SQL text that changes data (ex: `INSERT` with `RETURNING`) given to a select method with
+autocommit off and no open transaction.  A select method starts no transaction, so a server that commits each statement
+itself can have stored the change before the connection was lost, and `replay_safe` is still `True`.  A consumer that
+relies on `replay_safe` must start the transaction with `beginTransaction()` first.
 
 ### Transaction identity
 
@@ -568,8 +576,9 @@ dbg_ds_arm_connection_abort(AbstractDatasource ds, string op_id, int when, bool 
 
 It arms a one-shot connection abort for an exact declared `op_id`, at either
 `SQL_MUTATION_FAULT_AFTER_EXEC` (after the statement has been executed and before any commit, giving
-`LOST_CONNECTION` with `replay_safe` `True`) or `SQL_MUTATION_FAULT_ON_COMMIT` (with the
-`commit_in_progress` flag set, giving `COMMIT_AMBIGUOUS`).  An arming that does not match the
+`LOST_CONNECTION` with `replay_safe` `True`, or `False` in autocommit mode with a driver whose server
+commits each statement itself) or `SQL_MUTATION_FAULT_ON_COMMIT` (with the `commit_in_progress` flag
+set, giving `COMMIT_AMBIGUOUS`).  An arming that does not match the
 current operation's `op_id` is left untouched, and a match consumes it.  A statement that an observer
 callback issues itself (a write fence that reads a row at `PRE_EXEC`, for example) runs under the
 same declaration but is not the declared operation: by default it never takes the arming, as its

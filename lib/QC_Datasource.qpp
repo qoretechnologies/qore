@@ -702,6 +702,10 @@ hashdecl Qore::SQL::SqlMutationEventInfo {
     /** When this is @ref True "True" the operation can be safely replayed with the same
         \c "info.op_id" and the same reservation.  When it is @ref False "False" a consumer must not
         create a second reservation for a replay of the same operation.
+
+        It does not cover SQL text that changes data (ex: \c INSERT with \c RETURNING) given to a select method with
+        autocommit off and no open transaction: the server can have stored the change, as a select method starts no
+        transaction; start it with @ref Qore::SQL::AbstractDatasource::beginTransaction() "beginTransaction()" first.
     */
     *bool replay_safe;
 

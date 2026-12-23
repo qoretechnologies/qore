@@ -666,8 +666,7 @@ static void stmt_mutation_post(qore_ds_private* dsp, int stmt_class, int rc, Exc
         SqlMutationEvent ev(SQL_MUTATION_EVENT_POST_EXEC, stmt_class);
         if (dsp->connection_aborted) {
             ev.outcome = SQL_MUTATION_OUTCOME_LOST_CONNECTION;
-            // no commit was in flight, so the operation can be replayed
-            ev.replay_safe = 1;
+            ev.replay_safe = dsp->lostWorkReplaySafe();
         } else {
             ev.outcome = (rc || *xsink) ? SQL_MUTATION_OUTCOME_ERROR : SQL_MUTATION_OUTCOME_OK;
         }

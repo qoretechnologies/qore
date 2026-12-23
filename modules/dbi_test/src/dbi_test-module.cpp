@@ -548,11 +548,23 @@ static int dbitest_close_sink(Datasource* ds, ExceptionSink* xsink) {
 }
 #endif
 
+//! returns true if the driver of the datasource has a begin method
+static bool dbitest_has_begin(const Datasource* ds) {
+    return !strcmp(ds->getDriverName(), "dbitesttx");
+}
+
 static QoreValue dbitest_select(Datasource* ds, const QoreString* str, const QoreListNode* args,
         ExceptionSink* xsink) {
     DbiTestConn* conn = get_conn(ds);
     if (conn->faultIs("select")) {
         xsink->raiseException("DBI-TEST-SELECT-ERROR", "injected select failure");
+        return QoreValue();
+    }
+    // the server executes the statement, and the connection is lost before the answer
+    if (conn->faultIs("store-abort")) {
+        conn->serverExec(str, dbitest_has_begin(ds));
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
+        ds->connectionAborted(xsink);
         return QoreValue();
     }
     return dbitest_columns();
@@ -641,11 +653,6 @@ static QoreHashNode* dbitest_describe_meth(Datasource* ds, const QoreString* str
     return dbitest_describe();
 }
 
-//! returns true if the driver of the datasource has a begin method
-static bool dbitest_has_begin(const Datasource* ds) {
-    return !strcmp(ds->getDriverName(), "dbitesttx");
-}
-
 //! shared implementation for exec and execRaw
 static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, ExceptionSink* xsink) {
     DbiTestConn* conn = get_conn(ds);
@@ -705,6 +712,13 @@ static QoreValue dbitest_exec_intern(Datasource* ds, const QoreString* str, Exce
     ++conn->direct_execs;
     ++conn->calls;
 
+    // the server executes the statement, and the connection is lost before the answer
+    if (conn->faultIs("store-abort")) {
+        conn->serverExec(str, dbitest_has_begin(ds));
+        xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
+        ds->connectionAborted(xsink);
+        return QoreValue();
+    }
     if (conn->faultIs("abort-on-exec")) {
         xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss while executing a statement");
         ds->connectionAborted(xsink);
@@ -1174,6 +1188,12 @@ static int dbitest_stmt_exec(SQLStatement* stmt, ExceptionSink* xsink) {
     if (conn) {
         ++conn->stmt_execs;
         ++conn->calls;
+        if (s && conn->faultIs("store-abort")) {
+            conn->serverExec(&s->sql, dbitest_has_begin(ds));
+            xsink->raiseException("DBI-TEST-CONNECTION-ERROR", "injected connection loss before the answer");
+            ds->connectionAborted(xsink);
+            return -1;
+        }
         if (conn->faultIs("abort-on-exec")) {
             xsink->raiseException("DBI-TEST-CONNECTION-ERROR",
                 "injected connection loss while executing a statement");
@@ -1361,6 +1381,7 @@ static void dbitest_add_methods(qore_dbi_method_list& methods, bool bulk_load, b
     methods.registerOption(DBITEST_OPT_FAULT, "the faults to inject, separated by commas: \"select\", \"exec\", "
         "\"commit\", \"commit-silent\" (the commit fails without an exception), \"rollback\", \"tx-state\" (a "
         "commit or a rollback fails if the driver does not see a transaction), \"abort-on-exec\", "
+        "\"store-abort\" (the server executes a statement and the connection is lost before the answer), "
         "\"abort-on-commit\", \"stmt-exec\", \"stream\", "
         "\"bulk-unavailable\", \"bulk-begin\", \"bulk-rows\", \"commit-done\" (the commit fails "
         "after the server has committed), \"commit-rc0\" (the commit fails with an exception and the return value "
