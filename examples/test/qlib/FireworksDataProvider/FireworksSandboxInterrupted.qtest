@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class FireworksSandboxInterruptedTest
+
+#! The sandbox whose code reads the types of the FireworksAi application first is interrupted afterwards
+class FireworksSandboxInterruptedTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("FireworksSandboxInterruptedTest", "FireworksDataProvider", "FireworksAi",
+            "fireworks", {
+        "url": "https://fireworks.example.com",
+        "apikey": "key",
+    }, 133, ("interrupted-first",)) {
+    }
+}

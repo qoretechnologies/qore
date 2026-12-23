@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%include ../RestSchemaActions/SandboxFirstAppTest.qc
+
+%exec-class ExaSandboxInterruptedTest
+
+#! The sandbox whose code reads the types of the Exa application first is interrupted afterwards
+class ExaSandboxInterruptedTest inherits SandboxFirstAppTest {
+    constructor() : SandboxFirstAppTest("ExaSandboxInterruptedTest", "ExaDataProvider", "Exa",
+            "exa", {
+        "url": "https://exa.example.com",
+        "apikey": "key",
+    }, 26, ("interrupted-first",)) {
+    }
+}

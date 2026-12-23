@@ -17,6 +17,7 @@ class SandboxFirstAppTest inherits QUnit::Test {
             "trusted-first": "code in a trusted sandbox first",
             "two-first": "code in two sandboxes at once first",
             "host-first": "the host first",
+            "interrupted-first": "code in a sandbox that is interrupted afterwards first",
         };
     }
 
@@ -37,7 +38,11 @@ class SandboxFirstAppTest inherits QUnit::Test {
         self.opts = opts;
         self.actions = actions;
         foreach string order in (orders) {
-            addTestCase(Orders{order}, \orderTest(), order);
+            if (order == "interrupted-first") {
+                addTestCase(Orders{order}, \interruptTest());
+            } else {
+                addTestCase(Orders{order}, \orderTest(), order);
+            }
         }
         set_return_value(main());
     }
@@ -63,6 +68,33 @@ class SandboxFirstAppTest inherits QUnit::Test {
                 "unchanged": True,
             }, rv.change{sandbox}, sandbox);
         }
+    }
+
+    #! An interrupt of the sandbox that read the types first does not reach the other users of the application's types
+    interruptTest() {
+        hash<auto> rv = runWorker("interrupted-first");
+        assertGt(1, rv.types.response, "response types");
+        # the interrupt is in effect for a type of the interrupted sandbox itself
+        assertEq("accepted", rv.own_before, "own type before the interrupt");
+        assertEq("PROGRAM-INTERRUPTED", rv.own_interrupted, "own type after the interrupt");
+        assertTrue(rv.interrupt_requested, "the interrupt was not cleared");
+        int uses = rv.types.request + rv.types.response;
+        foreach string user in ("second_interrupted", "host_interrupted", "second_deleted", "host_deleted") {
+            assertNothing(rv{user}."PROGRAM-INTERRUPTED", user + ": no use was interrupted");
+            assertGt(0, rv{user}.accepted, user + ": accepted values");
+            # the host also has the provider for calls without an API action, which sandboxed code is not offered
+            int used = foldl $1 + $2, rv{user}.values();
+            if (user =~ /^second/) {
+                assertEq(uses, used, user + ": all types were used");
+            } else {
+                assertGe(uses, used, user + ": all types were used");
+            }
+        }
+        assertEq(rv.second_interrupted, rv.second_deleted, "the same outcomes in the second sandbox");
+        assertEq(rv.host_interrupted, rv.host_deleted, "the same outcomes in the host");
+        assertEq(actions, rv.actions, "actions");
+        assertNothing(rv.outputs."PROGRAM-INTERRUPTED", "no output type of an action was interrupted");
+        assertGt(0, rv.outputs.accepted, "output types that accepted a value");
     }
 
     private hash<auto> runWorker(string order) {

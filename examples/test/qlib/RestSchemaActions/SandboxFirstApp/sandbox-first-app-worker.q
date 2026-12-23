@@ -16,7 +16,8 @@
 
 class SandboxFirstAppWorker {
     private {
-        #! reads the request and response types of every action of a factory's provider, and tries to change a schema
+        #! reads or uses the request and response types of every action of a factory's provider, and tries to change a
+        #! schema
         const ReaderSource = "%requires DataProvider
 
 hash<string, int> sub read_types(string factory, hash<auto> opts) {
@@ -37,6 +38,52 @@ sub walk(AbstractDataProvider provider, reference<hash<string, int>> rv) {
     foreach string name in (provider.getChildProviderNames() ?? ()) {
         walk(provider.getChildProviderEx(name), \\rv);
     }
+}
+
+# uses each type once, and returns the number of uses by their outcome
+hash<string, int> sub use_types(string factory, hash<auto> opts) {
+    hash<string, int> rv = {};
+    walk_use(DataProvider::getFactoryEx(factory).create(opts), \\rv);
+    return rv;
+}
+
+sub walk_use(AbstractDataProvider provider, reference<hash<string, int>> rv) {
+    if (provider.getInfo().supports_request) {
+        foreach code get_type in (\\provider.getRequestType(), \\provider.getResponseType()) {
+            string outcome;
+            try {
+                *AbstractDataProviderType type = get_type();
+                if (!type) {
+                    continue;
+                }
+                outcome = use_type(type);
+            } catch (hash<ExceptionInfo> ex) {
+                outcome = ex.err;
+            }
+            rv{outcome} = (rv{outcome} ?? 0) + 1;
+        }
+    }
+    foreach string name in (provider.getChildProviderNames() ?? ()) {
+        walk_use(provider.getChildProviderEx(name), \\rv);
+    }
+}
+
+string sub use_type(AbstractDataProviderType type) {
+    try {
+        type.getName();
+        type.getFields();
+        type.acceptsValue({});
+        return 'accepted';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a type that belongs to the calling program only
+AbstractDataProviderType sub make_type() {
+    HashDataType rv('own');
+    rv.addField(new QoreDataField('name', 'name', AbstractDataProviderTypeMap.'*string'));
+    return rv;
 }
 
 string sub attempt(code call) {
@@ -71,6 +118,10 @@ hash<string, string> sub change(object schema, string ref) {
         (module_name, app, factory, *string opt_json, order) = ARGV;
         opts = parse_json(opt_json);
         load_module(module_name);
+        if (order == "interrupted-first") {
+            printf("%s\n", make_json(interruptFirstReader()));
+            return;
+        }
         hash<auto> rv;
         switch (order) {
             case "restricted-first":
@@ -104,6 +155,46 @@ hash<string, string> sub change(object schema, string ref) {
 
     private hash<auto> readTypes(Program p) {
         return p.callFunction("read_types", factory, opts);
+    }
+
+    #! A sandbox reads the types first and is then interrupted; the interrupt is never cleared
+    /** Each step uses all types of the application in another sandbox and in the host: while the first sandbox is
+        interrupted, and after its %Program has been deleted.
+    */
+    private hash<auto> interruptFirstReader() {
+        SandboxManager first = makeManager(False, "tenant");
+        *Program p = makeProgramFor(first);
+        hash<auto> rv;
+        rv.types = readTypes(p);
+        # a type that belongs to the first sandbox shows that the interrupt is in effect for what is its own
+        AbstractDataProviderType own = p.callFunction("make_type");
+        Program second = makeProgram(False, "tenant-2");
+        Program host(PO_MODERN);
+        host.parse(ReaderSource, "type-reader");
+        rv.own_before = host.callFunction("use_type", own);
+
+        first.requestInterrupt();
+        # the other sandbox goes first, so that it does not find types that the host has built
+        rv.second_interrupted = second.callFunction("use_types", factory, opts);
+        rv.host_interrupted = host.callFunction("use_types", factory, opts);
+        rv.own_interrupted = host.callFunction("use_type", own);
+
+        delete p;
+        rv.second_deleted = second.callFunction("use_types", factory, opts);
+        rv.host_deleted = host.callFunction("use_types", factory, opts);
+        rv.interrupt_requested = first.isInterruptRequested();
+
+        rv.actions = getActions();
+        # the output types that the registered actions give to every caller
+        hash<string, int> outputs = {};
+        foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActionsEx(app)) {
+            if (action.output_type) {
+                string outcome = host.callFunction("use_type", action.output_type);
+                outputs{outcome} = (outputs{outcome} ?? 0) + 1;
+            }
+        }
+        rv.outputs = outputs;
+        return rv;
     }
 
     #! Two sandboxes of different isolation domains start to read the types at the same time
@@ -171,6 +262,10 @@ hash<string, string> sub change(object schema, string ref) {
     }
 
     private static Program makeProgram(bool trusted, *string domain) {
+        return makeProgramFor(makeManager(trusted, domain));
+    }
+
+    private static SandboxManager makeManager(bool trusted, *string domain) {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(False);
@@ -180,6 +275,10 @@ hash<string, string> sub change(object schema, string ref) {
             sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
             sm.setIsolationDomain(domain);
         }
+        return sm;
+    }
+
+    private static Program makeProgramFor(SandboxManager sm) {
         Program p(PO_MODERN | PO_NO_EXTERNAL_INFO);
         p.setSandboxManager(sm);
         p.parse(ReaderSource, "type-reader");
