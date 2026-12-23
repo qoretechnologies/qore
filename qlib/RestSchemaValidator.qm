@@ -63,8 +63,10 @@
 module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
-    domains = "LOCALE_CONTROL";
-    version = "2.10";
+    # the module's own code defers thread cancellation while it undoes the writes of a type build
+    # (defer_thread_cancel())
+    domains = "LOCALE_CONTROL,THREAD_CONTROL";
+    version = "2.11";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +113,10 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_11 RestSchemaValidator v2.11
+    - a type build that is stopped by the cancellation or the interruption of its thread leaves no incomplete types in
+      the caches of the schema (<a href="https://github.com/qoretechnologies/qore/issues/9794">issue 9794</a>)
 
     @subsection restschemavalidator_2_10 RestSchemaValidator v2.10
     - a published schema, one that a process-wide publication registered and shares with every Program, is immutable:
@@ -4648,7 +4654,8 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
 
         #! Undoes the writes of the type build in progress recorded after the first \a mark records, the latest first
         /** The records of recordTypeBuildUndo() and the code of recordTypeBuildWrite(), in the reverse order they were
-            made
+            made.  A request to stop the calling thread, which can be what ended the build, takes effect after the last
+            one: otherwise the caches would keep types that have only some of their fields, for every later caller
 
             @param mark the number of records to keep: 0 for a build, the number of records when a nested build
             started for the nested build
@@ -4656,6 +4663,11 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.5
         */
         private:internal undoTypeBuildWrites(int mark) {
+            defer_thread_cancel(\undoTypeBuildWritesIntern(), mark);
+        }
+
+        # the body of undoTypeBuildWrites(), with the cancellation of the thread deferred
+        private:internal undoTypeBuildWritesIntern(int mark) {
             update_shared_cache(self, sub () {
                 type_build_undoing = True;
                 on_exit type_build_undoing = False;
