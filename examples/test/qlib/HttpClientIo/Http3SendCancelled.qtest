@@ -114,6 +114,8 @@ class Http3SendCancelledTest inherits QUnit::Test {
         string url;
         #! the request whose response holds the I/O thread
         *HttpClientStreamHandle held_request;
+        #! the response to that request
+        *Future held_response;
         #! the other requests of the test case
         list<HttpClientStreamHandle> streams = ();
     }
@@ -167,6 +169,7 @@ class Http3SendCancelledTest inherits QUnit::Test {
             call_function("dbg_http_hold_clear");
             call_function("dbg_quic_release_stream_data");
             remove held_request;
+            remove held_response;
             # a request that a failed case left open would delay the stop of the server
             gated.gate.push(True);
             map $1.cancel(), streams;
@@ -215,11 +218,20 @@ class Http3SendCancelledTest inherits QUnit::Test {
         Counter release(1);
         call_function("dbg_http_hold_at", "h3-io-dispatch", held, release);
         held_request = mgr.acquireStream(url);
-        held_request.submitAsync("GET", "/");
+        held_response = held_request.submitAsync("GET", "/").future;
         # the request is registered, so that the I/O thread delivers its response
         handler.gate.push(True);
         assertEq(0, held.waitForZero(HangGuard), "the I/O thread is held");
         return release;
+    }
+
+    #! Ends the hold of the I/O thread and waits until the thread has left it
+    /** The thread delivers the response that it was held with after it left the hold.  The Counter must outlive the
+        wait of the thread: its destructor raises an exception while a thread waits for it
+    */
+    private releaseIoThread(Counter release) {
+        release.dec();
+        held_response.get(HangGuard);
     }
 
     #! Makes the call in a thread of its own; returns its thread ID; the queue gets its result or its exception
@@ -259,7 +271,7 @@ class Http3SendCancelledTest inherits QUnit::Test {
         Counter release = holdIoThread();
         Queue results();
         {
-            on_exit release.dec();
+            on_exit releaseIoThread(release);
             int tid = run(results, auto sub () {
                 if (direct) {
                     cast<Http3ClientPollOperation>(stream.getConnection().getPollOperation()).sendStreamData(
@@ -287,12 +299,17 @@ class Http3SendCancelledTest inherits QUnit::Test {
         call_function("dbg_http_hold_at", "quic-client-drain-wait", reached, release);
         Queue results();
         int tid = run(results, auto sub () { stream.sendData(strmul("b", Size)); });
+        hash<auto> result;
         {
-            on_exit release.dec();
+            # the result shows that the thread has left the hold, so that the Counter can be deleted
+            on_exit {
+                release.dec();
+                result = results.get(HangGuard);
+            }
             assertEq(0, reached.waitForZero(HangGuard), "the send waits for the buffer to drain");
             cancel_thread(tid, "test");
         }
-        checkCancelled(results.get(HangGuard), stream, other);
+        checkCancelled(result, stream, other);
     }
 
     stateTest() {
@@ -302,7 +319,7 @@ class Http3SendCancelledTest inherits QUnit::Test {
         int session_id = conn.getSessionId();
         int stream_id = stream.getStreamId();
         Counter release = holdIoThread();
-        on_exit release.dec();
+        on_exit releaseIoThread(release);
         Queue results();
         # the I/O thread is held until the end of the test
         int tid = run(results, auto sub () {
@@ -354,8 +371,13 @@ class Http3SendCancelledTest inherits QUnit::Test {
         call_function("dbg_http_hold_at", "sync-exec-submitted", reached, release, sock);
         Queue results();
         int tid = run(results, auto sub () { stream.sendData("", True); });
+        hash<auto> result;
         {
-            on_exit release.dec();
+            # the result shows that the thread has left the hold, so that the Counter can be deleted
+            on_exit {
+                release.dec();
+                result = results.get(HangGuard);
+            }
             assertEq(0, reached.waitForZero(HangGuard), "the trailers are handed to the I/O thread");
             # the I/O thread serves this call after the one that hands the trailers over
             if (protocol == "h2") {
@@ -365,7 +387,6 @@ class Http3SendCancelledTest inherits QUnit::Test {
             }
             cancel_thread(tid, "test");
         }
-        hash<auto> result = results.get(HangGuard);
         gated.gate.push(True);
         # a send that reported the cancellation is made again
         assertEq(sprintf("%d trailers", LargeSize), result.err ? finish(stream, "") : receive(stream));
