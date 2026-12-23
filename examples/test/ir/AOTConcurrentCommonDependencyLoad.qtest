@@ -1,0 +1,403 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - concurrent AOT module loading and module_load_map waiter handoff
+# test-exec-mode: children - its checks run in child processes across ast, ir, jit, and tiered execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTConcurrentCommonDependencyLoadTest
+
+#! Tests concurrent loads of distinct compiled modules sharing a common dependency (qore#9823)
+class AOTConcurrentCommonDependencyLoadTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        *string qcc_bin;
+
+        const R0Source = "%modern
+module R0 {
+    version = \"1.0\";
+    desc = \"qore#9823 test registry\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace R0 {
+    public class R0 {
+        public {
+            static hash<string, int> runs();
+            static hash<string, bool> fail();
+            static string log = \"\";
+            static *Counter entered;
+            static *Counter release;
+        }
+        static auto go(string w, auto v) {
+            runs{w} = (runs{w} ?? 0) + 1;
+            if (entered) {
+                Counter e = entered;
+                Counter r = release;
+                remove entered;
+                remove release;
+                e.dec();
+                r.waitForZero();
+            }
+            if (fail{w}) {
+                throw \"R0-FAIL\", w;
+            }
+            return v;
+        }
+        static nothing note(string s) {
+            log += s + \";\";
+        }
+    }
+}
+";
+
+        const X1Source = "%modern
+%requires R0
+module X1 {
+    version = \"1.0\";
+    desc = \"qore#9823 shared dependency\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { R0::note(\"x1-init\"); };
+}
+public namespace X1 {
+    public const K = R0::go(\"x1\", \"x1\");
+    public const K2 = R0::go(\"x1b\", \"x1b\");
+}
+";
+
+        const X2Source = "%modern
+%requires R0
+%requires(reexport) X1
+module X2 {
+    version = \"1.0\";
+    desc = \"qore#9823 dependent module using requires(reexport)\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { R0::note(\"x2-init\"); };
+}
+public namespace X2 {
+    public const K = X1::K + \"+x2\";
+}
+";
+
+        const OtSource = "%modern
+%requires R0
+%try-module X1
+%define NoX1
+%endtry
+module Ot {
+    version = \"1.0\";
+    desc = \"qore#9823 dependent module using try-module\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+public namespace Ot {
+    public const K = \"ot\";
+%ifdef NoX1
+    public const H = \"without\";
+%else
+    public const H = \"with \" + X1::K;
+%endif
+}
+";
+    }
+
+    constructor() : QUnit::Test("AOTConcurrentCommonDependencyLoadTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        if (libqore_dir !~ /^\//) {
+            libqore_dir = getcwd() + "/" + libqore_dir;
+        }
+        qcc_bin = TestInterpreter::qcc_compiler();
+
+        addTestCase("deterministic waiter handoff does not skip same-thread merge",
+            \deterministicWaiterHandoffTest());
+        addTestCase("concurrent loads of Ot and X2 sharing X1 across modes and opt levels",
+            \concurrentSharedDependencyTest());
+        addTestCase("same-thread retry after failed load with parked waiter",
+            \sameThreadRetryAfterFailedLoadTest());
+
+        set_return_value(main());
+    }
+
+    private string baseEnv(string mod_dir) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s",
+            libqore_dir, libqore_dir, libqore_dir, mod_dir);
+    }
+
+    private hash<auto> runCmd(string cmd) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+        return {
+            "rc": r.rc,
+            "stdout": r.out,
+            "out": r.out,
+        };
+    }
+
+    private write(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(content);
+    }
+
+    private compileModules(string src_dir, string out_dir, list<string> mods, string opt) {
+        mkdir(out_dir);
+        foreach string mod in (mods) {
+            string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s %s --module "
+                "-o %s/%s.qmod %s/%s.qm",
+                libqore_dir, libqore_dir, src_dir, qcc_bin, opt, out_dir, mod, src_dir, mod);
+            hash<auto> r = runCmd(cmd);
+            assertEq(0, r.rc, sprintf("qcc %s %s failed: %s", opt, mod, r.out));
+        }
+    }
+
+    private deterministicWaiterHandoffTest() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires Debug build (dbg_module_load_hold/waiters/release)");
+        }
+        TmpDir td("qore-9823-det-");
+        string d = td.path;
+        write(d + "/R0.qm", R0Source);
+        write(d + "/X1.qm", X1Source);
+        compileModules(d, d + "/aot", ("R0", "X1"), "-O0");
+
+        string script = d + "/det.qr";
+        write(script, "%modern
+%no-child-restrictions
+%requires R0
+
+if (!Option::HAVE_LIBRARY_DEBUGGING) {
+    printf(\"SKIP\\n\");
+    exit(0);
+}
+
+# Preload X1 into the process without importing it into our own Program.
+Program p0(PO_NEW_STYLE);
+p0.loadModule(\"X1\");
+
+# Repeat the exact state where T1 finishes X1 while waiters are parked on X1:
+# module_load_map['X1'] stays in MLS_LOADED with owner_tid == T1 and waiters > 0
+# until the last waiter wakes up. T1 must NOT treat that terminal entry as
+# same-thread recursion when merging X1 into another Program.
+for (int round = 0; round < 20; ++round) {
+    int nw = 4;
+    Counter done(nw);
+    Program p1(PO_NEW_STYLE);
+    if (!call_function(\"dbg_module_load_hold\", \"X1\")) {
+        throw \"TEST-ERROR\", sprintf(\"round %d: dbg_module_load_hold failed\", round);
+    }
+    for (int i = 0; i < nw; ++i) {
+        background sub () {
+            on_exit done.dec();
+            Program pw(PO_NEW_STYLE);
+            pw.loadModule(\"X1\");
+        }();
+    }
+    if (!call_function(\"dbg_module_load_waiters\", \"X1\", nw, 20000)) {
+        call_function(\"dbg_module_load_release\", \"X1\");
+        done.waitForZero();
+        throw \"TEST-ERROR\", sprintf(\"round %d: dbg_module_load_waiters timed out\", round);
+    }
+    if (!call_function(\"dbg_module_load_release\", \"X1\")) {
+        done.waitForZero();
+        throw \"TEST-ERROR\", sprintf(\"round %d: dbg_module_load_release failed\", round);
+    }
+    p1.loadModule(\"X1\");
+    done.waitForZero();
+    p1.parse(\"string sub get_k() { return X1::K; }\", \"p1_\" + round);
+    string v = p1.callFunction(\"get_k\");
+    if (v != \"x1\") {
+        throw \"TEST-ERROR\", sprintf(\"round %d: expected 'x1', got %y\", round, v);
+    }
+}
+printf(\"OK:20\\n\");
+");
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<auto> r = runCmd(sprintf("%s %s -b --enable-debug --exec-mode=%s %s",
+                baseEnv(d + "/aot"), qore_bin, mode, script));
+            assertEq(0, r.rc, sprintf("mode=%s failed: %s", mode, r.out));
+            assertRegex("OK:20", r.stdout, sprintf("mode=%s stdout: %s", mode, r.stdout));
+        }
+    }
+
+    private concurrentSharedDependencyTest() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        TmpDir td("qore-9823-conc-");
+        string d = td.path;
+        write(d + "/R0.qm", R0Source);
+        write(d + "/X1.qm", X1Source);
+        write(d + "/X2.qm", X2Source);
+        write(d + "/Ot.qm", OtSource);
+
+        string script = d + "/conc.qr";
+        write(script, "%modern
+%no-child-restrictions
+%requires R0
+
+class RR inherits R0::R0;
+our list<string> mods = (\"Ot\", \"X2\");
+our int n = 6;
+our bool do_fail = (ARGV[0] == \"fail\");
+if (do_fail) {
+    RR::fail = {\"x1\": True};
+}
+our Mutex m();
+our hash<string, int> res();
+our Counter c(n);
+our Counter go(1);
+our int bad = 0;
+
+nothing sub work(int k) {
+    on_exit c.dec();
+    go.waitForZero();
+    for (int i = 0; i < 6; ++i) {
+        string mod = mods[(k + i) % mods.size()];
+        string r;
+        try {
+            Program p(PO_NEW_STYLE);
+            p.parse(\"auto sub f(string mod) { load_module(mod); return 'loaded'; }\", \"p\");
+            r = p.callFunction(\"f\", mod);
+        } catch (hash<ExceptionInfo> e) {
+            r = e.err;
+            if (!do_fail || r != \"R0-FAIL\") {
+                AutoLock al(m);
+                ++bad;
+                printf(\"BAD t%d i%d mod=%s %s: %s\\n\", k, i, mod, e.err, e.desc);
+            }
+        }
+        AutoLock al(m);
+        res{r} = (res{r} ?? 0) + 1;
+        if (do_fail && (res{\"R0-FAIL\"} ?? 0) >= n * 2) {
+            RR::fail = {};
+        }
+    }
+}
+
+for (int i = 0; i < n; ++i) {
+    background work(i);
+}
+go.dec();
+c.waitForZero();
+
+# After concurrent loads, both Ot and X2 must expose their constants cleanly
+if (do_fail) {
+    RR::fail = {};
+}
+Program vp(PO_NEW_STYLE);
+vp.parse(\"%requires Ot\\n%requires X2\\nhash<auto> sub vals() { return {'ot': Ot::H, 'x2': X2::K}; }\", \"vp\");
+hash<auto> vals = vp.callFunction(\"vals\");
+if (vals.ot != \"with x1\" || vals.x2 != \"x1+x2\") {
+    ++bad;
+    printf(\"BAD vals=%y\\n\", vals);
+}
+printf(\"bad=%d vals=%y res=%y\\n\", bad, vals, res);
+exit(bad ? 1 : 0);
+");
+
+        foreach string opt in (("-O0", "-O3")) {
+            string out_dir = d + "/aot" + opt;
+            compileModules(d, out_dir, ("R0", "X1", "X2", "Ot"), opt);
+            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+                foreach string scenario in (("none", "fail")) {
+                    hash<auto> r = runCmd(sprintf("%s %s -b --enable-debug --exec-mode=%s %s %s",
+                        baseEnv(out_dir), qore_bin, mode, script, scenario));
+                    assertEq(0, r.rc, sprintf("opt=%s mode=%s scenario=%s failed: %s",
+                        opt, mode, scenario, r.out));
+                    assertRegex("bad=0", r.stdout, sprintf("opt=%s mode=%s scenario=%s stdout: %s",
+                        opt, mode, scenario, r.stdout));
+                    assertNRegex("AOT-PENDING-CONSTANT", r.out);
+                    assertNRegex("could not be registered", r.out);
+                }
+            }
+        }
+    }
+
+    private sameThreadRetryAfterFailedLoadTest() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        TmpDir td("qore-9823-retry-");
+        string d = td.path;
+        write(d + "/R0.qm", R0Source);
+        write(d + "/X1.qm", X1Source);
+        compileModules(d, d + "/aot", ("R0", "X1"), "-O0");
+
+        string script = d + "/retry.qr";
+        write(script, "%modern
+%no-child-restrictions
+%requires R0
+
+class RR inherits R0::R0;
+RR::fail = {\"x1\": True};
+
+Counter entered(1);
+Counter release(1);
+RR::entered = entered;
+RR::release = release;
+
+Counter bg_done(1);
+*string bg_err;
+background sub () {
+    on_exit bg_done.dec();
+    entered.waitForZero();
+    # Park on X1 while the main thread holds X1 in MLS_INITIALIZING
+    background sub () {
+        # Release the main thread once this waiter has a chance to park; if debug
+        # hooks are available, wait deterministically for the waiter to park.
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function(\"dbg_module_load_waiters\", \"X1\", 1, 20000);
+        }
+        release.dec();
+    }();
+    try {
+        Program pw(PO_NEW_STYLE);
+        pw.loadModule(\"X1\");
+        bg_err = \"OK\";
+    } catch (hash<ExceptionInfo> e) {
+        bg_err = e.err;
+    }
+}();
+
+*string first_err;
+try {
+    Program p1(PO_NEW_STYLE);
+    p1.loadModule(\"X1\");
+    first_err = \"NONE\";
+} catch (hash<ExceptionInfo> e) {
+    first_err = e.err;
+}
+
+# Clear failure and immediately retry on the same thread (possibly while the
+# waiter is still waking up from MLS_FAILED)
+RR::fail = {};
+Program p2(PO_NEW_STYLE);
+p2.loadModule(\"X1\");
+p2.parse(\"string sub get_k() { return X1::K; }\", \"p2\");
+string val = p2.callFunction(\"get_k\");
+bg_done.waitForZero();
+printf(\"first=%s retry=%s bg=%s\\n\", first_err, val, bg_err);
+");
+
+        hash<auto> r = runCmd(sprintf("%s %s -b --enable-debug --exec-mode=ir %s",
+            baseEnv(d + "/aot"), qore_bin, script));
+        assertEq(0, r.rc, r.out);
+        assertRegex("first=R0-FAIL retry=x1", r.stdout, r.out);
+    }
+}

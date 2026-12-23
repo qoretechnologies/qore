@@ -4798,11 +4798,11 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             break;                              // NOT_LOADED: we become the single writer
         }
         ModuleLoadEntry& e = i->second;
-        if (e.owner_tid == q_gettid()) {
-            // same thread already loading this feature: in-progress recursion, tolerated as before
-            return nullptr;
-        }
         if (e.state == MLS_INITIALIZING) {
+            if (e.owner_tid == q_gettid()) {
+                // same thread already loading this feature: in-progress recursion, tolerated as before
+                return nullptr;
+            }
             // another thread is initializing this feature; detect a genuine cross-thread cycle
             // before parking, so a real circular dependency raises instead of deadlocking silently
             const int owner_tid = e.owner_tid;
@@ -4830,6 +4830,14 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             continue;                           // re-check terminal state / new owner
         }
         if (e.state == MLS_FAILED) {
+            if (e.owner_tid == q_gettid()) {
+                // this thread's own prior load failed and left the terminal entry for parked waiters;
+                // allow this thread to retry instead of misreporting it as another thread's failure
+                if (e.waiters == 0) {
+                    module_load_map.erase(i);
+                }
+                break;
+            }
             // the owning thread's load failed; propagate rather than silently re-running a broken
             // binary init in every waiter (thundering herd).  Mark thread-local flag so the waiting
             // thread never caches another thread's failure under its own key (qore#8988 fu2 B1').
@@ -11039,6 +11047,9 @@ ModuleLoadMapHelper::ModuleLoadMapHelper(const char* feature, ExceptionSink& xsi
         ex->second.state = QoreModuleManager::MLS_INITIALIZING;
         ex->second.err.clear();
         ex->second.desc.clear();
+        ex->second.err_sandboxed = false;
+        ex->second.err_pgm_id = 0;
+        ex->second.err_host_origin = false;
         i = ex;
     } else {
         i = QMM.module_load_map.insert(QoreModuleManager::module_load_map_t::value_type(
