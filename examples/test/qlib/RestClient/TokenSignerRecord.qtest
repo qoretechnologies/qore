@@ -12,6 +12,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
+%requires Logger
 %requires RestClient
 %requires RestClientIo
 %requires ../../TestCertificates.qm
@@ -275,6 +276,21 @@ class SignerObject {
     }
 }
 
+#! Keeps the log messages of the owner
+class LogAppender inherits Logger::LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("test", new Logger::LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        push messages, params.toString();
+    }
+}
+
 public class TokenSignerRecordTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -316,6 +332,7 @@ public class TokenSignerRecordTest inherits QUnit::Test {
         addTestCase("information of a refused request after a signed token request", \echoTokenTest());
         addTestCase("destructor of the signer of a connection", \connectionDestructorTest());
         addTestCase("a polling ping whose token response has no token", \pingResponseTest());
+        addTestCase("polling requests of RestClient whose token response is not valid", \pollResponseTest());
         foreach bool io in ((False, True)) {
             string label = io ? "RestClientIo: " : "RestClient: ";
             addTestCase(label + "headers option with the name of the signature's header", \headersTest(), io);
@@ -324,6 +341,7 @@ public class TokenSignerRecordTest inherits QUnit::Test {
             addTestCase(label + "a connection class of the borrower", \lentClientConnectionTest(), io);
             addTestCase(label + "token responses without a signer", \unsignedResponseTest(), io);
             addTestCase(label + "token responses with a signer", \signedResponseTest(), io);
+            addTestCase(label + "log of the owner for token responses with the signature", \ownerLogTest(), io);
         }
         set_return_value(main());
     }
@@ -857,6 +875,70 @@ public class TokenSignerRecordTest inherits QUnit::Test {
             string result = tokenResult(io, i[0], i[1], signer);
             assertTrue(result.find(i[2]) >= 0, sprintf("%s %s: %s", i[0], i[1], result));
             assertEq(-1, result.find("zzz"), result);
+        }
+    }
+
+    #! The log of the owner does not have the signature either, whatever the token server returns
+    ownerLogTest(bool io) {
+        int logged = 0;
+        foreach int code in ((200, 400, 500)) {
+            foreach string type in (("text/plain", "application/json", "application/x-www-form-urlencoded",
+                "x/" + Signature)) {
+                foreach string body in (("x " + Signature, make_json((Signature, 1)), make_json(Signature),
+                    make_json({"a": Signature}), Signature.toBase64(), "")) {
+                    foreach bool poll in ((False, True)) {
+                        setEcho(type, body, {"X-Echo": Signature}, code);
+                        object client = getClient(io, {"url": echo_url});
+                        Logger::Logger logger("test", Logger::LoggerLevel::getLevelAll());
+                        LogAppender appender();
+                        logger.addAppender(appender);
+                        client.setLogger(logger);
+                        request(client, poll);
+                        string log = foldl $1 + "\n" + $2, appender.messages;
+                        logged += log.val() ? 1 : 0;
+                        string label = sprintf("%d %s %y poll: %y", code, type, body, poll);
+                        assertEq(-1, log.find(Signature), label);
+                        assertEq(-1, log.find(Signature.toBase64()), label);
+                    }
+                }
+            }
+        }
+        # the blocking requests are logged
+        assertGe(72, logged);
+    }
+
+    #! The polling request and the polling ping of RestClient request a token after a 401 response
+    pollResponseTest() {
+        hash<auto> opts = Creds + {
+            "url": echo_url, "oauth2_refresh_token": "refresh-1", "oauth2_auto_refresh": True,
+            "ping_method": "GET", "ping_path": "/data",
+        };
+        # content type, body, and the errors of the request and the ping
+        foreach list<string> c in ((
+            ("application/json", "{" + Signature, "JSON-PARSE-ERROR", "JSON-PARSE-ERROR"),
+            ("text/" + Signature, "x", "REST-ASYNC-ERROR", "REST-PING-ERROR"),
+        )) {
+            foreach bool ping in ((False, True)) {
+                setEcho(c[0], c[1], {}, 200, 401);
+                RestConnection conn({"name": "test", "url": echo_url, "opts": opts - "url"}, getSignerAttributes());
+                RestClient client = conn.get(False);
+                string label = sprintf("%s, ping: %y", c[0], ping);
+                *hash<ExceptionInfo> error;
+                try {
+                    AbstractPollOperation op = ping
+                        ? new RestPingPollOperation(conn, client, opts)
+                        : client.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/data"});
+                    while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                        Socket::poll((info,), 20s);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                assertTrue(exists error, label);
+                assertEq(c[ping ? 3 : 2], error.err, label);
+                assertEq(-1, sprintf("%y %y", error.desc, error.arg).find(Signature), label);
+                assertEq(-1, error.desc.find("secret-1"), label);
+            }
         }
     }
 

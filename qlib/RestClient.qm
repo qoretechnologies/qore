@@ -4264,8 +4264,8 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     # raises the exception for a token request of a client whose signer was removed
     private:internal static throwTokenSignerLost(string lost) {
         throw "OAUTH2-SIGNER-SETTINGS-ERROR", sprintf("the token signer applies to the settings that it was set with, "
-            "and these were changed: %s; no token request is made until the owner of the client sets the signer again "
-            "or clears it", lost);
+            "and these were changed: %s; no token request is made until the owner of the client checks or restores "
+            "the settings and sets the signer again, or clears it", lost);
     }
 
     #! Returns the signature as the server gets it (qore#9741)
@@ -8629,6 +8629,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         \c OAUTH2-SIGNER-SETTINGS-ERROR, and so does each one after it, until the owner of the client sets the signer
         again for the new settings, or clears it. A copy of the client has the signer with the same settings.
         \n\n
+        Setting the signer again accepts the settings that the client then has, whoever changed them. Where other code
+        can use the client, the owner first checks or restores the token URL, the proxy and the TLS settings, or makes
+        a new client; it does not set the signer again only because of the exception.
+        \n\n
         A signed request is made with these settings on a connection of its own. It does not follow redirects. CA
         certificates, a trust store and a client certificate that are set with the methods of
         @ref Qore::Socket "Socket" are not used for it; give them as options of the client. The files of these options
@@ -10373,6 +10377,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             *hash<string, bool> extra_sens = sensitive_headers;
             if (as) {
                 extra_sens{as.alt_token_signer_header.lwr()} = True;
+            }
+            if (exists signature) {
+                # the send path adds it to the headers; the server can return it with a body that cannot be used
+                req_hdrs{as.alt_token_signer_header} = signature;
             }
             debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
                 maskDiagnosticUrl(real_url ?? url), $1.err,
@@ -12564,7 +12572,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @note The signer applies to the server of the token URL, the proxy and the TLS options that the connection has
         when this method is called. A client that the connection creates with others, because the URL or an option was
         changed or an option was given for that client, raises \c OAUTH2-SIGNER-SETTINGS-ERROR for its token requests
-        until the signer of the connection or of the client is set again; see
+        until the signer of the connection or of the client is set again, which accepts the settings of that time:
+        check or restore them first where other code can change them; see
         @ref RestClient::setAltTokenSigner(), also for who can read the signature
 
         @since %RestClient 2.2

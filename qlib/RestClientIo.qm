@@ -260,6 +260,8 @@ resp = rc.restGet("/api/data");
       @ref RestClientIo::RestClientIo::startOAuth2PollRefreshToken() "RestClientIo::startOAuth2PollRefreshToken()"
       returns only the poll operation for a client with a token signer
       (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
+    - a signed token request does not send the cookies of the client, and those of the response are not stored
+      (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
     - the errors of an unusable response to a signed token request no longer quote its body, its content type or the
       names of unknown keys in it
       (<a href="https://github.com/qoretechnologies/qore/issues/9741">issue 9741</a>)
@@ -5024,7 +5026,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         private:internal AbstractPollOperation startSignedTokenPoll(hash<auto> as, string base_url, string token_url,
                 hash<auto> login, hash<auto> hdr) {
             string target = RestClient::RestClient::getTokenRequestUrl(base_url, token_url);
-            RestClient::RestClient sender = getSignedTokenClient(target, as);
+            RestClient::RestClient sender = getSignedTokenClient(target, as,
+                HttpRedirectFollower::isSameOrigin(url, target) || mgr.hasBoundTlsCredentials());
             string body = mime_get_form_urlencoded_string(login);
             string signed_header = as.alt_token_signer_header;
             addTokenSignature(as, target, body, \hdr);
@@ -5052,7 +5055,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         private:internal hash<auto> doSignedTokenRequest(hash<auto> as, string base_url, string token_url,
                 hash<auto> login, reference<hash<auto>> hdr) {
             string target = RestClient::RestClient::getTokenRequestUrl(base_url, token_url);
-            RestClient::RestClient sender = getSignedTokenClient(target, as);
+            RestClient::RestClient sender = getSignedTokenClient(target, as,
+                HttpRedirectFollower::isSameOrigin(url, target) || !mgr.hasOriginBoundTlsOptions()
+                    || mgr.hasBoundTlsCredentials());
             string body = mime_get_form_urlencoded_string(login);
             addTokenSignature(as, target, body, \hdr);
             hash<auto> resp;
@@ -5062,6 +5067,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 throw ex.err, redactTokenResponse(ex.desc, hdr, as.alt_token_signer_header, login),
                     redactTokenResponse(ex.arg, hdr, as.alt_token_signer_header, login);
             }
+            # the cookies of the response are not stored: the token endpoint can return the signature in one, and other
+            # code can read the cookies of the client
             return {
                 "status_code": resp.status_code,
                 "headers": resp.headers,
@@ -5131,6 +5138,37 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             return RestClient::AbstractRestClient::selectTokenSignerOptions(saved_opts);
         }
 
+        #! Returns the options for the HTTP version of a signed token request (qore#9741)
+        /** The version is the one that the connection manager of this client uses for the target
+
+            @param target the URL of the request
+            @param proxy if the request is made through a proxy
+
+            @throw HTTPCLIENT-URL-ERROR HTTP/3 is required, and the target has no TLS
+            @throw HTTPCLIENT-PROXY-ERROR HTTP/3 is required, and the request is made through a proxy
+        */
+        private:internal hash<auto> getSignedTokenProtocol(string target, *bool proxy) {
+            bool tls = target =~ /^https:/i;
+            switch (mgr.getProtocolMode()) {
+                case "h1":
+                    # HTTP/1.0 is a version of RestClient only
+                    return {"http_version": "1.1"};
+                case "h2":
+                    # an HTTP proxy cannot forward cleartext HTTP/2
+                    return {"http_version": proxy && !tls ? "1.1" : "2.0"};
+                case "h3":
+                    if (!tls) {
+                        throw "HTTPCLIENT-URL-ERROR", "HTTP/3 requires HTTPS (URL scheme must be https://)";
+                    }
+                    if (proxy) {
+                        throw "HTTPCLIENT-PROXY-ERROR", "HTTP/3 (QUIC) cannot tunnel through HTTP proxies; use "
+                            "protocol \"auto\" or \"h2\" with a proxy";
+                    }
+                    return {"http_version": "3.0"};
+            }
+            return mgr.getEnableHttp3() ? {} : {"http3_mode": "disabled"};
+        }
+
         #! Returns the client that makes a signed token request (qore#9741)
         /** The client is made for the one request and is not given out: no connection manager, event queue, log, option
             or method of this client, which other code can use, sees the signature. It has the timeouts of this client,
@@ -5139,13 +5177,15 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             @param target the URL that the signer gets
             @param as the value of getTokenSigner()
+            @param own_protocol if the request uses the HTTP version of this client; otherwise it is negotiated
 
             @throw OAUTH2-SIGNER-SETTINGS-ERROR the token URL is not on the origin for which the signer was set
             @throw OAUTH2-ERROR a shared connection manager has another proxy than the options of this client, or a
             client certificate that they do not have
             @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the TLS credentials of the client are not bound to the origin
         */
-        private:internal RestClient::RestClient getSignedTokenClient(string target, hash<auto> as) {
+        private:internal RestClient::RestClient getSignedTokenClient(string target, hash<auto> as,
+                bool own_protocol) {
             # the other settings of this client and its connection manager do not change after their construction
             checkTokenSignerSettings(as, target);
             mgr.checkTlsCredentialOrigin(target);
@@ -5177,6 +5217,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             };
             if (settings.proxy.val()) {
                 opts.proxy = settings.proxy;
+            }
+            if (own_protocol) {
+                opts += getSignedTokenProtocol(target, settings.proxy.val());
             }
             RestClient::RestClient sender;
             if (token_tls_credentials) {
@@ -6924,8 +6967,14 @@ rest.addSensitiveHeaders("Qorus-Token");
             @note The signer applies to the settings that the client has when this method is called. The proxy and the
             TLS settings of a client do not change; if the server of its token URL is changed with
             @ref setOAuth2Options(), token requests raise \c OAUTH2-SIGNER-SETTINGS-ERROR until the owner of the
-            client sets the signer again or clears it. Code that uses the client, also a borrower of it, cannot read
-            the signature; see @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
+            client sets the signer again or clears it. Where other code can use the client, the owner first checks or
+            restores the token URL, or makes a new client, as the signer then signs for the server of that URL. Code
+            that uses the client, also a borrower of it, cannot read the signature; see
+            @ref RestClient::RestClient::setAltTokenSigner() "RestClient::setAltTokenSigner()"
+
+            @note A signed request to the server of the client is made with the HTTP version that the client is
+            configured with; without one, HTTP/2 or HTTP/1.1 is negotiated, and not HTTP/3. It does not send the
+            cookies of the client, and those of the response are not stored
 
             @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
         */
