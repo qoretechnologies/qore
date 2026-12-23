@@ -72,6 +72,7 @@ class WeakReferenceAccessorTest inherits QUnit::Test {
             expected += map sprintf($1, kind), Rows;
         }
         expected += "static through a reference, bind weak: gets=1,1 sets=0,1 [\"r\"]";
+        expected += "static chains checked";
         assertEq(expected, lines, label);
     }
 }

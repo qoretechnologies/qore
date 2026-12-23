@@ -313,6 +313,9 @@ void init_member_accessor_probe_members(QoreClass& qc) {
     // static variables held in external storage
     add_static_probe_var(qc, "scount", bigIntTypeInfo, 0ll);
     add_static_probe_var(qc, "sany", autoTypeInfo, QoreValue());
+    add_static_probe_var(qc, "sany2", autoTypeInfo, QoreValue());
+    add_static_probe_var(qc, "sany3", autoTypeInfo, QoreValue());
+    add_static_probe_var(qc, "sany4", autoTypeInfo, QoreValue());
     add_static_probe_var(qc, "sstr", stringOrNothingTypeInfo, new QoreStringNode("s"));
     // a normal member read before and after the accessors to check that they are called without the object lock
     qc.addMember("declared", Public, bigIntTypeInfo, QoreValue(7ll));
@@ -330,7 +333,7 @@ static QoreListNode* member_accessor_probe_check_values(AbstractPrivateData* pd)
 }
 
 //! builtin test class with declared members held in its private data
-/** The static variables \c scount (int), \c sany (auto) and \c sstr (*string) are read and written through accessors.
+/** The static variables \c scount (int), \c sany through \c sany4 (auto) and \c sstr (*string) are read and written through accessors.
     The members \c count (int), \c h (*hash), \c any (auto), \c bad (int, whose getter returns a string),
     \c fail (auto, whose setter raises an exception) and the private member \c secret (int) are read and written
     through accessors; \c declared is an ordinary member.

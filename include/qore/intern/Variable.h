@@ -1456,7 +1456,7 @@ public:
         }
     }
     DLLLOCAL bool isMemberWriteGateLValue() const {
-        return member_lvalue && qv == &*member_lvalue->value;
+        return member_lvalue && qv == &*member_lvalue->value && !member_lvalue->static_var;
     }
 protected:
     DLLLOCAL int doHashLValue(qore_type_t t, const char* mem, bool for_remove);
@@ -1764,8 +1764,13 @@ private:
         bool write_back = true;
         //! false for the target of an assignment, whose value is not read
         bool value_read = false;
-        //! true if the path had read a static variable with accessors before this member (keepGateValues())
-        bool after_static_var = false;
+        //! for a static variable, the declaration takes the place of the object and member name
+        QoreVarInfo* static_var = nullptr;
+
+        DLLLOCAL MemberLValue(QoreVarInfo& var, ExceptionSink* xsink)
+            : object(xsink), value(xsink), accessor_info(nullptr), write_back(false), value_read(true),
+            static_var(&var) {
+        }
 
         DLLLOCAL MemberLValue(QoreObject* obj, const char* name, const QoreMemberInfo* accessor_info,
                 ExceptionSink* xsink)
@@ -2180,9 +2185,8 @@ private:
     const QoreTypeInfo* ref_decl_type;
 
     RObject* robj = nullptr;
-    //! set when the lvalue is a static variable whose value is held in external storage
-    QoreVarInfo* static_var_lvalue = nullptr;
-    QoreValue static_var_lvalue_value;
+    //! only the last static variable on the path is written back; member_lvalue owns all the values
+    MemberLValue* static_var_lvalue = nullptr;
     QoreBufferNode* buffer_lvalue = nullptr;
     size_t buffer_lvalue_index = 0;
     QoreValue buffer_lvalue_value;

@@ -154,9 +154,87 @@ foreach bool weak in (False, True) {
     replaced(weak);
 }
 
-# the same with the copy of the operand in one round and a reference to bind in another one; a store through a strong
-# reference that puts off a bind reads the accessors again (qore#7391)
+# the same with the copy of the operand in one round and a reference to bind in another one
 RefOperand ref_operand();
 ref_operand.r = \global_value;
 hash<string, hash<string, reference<softint>>> typed = {"sub": {}};
 static_var_reference("static through a reference, bind", True, typed, ref_operand);
+
+int sub read_bound(reference<softint> r) {
+    return r;
+}
+
+# A static variable can lead through references to more static variables, then to an instance accessor (qore#9684).
+# Pad shorter paths with ordinary hashes so all three lengths exercise exactly the same expressions.
+sub chain(int depth, bool weak, string name, code op, hash<auto> expected, *string error = NOTHING) {
+    Holder holder();
+    hash<auto> cont = {"n": 1, "l": (1, 2), "sub": {"a": 1}};
+    hash<string, hash<string, reference<softint>>> bind_target = {"sub": {}};
+    if (weak) {
+        if (name == "bind") {
+            holder.w := bind_target;
+        } else {
+            holder.w := cont;
+        }
+    } else {
+        holder.w = name == "bind" ? bind_target : cont;
+    }
+    MemberAccessorProbe p();
+    p.any = holder;
+    MemberAccessorProbe::setStaticRaw("sany", {"q": \MemberAccessorProbe::sany2});
+    MemberAccessorProbe::setStaticRaw("sany2", depth == 1 ? {"q": {"q": p}} : {"q": \MemberAccessorProbe::sany3});
+    MemberAccessorProbe::setStaticRaw("sany3", depth == 2 ? {"q": p} : {"q": \MemberAccessorProbe::sany4});
+    MemberAccessorProbe::setStaticRaw("sany4", p);
+    list<string> names = ("sany", "sany2", "sany3", "sany4");
+    list<auto> before = map MemberAccessorProbe::staticCounts($1), names;
+    list<int> instance = p.counts();
+    *string caught;
+    try {
+        op();
+    } catch (hash<ExceptionInfo> ex) {
+        caught = ex.err;
+    }
+    auto result = weak ? (name == "bind" ? bind_target : cont) : holder.w;
+    if (name == "bind") {
+        result = {"sub": {"r": read_bound(result.sub.r)}};
+    }
+    if (caught != error || result != expected) {
+        printf("%s %d %y: error=%y value=%y\n", name, depth, weak, caught, result);
+    }
+    for (int i = 0; i < names.size(); ++i) {
+        list<int> after = MemberAccessorProbe::staticCounts(names[i]);
+        int gets = after[0] - before[i][0];
+        int sets = after[1] - before[i][1];
+        if (gets != (i <= depth ? 1 : 0) || sets != (i == depth && name != "read" && name != "bad" ? 1 : 0)) {
+            printf("%s %d %y %s: gets=%d sets=%d\n", name, depth, weak, names[i], gets, sets);
+        }
+        MemberAccessorProbe::setStaticRaw(names[i], NOTHING);
+    }
+    if (p.counts()[0] - instance[0] != (name == "fail" ? 0 : 1) || p.counts()[1] != instance[1]) {
+        printf("%s %d %y: instance counts %y -> %y\n", name, depth, weak, instance, p.counts());
+    }
+}
+
+foreach bool weak in (False, True) {
+    for (int depth = 1; depth <= 3; ++depth) {
+        hash<auto> original = {"n": 1, "l": (1, 2), "sub": {"a": 1}};
+        chain(depth, weak, "read", sub () {
+            if (MemberAccessorProbe::sany.q.q.q.any.w.n != 1) { throw "READ-ERROR"; }
+        }, original);
+        chain(depth, weak, "assign", sub () { MemberAccessorProbe::sany.q.q.q.any.w.n = 5; },
+            {"n": 5, "l": (1, 2), "sub": {"a": 1}});
+        chain(depth, weak, "+=", sub () { MemberAccessorProbe::sany.q.q.q.any.w.sub += new Operand(); },
+            {"n": 1, "l": (1, 2), "sub": {"a": 1, "m": 7}});
+        chain(depth, weak, "bind", sub () { MemberAccessorProbe::sany.q.q.q.any.w.sub += ref_operand; },
+            {"sub": {"r": 1}});
+        chain(depth, weak, "++", sub () { MemberAccessorProbe::sany.q.q.q.any.w.n++; },
+            {"n": 2, "l": (1, 2), "sub": {"a": 1}});
+        chain(depth, weak, "splice", sub () { splice MemberAccessorProbe::sany.q.q.q.any.w.l, 0, 1; },
+            {"n": 1, "l": (2,), "sub": {"a": 1}});
+        chain(depth, weak, "delete", sub () { delete MemberAccessorProbe::sany.q.q.q.any.w.n; },
+            {"l": (1, 2), "sub": {"a": 1}});
+        chain(depth, weak, "bad", sub () { MemberAccessorProbe::sany.q.q.q.bad++; }, original, "RUNTIME-TYPE-ERROR");
+        chain(depth, weak, "fail", sub () { MemberAccessorProbe::sany.q.q.q.fail = 1; }, original, "ACCESSOR-SET-ERROR");
+    }
+}
+printf("static chains checked\n");
