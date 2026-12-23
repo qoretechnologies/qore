@@ -470,7 +470,8 @@ check-third-party-sources:
 
 # Early fail-fast stage (qore#9395): runs the whole-tree check list in examples/test/docker_test/whole-tree-checks.txt
 # on the Debug build from build-ubuntu-amd64 (once, default mode), plus the data-provider i18n catalog check and the language
-# release-notes check.  The Linux test jobs depend on it via needs. Both macOS shards build their own tree.
+# release-notes check.  Linux amd64 test jobs wait for it. ARM64 tests wait for their own builds.
+# Both macOS shards build their own tree.
 early-checks:
   extends: .not-nightly
   stage: early-checks
