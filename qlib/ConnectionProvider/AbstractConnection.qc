@@ -4618,6 +4618,9 @@ scheme://user:pass@hostname:port/path
         try {
             return parse_url(url_text, QURL_MODE_STRICT).host === host;
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
             return False;
         }
     }
@@ -4632,6 +4635,9 @@ scheme://user:pass@hostname:port/path
             string decoded = decode_url(str);
             return !decoded.isEncodingValid() || decoded.find(":") >= 0;
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
             return True;
         }
     }

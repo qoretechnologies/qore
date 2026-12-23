@@ -1569,8 +1569,8 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             SafeUrlGenConn rc("c", url);
             assertEq(url, rc.getSafeUrl(), url.substr(0, 40) + "... shown");
         }
-        # 100 names of four parts with three recurring ones: the whole name, its first part and that part joined with
-        # the next are checked for each name, and the recurring parts and pairs once
+        # 100 names of four parts with three recurring ones: the first part is checked for each name, and the recurring
+        # parts once; no rule needs a check of these names as a whole or of two of their parts joined (qore#9628)
         {
             string url = "gen://h/p?" + join("&", (map sprintf("x%d.a.b.c=1", $1), xrange(100)));
             string safe;
@@ -1578,7 +1578,7 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             SafeConnectionUrlTest::workUrl(url, \safe, \checks);
             assertEq(url, safe, "recurring parts shown");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
-                assertEq(100 * 3 + 5, checks, "recurring parts checked once");
+                assertEq(100 + 3, checks, "recurring parts checked once");
             }
         }
 
@@ -2537,9 +2537,10 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
                 assertLe(1024, cs, i.key + ": checks of the shared rule (small)");
                 assertLe(1024, cl, i.key + ": checks of the shared rule (large)");
                 assertGt(0, ws, i.key + ": work counted");
-                # a bounded number of passes over each byte
-                assertLe(64 * small.size(), ws, i.key + ": work per byte (small)");
-                assertLe(64 * large.size(), wl, i.key + ": work per byte (large)");
+                # a bounded number of passes over each byte; names of 32 parts take the most, 66: a URL of this size
+                # with such names does not use up the checks, so all of it is read (qore#9628)
+                assertLe(72 * small.size(), ws, i.key + ": work per byte (small)");
+                assertLe(72 * large.size(), wl, i.key + ": work per byte (large)");
                 # in proportion to the length, with a margin for the parts of fixed length
                 assertLe(ws * large.size() / small.size() * 5 / 4, wl, i.key + ": work in proportion to the length");
             }
