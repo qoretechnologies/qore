@@ -48,6 +48,9 @@ class HandlerExceptionLeavesFunctionTest inherits QUnit::Test {
         foreach hash<auto> i in (Programs.pairIterator()) {
             addTestCase(i.key, \programTest(), (get_script_dir() + "/" + i.key, i.value));
         }
+        foreach string arg in (("run", "step", "dismiss")) {
+            addTestCase("debugger: " + arg, \debuggerTest(), (get_script_dir() + "/debugger-events.q", arg));
+        }
         set_return_value(main());
     }
 
@@ -63,6 +66,27 @@ class HandlerExceptionLeavesFunctionTest inherits QUnit::Test {
         compare(ExecModeHarness::run_ir_tier(command(script, "tiered")), ExecModeHarness::IRTierName);
         compare(ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
         aotTest(script);
+    }
+
+    #! the events that a debugger gets, with the handlers that run: the debug IR of an executable makes them itself
+    debuggerTest(string script, string arg) {
+        expected = run(script, "ast", DefaultEnv, arg);
+        assertTrue((select expected.split("\n"), $1 =~ /^s2\/[0-9]+: body T@[0-9]+ err outer/).size() > 0,
+            "the AST interpreter runs every handler of s2");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(run(script, mode, DefaultEnv, arg), mode);
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("handler-exception-");
+        string exe = dir.path + "/events";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -g -O3 -o %s %s", env,
+            qcc_bin, exe, script));
+        assertTrue(is_file(exe), "qcc -g compiles the script: " + r.out);
+        compare(ExecModeHarness::run_command(sprintf("%s %s %s", env, exe, arg), NOTHING, DefaultEnv).out,
+            "qcc -g -O3");
     }
 
     #! the executables of qcc
@@ -86,8 +110,8 @@ class HandlerExceptionLeavesFunctionTest inherits QUnit::Test {
         return sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script);
     }
 
-    private string run(string script, string mode, string run_env) {
-        return ExecModeHarness::run_command(command(script, mode), NOTHING, run_env).out;
+    private string run(string script, string mode, string run_env, string arg = "") {
+        return ExecModeHarness::run_command(command(script, mode) + " " + arg, NOTHING, run_env).out;
     }
 
     #! compares an output with that of the AST interpreter, and shows only the lines that differ
