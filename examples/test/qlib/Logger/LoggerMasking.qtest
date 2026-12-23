@@ -77,6 +77,11 @@ class PseudoMethodBox {
         push ran, "substr";
         return "x";
     }
+
+    bool val() {
+        push ran, "val";
+        return False;
+    }
 }
 
 public class LoggerMaskingTest inherits QUnit::Test {
@@ -145,6 +150,21 @@ public class LoggerMaskingTest inherits QUnit::Test {
             log_get_masked_exception_desc({"err": "ERR", "desc": v});
             assertEq((), box.ran, label);
         }
+        # the summary of a logged argument, the arguments of a request, and a masking logger with the object as the last
+        # argument (the place of an exception)
+        foreach auto v in (box, {"box": box}, ("a", box)) {
+            LoggerUtil::getArgSummary(v);
+        }
+        assertEq("PseudoMethodBox object", LoggerUtil::getArgSummary(box));
+        hash<auto> args = log_mask_query_args({"page": box, "code": box});
+        assertEq(("page", "code"), keys args);
+        assertEq("<masked>", args.code);
+        Logger lg("pseudo-method", LoggerLevel::getLevelInfo());
+        MaskingLoggerWrapper w(lg, (string sub (string t) { return t; },));
+        w.info("info %y", box);
+        w.info("info %y %y", 1, box);
+        assertEq((), box.ran, "the summary, the request arguments and the masking logger");
+
         assertEq("PseudoMethodBox object", log_get_masked_excerpt(box));
         assertEq("object", log_get_value_summary(box));
         assertEq("<masked: object of class PseudoMethodBox>", log_mask_value(box));

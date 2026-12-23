@@ -4207,7 +4207,7 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
         }
         # as Logger: a last argument of type hash<ExceptionInfo> is the throwable; it also stays a format argument
         *hash<ExceptionInfo> throwable;
-        if (args && args.last().fullType() == "hash<ExceptionInfo>") {
+        if (args && log_type_code(args.last()) == NT_HASH && args.last().fullType() == "hash<ExceptionInfo>") {
             throwable = MaskingLoggerWrapper::maskException(args.last(), m);
         }
         # as Logger: the message is always a format string, and LoggerEventParameter arguments are evaluated first
@@ -4398,7 +4398,7 @@ public class LoggerUtil {
             case NT_BINARY:
                 return val.size() > MaxSummaryLogStringSize ? sprintf("binary data (%d bytes)", val.size()) : val;
             case NT_OBJECT:
-                return sprintf("%s object", val.className());
+                return sprintf("%s object", get_class_name(val));
             default:
                 return val;
         }
@@ -4754,7 +4754,8 @@ auto sub log_mask_query_args_intern(auto args, LogQueryMasking mode, *hash<strin
         hash<auto!> rv = {};
         foreach hash<auto> item in (args.pairIterator()) {
             bool sensitive = False;
-            if (item.value.val()) {
+            # an object has a value: it is not asked, as a method of its class would run
+            if (log_type_code(item.value) == NT_OBJECT || item.value.val()) {
                 if (mode == LogQueryMasking::MaskAll) {
                     sensitive = True;
                 } else {
