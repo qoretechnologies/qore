@@ -185,7 +185,8 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     request after a response that does not keep the connection, including a redirect, opens a new connection.  The
     HTTP/1.x connections of the @ref httpclientiointro "HttpClientIo" module are kept or closed alike.  HTTP/2 and
     HTTP/3 have no \c Connection header (RFC 9113 section 8.2.2, RFC 9114 section 4.2): it is not sent, and the
-    connection, whose streams other requests share, is kept.
+    connection, whose streams other requests share, is kept.  A client that must not change its connection is bound to
+    it with HTTPClient::setPersistent().
 
     @anchor httpclient_interim_responses
     An HTTP/1.x interim response, which is any response with a \c 1xx status other than \c 101 (such as
@@ -4566,21 +4567,59 @@ HTTPClient::clearStats() {
     client->clearStats();
 }
 
-//! temporarily disables implicit reconnections; must be called when the server is already connected
+//! Binds the client to its current connection and disables implicit reconnections; the client must be connected
 /** @par Example:
     @code{.py}
 httpclient.connect();
 httpclient.setPersistent();
+on_exit httpclient.clearPersistent();
+httpclient.get("/session/start");
+# sent on the same connection, or not at all
+httpclient.get("/session/data");
     @endcode
 
-    The persistent flag is automatically reset to @ref False "False" whenever the connection is closed; it must be
-    called manually for every connection to turn off implicit reconnections.
+    While the client is persistent, every request is sent on the connection that the client had when this method was
+    called.  The client never opens another connection for a request, and no request is repeated on another one.
 
-    Each call to this method increments the persistent connection flag.
+    <b>Errors:</b>
+    - a request that cannot be sent on the connection, as the connection is closed, raises \c PERSISTENCE-ERROR;
+      nothing was sent
+    - a request whose connection is lost after the request was sent raises the error of the connection (such as a
+      receive error); the server may have processed it
+    - if a call sends more than one message, as it follows a redirect to the same origin or answers an authentication
+      challenge, \c PERSISTENCE-ERROR means that the last of them was not sent; the server answered the earlier ones
+    - a request that needs another connection raises \c PERSISTENCE-ERROR: a request to another origin with
+      @ref sendUrl(), a redirect to another origin, a WebSocket upgrade, and an HTTP/3 CONNECT request if the
+      connection is not an HTTP/3 one.  Redirects to the same origin and authentication retries are sent on the
+      connection
 
-    To turn off the persistent flag manually, call one of:
-    - @ref clearPersistent()
-    - @ref disconnect()
+    <b>The end of persistence:</b> the client stays persistent when its connection is closed: every request raises
+    \c PERSISTENCE-ERROR until one of the following methods is called:
+    - @ref clearPersistent(), as many times as this method was called
+    - @ref disconnect(), whatever the count
+    - @ref connect(), whatever the count; call this method again to bind the client to the new connection
+
+    A change that the connection does not serve has the same effect as the close of the connection: another origin set
+    with @ref setURL() or @ref setSecure(), a call of @ref setProxyURL() or @ref clearProxyURL(), and a change of the
+    TLS settings or the HTTP version of the client.  The timeouts can be changed.
+
+    <b>Concurrent requests:</b> a request that cannot share the connection with the request of another thread waits
+    for it, at most for its own timeout, and raises \c PERSISTENCE-ERROR then; an HTTP/1.x connection serves one
+    request at a time, and an HTTP/2 or HTTP/3 connection one with a streamed request body.  The error is raised at
+    once:
+    - for a request made by a callback of another request that has the connection
+    - for a poll operation (@ref startPollSendRecv()), which never waits; the poll operation reports the error
+    - if the connection is in use by a poll operation, by a response that is still read after @ref sendAndStream(), or
+      by a request that another thread started before the client was persistent
+
+    The client's connection is not closed for being idle while the client is persistent; the server can still close
+    it.
+
+    Each call to this method increments the persistent connection count.
+
+    @throw PERSISTENCE-ERROR the client is not connected, or it is persistent already and its connection is closed
+
+    @see @ref Qore::Option::HAVE_HTTPCLIENT_PERSISTENT_PIN "HAVE_HTTPCLIENT_PERSISTENT_PIN"
 
     @since Qore 0.8.10
 */

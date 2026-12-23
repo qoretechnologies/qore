@@ -146,7 +146,19 @@ void qore_http_client_connection_base_ops::releasePendingStreamingSendImpl(HttpC
 }
 
 bool HttpClientConnectionBase::tryBeginIdleClose(active_stream_count_t active_streams, const void* op) {
+#ifdef DEBUG
+    // reports a close refused for the hold after the lock is released (qore#9677)
+    bool held = false;
+    ON_BLOCK_EXIT([&held]() {
+        if (held) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::IdleHeld);
+        }
+    });
+#endif
     AutoLocker al(reserve_lock);
+#ifdef DEBUG
+    held = idle_close_hold;
+#endif
     // a request submitted since the operation found the connection idle shows in the active streams: a submit counts
     // its active stream before it releases its reservation, so a request is in one of the two counts here (the lock
     // order is reserve_lock, then the operation's stream lock, as in tryReserveStream()); the operation counts the
@@ -185,6 +197,20 @@ bool HttpClientConnectionBase::tryReservePendingStream(active_stream_count_t act
 void HttpClientConnectionBase::setIdleCloseHold(bool hold) {
     AutoLocker al(reserve_lock);
     idle_close_hold = hold;
+}
+
+bool qore_http_client_connection_base_ops::tryHoldIdleCloseImpl(HttpClientConnectionBase* b) {
+    AutoLocker al(b->reserve_lock);
+    if (b->isDraining() || b->isClosed() || b->idle_closing) {
+        return false;
+    }
+    b->idle_close_hold = true;
+    return true;
+}
+
+bool qore_http_client_connection_base_ops::isIdleCloseHeldImpl(const HttpClientConnectionBase* b) {
+    AutoLocker al(b->reserve_lock);
+    return b->idle_close_hold;
 }
 
 int HttpClientConnectionBase::getPendingStreamCount() const {

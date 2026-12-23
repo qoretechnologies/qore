@@ -2591,8 +2591,10 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
             refused.action = action_holder.release();
             refused.err = err_str;
             refused.desc = desc_str;
-            xsink->raiseException(err_str.c_str(), "%s", desc_str.c_str());
-            return -1;
+            // the session had the request already, and the I/O thread can have sent it with other data: the request
+            // fails as one whose connection is lost while it waits for its response; an error of the submit would
+            // mean that it was not sent, and it would be repeated whatever its method (qore#9677)
+            return stream_id;
         }
         StreamTiming st;
         st.send_start_us = submit_start_us;

@@ -58913,7 +58913,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     has its connection handed over and is about to read its state; \c "poll-submit": it found its connection ready and
     is about to submit the request (all with the operation's lock held, so its other methods wait; qore#9663);
     \c "conn-mgr-retire": a request of an HTTPClient took the client's connection managers to retire them and has not
-    retired them yet (with no lock held; qore#9663); \c "stream-end-close": an
+    retired them yet (with no lock held; qore#9663); \c "idle-held": the idle timeout of an HTTP client connection expired
+    and does not close it, as the connection is held (to be armed only with a release Counter of 0, so that it only
+    reports it; qore#9677); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
@@ -58995,8 +58997,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     the \c "channel-error-delivered" point (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
-    (\c "create-wait", \c "connection-closed", \c "client-stream-closed" or \c "quic-streaming-response-full") was
-    given a release Counter that is not 0
+    (\c "create-wait", \c "connection-closed", \c "idle-held", \c "client-stream-closed" or
+    \c "quic-streaming-response-full") was given a release Counter that is not 0
 */
 static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringNodeValueHelper name(get_param_value(params, 0));
@@ -59157,6 +59159,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::PollSubmit);
     } else if (!strcmp(name->c_str(), "conn-mgr-retire")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgrRetire);
+    } else if (!strcmp(name->c_str(), "idle-held")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -59174,6 +59178,7 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     // thread that reaches them, including an I/O thread
     if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull))
             && release->getCount()) {

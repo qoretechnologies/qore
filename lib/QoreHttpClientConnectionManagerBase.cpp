@@ -50,6 +50,7 @@
 #include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/HttpClientConnectionManagerTestHooks.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -519,10 +520,12 @@ void qore_http_manager_ops::evictDeadLockedImpl(HttpClientConnectionManagerBase*
         // are read first: a reservation is taken under pool_lock_ (held here for writing), so none appears after
         // the read, and a submit counts its active stream before it releases its reservation, so a reservation that
         // was released before the read shows in the active count read after it
+        // nor one that is held: a client is pinned to it with HTTPClient::setPersistent() (qore#9677)
         if (max_age_us > 0
                 && conn->getPendingStreamCount() == 0
                 && conn->getActiveStreamCount() == 0
-                && (now_us - conn->getCreatedUs()) >= max_age_us) {
+                && (now_us - conn->getCreatedUs()) >= max_age_us
+                && !qore_http_client_connection_base_ops(conn).isIdleCloseHeld()) {
             out_to_close->push_back(conn);
             continue;
         }
@@ -532,6 +535,98 @@ void qore_http_manager_ops::evictDeadLockedImpl(HttpClientConnectionManagerBase*
     if (conns.empty()) {
         b->pool_.erase(it);
     }
+}
+
+void qore_http_manager_ops::raisePinnedClosed(ExceptionSink* xsink) {
+    xsink->raiseException("PERSISTENCE-ERROR", "the current connection has been temporarily marked as persistent, "
+        "but has been disconnected");
+}
+
+HttpClientConnectionBase* qore_http_manager_ops::pinConnectionImpl(HttpClientConnectionManagerBase* b, const char* host, int port, bool ssl, ExceptionSink* xsink) {
+    std::string key = qore_http_manager_ops(b).poolKey(host, port, ssl);
+    // the network sandbox of the calling code, which the connection must be allowed by
+    SimpleRefHolder<QoreSandboxManager> policy(qore_socket_ref_policy_sandbox_manager());
+    HttpClientConnectionManagerBase::SandboxScan scan(*policy);
+
+    std::shared_lock<std::shared_mutex> rl(b->pool_lock_);
+    if (b->shutdown_) {
+        return nullptr;
+    }
+    auto it = b->pool_.find(key);
+    if (it == b->pool_.end()) {
+        return nullptr;
+    }
+    // HTTP/2 first, as a request without a pinned connection prefers it (see findReusableLockedImpl()), and an idle
+    // connection before one in use
+    for (bool h2 : {true, false}) {
+        for (bool idle : {true, false}) {
+            for (HttpClientConnectionBase* conn : it->second) {
+                // a connection that is still being made or negotiated is not established: it cannot be pinned
+                if ((conn->getProtocol() == HttpClientProtocol::H2) != h2
+                        || conn->getProtocol() == HttpClientProtocol::NEGOTIATE
+                        || !conn->isReady() || conn->isInvalidated()
+                        || (idle && (conn->getPendingStreamCount() || conn->getActiveStreamCount()))
+                        || !scan.allows(conn)) {
+                    continue;
+                }
+                // a retirement of the manager shuts it down with the pool locked for writing before it releases the
+                // holds of its connections, so it sees a hold that is set here
+                if (qore_http_client_connection_base_ops(conn).tryHoldIdleClose()) {
+                    conn->ref();
+                    return conn;
+                }
+            }
+        }
+    }
+    if (scan.refused) {
+        xsink->assimilate(scan.refused);
+    }
+    return nullptr;
+}
+
+HttpClientConnectionBase* qore_http_manager_ops::acquirePinnedImpl(HttpClientConnectionManagerBase* b, HttpClientConnectionBase* pinned, const char* host, int port, bool ssl, bool streaming_send, ExceptionSink* xsink) {
+    assert(pinned);
+    std::string key = qore_http_manager_ops(b).poolKey(host, port, ssl);
+    // the network sandbox of the calling code, which every connection handed to it must be allowed by
+    SimpleRefHolder<QoreSandboxManager> policy(qore_socket_ref_policy_sandbox_manager());
+    HttpClientConnectionManagerBase::SandboxScan scan(*policy);
+    bool acquired = false;
+    {
+        std::shared_lock<std::shared_mutex> rl(b->pool_lock_);
+        auto it = b->pool_.find(key);
+        // a connection of another manager or for another target is not in the pool for the key
+        if (!b->shutdown_ && it != b->pool_.end()
+                && std::find(it->second.begin(), it->second.end(), pinned) != it->second.end()
+                && !pinned->isClosed() && !pinned->isDraining() && !pinned->isInvalidated()) {
+            if (!scan.allows(pinned)) {
+                if (scan.refused) {
+                    xsink->assimilate(scan.refused);
+                } else {
+                    xsink->raiseException("NETWORK-ACCESS-DENIED", "the network sandbox of the calling code cannot "
+                        "use the connection that the client is bound to with HTTPClient::setPersistent()");
+                }
+                return nullptr;
+            }
+            if (pinned->tryReserveStream(streaming_send)) {
+                pinned->ref();
+                acquired = true;
+            } else if (!pinned->isClosed() && !pinned->isDraining()) {
+                // it is in use; otherwise it was refused as it has started to close
+                xsink->raiseException("PERSISTENCE-ERROR", "the connection that the client is bound to with "
+                    "HTTPClient::setPersistent() is in use by another request, and no other connection can be used");
+                return nullptr;
+            }
+        }
+    }
+    if (acquired) {
+#ifdef DEBUG
+        // tests hold the acquire here, after the pool lock is released, to close the connection before the submit
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Acquired);
+#endif
+        return pinned;
+    }
+    raisePinnedClosed(xsink);
+    return nullptr;
 }
 
 void qore_http_manager_ops::closeAndDerefAfterLockDropImpl(HttpClientConnectionManagerBase* b, HttpClientConnectionBase* conn) {
@@ -1985,6 +2080,9 @@ void qore_http_manager_ops::retireImpl(HttpClientConnectionManagerBase* b) {
     // each connection with requests closes itself with its idle timeout when its last request has ended; one that has
     // become idle meanwhile is closed now, as its idle deadline can be armed with the earlier timeout
     for (HttpClientConnectionBase* conn : busy) {
+        // a hold of a client that is pinned to the connection ends with the manager, which gives the connection to no
+        // further request (qore#9677)
+        conn->setIdleCloseHold(false);
         conn->setIdleTimeoutHook(1);
         ExceptionSink xs;
         // the pending count first, as above; a connection with neither can take no new request, as the manager is
@@ -2225,9 +2323,11 @@ private:
 };
 }
 
-QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry) {
-    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false,
-        event_sink, xsink);
+QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned) {
+    assert(!pinned || !retry);
+    HttpClientConnectionBase* conn = pinned
+        ? qore_http_manager_ops(b).acquirePinned(pinned, host, port, !strcmp(scheme, "https"), false, xsink)
+        : qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false, event_sink, xsink);
     if (!conn || *xsink) {
         return nullptr;
     }
@@ -2273,6 +2373,10 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
             // the request was not sent, so it is repeated whatever its method (qore#7385)
             if (retry && !cancelled) {
                 *retry = true;
+            } else if (pinned && !cancelled) {
+                // the request was not sent, and it can be sent on no other connection (qore#9677)
+                xsink->clear();
+                raisePinnedClosed(xsink);
             }
         }
         return nullptr;
@@ -2436,9 +2540,11 @@ int64_t HttpClientConnectionManagerBase::requestStreaming(const char* method,
     }
 }
 
-int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* reused, bool* retry, HttpClientConnectionBase** conn_out) {
-    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false,
-        event_sink, xsink);
+int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* reused, bool* retry, HttpClientConnectionBase** conn_out, HttpClientConnectionBase* pinned) {
+    assert(!pinned || !retry);
+    HttpClientConnectionBase* conn = pinned
+        ? qore_http_manager_ops(b).acquirePinned(pinned, host, port, !strcmp(scheme, "https"), false, xsink)
+        : qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false, event_sink, xsink);
     if (!conn || *xsink) {
         return -1;
     }
@@ -2477,6 +2583,10 @@ int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionMana
             // a reused connection closed while it waited in the pool, with or without an error of its own
             if (retry && !cancelled) {
                 *retry = true;
+            } else if (pinned && !cancelled) {
+                // the request was not sent, and it can be sent on no other connection (qore#9677)
+                xsink->clear();
+                raisePinnedClosed(xsink);
             }
         }
         return -1;

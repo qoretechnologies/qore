@@ -1,0 +1,1287 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - one connection of an HTTPClient over loopback sockets, its close and its idle timeout
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    HTTPClient::setPersistent() binds the client to its connection (qore#9677): every request is sent on it, or fails;
+    no request is sent on, or repeated on, another connection until the client is not persistent any more.  The
+    server gives each connection a number, which its responses return, and records the requests with it, so that a
+    request on another connection is seen on the server whatever the client reports.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+%requires ../../../TestConnectionCount.qm
+%requires ../../../RawHttp2TestServer.qm
+
+%exec-class HttpClientPersistentTest
+
+#! An HTTP/1.1 server that numbers its connections from 1 and answers with the number of the connection
+class NumberingServer {
+    public {
+        int port;
+        #! requests to "/hold" are answered when this is 0
+        Counter release();
+        #! decremented by each request to "/hold" when it arrives
+        Counter held();
+        #! the target of the redirect of "/away"
+        string away;
+        #! receives the number of each connection that ended
+        Queue ended();
+    }
+
+    private {
+        Socket listener();
+        Mutex m();
+        #! notified when a connection is accepted
+        Condition accepted();
+        Counter running();
+        list<string> log = ();
+        hash<string, Socket> socks = {};
+        int count = 0;
+        bool stop = False;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        running.inc();
+        background acceptLoop();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    #! the number of connections that have been accepted
+    int getConnections() {
+        AutoLock al(m);
+        return count;
+    }
+
+    #! waits until the given number of connections have been accepted
+    waitForConnections(int n) {
+        AutoLock al(m);
+        while (count < n) {
+            if (accepted.wait(m, 60s)) {
+                throw "TEST-ERROR", sprintf("%d connections expected, %d accepted", n, count);
+            }
+        }
+    }
+
+    #! closes the connections that are open
+    closeConnections() {
+        hash<string, Socket> open;
+        {
+            AutoLock al(m);
+            open = socks;
+        }
+        map $1.close(), open.iterator();
+    }
+
+    #! returns the requests received as "<connection> <method> <path>" and forgets them
+    list<string> takeLog() {
+        AutoLock al(m);
+        list<string> rv = log;
+        log = ();
+        return rv;
+    }
+
+    shutdown() {
+        {
+            AutoLock al(m);
+            stop = True;
+        }
+        # a connection of its own wakes the accept call up
+        Socket wake();
+        wake.connect("127.0.0.1:" + port, 60s);
+        wake.close();
+        # ends the reads of connections that a client still has
+        closeConnections();
+        running.waitForZero();
+        listener.close();
+    }
+
+    private acceptLoop() {
+        on_exit running.dec();
+        while (True) {
+            Socket s;
+            try {
+                s = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            {
+                AutoLock al(m);
+                if (stop) {
+                    break;
+                }
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
+            }
+            m.lock();
+            on_exit m.unlock();
+            if (stop) {
+                break;
+            }
+            int id = ++count;
+            accepted.broadcast();
+            socks{id} = s;
+            running.inc();
+            background serve(s, id);
+        }
+    }
+
+    private static respond(Socket s, int code, hash<auto> hdr, string body = "") {
+        s.sendHTTPResponse(code, "X", "1.1", {"Connection": "keep-alive", "Content-Type": "text/plain"} + hdr, body);
+    }
+
+    private serve(Socket s, int id) {
+        on_exit {
+            {
+                AutoLock al(m);
+                remove socks{id};
+            }
+            s.close();
+            ended.push(id);
+            running.dec();
+        }
+        try {
+            while (True) {
+                hash<auto> req = s.readHTTPHeader();
+                if (!req.method) {
+                    break;
+                }
+                if (req."transfer-encoding" == "chunked") {
+                    s.readHTTPChunkedBody();
+                } else if (req."content-length".toInt()) {
+                    s.recvBinary(req."content-length".toInt());
+                }
+                # a request to a proxy has an absolute target
+                req.path =~ s/^http:\/\/[^\/]+//;
+                {
+                    AutoLock al(m);
+                    log += sprintf("%d %s %s", id, req.method, req.path);
+                }
+                switch (req.path) {
+                    case "/hold":
+                        held.dec();
+                        release.waitForZero();
+                        break;
+                    case "/drop":
+                        # the request is received, and the connection is lost before a response
+                        return;
+                    case "/last":
+                        # the response does not say that the connection ends
+                        respond(s, 200, {}, string(id));
+                        return;
+                    case "/redirect":
+                        respond(s, 302, {"Location": "/ok"});
+                        continue;
+                    case "/away":
+                        respond(s, 302, {"Location": away});
+                        continue;
+                    case "/auth":
+                        if ((req.authorization ?? "") !~ /^Digest /) {
+                            respond(s, 401, {"WWW-Authenticate": "Digest realm=\"r\", nonce=\"n\", qop=\"auth\""});
+                            continue;
+                        }
+                        break;
+                }
+                respond(s, 200, {}, string(id));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection has ended
+        }
+    }
+}
+
+#! Gives no response before finish() is called
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! zero once the request was received
+        Counter received(1);
+    }
+
+    private {
+        Counter wait(1);
+    }
+
+    finish() {
+        if (wait.getCount()) {
+            wait.dec();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        received.dec();
+        wait.waitForZero();
+        return makeResponse(200, "", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Returns the client's port and the protocol of each request
+class PeerHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, sprintf("%s:%d", cx."http-version" ?? hdr."http_version", cx."peer-info".port),
+            {"Content-Type": "text/plain"});
+    }
+}
+
+#! Code run in a Program with a network sandbox: a request of a client that other code connected
+string sub sandboxed_get(HTTPClient hc) {
+    return string(hc.get("/ok"));
+}
+
+#! Code run in a Program with a network sandbox: binds a client that other code connected
+sub sandboxed_set_persistent(HTTPClient hc) {
+    hc.setPersistent();
+}
+
+public class HttpClientPersistentTest inherits QUnit::Test {
+    private {
+        #! hang guard for what the test waits for; never waited out when the test passes
+        const Guard = 60s;
+        const Gone = "PERSISTENCE-ERROR";
+
+        NumberingServer server;
+    }
+
+    constructor() : Test("HttpClientPersistentTest", "1.0", \ARGV) {
+        addTestCase("setPersistent() needs a connection", \notConnectedTest());
+        addTestCase("every request is sent on the connection", \sameConnectionTest());
+        addTestCase("no request is sent once the connection is closed", \closedTest());
+        addTestCase("no request is sent when the connection closes between its acquisition and the submit",
+            \submitRaceTest());
+        addTestCase("a request lost after it was sent is not repeated", \lostTest());
+        addTestCase("the persistent count", \countTest());
+        addTestCase("disconnect() and connect() end persistence", \disconnectTest());
+        addTestCase("a request that needs another connection", \otherConnectionTest());
+        addTestCase("a change of the URL", \setUrlTest());
+        addTestCase("a change of the proxy", \proxyTest());
+        addTestCase("a change of other settings", \settingsTest());
+        addTestCase("a refused request leaves the client persistent", \refusedRequestTest());
+        addTestCase("blocking requests of several threads wait for each other", \concurrentTest());
+        addTestCase("a wait for the connection ends with the timeout of the request", \waitTimeoutTest());
+        addTestCase("a wait for the connection can be cancelled", \waitCancelTest());
+        addTestCase("a request in a callback of another one", \nestedTest());
+        addTestCase("requests while a poll operation or a stream has the connection", \busyTest());
+        addTestCase("the idle timeout does not close the connection", \idleTest());
+        addTestCase("the maximum age does not close the connection", \maxAgeTest());
+        addTestCase("a deleted client closes its connection", \deleteTest());
+        addTestCase("the network sandbox is applied to each request", \sandboxTest());
+        addTestCase("HTTP/2", \http2Test());
+        addTestCase("HTTP/2 GOAWAY", \http2GoawayTest());
+        addTestCase("HTTP/2 CONNECT when the connection closes before the submit", \http2ConnectRaceTest());
+        addTestCase("TLS, HTTP/2 and HTTP/3", \tlsTest());
+        # the last case: it moves the clock of the QUIC connections
+        addTestCase("a request sent before the close of its HTTP/3 connection is seen", \http3SentTest());
+        addTestCase("a request lost with an HTTP/3 connection is not repeated", \http3LostTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        server = new NumberingServer();
+    }
+
+    tearDown() {
+        # ends a hold that a failed test case left
+        while (server.release.getCount()) {
+            server.release.dec();
+        }
+        server.shutdown();
+        remove server;
+    }
+
+    #! drives a poll operation to its end and returns its output
+    static auto drive(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 60s);
+        }
+        return op.getOutput();
+    }
+
+    #! connects the client; returns when the server has accepted the connection
+    private connect(HTTPClient hc, *NumberingServer srv) {
+        srv = srv ?? server;
+        int count = srv.getConnections();
+        hc.connect();
+        srv.waitForConnections(count + 1);
+    }
+
+    private HTTPClient connected(*hash<auto> opts) {
+        HTTPClient hc({"url": server.getUrl(), "timeout": Guard} + opts);
+        connect(hc);
+        return hc;
+    }
+
+    #! the kinds of requests: each returns the body of the response
+    private hash<string, code> kinds(HTTPClient hc) {
+        return {
+            "get": string sub (string path) {
+                return string(hc.get(path));
+            },
+            "post": string sub (string path) {
+                return string(hc.post(path, "body"));
+            },
+            "sendUrl": string sub (string path) {
+                return string(hc.sendUrl(NOTHING, "GET", server.getUrl() + path).body);
+            },
+            "send callback": string sub (string path) {
+                list<string> l = ("a", "b");
+                return string(hc.sendWithSendCallback(*string sub () { return shift l; }, "POST", path).body);
+            },
+            "receive callback": string sub (string path) {
+                string rv;
+                hc.sendWithRecvCallback(sub (hash<auto> h) {
+                    if (h.data) {
+                        rv += h.data.toString();
+                    }
+                }, NOTHING, "GET", path);
+                return rv;
+            },
+            "both callbacks": string sub (string path) {
+                string rv;
+                list<string> l = ("a", "b");
+                hc.sendWithCallbacks(*string sub () { return shift l; }, sub (hash<auto> h) {
+                    if (h.data) {
+                        rv += h.data.toString();
+                    }
+                }, "POST", path);
+                return rv;
+            },
+            "stream": string sub (string path) {
+                hc.sendAndStream("GET", path);
+                return hc.readHTTPChunkedBody().body;
+            },
+            "poll": string sub (string path) {
+                return string(drive(hc.startPollSendRecv("GET", path))."response-body");
+            },
+        };
+    }
+
+    #! returns the error of the code, or NOTHING if it raises none
+    static *string errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! asserts that every kind of request fails without a request on the server
+    private assertAllGone(HTTPClient hc, string msg) {
+        server.takeLog();
+        int count = server.getConnections();
+        foreach hash<auto> i in (kinds(hc).pairIterator()) {
+            code c = i.value;
+            assertThrows(Gone, c, "/ok", msg + ": " + i.key);
+        }
+        assertThrows(Gone, \drive(), hc.startPollConnect(), msg + ": startPollConnect()");
+        assertEq((), server.takeLog(), msg + ": nothing was sent");
+        assertEq(count, server.getConnections(), msg + ": no connection was opened");
+    }
+
+    #! makes the server close the client's connection and returns when the client knows of the close
+    private closeByServer(HTTPClient hc) {
+        Counter closed(1);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # the client's connection is marked as closed: the next request must see it
+            call_function("dbg_http_hold_at", "connection-closed", closed, new Counter());
+        }
+        hc.get("/last");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertEq(0, closed.waitForZero(Guard), "the client saw the close");
+        }
+    }
+
+    notConnectedTest() {
+        HTTPClient hc({"url": server.getUrl()});
+        assertThrows(Gone, "currently there is no connection", \hc.setPersistent());
+        assertFalse(hc.isPersistent());
+        assertEq(0, hc.getPersistentCount());
+        hc.clearPersistent();
+        assertEq(0, hc.getPersistentCount());
+        assertEq(0, server.getConnections(), "setPersistent() opens no connection");
+        # a client without a URL
+        HTTPClient hc2();
+        assertThrows(Gone, \hc2.setPersistent());
+        # the client works as before
+        assertEq("1", hc.get("/ok"));
+        # a request connects as well
+        hc.setPersistent();
+        assertTrue(hc.isPersistent());
+        assertEq("1", hc.get("/ok"));
+        hc.disconnect();
+        assertThrows(Gone, "currently there is no connection", \hc.setPersistent());
+    }
+
+    sameConnectionTest() {
+        HTTPClient hc = connected({"url": sprintf("http://user:pass@127.0.0.1:%d", server.port)});
+        hc.setPersistent();
+        foreach hash<auto> i in (kinds(hc).pairIterator()) {
+            code c = i.value;
+            assertEq("1", c("/ok"), i.key);
+        }
+        assertEq(NT_NOTHING, drive(hc.startPollConnect()).typeCode(), "startPollConnect()");
+        server.takeLog();
+        # redirects and authentication retries follow on the connection
+        hash<string, code> k = kinds(hc);
+        foreach string kind in (("get", "sendUrl", "poll")) {
+            code c = k{kind};
+            assertEq("1", c("/redirect"), kind);
+            assertEq(("1 GET /redirect", "1 GET /ok"), server.takeLog(), kind);
+        }
+        assertEq("1", hc.get("/auth"));
+        assertEq(("1 GET /auth", "1 GET /auth"), server.takeLog());
+        assertEq(1, server.getConnections());
+        assertTrue(hc.isPersistent());
+    }
+
+    closedTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        closeByServer(hc);
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            # the close can be seen by the first request only, which then reports it
+            try {
+                hc.get("/ok");
+                fail("sent on another connection");
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        assertAllGone(hc, "closed");
+        assertTrue(hc.isPersistent(), "the client stays persistent");
+        assertEq(1, hc.getPersistentCount());
+        assertThrows(Gone, "has been disconnected", \hc.setPersistent());
+        assertEq(1, hc.getPersistentCount(), "a refused call does not count");
+        hc.clearPersistent();
+        assertFalse(hc.isPersistent());
+        assertThrows(Gone, "currently there is no connection", \hc.setPersistent());
+        assertEq("2", hc.get("/ok"), "implicit reconnections are enabled again");
+        hc.setPersistent();
+        assertEq("2", hc.get("/ok"));
+    }
+
+    submitRaceTest() {
+        skipIfNoDebug();
+        foreach string kind in (keys kinds(new HTTPClient())) {
+            HTTPClient hc = connected();
+            hc.setPersistent();
+            code c = kinds(hc){kind};
+            assertEq(Gone, closeBeforeSubmit(sub () { c("/ok"); }, sub () { server.closeConnections(); }), kind);
+            assertEq((), server.takeLog(), kind + ": nothing was sent");
+            assertThrows(Gone, \hc.get(), "/ok", kind);
+            assertTrue(hc.isPersistent());
+        }
+        assertEq(kinds(new HTTPClient()).size(), server.getConnections(), "one connection for each client");
+    }
+
+    lostTest() {
+        # with a connection that has served a request, an idempotent request is repeated unless the client is
+        # persistent
+        foreach string kind in (("get", "receive callback", "stream", "poll", "post", "send callback")) {
+            HTTPClient hc = connected();
+            hc.get("/ok");
+            hc.setPersistent();
+            int count = server.getConnections();
+            server.takeLog();
+            code c = kinds(hc){kind};
+            try {
+                c("/drop");
+                fail(kind + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertNeq(Gone, ex.err, kind + ": the error is the one of the connection");
+            }
+            assertEq(1, server.takeLog().size(), kind + ": sent once");
+            assertEq(count, server.getConnections(), kind);
+            assertThrows(Gone, \hc.get(), "/ok", kind);
+            assertEq((), server.takeLog(), kind + ": nothing was sent afterwards");
+        }
+        # the control: a client that is not persistent repeats the request
+        HTTPClient hc = connected();
+        hc.get("/ok");
+        server.takeLog();
+        assertNeq(NOTHING, errorOf(sub () { hc.get("/drop"); }));
+        assertEq(2, server.takeLog().size(), "sent twice");
+    }
+
+    countTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        hc.setPersistent();
+        assertEq(2, hc.getPersistentCount());
+        hc.clearPersistent();
+        assertTrue(hc.isPersistent());
+        assertEq(1, hc.getPersistentCount());
+        closeByServer(hc);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertThrows(Gone, \hc.get(), "/ok");
+        }
+        hc.clearPersistent();
+        assertFalse(hc.isPersistent());
+        hc.clearPersistent();
+        assertEq(0, hc.getPersistentCount());
+        # the client can be bound again and again to one connection
+        assertEq("2", hc.get("/ok"));
+        for (int i = 0; i < 3; ++i) {
+            hc.setPersistent();
+            assertEq("2", hc.get("/ok"));
+            hc.clearPersistent();
+        }
+    }
+
+    disconnectTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        hc.setPersistent();
+        hc.disconnect();
+        assertFalse(hc.isPersistent());
+        assertEq(0, hc.getPersistentCount());
+        assertEq(1, server.ended.get(Guard), "the connection is closed");
+        assertEq("2", hc.get("/ok"));
+
+        hc.setPersistent();
+        hc.setPersistent();
+        closeByServer(hc);
+        connect(hc);
+        assertFalse(hc.isPersistent(), "an explicit connect() makes the client not persistent");
+        assertEq(0, hc.getPersistentCount());
+        hc.setPersistent();
+        assertEq("3", hc.get("/ok"));
+    }
+
+    otherConnectionTest() {
+        NumberingServer other();
+        on_exit other.shutdown();
+        server.away = other.getUrl() + "/ok";
+        HTTPClient hc = connected();
+        # the control: the requests reach the other server
+        assertEq("1", hc.sendUrl(NOTHING, "GET", other.getUrl() + "/ok").body);
+        assertEq("1", hc.get("/away"));
+        assertEq(("1 GET /ok", "1 GET /ok"), other.takeLog());
+        other.takeLog();
+        hc.setPersistent();
+        int count = other.getConnections();
+        server.takeLog();
+
+        assertThrows(Gone, "another origin", \hc.sendUrl(), (NOTHING, "GET", other.getUrl() + "/ok"));
+        assertEq((), server.takeLog());
+        foreach string kind in (("get", "poll", "receive callback")) {
+            code c = kinds(hc){kind};
+            assertThrows(Gone, "another origin", c, "/away", kind);
+            assertEq(1, server.takeLog().size(), kind);
+        }
+        assertThrows(Gone, "WebSocket", \hc.send(), (NOTHING, "GET", "/ok", {
+            "Upgrade": "websocket",
+            "Connection": "Upgrade",
+            "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": make_base64_string("0123456789abcdef"),
+        }));
+        assertEq((), server.takeLog());
+        assertEq((), other.takeLog(), "nothing reached the other server");
+        assertEq(count, other.getConnections());
+    }
+
+    setUrlTest() {
+        NumberingServer other();
+        on_exit other.shutdown();
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        # the same origin: another path
+        hc.setURL(server.getUrl() + "/redirect");
+        assertTrue(hc.isPersistent());
+        assertEq("1", hc.get("/ok"));
+        # a URL that is refused changes nothing
+        assertThrows("HTTP-CLIENT-URL-ERROR", \hc.setURL(), "http://[");
+        assertEq("1", hc.get("/ok"));
+
+        hc.setURL(other.getUrl());
+        assertTrue(hc.isPersistent());
+        assertThrows(Gone, \hc.get(), "/ok");
+        assertThrows(Gone, \hc.setPersistent());
+        # also when the first origin is set again
+        hc.setURL(server.getUrl());
+        assertAllGone(hc, "setURL()");
+        hc.setURL(other.getUrl());
+        assertEq(0, other.getConnections());
+        hc.clearPersistent();
+        assertEq("1", hc.get("/ok"));
+        assertEq(1, other.getConnections());
+
+        # the same host with TLS is another origin
+        hc.setPersistent();
+        hc.setSecure(True);
+        assertThrows(Gone, \hc.get(), "/ok");
+        hc.setSecure(False);
+        assertThrows(Gone, \hc.get(), "/ok");
+        assertTrue(hc.isPersistent());
+
+        # also without a request in between
+        hc.disconnect();
+        connect(hc, other);
+        hc.setPersistent();
+        hc.setSecure(True);
+        hc.setSecure(False);
+        int count = other.getConnections();
+        foreach string kind in (keys kinds(hc)) {
+            code c = kinds(hc){kind};
+            assertThrows(Gone, c, "/ok", kind);
+        }
+        assertEq(count, other.getConnections());
+    }
+
+    proxyTest() {
+        # requests through a proxy: this server answers them itself
+        HTTPClient hc({"url": "http://host.invalid", "proxy": server.getUrl(), "timeout": Guard});
+        connect(hc);
+        hc.setPersistent();
+        assertEq("1", hc.get("/ok"));
+        closeByServer(hc);
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertThrows(Gone, \hc.get(), "/ok");
+        }
+        connect(hc);
+        hc.setPersistent();
+        assertEq("2", hc.get("/ok"));
+        hc.setProxyURL(server.getUrl());
+        assertTrue(hc.isPersistent());
+        assertThrows(Gone, \hc.get(), "/ok");
+        hc.disconnect();
+        connect(hc);
+        hc.setPersistent();
+        hc.clearProxyURL();
+        assertTrue(hc.isPersistent());
+        assertThrows(Gone, \hc.get(), "/ok");
+        assertEq(3, server.getConnections());
+    }
+
+    settingsTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        # the timeouts do not need another connection
+        hc.setTimeout(50s);
+        hc.setConnectTimeout(40s);
+        assertEq("1", hc.get("/ok"));
+        # a setting of the connection itself does
+        hc.setHttp2Mode("h2c");
+        assertAllGone(hc, "setHttp2Mode()");
+        assertTrue(hc.isPersistent());
+        assertEq(1, server.getConnections());
+        # the connection that the client cannot use any more is closed, although the client is still persistent
+        assertEq(1, server.ended.get(Guard));
+        assertTrue(hc.isPersistent());
+    }
+
+    refusedRequestTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        # a header value that is refused before anything is sent
+        try {
+            hc.get("/ok", {"Connection": {"a": 1}});
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertTrue(hc.isPersistent());
+        assertEq(1, hc.getPersistentCount());
+        assertEq("1", hc.get("/ok"));
+        assertEq(1, server.getConnections());
+    }
+
+    concurrentTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        server.release.inc();
+        server.held.inc();
+        Queue results();
+        code request = sub (string kind, string path) {
+            try {
+                code c = kinds(hc){kind};
+                results.push(c(path));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err + ": " + ex.desc);
+            }
+        };
+        background request("get", "/hold");
+        assertEq(0, server.held.waitForZero(Guard));
+        list<string> others = ("get", "post", "send callback", "receive callback", "both callbacks", "sendUrl");
+        Counter started(others.size());
+        foreach string kind in (others) {
+            background sub () {
+                started.dec();
+                request(kind, "/ok");
+            }();
+        }
+        started.waitForZero();
+        assertEq(0, results.size(), "no request failed or overtook the first one");
+        server.release.dec();
+        for (int i = 0; i <= others.size(); ++i) {
+            assertEq("1", results.get(Guard), "request " + i);
+        }
+        assertEq(1, server.getConnections());
+        assertEq(others.size() + 1, server.takeLog().size());
+    }
+
+    waitTimeoutTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        server.release.inc();
+        server.held.inc();
+        Queue results();
+        background sub () {
+            try {
+                results.push(hc.get("/hold"));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+        }();
+        assertEq(0, server.held.waitForZero(Guard));
+        server.takeLog();
+        # this request can never get the connection
+        assertThrows(Gone, "timed out after 20 ms", \hc.sendWithSendCallback(),
+            (*string sub () { return NOTHING; }, "POST", "/ok", NOTHING, 20ms));
+        assertEq((), server.takeLog());
+        server.release.dec();
+        assertEq("1", results.get(Guard), "the other request is not affected");
+        assertEq("1", hc.get("/ok"));
+    }
+
+    waitCancelTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        server.release.inc();
+        server.held.inc();
+        Queue results();
+        background sub () {
+            results.push(hc.get("/hold"));
+        }();
+        assertEq(0, server.held.waitForZero(Guard));
+        Queue cancelled();
+        Counter started(1);
+        int tid = background sub () {
+            started.dec();
+            try {
+                hc.get("/ok");
+                cancelled.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                cancelled.push(ex.err);
+            }
+        }();
+        started.waitForZero();
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", cancelled.get(Guard));
+        server.release.dec();
+        assertEq("1", results.get(Guard));
+        assertEq("1", hc.get("/ok"), "the connection is free again");
+        assertEq(1, server.getConnections());
+    }
+
+    nestedTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        list<string> errs = ();
+        list<string> descs = ();
+        list<string> l = ("a",);
+        hash<auto> h = hc.sendWithSendCallback(*string sub () {
+            foreach string kind in (("get", "poll")) {
+                try {
+                    code c = kinds(hc){kind};
+                    c("/ok");
+                    errs += "none";
+                } catch (hash<ExceptionInfo> ex) {
+                    errs += ex.err;
+                    descs += ex.desc;
+                }
+            }
+            return shift l;
+        }, "POST", "/ok");
+        assertEq("1", h.body);
+        assertEq((Gone, Gone, Gone, Gone), errs);
+        assertRegex("by a request of the same thread", descs[0], "a blocking request does not wait for itself");
+        # a client of its own is not affected
+        HTTPClient hc2 = connected();
+        l = ("a",);
+        string inner;
+        hc.sendWithSendCallback(*string sub () {
+            inner = hc2.get("/ok");
+            return shift l;
+        }, "POST", "/ok");
+        assertEq("2", inner);
+        assertEq("1", hc.get("/ok"));
+    }
+
+    busyTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        server.release.inc();
+        server.held.inc();
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/hold");
+        assertEq(0, server.held.waitForZero(Guard));
+        foreach hash<auto> i in (kinds(hc).pairIterator()) {
+            code c = i.value;
+            assertThrows(Gone, "in use", c, "/ok", i.key);
+        }
+        assertThrows(Gone, "in use", \drive(), hc.startPollConnect());
+        server.release.dec();
+        assertEq("1", string(drive(op)."response-body"));
+        assertEq("1", hc.get("/ok"));
+
+        # a response that is still being read
+        server.release.inc();
+        server.held.inc();
+        Queue results();
+        background sub () {
+            results.push(hc.get("/hold"));
+        }();
+        assertEq(0, server.held.waitForZero(Guard));
+        # a poll operation does not wait for a blocking request
+        assertThrows(Gone, "in use", \drive(), hc.startPollSendRecv("GET", "/ok"));
+        server.release.dec();
+        assertEq("1", results.get(Guard));
+        assertEq(1, server.getConnections());
+    }
+
+    private skipIfNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+    }
+
+    idleTest() {
+        skipIfNoDebug();
+        HTTPClient hc;
+        {
+            call_function("dbg_http_client_idle_timeout", 1);
+            on_exit call_function("dbg_http_client_idle_timeout", 0);
+            # the pool of the client takes the idle timeout when it is made: the request reaches the server although
+            # its connection can be closed at any time before
+            hc = new HTTPClient({"url": server.getUrl(), "timeout": Guard});
+            server.release.inc();
+            server.held.inc();
+            background sub () {
+                hc.get("/hold");
+            }();
+            assertEq(0, server.held.waitForZero(Guard));
+        }
+        # the connection cannot be closed while it has a request
+        hc.setPersistent();
+        int id = server.getConnections();
+        Counter refused(1);
+        call_function("dbg_http_hold_at", "idle-held", refused, new Counter());
+        on_exit call_function("dbg_http_hold_clear");
+        server.release.dec();
+        assertEq(0, refused.waitForZero(Guard), "the idle timeout expired and did not close the connection");
+        assertEq(string(id), hc.get("/ok"));
+        # the limit applies again when the client is not persistent any more
+        while (server.ended.size()) {
+            server.ended.get();
+        }
+        hc.clearPersistent();
+        assertEq(id, server.ended.get(Guard), "the idle timeout closed the connection");
+    }
+
+    maxAgeTest() {
+        skipIfNoDebug();
+        HTTPClient hc;
+        {
+            call_function("dbg_http_client_max_age", 1);
+            on_exit call_function("dbg_http_client_max_age", 0);
+            hc = connected();
+        }
+        hc.setPersistent();
+        # the connection is older than 1 ms
+        date start = now_us();
+        while (now_us() - start < 2ms) {
+        }
+        # an acquisition that is not bound to the connection removes the connections that are too old from the pool
+        call_function("dbg_http_client_stream_hold", hc, 1);
+        call_function("dbg_http_client_stream_hold", -1);
+        assertEq("1", hc.get("/ok"));
+        assertEq(1, server.getConnections());
+        hc.clearPersistent();
+        assertEq("2", hc.get("/ok"), "the maximum age applies again");
+    }
+
+    deleteTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        assertEq("1", hc.get("/ok"));
+        delete hc;
+        assertEq(1, server.ended.get(Guard));
+        # also with a poll operation that is still held
+        hc = connected();
+        hc.setPersistent();
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/ok");
+        delete hc;
+        assertEq(2, server.ended.get(Guard));
+        delete op;
+        # and when the last reference goes out of scope
+        {
+            HTTPClient hc3 = connected();
+            hc3.setPersistent();
+        }
+        assertEq(3, server.ended.get(Guard));
+    }
+
+    sandboxTest() {
+        HTTPClient hc = connected();
+        hc.setPersistent();
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        # no port of the server
+        sm.addNetworkAllowedPort(1);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.importFunction("sandboxed_get");
+        p.parse("%modern\nauto sub run(object hc) { return sandboxed_get(hc); }", "sandboxed");
+        server.takeLog();
+        assertThrows("NETWORK-ACCESS-DENIED", \p.callFunction(), ("run", hc));
+        assertEq((), server.takeLog());
+        sm.addNetworkAllowedPort(server.port);
+        assertEq("1", p.callFunction("run", hc));
+        assertEq("1", hc.get("/ok"));
+        assertEq(1, server.getConnections());
+
+        # code that may not use the connection cannot bind the client to it
+        hc.clearPersistent();
+        SandboxManager sm2();
+        sm2.setNetworkDefaultPolicy(True);
+        sm2.addNetworkAllowedPort(1);
+        Program p2(PO_NO_CHILD_PO_RESTRICTIONS);
+        p2.setSandboxManager(sm2);
+        p2.importFunction("sandboxed_set_persistent");
+        p2.parse("%modern\nsub run(object hc) { sandboxed_set_persistent(hc); }", "sandboxed");
+        assertThrows("NETWORK-ACCESS-DENIED", \p2.callFunction(), ("run", hc));
+        assertFalse(hc.isPersistent());
+        assertEq(0, hc.getPersistentCount());
+        sm2.addNetworkAllowedPort(server.port);
+        p2.callFunction("run", hc);
+        assertTrue(hc.isPersistent());
+        assertEq("1", hc.get("/ok"));
+    }
+
+    http2Test() {
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Queue conns();
+        background sub () {
+            try {
+                conns.push(listener.accept(Guard));
+            } catch (hash<ExceptionInfo> ex) {
+                conns.push(ex);
+            }
+        }();
+        HTTPClient hc({"url": listener.getUrl(), "timeout": Guard});
+        hc.setHttp2Mode("h2c");
+        hc.connect();
+        auto conn = conns.get(Guard);
+        hc.setPersistent();
+        # two requests at the same time on the connection: neither waits for the other
+        Queue results();
+        for (int i = 0; i < 2; ++i) {
+            background sub () {
+                try {
+                    results.push(hc.get("/ok"));
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err + ": " + ex.desc);
+                }
+            }();
+        }
+        int first = conn.readRequest(Guard);
+        int second = conn.readRequest(Guard);
+        assertNeq(first, second);
+        conn.respond(second, "x");
+        conn.respond(first, "x");
+        assertEq("x", results.get(Guard));
+        assertEq("x", results.get(Guard));
+        assertTrue(hc.isPersistent());
+    }
+
+    http2GoawayTest() {
+        skipIfNoDebug();
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Queue conns();
+        Counter accepting(1);
+        background sub () {
+            on_exit accepting.dec();
+            try {
+                conns.push(listener.accept(Guard));
+            } catch (hash<ExceptionInfo> ex) {
+                conns.push(ex);
+            }
+        }();
+        HTTPClient hc({"url": listener.getUrl(), "timeout": Guard});
+        hc.setHttp2Mode("h2c");
+        hc.connect();
+        auto conn = conns.get(Guard);
+        hc.setPersistent();
+        # a request that the server refuses with GOAWAY was not processed; it is not sent on another connection
+        Queue results();
+        background sub () {
+            try {
+                results.push(hc.get("/ok"));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err);
+            }
+        }();
+        conn.readRequest(Guard);
+        conn.goaway(0);
+        string err = results.get(Guard);
+        assertNeq("x", err);
+        assertThrows(Gone, \hc.get(), "/ok");
+        assertTrue(hc.isPersistent());
+        accepting.waitForZero();
+    }
+
+    #! runs the request; the connection is closed when the request has acquired it, before it is submitted
+    /** @return the error of the request, or \c "none"
+    */
+    private string closeBeforeSubmit(code request, code close) {
+        Counter reached(1);
+        Counter release(1);
+        on_exit call_function("dbg_http_hold_clear");
+        call_function("dbg_http_hold_at", "acquired", reached, release);
+        Queue results();
+        background sub () {
+            results.push(errorOf(request) ?? "none");
+        }();
+        {
+            on_exit release.dec();
+            assertEq(0, reached.waitForZero(Guard), "the request has the connection");
+            Counter closed(1);
+            call_function("dbg_http_hold_at", "connection-closed", closed, new Counter());
+            close();
+            assertEq(0, closed.waitForZero(Guard), "the client saw the close");
+        }
+        return results.get(Guard);
+    }
+
+    http2ConnectRaceTest() {
+        skipIfNoDebug();
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Queue conns();
+        background sub () {
+            try {
+                conns.push(listener.accept(Guard, True));
+            } catch (hash<ExceptionInfo> ex) {
+                conns.push(ex);
+            }
+        }();
+        HTTPClient hc({"url": listener.getUrl(), "timeout": Guard});
+        hc.setHttp2Mode("h2c");
+        hc.connect();
+        auto conn = conns.get(Guard);
+        hc.setPersistent();
+        assertEq(Gone, closeBeforeSubmit(sub () { hc.sendHttp2Connect("/", NOTHING, "websocket"); },
+            sub () { conn.close(); }));
+        assertTrue(hc.isPersistent());
+    }
+
+    tlsTest() {
+        HttpServer https(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelError())});
+        on_exit delete https;
+        on_exit https.stop();
+        https.setDefaultHandler("peer", new PeerHandler());
+        int port = https.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        https.waitForAsyncIo();
+        foreach string version in (("1.1", "2", "auto", "3")) {
+            HTTPClient hc({
+                "url": sprintf("https://127.0.0.1:%d", port),
+                "http_version": version,
+                "ssl_verify_cert": False,
+                "timeout": Guard,
+            });
+            hc.connect();
+            hc.setPersistent();
+            # an advertisement of HTTP/3 in the first response does not move the client to another connection
+            string first = hc.get("/");
+            for (int i = 0; i < 3; ++i) {
+                assertEq(first, hc.get("/"), version);
+            }
+            assertEq(first, string(drive(hc.startPollSendRecv("GET", "/"))."response-body"), version);
+            assertTrue(hc.isPersistent());
+            if (version == "3") {
+                assertTrue(hc.isHttp3Active());
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    # the last version: the server is not needed any more
+                    assertEq(Gone, closeBeforeSubmit(sub () { hc.sendHttp3Connect("/", NOTHING, "websocket"); },
+                        sub () { https.stop(); }), "HTTP/3 CONNECT");
+                }
+            } else {
+                assertFalse(hc.isHttp3Active(), version);
+                assertThrows(Gone, "HTTP/3 CONNECT", \hc.sendHttp3Connect(), ("/", NOTHING, "websocket"), version);
+                assertEq(first, hc.get("/"), version);
+            }
+            # a change of the verification of the server needs another connection
+            hc.setSslVerifyMode(SSL_VERIFY_PEER);
+            assertThrows(Gone, \hc.get(), "/", version);
+        }
+    }
+
+    #! a request that was sent before the close of its connection is seen gets the error of the connection
+    http3SentTest() {
+        skipIfNoDebug();
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        foreach string kind in (("GET of a persistent client", "POST of a persistent client", "POST")) {
+            HoldHandler handler();
+            HttpServer https(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelError())});
+            on_exit delete https;
+            on_exit https.stop();
+            on_exit handler.finish();
+            https.setDefaultHandler("hold", handler);
+            int port = https.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+            https.waitForAsyncIo();
+            HTTPClient hc({
+                "url": sprintf("https://127.0.0.1:%d", port),
+                "http_version": "3",
+                "ssl_verify_cert": False,
+                "timeout": Guard,
+            });
+            hc.connect();
+            assertTrue(hc.isHttp3Active(), kind);
+            if (kind =~ /persistent/) {
+                hc.setPersistent();
+            }
+
+            # the request is sent while its thread is held before it registers the request for its response
+            Counter held(1);
+            Counter release(1);
+            Counter closed(1);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                call_function("dbg_http_hold_clear");
+            }
+            call_function("dbg_http_hold_at", "h3-register", held, release);
+            call_function("dbg_http_hold_at", "h3-read-closed", closed, new Counter(0));
+            Queue results();
+            background sub () {
+                results.push(errorOf(sub () {
+                    if (kind =~ /^GET/) {
+                        hc.get("/");
+                    } else {
+                        hc.post("/", "body");
+                    }
+                }) ?? "none");
+            }();
+            assertEq(0, held.waitForZero(Guard), kind + ": the thread is held");
+            assertEq(0, handler.received.waitForZero(Guard), kind + ": the server has the request");
+            background https.stopImmediate();
+            assertEq(0, closed.waitForZero(Guard), kind + ": the client has seen the close");
+            release.dec();
+            assertEq("HTTP3-PEER-CLOSE", results.get(Guard), kind + ": the request may have been processed");
+        }
+    }
+
+    http3LostTest() {
+        skipIfNoDebug();
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        # a raw QUIC server that the test stops driving once the client is connected
+        Socket srv();
+        srv.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        srv.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        srv.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        AbstractPollOperation accept_op = srv.startPollQuicAccept();
+        Socket wake_listener();
+        wake_listener.bindINET("127.0.0.1", "0");
+        wake_listener.listen();
+        Socket wake_client();
+        wake_client.connectINET("127.0.0.1", wake_listener.getSocketInfo().port, Guard);
+        Socket wake = wake_listener.accept(Guard);
+        Queue driver();
+        background sub () {
+            try {
+                while (*hash<SocketPollInfo> pi = accept_op.continuePoll()) {
+                    list<hash<SocketPollInfo>> ready = Socket::poll((pi, <SocketPollInfo>{
+                        "socket": wake,
+                        "events": SOCK_POLLIN,
+                    }), Guard);
+                    if (select ready, $1.socket == wake) {
+                        driver.push("woken");
+                        return;
+                    }
+                }
+                driver.push("the accept operation ended");
+            } catch (hash<ExceptionInfo> ex) {
+                driver.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        HTTPClient hc({
+            "url": "https://127.0.0.1:" + srv.getSocketInfo().port,
+            "http_version": "3.0",
+            "ssl_verify_cert": False,
+            "timeout": Guard,
+        });
+        hc.connect();
+        wake_client.send("x");
+        assertEq("woken", driver.get(Guard));
+        hc.setPersistent();
+
+        # the request is sent, and the server never acknowledges it: the client's peer response timeout passes
+        Counter held(1);
+        Counter release(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_clear");
+        }
+        call_function("dbg_http_hold_at", "h3-pre-flush", held, release);
+        Queue results();
+        background sub () {
+            results.push(errorOf(sub () { hc.get("/ok"); }) ?? "none");
+        }();
+        assertEq(0, held.waitForZero(Guard), "the request is being sent");
+        call_function("dbg_quic_shift_clock", 3600 * 1000);
+        release.dec();
+        assertEq("HTTP3-PEER-UNRESPONSIVE", results.get(Guard), "the error is the one of the connection");
+        assertThrows(Gone, \hc.get(), "/ok");
+        assertTrue(hc.isPersistent());
+    }
+}

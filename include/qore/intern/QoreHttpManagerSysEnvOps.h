@@ -86,6 +86,44 @@ public:
         return acquireConnectionRefForSinkImpl(b, scheme, host, port, streaming_send, event_sink, xsink);
     }
 
+    //! Raises \c PERSISTENCE-ERROR for a client whose pinned connection is gone (qore#9677)
+    DLLLOCAL static void raisePinnedClosed(ExceptionSink* xsink);
+
+    //! Selects the connection that a client is pinned to with HTTPClient::setPersistent() (qore#9677)
+    /** The connection is an established one in the pool for the target that accepts requests and that the network
+        sandbox of the calling code allows; it can be in use by a request.  It is held against its idle timeout and
+        its maximum age, until the hold is released with HttpClientConnectionBase::setIdleCloseHold() or the manager
+        is retired.
+
+        No connection is opened, and nothing is closed or released, so the function can be called with the lock of
+        the client held.
+
+        @return the connection with a reference for the caller, or nullptr if there is none, in which case an
+        exception is raised only if the sandbox denies the connections that there are
+    */
+    DLLLOCAL static HttpClientConnectionBase* pinConnectionImpl(HttpClientConnectionManagerBase* b, const char* host, int port, bool ssl, ExceptionSink* xsink);
+    DLLLOCAL HttpClientConnectionBase* pinConnection(const char* host, int port, bool ssl, ExceptionSink* xsink) {
+        return pinConnectionImpl(b, host, port, ssl, xsink);
+    }
+
+    //! Acquires the given pinned connection for a request, and never another one (qore#9677)
+    /** The decision is made under the pool lock: the connection must be in the pool of this manager for the target,
+        accept requests, and be allowed by the network sandbox of the calling code.  Does not wait.
+
+        @param pinned the connection that the client is pinned to
+        @param host the host of the request
+        @param port the port of the request
+        @param ssl true if the request is made with TLS
+        @param streaming_send true to claim the incremental-body sender slot as well
+        @param xsink raises \c PERSISTENCE-ERROR if the connection is gone, does not serve the target, or is in use
+
+        @return \a pinned with a stream reserved and a reference for the caller, or nullptr if an exception was raised
+    */
+    DLLLOCAL static HttpClientConnectionBase* acquirePinnedImpl(HttpClientConnectionManagerBase* b, HttpClientConnectionBase* pinned, const char* host, int port, bool ssl, bool streaming_send, ExceptionSink* xsink);
+    DLLLOCAL HttpClientConnectionBase* acquirePinned(HttpClientConnectionBase* pinned, const char* host, int port, bool ssl, bool streaming_send, ExceptionSink* xsink) {
+        return acquirePinnedImpl(b, pinned, host, port, ssl, streaming_send, xsink);
+    }
+
     //! Internal: shared implementation for the acquire methods; returns a connection with a reference of the
     //! caller, taken under the pool lock.  When @a wait_for_ready is @c false,
     //! newly-created connections are returned in CONNECTING state.  When
@@ -144,10 +182,12 @@ public:
     /** @param retry if not nullptr, set to true if the request failed because the peer closed a connection that
         had served a request, in which case the request can be repeated on a new connection; nullptr if the
         request must not be repeated
+        @param pinned if not nullptr, the only connection that the request can be sent on (see acquirePinned());
+        \a retry must be nullptr then (qore#9677)
     */
-    DLLLOCAL static QoreHashNode* requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry);
-    DLLLOCAL QoreHashNode* requestOnce(const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry) {
-        return requestOnceImpl(b, method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink, event_sink, retry);
+    DLLLOCAL static QoreHashNode* requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr);
+    DLLLOCAL QoreHashNode* requestOnce(const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry, HttpClientConnectionBase* pinned = nullptr) {
+        return requestOnceImpl(b, method, scheme, host, port, path, headers, body, body_len, timeout_ms, xsink, event_sink, retry, pinned);
     }
 
     //! Makes one attempt of @ref requestStreaming
@@ -157,10 +197,12 @@ public:
         it was given, which had served a request, is closed, in which case the request can be repeated on a new
         connection; nullptr if the request must not be repeated
         @param conn_out if not nullptr, receives the connection that the request was submitted on, with a reference
+        @param pinned if not nullptr, the only connection that the request can be sent on (see acquirePinned());
+        \a retry must be nullptr then (qore#9677)
     */
-    DLLLOCAL static int64_t requestStreamingOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* reused, bool* retry, HttpClientConnectionBase** conn_out);
-    DLLLOCAL int64_t requestStreamingOnce(const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* reused, bool* retry, HttpClientConnectionBase** conn_out) {
-        return requestStreamingOnceImpl(b, method, scheme, host, port, path, headers, body, body_len, channel_out, xsink, event_sink, reused, retry, conn_out);
+    DLLLOCAL static int64_t requestStreamingOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* reused, bool* retry, HttpClientConnectionBase** conn_out, HttpClientConnectionBase* pinned = nullptr);
+    DLLLOCAL int64_t requestStreamingOnce(const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* reused, bool* retry, HttpClientConnectionBase** conn_out, HttpClientConnectionBase* pinned = nullptr) {
+        return requestStreamingOnceImpl(b, method, scheme, host, port, path, headers, body, body_len, channel_out, xsink, event_sink, reused, retry, conn_out, pinned);
     }
 
     //! Returns true if a cancellation of the calling thread is pending, without raising it
