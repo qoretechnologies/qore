@@ -964,16 +964,14 @@ public class DpqlActionSession {
         # must hold no text of the options (qore#9695)
         if (exists (*string bad = dp_option_string_bracket_error(spec))) {
             throw "CONTEXT-ERROR", sprintf("the option string of %s cannot be parsed: it must be one option string in "
-                "balanced curly brackets after the name, followed by nothing or a \"/\" path",
+                "balanced curly brackets after the name, followed by nothing or a \"/\" path whose only curly "
+                "brackets are path parameters such as \"{id}\" (ex: \"swagger{schema=pets.json}/pets/{id}/get\")",
                 bad.val() ? sprintf("data provider %y", bad) : "a data provider");
         }
-        string name = spec;
-        *string dp_opts = (name =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
-        if (dp_opts) {
-            name = replace(name, dp_opts, "");
-        } else {
-            name =~ s/{}//;
-        }
+        # the option string, if any, with its brackets; a "{" after the first "/" starts a path parameter
+        hash<auto> split = dp_split_option_string(spec);
+        string name = split.name;
+        *string dp_opts = split.opts;
 
         if (name =~ /^@/) {
             splice name, 0, 1;

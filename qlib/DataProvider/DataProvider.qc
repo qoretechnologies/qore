@@ -118,10 +118,26 @@ public hashdecl DataProviderFactoryModuleLoadFailureInfo {
     auto argument;
 }
 
+# returns the offset of the "/" that ends the name of a data provider string, or -1 if there is none (qore#9695)
+/* the name is the text before the first "/", or before the second one in an app action spec ("@app/action"), whose
+   option string follows the action
+*/
+int sub dp_option_string_name_end(string spec) {
+    int slash = spec.find("/");
+    if (slash >= 0 && spec =~ /^@/) {
+        slash = spec.find("/", slash + 1);
+    }
+    return slash;
+}
+
 # checks the curly brackets of a data provider string before its option string is taken out (qore#9695)
-/* a string holds no option string, or one in balanced curly brackets that starts at the first "{" and is followed by
-   nothing or a "/" path without curly brackets; any other bracket belongs to an option string that is not closed,
-   that a "}" in a quoted value ends early, or to a second one, whose text the errors that give the name would show
+/* a string holds no option string, or one in balanced curly brackets that starts at the first "{", if it comes
+   before the end of the name (the first "/", or the second one in an app action spec: "@app/action{...}"), and is
+   followed by nothing or a "/" path; the only curly brackets of the path, with or without an option string, are
+   those of path parameters such as "{id}" or "{name}.json": a name of letters, digits, "_", "." and "-" in brackets,
+   which holds no option text, as an option value needs "="; any other bracket belongs to an option string that is
+   not closed, that a "}" in a quoted value ends early, or to a second one, whose text the errors that give the name
+   would show
 
    returns NOTHING if the string is valid, else the name that the error may give: the text before the first "{", or
    an empty string if a "}" comes before it, as the text before such a "}" can be the rest of options that were not
@@ -136,10 +152,42 @@ public hashdecl DataProviderFactoryModuleLoadFailureInfo {
     if (brace < 0) {
         return;
     }
-    *list<auto> m = spec.substr(brace) =~ x/^({(?:(?>[^{}]*)|(?1))*})(.*)$/s;
-    if (!m || m[1] =~ /[{}]/ || (m[1].val() && m[1] !~ /^\//)) {
+    string path;
+    int slash = dp_option_string_name_end(spec);
+    if (slash >= 0 && slash < brace) {
+        # no option string: every bracket is in the path
+        path = spec.substr(slash);
+    } else {
+        *list<auto> m = spec.substr(brace) =~ x/^({(?:(?>[^{}]*)|(?1))*})(.*)$/s;
+        if (!m || (m[1].val() && m[1] !~ /^\//)) {
+            return prefix;
+        }
+        path = m[1];
+    }
+    # the path parameters of the path are removed before it is checked for other brackets
+    path =~ s/\{[A-Za-z0-9_.\-]+\}//g;
+    if (path =~ /[{}]/) {
         return prefix;
     }
+}
+
+# splits a data provider string that dp_option_string_bracket_error() accepted (qore#9695)
+/* returns "name": the string without its option string, and "opts": the option string with its brackets, if any;
+   the option string starts at the first "{" only if it comes before the end of the name (see
+   dp_option_string_name_end()): a "{" in the path starts a path parameter
+*/
+hash<auto> sub dp_split_option_string(string spec) {
+    int brace = spec.find("{");
+    int slash = dp_option_string_name_end(spec);
+    if (brace < 0 || (slash >= 0 && slash < brace)) {
+        return {"name": spec};
+    }
+    *list<auto> m = spec.substr(brace) =~ x/^({(?:(?>[^{}]*)|(?1))*})(.*)$/s;
+    if (!m) {
+        # not reached for a string that dp_option_string_bracket_error() accepted
+        throw "PROVIDER-ERROR", "the option string of a data provider string cannot be parsed";
+    }
+    return {"name": spec.substr(0, brace) + m[1], "opts": m[0]};
 }
 
 #! Base class for schema objects that a process-wide data provider catalog may publish
@@ -1046,10 +1094,13 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": they hold literal values and inline
         data only, and an expression (\c %EVAL=) or a placeholder that reads a file or a URL raises
         \c PROVIDER-ERROR (pass the options of a factory as a hash from code to give it a value read from elsewhere);
-        the string holds one option string at most, which starts at the first \c "{" and is followed by nothing or a
-        \c "/" path: any other curly bracket (of an option string that is not closed, or of a second one; also in the
-        name of the factory or of a child data provider) raises \c PROVIDER-ERROR, which names only the text before
-        the first \c "{"
+        the string holds one option string at most, which starts at the first \c "{" if it comes before the first
+        \c "/", and is followed by nothing or a \c "/" path; with or without an option string, a child name in the
+        path may hold path parameters such as \c "{id}" or \c "{name}.json" (a name of letters, digits, \c "_",
+        \c "." and \c "-" in curly brackets, as in \c "swagger{schema=pets.json}/pets/{id}/get" or
+        \c "factory/pets/{id}"): any other curly bracket (of an option string
+        that is not closed, or of a second one; also in the name of the factory or of a child data provider) raises
+        \c PROVIDER-ERROR, which names only the text before the first \c "{"
 
         @par Example:
         @code{.py}
@@ -1075,10 +1126,13 @@ DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=orac
         @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": they hold literal values and inline
         data only, and an expression (\c %EVAL=) or a placeholder that reads a file or a URL raises
         \c PROVIDER-ERROR (pass the options of a factory as a hash from code to give it a value read from elsewhere);
-        the string holds one option string at most, which starts at the first \c "{" and is followed by nothing or a
-        \c "/" path: any other curly bracket (of an option string that is not closed, or of a second one; also in the
-        name of the factory or of a child data provider) raises \c PROVIDER-ERROR, which names only the text before
-        the first \c "{"
+        the string holds one option string at most, which starts at the first \c "{" if it comes before the first
+        \c "/", and is followed by nothing or a \c "/" path; with or without an option string, a child name in the
+        path may hold path parameters such as \c "{id}" or \c "{name}.json" (a name of letters, digits, \c "_",
+        \c "." and \c "-" in curly brackets, as in \c "swagger{schema=pets.json}/pets/{id}/get" or
+        \c "factory/pets/{id}"): any other curly bracket (of an option string
+        that is not closed, or of a second one; also in the name of the factory or of a child data provider) raises
+        \c PROVIDER-ERROR, which names only the text before the first \c "{"
 
         @par Example:
         @code{.py}
@@ -1139,18 +1193,16 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
         # name, which must hold no text of the options (qore#9695)
         if (exists (*string bad = dp_option_string_bracket_error(name))) {
             throw "PROVIDER-ERROR", sprintf("the option string of %s cannot be parsed: it must be one option string "
-                "in balanced curly brackets after the name, followed by nothing or a \"/\" path",
+                "in balanced curly brackets after the name, followed by nothing or a \"/\" path whose only curly "
+                "brackets are path parameters such as \"{id}\" (ex: \"swagger{schema=pets.json}/pets/{id}/get\")",
                 bad.val() ? sprintf("data provider factory string %y", bad) : "a data provider factory string");
         }
-        # get options, respecting balanced curly brackets
-        *string opts = (name =~ x/{((?:(?>[^{}]*)|(?0))*)}/)[0];
-        # remove empty options; the above regex does not catch them :(
-        if (!opts) {
-            name =~ s/{}//;
-        }
+        # the option string, if any, without its brackets; a "{" after the first "/" starts a path parameter
+        hash<auto> split = dp_split_option_string(name);
+        name = split.name;
+        *string opts = split.opts ? split.opts.substr(1, -1) : NOTHING;
         auto options;
         if (opts) {
-            name = replace(name, "{" + opts + "}", "");
             # literal values and inline data only: a factory string runs no %EVAL= and reads no file or URL of a
             # placeholder; the error never gives the option string, which can hold credentials (qore#9695)
             try {

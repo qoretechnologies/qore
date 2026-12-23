@@ -334,6 +334,17 @@ public class DpqlActionSessionConnectionTest inherits QUnit::Test {
             conn + "{a=1}SECRET": sprintf("data provider %y", conn),
             "@" + app + "/act{connection=c1}SECRET": sprintf("data provider %y", "@" + app + "/act"),
             conn + "{a=1}/child{a=1}": sprintf("data provider %y", conn),
+            # a path parameter holds a name only (letters, digits, "_", "." and "-")
+            conn + "{a=1}/pets/{password=SECRET}/get": sprintf("data provider %y", conn),
+            # also without an option string: the error names the text before the first "{"
+            conn + "/pets/{password=SECRET}/get": sprintf("data provider %y", conn + "/pets/"),
+            conn + "/pets/{SECRET": sprintf("data provider %y", conn + "/pets/"),
+            conn + "/pets/{id}/SECRET}": sprintf("data provider %y", conn + "/pets/"),
+            conn + "/SECRET}/{id}": "a data provider",
+            conn + "{a=1}/pets/{x SECRET}/get": sprintf("data provider %y", conn),
+            conn + "{a=1}/pets/{{SECRET}}/get": sprintf("data provider %y", conn),
+            conn + "{a=1}/pets/{SECRET/get": sprintf("data provider %y", conn),
+            conn + "{a=1}/pets/{}/get": sprintf("data provider %y", conn),
         };
         foreach hash<auto> i in (stray.pairIterator()) {
             LoadDenyDpqlSession session();
@@ -342,9 +353,34 @@ public class DpqlActionSessionConnectionTest inherits QUnit::Test {
             });
             assertEq("CONTEXT-ERROR", ex.err, i.key);
             assertEq(sprintf("the option string of %s cannot be parsed: it must be one option string in balanced "
-                "curly brackets after the name, followed by nothing or a \"/\" path", i.value), ex.desc, i.key);
+                "curly brackets after the name, followed by nothing or a \"/\" path whose only curly brackets are "
+                "path parameters such as \"{id}\" (ex: \"swagger{schema=pets.json}/pets/{id}/get\")", i.value), ex.desc,
+                i.key);
             assertEq(-1, sprintf("%y", ex).find("SECRET"), i.key);
             assertEq(0, session.loads, i.key);
+        }
+
+        # path parameters in the path after the option string: the spec is read, and its factory is looked up
+        foreach string spec in (conn + "{password=SECRET}/pets/{id}/get", conn + "{password=SECRET}/files/{name}.json") {
+            LoadDenyDpqlSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": spec});
+            });
+            assertEq("FACTORY-ERROR", ex.err, spec);
+            assertEq(sprintf("data provider factory %y is unknown", conn), ex.desc, spec);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"), spec);
+        }
+
+        # without an option string, a "{" after the first "/" starts a path parameter: the connection is looked up,
+        # not a factory with an option string
+        foreach string spec in (conn + "/pets/{id}/get", conn + "/files/{name}.json") {
+            LoadDenyDpqlSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": spec});
+            });
+            assertEq("CONTEXT-ERROR", ex.err, spec);
+            assertEq(sprintf("no connection or datasource connection %y exists in any known data provider", conn),
+                ex.desc, spec);
         }
 
         # literal values: the session goes on to the mock connection, which has no data provider

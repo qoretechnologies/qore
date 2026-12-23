@@ -436,9 +436,10 @@
     elsewhere (see @ref DataProvider::DataProvider::getFactoryObjectFromString(); issue 9695).
 
     @par A Data Provider String Holds One Option String
-    A factory string, a DPQL provider spec and a qdp provider spec hold one option string, from the first \c "{",
-    followed by nothing or a \c "/" path: any other curly bracket, also in a factory, connection or child name, is
-    refused with an error that gives no option text (see @ref dataprovider_v3_31; issue 9695).
+    A factory string, a DPQL provider spec and a qdp provider spec hold one option string, before the first \c "/", and
+    a path whose child names may hold path parameters such as \c "{id}", also without an option string: any other
+    curly bracket, also in a factory, connection or child name, is refused with an error that gives no option text
+    (see @ref dataprovider_v3_31; issue 9695).
 
     @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
     On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so

@@ -2371,10 +2371,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       be parsed never gives the option string (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
       9695</a>)
     - a factory string and a DPQL provider spec (\c dpql-set-context) hold one option string, which starts at the
-      first \c "{" and is followed by nothing or a \c "/" path: any other curly bracket (of an option string that is
-      not closed, that a \c "}" in a quoted value ends early, or of a second one; also in the name of a factory, a
-      connection or a child data provider) raises \c PROVIDER-ERROR or \c CONTEXT-ERROR, which names only the text
-      before the first \c "{", so that the errors that give the name never give option text
+      first \c "{" if it comes before the first \c "/", and is followed by nothing or a \c "/" path; with or without
+      an option string, a child name in the path may hold path parameters such as \c "{id}" or \c "{name}.json" (a
+      name of letters, digits, \c "_", \c "." and \c "-" in curly brackets, as in
+      \c "swagger{schema=...}/pets/{id}/get" or \c "factory/pets/{id}"): any other curly bracket (of an option
+      string that is not closed, that a \c "}" in a quoted value ends early, or of a second one; also in the name of a
+      factory, a connection or a child data provider) raises \c PROVIDER-ERROR or \c CONTEXT-ERROR, which names only
+      the text before the first \c "{", so that the errors that give the name never give option text
       (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
 
     @section dataprovider_v3_30 DataProvider v3.30

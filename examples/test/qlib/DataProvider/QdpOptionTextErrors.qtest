@@ -21,7 +21,8 @@ public class QdpOptionTextErrorsTest inherits QUnit::Test {
         const Factory = "qore-test-9695-nofactory";
         const Marker = "SECRET";
         const Refused = "cannot be parsed: it must be one option string in balanced curly brackets after the name, "
-            "followed by nothing or a \"/\" path";
+            "followed by nothing or a \"/\" path whose only curly brackets are path parameters such as \"{id}\" "
+            "(ex: \"swagger{schema=pets.json}/pets/{id}/get\")";
     }
 
     private {
@@ -33,6 +34,7 @@ public class QdpOptionTextErrorsTest inherits QUnit::Test {
         addTestCase("the provider argument", \providerTest());
         addTestCase("the output provider of the pipeline command", \pipelineOutputTest());
         addTestCase("random broken option strings", \randomTest());
+        addTestCase("path parameters in the path after the option string", \pathParameterTest());
         set_return_value(main());
     }
 
@@ -75,6 +77,41 @@ public class QdpOptionTextErrorsTest inherits QUnit::Test {
         }
     }
 
+    #! a path after the option string may name children with path parameters, such as "{id}" or "{name}.json"
+    pathParameterTest() {
+        string schema = dir.path + "/pets.json";
+        File f();
+        f.open2(schema, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("{\"swagger\": \"2.0\", \"info\": {\"title\": \"pets\", \"version\": \"1.0\"}, "
+            "\"basePath\": \"/api\", \"paths\": {"
+            "\"/pets/{id}\": {\"get\": {\"parameters\": [{\"name\": \"id\", \"in\": \"path\", \"required\": true, "
+            "\"type\": \"string\"}], \"responses\": {\"200\": {\"description\": \"ok\"}}}}, "
+            "\"/files/{name}.json\": {\"get\": {\"parameters\": [{\"name\": \"name\", \"in\": \"path\", "
+            "\"required\": true, \"type\": \"string\"}], \"responses\": {\"200\": {\"description\": \"ok\"}}}}}}");
+        f.close();
+        foreach string path in ("/pets/{id}/get", "/files/{name}.json/GET") {
+            hash<auto> r = runQdp(quote(sprintf("swagger{schema=%y}", schema) + path) + " info");
+            assertEq(0, r.rc, path + ": " + r.err);
+            assertEq(-1, r.err.find(Refused), path);
+            assertRegex("GET", r.out, path);
+        }
+        # without an option string, a "{" after the first "/" starts a path parameter: the name is looked up as a
+        # connection, not as a factory with an option string
+        foreach string path in ("/pets/{id}/get", "/files/{name}.json") {
+            hash<auto> r = runQdp(quote(Factory + path) + " info");
+            assertNeq(0, r.rc, path);
+            assertEq(-1, r.err.find(Refused), path);
+            assertRegex(sprintf("no connection or datasource connection \"%s\" exists", Factory), r.err, path);
+        }
+        # the option string of an app action spec follows the action: the application is looked up
+        {
+            hash<auto> r = runQdp(quote("@q9695noapp/act{connection=c1}") + " info");
+            assertNeq(0, r.rc);
+            assertEq(-1, r.err.find(Refused));
+            assertRegex("Application \"q9695noapp\" is unknown", r.err);
+        }
+    }
+
     #! the spec suffixes and the name that the error gives
     private hash<string, string> stray() {
         string named = sprintf("the option string of the data provider spec %y ", Factory);
@@ -86,6 +123,17 @@ public class QdpOptionTextErrorsTest inherits QUnit::Test {
             "{a=1}/child{password=" + Marker: named,
             "{password='a}" + Marker + "'}": named,
             "{a=1}" + Marker: named,
+            # a path parameter holds a name only (letters, digits, "_", "." and "-")
+            "{a=1}/pets/{password=" + Marker + "}/get": named,
+            "{a=1}/pets/{x " + Marker + "}/get": named,
+            "{a=1}/pets/{{" + Marker + "}}/get": named,
+            # also without an option string: the error names the text before the first "{"
+            "/pets/{password=" + Marker + "}/get": sprintf("the option string of the data provider spec %y ",
+                Factory + "/pets/"),
+            "/pets/{" + Marker: sprintf("the option string of the data provider spec %y ", Factory + "/pets/"),
+            "/pets/{id}/" + Marker + "}": sprintf("the option string of the data provider spec %y ",
+                Factory + "/pets/"),
+            "/" + Marker + "}/{id}": "the option string of the data provider spec ",
             "password=" + Marker + "}": "the option string of the data provider spec ",
         };
     }
