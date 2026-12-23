@@ -32,7 +32,7 @@
 %requires JsonRpcClientIo
 
 module JsonRpcConnection {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for providing JSON-RPC client connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -72,6 +72,11 @@ module JsonRpcConnection {
     - @ref JsonRpcConnection::JsonRpcConnection "JsonRpcConnection"
 
     @section jsonrpcconnection_relnotes JsonRpcConnection Module Release History
+
+    @subsection jsonrpcconnection_v1_6 JsonRpcConnection v1.6
+    - a ping of a connection of this module through an HTTP proxy opens a TCP connection to the proxy, as before; the
+      \c HEAD request that plain HTTP connections send through a proxy is not used
+      (<a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
 
     @subsection jsonrpcconnection_v1_5 JsonRpcConnection v1.5
     - the connection's client takes the \c ssl_ca_cert_data option and a \c ssl_ca_file location of the connection as

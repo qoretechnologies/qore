@@ -33,7 +33,7 @@
 %modern
 
 module YamlRpcClientIo {
-    version = "1.2";
+    version = "1.3";
     desc = "Pure-Qore YAML-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,11 @@ client.close();
     @endcode
 
     @section yamlrpcclientio_relnotes Release History
+
+    @subsection yamlrpcclientio_v1_3 YamlRpcClientIo v1.3
+    - a ping of a connection of this module through an HTTP proxy opens a TCP connection to the proxy, as before; the
+      \c HEAD request that plain HTTP connections send through a proxy is not used
+      (<a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
 
     @subsection yamlrpcclientio_v1_2 YamlRpcClientIo v1.2
     - forwarded \c sensitive_headers, \c max_redirects, \c redirect_passthru, \c assume_encoding, \c http_version,

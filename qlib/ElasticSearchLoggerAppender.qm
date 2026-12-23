@@ -44,7 +44,7 @@
 %requires json
 
 module ElasticSearchLoggerAppender {
-    version = "1.4";
+    version = "1.5";
     desc = "ElasticSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -209,6 +209,11 @@ module ElasticSearchLoggerAppender {
     \c exception and \c host), so that a constant field can never replace event data.
 
     @section elasticsearchloggerappenderrelnotes Release Notes
+
+    @subsection elasticsearchloggerappenderv15 v1.5
+    - an event that cannot be written as JSON, such as text that is not valid in its encoding, is reported alone and no
+      longer takes the other events of its batch with it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9849">issue 9849</a>)
 
     @subsection elasticsearchloggerappenderv14 v1.4
     - exception codes and arguments are masked, using bounded excerpts for non-string values with

@@ -36,7 +36,7 @@
 %requires HttpClientStreamingIo
 
 module AgUi {
-    version = "1.3";
+    version = "1.4";
     desc = "user module implementing the AG-UI (Agent User Interaction) protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -124,6 +124,11 @@ printf("state: %y\n", st.state);
     @ref AgUi::AgUiEvent "AgUiEvent", which carries \c type, \c timestamp and \c rawEvent.
 
     @section aguireleasenotes Release Notes
+
+    @subsection agui_1_4 AgUi 1.4
+    - a ping of a connection of this module through an HTTP proxy opens a TCP connection to the proxy, as before; the
+      \c HEAD request that plain HTTP connections send through a proxy is not used
+      (<a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
 
     @subsection agui_1_3 AgUi 1.3
     - register the \c agui and \c aguis schemes of @ref AgUi::AgUiConnection at module initialization,
