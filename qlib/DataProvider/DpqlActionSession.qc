@@ -960,6 +960,13 @@ public class DpqlActionSession {
 
     #! Parses a provider spec and returns a data provider
     private AbstractDataProvider getProviderFromSpec(string spec, *string subtype) {
+        # the brackets are checked before anything is taken out of the spec: the errors below give the name, which
+        # must hold no text of the options (qore#9695)
+        if (exists (*string bad = dp_option_string_bracket_error(spec))) {
+            throw "CONTEXT-ERROR", sprintf("the option string of %s cannot be parsed: it must be one option string in "
+                "balanced curly brackets after the name, followed by nothing or a \"/\" path",
+                bad.val() ? sprintf("data provider %y", bad) : "a data provider");
+        }
         string name = spec;
         *string dp_opts = (name =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
         if (dp_opts) {

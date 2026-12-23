@@ -343,6 +343,8 @@ class QdpCmd {
         DataProviderContextHelper pctx;
         # first extract any data provider options
         string name = shift ARGV;
+        string spec = name;
+        checkNoStrayBracket(spec);
         # get expression in curly brackets, if any, respecting balanced brackets
         *string dp_opts = (name =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
         if (dp_opts) {
@@ -1390,7 +1392,8 @@ class QdpCmd {
         try {
             output_provider = resolveProvider(output_spec);
         } catch (hash<ExceptionInfo> ex) {
-            error("cannot resolve output provider %y: %s: %s", output_spec, ex.err, ex.desc);
+            # the name only: the spec can hold an option string with credentials (qore#9695)
+            error("cannot resolve output provider%s: %s: %s", shownSpecName(output_spec), ex.err, ex.desc);
         }
 
         # Pre-flight validation
@@ -2391,8 +2394,42 @@ class QdpCmd {
         error("no connection or datasource connection %y exists in any known data provider", name);
     }
 
+    #! Returns the name of a provider spec for an error: the text before a leading "{" (qore#9695)
+    /** @return \c " \"name\"" with a space before it, or an empty string if a \c "}" comes first, as the text before
+        it can be the rest of options that were not opened
+    */
+    static string shownSpecName(string spec) {
+        *string before = (spec =~ x/^([^{}]*)\{/)[0];
+        if (exists before) {
+            return sprintf(" %y", before);
+        }
+        return spec =~ /}/ ? "" : sprintf(" %y", spec);
+    }
+
+    #! Exits with an error if the curly brackets of a provider spec are not one option string (qore#9695)
+    /** a spec holds no option string, or one in balanced curly brackets that starts at the first "{" and is followed
+        by nothing or a "/" path without curly brackets (as DataProvider's factory strings and DPQL provider specs);
+        any other bracket belongs to an option string that is not closed, that a "}" in a quoted value ends early, or
+        to a second one, whose text the errors that give the name would show; the error names the text before a
+        leading "{" only
+    */
+    static checkNoStrayBracket(string spec) {
+        int brace = spec.find("{");
+        string prefix = brace < 0 ? spec : spec.substr(0, brace);
+        bool bad = prefix =~ /}/;
+        if (!bad && brace >= 0) {
+            *list<auto> m = spec.substr(brace) =~ x/^({(?:(?>[^{}]*)|(?1))*})(.*)$/s;
+            bad = !m || m[1] =~ /[{}]/ || (m[1].val() && m[1] !~ /^\//);
+        }
+        if (bad) {
+            error("the option string of the data provider spec%s cannot be parsed: it must be one option string in "
+                "balanced curly brackets after the name, followed by nothing or a \"/\" path", shownSpecName(spec));
+        }
+    }
+
     #! Resolve a data provider from a CLI spec string (factory or connection)
     static AbstractDataProvider resolveProvider(string spec) {
+        checkNoStrayBracket(spec);
         # Extract factory options in balanced braces (same regex as constructor line 292)
         *string dp_opts = (spec =~ x/({(?:(?>[^{}]*)|(?0))*})/)[0];
         string name = spec;
@@ -2417,7 +2454,8 @@ class QdpCmd {
             *AbstractDataProvider dp = DataProvider::tryLoadProviderForConnectionFromEnv(
                 root, opts.subtype, plogger);
             if (!dp) {
-                error("cannot resolve provider from %y; no matching connection or factory found", spec);
+                # the name only: the spec can hold an option string with credentials (qore#9695)
+                error("cannot resolve provider from %y; no matching connection or factory found", root);
             }
             provider = dp;
         }

@@ -435,6 +435,11 @@
     \c PROVIDER-ERROR, which never gives the options; pass the options as a hash from code to give a value read from
     elsewhere (see @ref DataProvider::DataProvider::getFactoryObjectFromString(); issue 9695).
 
+    @par A Data Provider String Holds One Option String
+    A factory string, a DPQL provider spec and a qdp provider spec hold one option string, from the first \c "{",
+    followed by nothing or a \c "/" path: any other curly bracket, also in a factory, connection or child name, is
+    refused with an error that gives no option text (see @ref dataprovider_v3_31; issue 9695).
+
     @par libqore's Own Calls of Its Functions Cannot Be Interposed on Linux
     On Linux, \c libqore is linked with \c -Bsymbolic-functions (except where jemalloc is linked into it on musl), so
     its calls of its own exported functions are direct calls: a function of \c libqore that another object defines
@@ -4411,7 +4416,7 @@
       - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads literal values and
         inline data only and raises \c LITERAL-VALUE-ERROR, with no text of the input, for \c %EVAL= and the
         placeholders of files and URLs
-        (see @ref util_3_8; <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
+        (see @ref util_3_9; <a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
         @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)

@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.8";
+    version = "3.9";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -116,7 +116,7 @@ module Util {
 /** @page utilrelnotes Release Notes
 
 
-    @section util_3_8 Util 3.8
+    @section util_3_9 Util 3.9
     - added @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()", which reads the literal values
       of @ref Util::parse_to_qore_value() "parse_to_qore_value()" and inline data only, for text that is data
       (%Qore defines @ref conditional_parsing "QORE_HAS_PARSE_LITERAL_VALUE" with it); a form that it does not accept
@@ -1520,7 +1520,7 @@ const LiteralValueError = "LITERAL-VALUE-ERROR";
 #! the argument of a \c LITERAL-VALUE-ERROR exception of parse_to_qore_literal_value() (qore#9695)
 /** Its values are fixed text, never text of the input of the function, so that a caller can show them
 
-    @since Util 3.8
+    @since Util 3.9
 */
 public hashdecl LiteralValueErrorInfo {
     #! \c "form" for a form that is not accepted, \c "depth" for too deep a nesting
@@ -1915,11 +1915,11 @@ auto v = parse_to_qore_literal_value("(name=job, retries=3, key=$hexdata<0a0b>)"
     \c LITERAL-VALUE-ERROR only, and its own fixed text for any other error
 
     @note %Qore defines \c QORE_HAS_PARSE_LITERAL_VALUE (see @ref conditional_parsing) when this function is available
-    (Util 3.8 or later), so that a module can test for it with \c %%ifdef
+    (Util 3.9 or later), so that a module can test for it with \c %%ifdef
 
     @see parse_to_qore_value()
 
-    @since Util 3.8 (issue 9695)
+    @since Util 3.9 (issue 9695)
 */
 public auto sub parse_to_qore_literal_value(string arg) {
     return parse_to_qore_value_intern(arg, True);

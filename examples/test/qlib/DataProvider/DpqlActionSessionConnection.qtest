@@ -66,6 +66,8 @@ public class DpqlActionSessionConnectionTest inherits QUnit::Test {
         addTestCase("another error of the load of ConnectionProvider is wrapped", \loadErrorTest());
         addTestCase("the option string of an app action is read as literal values only (issue 9695)",
             \literalOptionsTest());
+        addTestCase("random broken option strings of provider specs show none of their text (issue 9695)",
+            \randomSpecTest());
         set_return_value(main());
     }
 
@@ -208,6 +210,40 @@ public class DpqlActionSessionConnectionTest inherits QUnit::Test {
 
     #! the option string of an app action runs no %EVAL= and reads no file of a placeholder: it raises PARSE-ERROR
     #! before the connection is looked up; an option string of literal values is read as before
+    #! one secret in random broken option strings of provider specs: no error holds it (qore#9695 review 3)
+    /** the secret is always after the first "{", so it is never a part of the name that an error may give; the
+        strings are made from a fixed seed, so that a failure can be repeated
+    */
+    randomSpecTest() {
+        string app = registerDenialApp();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        const string Secret = "s3cr3t-9695-spec";
+        list<string> tokens = ("{", "}", "{", "}", "'", "\"", "=", ",", "/", "(", ")", "a", "connection=c1",
+            "$hexdata<", ">", "%EVAL=", "2020-13-01", " ", "\\", Secret);
+        list<string> prefixes = ("@" + app + "/act", "@" + app, "qore-test-9695-noconnection",
+            "qore-test-9695-noconnection/child");
+        srand(96951);
+        for (int i = 0; i < 1200; ++i) {
+            string opts = "{";
+            int n = rand() % 12 + 1;
+            int at = rand() % (n + 1);
+            for (int j = 0; j <= n; ++j) {
+                if (j == at) {
+                    opts += Secret;
+                }
+                opts += tokens[rand() % tokens.size()];
+            }
+            string text = prefixes[i % prefixes.size()] + opts;
+            LoadDenyDpqlSession session();
+            try {
+                session.handleAction("dpql-set-context", {"provider": text});
+                fail(sprintf("%y: no exception", text));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(-1, sprintf("%y", ex).find(Secret), text);
+            }
+        }
+    }
+
     literalOptionsTest() {
         string app = registerDenialApp();
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
@@ -275,6 +311,40 @@ public class DpqlActionSessionConnectionTest inherits QUnit::Test {
             assertEq("CONTEXT-ERROR", ex.err);
             assertEq(sprintf("app action %y is incomplete; expecting @app/action", "@" + app), ex.desc);
             assertEq(-1, sprintf("%y", ex).find("SECRET"));
+        }
+        # a "{" or "}" left in the name: an option string that is not closed, or a second one (qore#9695 review 3);
+        # the error names the text before the first "{", or nothing if a "}" comes first; nothing is loaded or read
+        string conn = "qore-test-9695-noconnection";
+        hash<string, string> stray = {
+            "@" + app + "{password=SECRET": sprintf("data provider %y", "@" + app),
+            "@" + app + "/act{password=SECRET": sprintf("data provider %y", "@" + app + "/act"),
+            "@" + app + "/act{connection=c1}{password=SECRET}": sprintf("data provider %y", "@" + app + "/act"),
+            "@" + app + "/actpassword=SECRET}": "a data provider",
+            conn + "{password=SECRET": sprintf("data provider %y", conn),
+            conn + "{a=1}{password=SECRET}": sprintf("data provider %y", conn),
+            conn + "password=SECRET}": "a data provider",
+            conn + "/child{password=SECRET": sprintf("data provider %y", conn + "/child"),
+            # the option pattern ends at the "}" in the quoted value
+            "@" + app + "{password='a}SECRET'}": sprintf("data provider %y", "@" + app),
+            conn + "{password='a}SECRET'}": sprintf("data provider %y", conn),
+            "@" + app + "{a=1}{password=SECRET}": sprintf("data provider %y", "@" + app),
+            # a second option string, closed, in the name of a child
+            conn + "{a=1}/child{password=SECRET}": sprintf("data provider %y", conn),
+            # text other than a path after the option string, and the same option string twice
+            conn + "{a=1}SECRET": sprintf("data provider %y", conn),
+            "@" + app + "/act{connection=c1}SECRET": sprintf("data provider %y", "@" + app + "/act"),
+            conn + "{a=1}/child{a=1}": sprintf("data provider %y", conn),
+        };
+        foreach hash<auto> i in (stray.pairIterator()) {
+            LoadDenyDpqlSession session();
+            hash<ExceptionInfo> ex = expectException(sub () {
+                session.handleAction("dpql-set-context", {"provider": i.key});
+            });
+            assertEq("CONTEXT-ERROR", ex.err, i.key);
+            assertEq(sprintf("the option string of %s cannot be parsed: it must be one option string in balanced "
+                "curly brackets after the name, followed by nothing or a \"/\" path", i.value), ex.desc, i.key);
+            assertEq(-1, sprintf("%y", ex).find("SECRET"), i.key);
+            assertEq(0, session.loads, i.key);
         }
 
         # literal values: the session goes on to the mock connection, which has no data provider

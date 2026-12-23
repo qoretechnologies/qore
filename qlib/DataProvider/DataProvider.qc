@@ -118,6 +118,30 @@ public hashdecl DataProviderFactoryModuleLoadFailureInfo {
     auto argument;
 }
 
+# checks the curly brackets of a data provider string before its option string is taken out (qore#9695)
+/* a string holds no option string, or one in balanced curly brackets that starts at the first "{" and is followed by
+   nothing or a "/" path without curly brackets; any other bracket belongs to an option string that is not closed,
+   that a "}" in a quoted value ends early, or to a second one, whose text the errors that give the name would show
+
+   returns NOTHING if the string is valid, else the name that the error may give: the text before the first "{", or
+   an empty string if a "}" comes before it, as the text before such a "}" can be the rest of options that were not
+   opened
+*/
+*string sub dp_option_string_bracket_error(string spec) {
+    int brace = spec.find("{");
+    string prefix = brace < 0 ? spec : spec.substr(0, brace);
+    if (prefix.find("}") >= 0) {
+        return "";
+    }
+    if (brace < 0) {
+        return;
+    }
+    *list<auto> m = spec.substr(brace) =~ x/^({(?:(?>[^{}]*)|(?1))*})(.*)$/s;
+    if (!m || m[1] =~ /[{}]/ || (m[1].val() && m[1] !~ /^\//)) {
+        return prefix;
+    }
+}
+
 #! Base class for schema objects that a process-wide data provider catalog may publish
 /** REST schema modules use this base to identify the schema model to the DataProvider module. Publication examines
     native member storage, so this class requires no callbacks and DataProvider does not load a schema module.
@@ -1021,7 +1045,11 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         forward slashes; the options are read with
         @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": they hold literal values and inline
         data only, and an expression (\c %EVAL=) or a placeholder that reads a file or a URL raises
-        \c PROVIDER-ERROR (pass the options of a factory as a hash from code to give it a value read from elsewhere)
+        \c PROVIDER-ERROR (pass the options of a factory as a hash from code to give it a value read from elsewhere);
+        the string holds one option string at most, which starts at the first \c "{" and is followed by nothing or a
+        \c "/" path: any other curly bracket (of an option string that is not closed, or of a second one; also in the
+        name of the factory or of a child data provider) raises \c PROVIDER-ERROR, which names only the text before
+        the first \c "{"
 
         @par Example:
         @code{.py}
@@ -1029,7 +1057,8 @@ DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=orac
         @endcode
 
         @throw PROVIDER-ERROR the given provider factory or child provider is unknown; the option string cannot be
-        parsed or has a form that is not a literal value (the error never gives the option string)
+        parsed, has a form that is not a literal value or is not one string in balanced curly brackets (the error
+        never gives the option string)
 
         @since %DataProvider 3.31 the options are read as literal values only (issue 9695)
     */
@@ -1045,7 +1074,11 @@ DbDataProvider db = DataProvider::getFactoryObjectFromString("db{datasource=orac
         forward slashes; the options are read with
         @ref Util::parse_to_qore_literal_value() "parse_to_qore_literal_value()": they hold literal values and inline
         data only, and an expression (\c %EVAL=) or a placeholder that reads a file or a URL raises
-        \c PROVIDER-ERROR (pass the options of a factory as a hash from code to give it a value read from elsewhere)
+        \c PROVIDER-ERROR (pass the options of a factory as a hash from code to give it a value read from elsewhere);
+        the string holds one option string at most, which starts at the first \c "{" and is followed by nothing or a
+        \c "/" path: any other curly bracket (of an option string that is not closed, or of a second one; also in the
+        name of the factory or of a child data provider) raises \c PROVIDER-ERROR, which names only the text before
+        the first \c "{"
 
         @par Example:
         @code{.py}
@@ -1053,7 +1086,8 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
         @endcode
 
         @throw PROVIDER-ERROR the given provider factory or child provider is unknown; the option string cannot be
-        parsed or has a form that is not a literal value (the error never gives the option string)
+        parsed, has a form that is not a literal value or is not one string in balanced curly brackets (the error
+        never gives the option string)
 
         @since %DataProvider 3.31 the options are read as literal values only (issue 9695)
     */
@@ -1091,11 +1125,22 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
     #! Returns a hash of factory information from a string
     private static hash<FactoryInfo> getFactoryInfoFromString(string name) {
         # the errors of the options name only the text before the first "{": the option pattern can end inside a
-        # quoted option value, which is then part of the rest of the string (qore#9695)
+        # quoted option value, which is then part of the rest of the string; if a "}" comes first, the text before it
+        # can be the rest of options that were not opened, and they name nothing (qore#9695)
         string shown_name;
         {
             int brace = name.find("{");
-            shown_name = brace >= 0 ? name.substr(0, brace) : name;
+            *string before = brace >= 0 && name.substr(0, brace).find("}") < 0 ? name.substr(0, brace) : NOTHING;
+            shown_name = exists before
+                ? sprintf("data provider factory string %y", before)
+                : "a data provider factory string";
+        }
+        # the brackets are checked before anything is taken out of the string: the errors of the callers give the
+        # name, which must hold no text of the options (qore#9695)
+        if (exists (*string bad = dp_option_string_bracket_error(name))) {
+            throw "PROVIDER-ERROR", sprintf("the option string of %s cannot be parsed: it must be one option string "
+                "in balanced curly brackets after the name, followed by nothing or a \"/\" path",
+                bad.val() ? sprintf("data provider factory string %y", bad) : "a data provider factory string");
         }
         # get options, respecting balanced curly brackets
         *string opts = (name =~ x/{((?:(?>[^{}]*)|(?0))*)}/)[0];
@@ -1113,11 +1158,11 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
             } catch (hash<ExceptionInfo> ex) {
                 # the description of a LITERAL-VALUE-ERROR holds only fixed text; any other error of the parser can
                 # quote the option string, so it is not shown
-                throw "PROVIDER-ERROR", sprintf("the option string of data provider factory string %y cannot be "
-                    "parsed%s", shown_name, ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
+                throw "PROVIDER-ERROR", sprintf("the option string of %s cannot be parsed%s", shown_name,
+                    ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "");
             }
             if (exists options && options.typeCode() != NT_HASH) {
-                throw "PROVIDER-ERROR", sprintf("option string in %y does not parse to type \"hash\"; got "
+                throw "PROVIDER-ERROR", sprintf("the option string of %s does not parse to type \"hash\"; got "
                     "type %y instead", shown_name, options.type());
             }
         }

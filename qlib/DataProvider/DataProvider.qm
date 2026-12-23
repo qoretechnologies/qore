@@ -34,7 +34,7 @@
 
 %requires(reexport) reflection
 %requires SandboxPublication
-%requires(reexport) Util >= 3.8
+%requires(reexport) Util >= 3.9
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
 %requires(reexport) Logger >= 1.5
@@ -2370,6 +2370,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       placeholder that reads a file or a URL raise \c PROVIDER-ERROR, and the error of an option string that cannot
       be parsed never gives the option string (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue
       9695</a>)
+    - a factory string and a DPQL provider spec (\c dpql-set-context) hold one option string, which starts at the
+      first \c "{" and is followed by nothing or a \c "/" path: any other curly bracket (of an option string that is
+      not closed, that a \c "}" in a quoted value ends early, or of a second one; also in the name of a factory, a
+      connection or a child data provider) raises \c PROVIDER-ERROR or \c CONTEXT-ERROR, which names only the text
+      before the first \c "{", so that the errors that give the name never give option text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9695">issue 9695</a>)
 
     @section dataprovider_v3_30 DataProvider v3.30
     - fixed @ref DataProvider::DpqlSerializer "DpqlSerializer" and @ref DataProvider::DpqlTokenizer "DpqlTokenizer"

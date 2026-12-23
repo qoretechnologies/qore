@@ -28,7 +28,7 @@
 
 %modern
 
-%requires(reexport) Util >= 3.8
+%requires(reexport) Util >= 3.9
 %requires Logger >= 1.5
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo

@@ -24,6 +24,9 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
 
         const Factory = "qore-test-9695-nofactory";
         const Secret = "s3cr3t-9695-value";
+        #! the rule that the error of a string with stray curly brackets gives
+        const BracketRule = "it must be one option string in balanced curly brackets after the name, followed by "
+            "nothing or a \"/\" path";
         const UserType = "q9695usertype";
     }
 
@@ -37,6 +40,7 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
         addTestCase("forms that are not literal values are refused", \refusedTest());
         addTestCase("literal values and inline data are read", \acceptedTest());
         addTestCase("typing errors in the options show none of their text", \typingErrorTest());
+        addTestCase("random broken option strings show none of their text", \randomTest());
         set_return_value(main());
     }
 
@@ -79,11 +83,13 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
         assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory), ex.desc);
         assertEq(-1, sprintf("%y", ex).find(Secret));
 
-        # the option pattern ends at a "}" in a quoted value: the error names only the text before the first "{"
+        # the option pattern ends at a "}" in a quoted value: the rest is refused, and the error names only the text
+        # before the first "{"
         ex = catchError(\DataProvider::getFactoryObjectFromString(),
             Factory + "{password=\"pa}ss" + Secret + "\", a=(%EVAL=1)}");
         assertEq("PROVIDER-ERROR", ex.err);
-        assertEq(sprintf("the option string of data provider factory string %y cannot be parsed", Factory), ex.desc);
+        assertEq(sprintf("the option string of data provider factory string %y cannot be parsed: %s", Factory,
+            BracketRule), ex.desc);
         assertEq(-1, sprintf("%y", ex).find(Secret));
     }
 
@@ -124,6 +130,72 @@ public class DataProviderFactoryStringLiteralTest inherits QUnit::Test {
             hash<ExceptionInfo> ex = catchError(get, Factory + "{password=SECRET}");
             assertRegex("^data provider factory \"" + Factory + "\" is unknown", ex.desc);
             assertEq(-1, sprintf("%y", ex).find("SECRET"));
+        }
+        # a "{" or "}" left in the name: an option string that is not closed, or a second one (qore#9695 review 3);
+        # the error names the text before the first "{", or nothing if a "}" comes first
+        string named = sprintf("data provider factory string %y", Factory);
+        string named_child = sprintf("data provider factory string %y", Factory + "/child");
+        hash<string, string> stray = {
+            "{password=SECRET": named,
+            "{password=SECRET, x={a=1}": named,
+            "{a=1}{password=SECRET}": named,
+            "{a=1}password=SECRET}": named,
+            "password=SECRET}": "a data provider factory string",
+            "password=SECRET}{a=1}": "a data provider factory string",
+            "/child{password=SECRET": named_child,
+            "{a=1}/child{password=SECRET": named,
+            "/child/{password=SECRET": sprintf("data provider factory string %y", Factory + "/child/"),
+            "/child/password=SECRET}": "a data provider factory string",
+            # a second option string, closed, in the name of a child; a bracket pair in a child's name is no name
+            "{a=1}/child{password=SECRET}": named,
+            "{a=1}/pet/{petId}": named,
+            # the option pattern ends at the "}" in the quoted value
+            "{password='a}SECRET'}": named,
+            "{password='a}SECRET'}/child": named,
+            # text other than a path after the option string, and the same option string twice
+            "{a=1}SECRET": named,
+            "{a=1}/child{a=1}": named,
+        };
+        foreach hash<auto> i in (stray.pairIterator()) {
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                hash<ExceptionInfo> ex = catchError(get, Factory + i.key);
+                assertEq("PROVIDER-ERROR", ex.err, i.key);
+                assertEq(sprintf("the option string of %s cannot be parsed: %s", i.value, BracketRule), ex.desc,
+                    i.key);
+                assertEq(-1, sprintf("%y", ex).find("SECRET"), i.key);
+            }
+        }
+    }
+
+    #! one secret in random broken option strings: no error holds it (qore#9695 review 3)
+    /** the secret is always after the first "{", so it is never a part of the name that an error may give; the
+        strings are made from a fixed seed, so that a failure can be repeated
+    */
+    randomTest() {
+        list<string> tokens = ("{", "}", "{", "}", "'", "\"", "=", ",", "/", "(", ")", "a", "x=1", "$hexdata<", ">",
+            "$base64data<", "%EVAL=", "2020-13-01", " ", "\\", Secret);
+        srand(9695);
+        for (int i = 0; i < 1500; ++i) {
+            string opts = "{";
+            int n = rand() % 12 + 1;
+            int at = rand() % (n + 1);
+            for (int j = 0; j <= n; ++j) {
+                if (j == at) {
+                    opts += Secret;
+                }
+                opts += tokens[rand() % tokens.size()];
+            }
+            foreach code get in (\DataProvider::getFactoryObjectFromString(),
+                    \DataProvider::getFactoryObjectFromStringUseEnv()) {
+                string text = Factory + opts;
+                try {
+                    get(text);
+                    fail(sprintf("%y: no exception", text));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(-1, sprintf("%y", ex).find(Secret), text);
+                }
+            }
         }
     }
 
