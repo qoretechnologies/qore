@@ -1756,6 +1756,9 @@
     @parblock
     The following changes of the C++ API can require changes to binary modules; each is described in the C++ API
     documentation of the named classes and functions:
+    - \c QoreBuiltinClass has a protected destructor, so release builtin classes through their namespace or
+      \c QoreClassHolder (see "Builtin Class Ownership" in the module development guide,
+      <a href="https://github.com/qoretechnologies/qore/issues/8497">issue 8497</a>)
     - the printf-style functions (such as <tt>ExceptionSink::raiseException()</tt> and <tt>QoreString::sprintf()</tt>)
       are declared with \c QORE_PRINTF_FORMAT(), so arguments that do not match the format get a \c -Wformat warning
     - \c QoreProgram::getProgramId() and \c QoreProgram::resolveProgramId() use the 64-bit

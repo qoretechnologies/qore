@@ -42,6 +42,15 @@
     (<tt>include/qore</tt>, outside <tt>include/qore/intern</tt>) that a module compiled with the previous headers would
     get wrong increments @ref QORE_MODULE_API_MINOR (or @ref QORE_MODULE_API_MAJOR for an incompatible redesign).
 
+    @anchor builtin_class_ownership
+    @par Builtin Class Ownership
+    In Qore 3.0 the destructor of QoreBuiltinClass is protected. A module that creates a builtin class can
+    hold its reference in a QoreClassHolder and pass the result of QoreClassHolder::release() to
+    QoreNamespace::addSystemClass(). If registration is abandoned, the holder releases the reference.
+    A registered subclass can still refer to its parent, so direct deletion, stack allocation and
+    \c std::unique_ptr with its default deleter are unsupported. Keep the destructor of a derived class
+    protected as well.
+
     @subsection module_header Module Description Function
 
     Every binary module must define exactly one \c extern \c "C" function named

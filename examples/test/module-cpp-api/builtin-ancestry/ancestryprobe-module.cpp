@@ -196,7 +196,12 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
+
+// A module must release the class even when it still has a registered subclass (qore#8497).
+static_assert(!std::is_destructible<QoreBuiltinClass>::value, "a module must not delete a builtin class");
+static_assert(std::has_virtual_destructor<QoreBuiltinClass>::value, "derived class cleanup must be virtual");
 
 namespace {
 //! the namespace of the module
