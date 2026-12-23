@@ -40,9 +40,9 @@ class RecordingUnstructuredRestClientIo inherits UnstructuredRestClient::Unstruc
 
     constructor() : UnstructuredRestClientIo({"apikey": "fake-key"}) {}
 
-    list<hash<auto>> partition(string filename, string content_type, data body, *hash<auto> options) {
+    hash<auto> partitionWithInfo(string filename, string content_type, data body, *hash<auto> options) {
         last_body = body;
-        return ({"type": "NarrativeText", "text": "x"},);
+        return {"elements": ({"type": "NarrativeText", "text": "x"},)};
     }
 }
 
@@ -168,6 +168,7 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
             string m = mode;
             addTestCase("partition-file, " + m, sub () { testPartitionFile(m); });
             addTestCase("partition-file, unreachable endpoint, " + m, sub () { testPartitionFileUnreachable(m); });
+            addTestCase("partition-file, hosted deployment, " + m, sub () { testPartitionFileHosted(m); });
             addTestCase("file actions, " + m, sub () { testFileActions(m); });
             addTestCase("other actions, " + m, sub () { testOtherActions(m); });
             addTestCase("file provider confined by its creator, " + m, sub () { testFileConfined(m); });
@@ -242,6 +243,45 @@ string sub lent_conn(AbstractConnection conn, string child, hash<auto> req) {
         assertNeq("ok", rv, "unrestricted " + mode);
         assertNeq("PERMISSION-DENIED", rv, "unrestricted " + mode);
         assertNeq("FILESYSTEM-ACCESS-DENIED", rv, "unrestricted " + mode);
+    }
+
+    #! a client of a hosted deployment, whose requests the class sends to another host than that of its URL: the path
+    #! is checked first, and a permitted request of sandboxed code is not refused for that host (qore#9737)
+    private testPartitionFileHosted(string mode) {
+        string cls = "UnstructuredDataProvider::UnstructuredPartitionFileDataProvider";
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        # nothing leaves the host: all requests go to a proxy that does not answer
+        code get_client = object sub () {
+            return new UnstructuredRestClient::UnstructuredRestClientIo({
+                "url": UnstructuredRestClient::UnstructuredRestClientBase::DefaultUrl,
+                "apikey": "x",
+                "proxy": sprintf("http://127.0.0.1:%d", refused.port),
+            });
+        };
+        foreach string kind in ("nofs", "sandbox", "sandbox-allowed") {
+            string err = kind == "nofs" ? "PERMISSION-DENIED" : "FILESYSTEM-ACCESS-DENIED";
+            Program p = getProgram(kind, mode);
+            # the sandbox denies the network by default
+            *SandboxManager sm = p.getSandboxManager();
+            if (sm) {
+                sm.setNetworkDefaultPolicy(True);
+            }
+            string info = kind + " " + mode;
+            assertEq(err, p.callFunction("direct", cls, get_client(), NOTHING, {"file_path": system_file}),
+                "direct " + info);
+            assertEq(err, p.callFunction("lent", create_object(cls, get_client()), {"file_path": system_file}),
+                "lent " + info);
+            hash<auto> req = kind == "sandbox-allowed" ? {"file_path": secret}
+                : {"file_data": binary("x"), "filename": "x.txt"};
+            foreach string f in ("direct", "lent") {
+                string rv = f == "direct" ? p.callFunction(f, cls, get_client(), NOTHING, req)
+                    : p.callFunction(f, create_object(cls, get_client()), req);
+                # the proxy refuses the connection, or the host has no DNS
+                assertFalse(inlist(rv, ("ok", "PERMISSION-DENIED", "FILESYSTEM-ACCESS-DENIED",
+                    "NETWORK-ACCESS-DENIED")), sprintf("%s %s: %s", f, info, rv));
+            }
+        }
     }
 
     #! the other actions that read or write a local path or file location given in the request; each is given an
