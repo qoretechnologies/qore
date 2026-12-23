@@ -1010,7 +1010,8 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c oauth2_auto_refresh: if \c True (default), automatically refresh expired tokens
         - \c oauth2_token_use_basic_auth: if \c True, use HTTP Basic auth for token requests
         - \c oauth2_token_auth_secret_only: if \c True, use only the secret for Basic auth
-        - \c oauth2_token_expiry_hint: hint for token expiry in seconds
+        - \c oauth2_token_expiry_hint: the expected lifetime of a token in minutes, as with
+          @ref RestClient::RestClient "RestClient"; used when the token response has no \c expires_in
         - \c oauth2_token_expiry: known expiry timestamp for an initial token; enables proactive pre-expiry refresh
           (see @ref restclientio_oauth2)
         - \c oauth2_refresh_token: initial refresh token
@@ -6509,7 +6510,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (token_expiry) {
                 setTokenExpiryIntern(token_expiry);
             } else if (oauth2_token_expiry_hint) {
-                setTokenExpiryIntern(now_us() + seconds(oauth2_token_expiry_hint));
+                setTokenExpiryIntern(now_us() + minutes(oauth2_token_expiry_hint));
             } else {
                 # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
                 remove oauth2_token_expiry;
@@ -7604,8 +7605,11 @@ rest.addSensitiveHeaders("Qorus-Token");
                     h.expires_in.fullType(), h.expires_in);
                 remove h.expires_in;
             }
-            if (*softint expires_in = h.expires_in ?? expiry_hint) {
+            # the server gives the lifetime in seconds (RFC 6749 5.1); the hint is in minutes (qore#9818)
+            if (*softint expires_in = h.expires_in) {
                 new_opts.oauth2_token_expiry = now_us() + seconds(expires_in);
+            } else if (expiry_hint) {
+                new_opts.oauth2_token_expiry = now_us() + minutes(expiry_hint);
             }
             return new_opts;
         }
