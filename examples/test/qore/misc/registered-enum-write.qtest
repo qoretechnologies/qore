@@ -353,8 +353,10 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
         fv = -@nan@;
         call_function("dbg_registration_walk_busy");
         call_function("dbg_registered_write_wait_hook", hook);
-        fv = b;
-        assertTrue(c()[1] == b);
+        # an object that is registered already is not walked again: each write has one of its own
+        Box b2();
+        fv = b2;
+        assertTrue(c()[1] == b2);
         assertEq(2, waits, "both writes waited");
         iv = NOTHING;
         fv = NOTHING;
@@ -362,13 +364,13 @@ public class RegisteredEnumWriteTest inherits QUnit::Test {
         iv = Big;
         call_function("dbg_registration_walk_busy");
         call_function("dbg_registered_write_wait_hook", sub () { in_thread(sub () { iv = Big + 1; }); });
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { iv = b; });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { iv = new Box(); });
         assertEq(Big + 1, c()[0]);
         # also from an enum value to its base value
         iv = Count::One;
         call_function("dbg_registration_walk_busy");
         call_function("dbg_registered_write_wait_hook", sub () { in_thread(sub () { iv = 1; }); });
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { iv = b; });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { iv = new Box(); });
         assertEq(1, c()[0]);
     }
 
