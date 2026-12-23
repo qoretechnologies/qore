@@ -38,6 +38,15 @@ class RoutedInput inherits HashDataType {
 const RoutedInputType = new RoutedInput();
 
 class TestHandler inherits McpServerHandler {
+    public {
+        #! gets a value when the "held" tool has started
+        Queue held_started();
+        #! lets the "held" tool return
+        Counter held_go(1);
+        #! gets the ID and the new status of each modern task whose tool has ended, when the server has handled it
+        Queue task_results();
+    }
+
     constructor(LoggerInterface logger) : McpServerHandler(logger, new PermissiveAuthenticator()) {
         registerTool("zebra", "sorts last", NOTHING, \echo());
         registerTool("alpha", "sorts first", NOTHING, \echo());
@@ -50,6 +59,8 @@ class TestHandler inherits McpServerHandler {
         registerTool("twostep", "asks twice", NOTHING, \twoStepTool());
         registerTool("sampler", "asks for an LLM completion", NOTHING, \samplerTool());
         registerTool("slow", "runs as a task", NOTHING, \slowTool(), NOTHING,
+            {"execution": {"taskSupport": "required"}}, NOTHING);
+        registerTool("held", "runs as a task until the test lets it return", NOTHING, \heldTool(), NOTHING,
             {"execution": {"taskSupport": "required"}}, NOTHING);
         registerTool("approve", "task that needs input", NOTHING, \approveTool(), NOTHING,
             {"execution": {"taskSupport": "required"}}, NOTHING);
@@ -162,6 +173,18 @@ class TestHandler inherits McpServerHandler {
     hash<auto> slowTool(*hash<auto> args) {
         usleep(100ms);
         return {"content": ({"type": "text", "text": "slow done"},)};
+    }
+
+    hash<auto> heldTool(*hash<auto> args) {
+        held_started.push(True);
+        # without a time limit: the tool must not return before the task is cancelled; the test always releases it
+        held_go.waitForZero();
+        return {"content": ({"type": "text", "text": "held done"},)};
+    }
+
+    private setModernTaskResult(string taskId, string status, *hash<auto> result, *hash<auto> error_info) {
+        McpServerHandler::setModernTaskResult(taskId, status, result, error_info);
+        task_results.push({"id": taskId, "status": status});
     }
 
     hash<auto> approveTool(*hash<auto> args) {
@@ -805,13 +828,36 @@ public class McpModernProtocolTest inherits QUnit::Test {
         assertTrue(failed.error.message =~ /BOOM/, "the failure carries the error");
 
         # cancellation
-        hash<auto> c = post("tools/call", {"name": "slow"}, {"meta": tasks_caps});
+        # the tool runs until the task is cancelled, however long the requests take
+        on_exit if (mcp_server.held_go.getCount()) {
+            mcp_server.held_go.dec();
+        }
+        hash<auto> c = post("tools/call", {"name": "held"}, {"meta": tasks_caps});
         string cancel_id = c.body.result.task.taskId;
+        assertTrue(mcp_server.held_started.get(30s), "the tool of the task runs");
         hash<auto> cancelled = post("tasks/cancel",
             {"taskId": cancel_id, "reason": "user cancelled"}, {"meta": tasks_caps});
         assertEq(200, cancelled.status, "tasks/cancel is acknowledged");
         hash<auto> after = post("tasks/get", {"taskId": cancel_id}, {"meta": tasks_caps});
         assertEq("cancelled", after.body.result.status, "the task reports it was cancelled");
+
+        # the result of a tool that returns after the cancellation does not change the task
+        mcp_server.held_go.dec();
+        hash<auto> late;
+        do {
+            # the results of the tasks before come first
+            late = mcp_server.task_results.get(30s);
+        } while (late.id != cancel_id);
+        assertEq(McpTaskStatus::Completed, late.status, "the tool returned its result after the cancellation");
+        after = post("tasks/get", {"taskId": cancel_id}, {"meta": tasks_caps});
+        assertEq("cancelled", after.body.result.status, "the task stays cancelled when its tool returns");
+        assertFalse(after.body.result.hasKey("result"), "a cancelled task has no result");
+
+        # the cancellation of a task that has ended does not change it
+        cancelled = post("tasks/cancel", {"taskId": task.taskId}, {"meta": tasks_caps});
+        assertEq(200, cancelled.status, "tasks/cancel is acknowledged for a completed task");
+        after = post("tasks/get", {"taskId": task.taskId}, {"meta": tasks_caps});
+        assertEq("completed", after.body.result.status, "a completed task stays completed");
 
         # unknown task IDs are a client error
         hash<auto> unknown = post("tasks/get", {"taskId": "no-such-task"}, {"meta": tasks_caps});
