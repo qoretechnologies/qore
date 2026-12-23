@@ -758,11 +758,14 @@ static bool statementMayCreateNodeTemp(const AbstractStatement* stmt) {
     return true;
 }
 
-static bool comparisonMayGiveBuffer(const QoreValue& val);
+static bool expressionGivesBool(const QoreValue& val);
 
 //! returns true if an operand of a comparison can have a buffer value (or has no type), so that the comparison can
-//! give a buffer, the result of the elementwise comparison, which the parser does not type (qore#6160); an operand
-//! that is itself such a comparison (`(b > x) == True`) is typed bool
+//! give a buffer, the result of the elementwise comparison, which the parser does not type (qore#6160)
+/** The parse type is trusted only for a constant and for an operator that gives a bool (see expressionGivesBool()): the
+    value of another expression can be of another type than its parse type, as that of a fold or a select of a single
+    value, or of a parameter that was given such a value
+*/
 static bool comparisonOperandMayBeBuffer(const QoreValue& operand) {
     const QoreTypeInfo* type_info = getExprTypeInfo(operand);
     if (!type_info || QoreTypeInfo::parseReturns(type_info, NT_BUFFER) != QTI_NOT_EQUAL) {
@@ -774,19 +777,44 @@ static bool comparisonOperandMayBeBuffer(const QoreValue& operand) {
             return true;
         }
     }
-    return comparisonMayGiveBuffer(operand);
+    return !operand.isValue() && !expressionGivesBool(operand);
 }
 
-//! returns true for a comparison whose value can be a buffer although its parse type is bool (qore#6160)
-/** A ?: gives the value of one of its branches, so it gives such a value when a branch can, and the parser types it
-    as bool when both branches are
+//! returns true if every value of the expression is a bool (or no value, after an exception), in every execution mode
+/** The parse type does not tell it: the parser types a fold by its expression, but the fold of one element is that
+    element; a select of a single value has the type of the value; the comparison of buffers gives a buffer; and an
+    expression that gives the value of another one (?:, ??, an assignment, an element of a list) has the same types.  So
+    only the operators that make their value themselves, as a bool, are listed here:
+    - a bool constant
+    - !, && and ||, which convert their operands
+    - exists, instanceof, =~, !~, === and !==
+    - ==, !=, <, <=, > and >=, if no operand can be a buffer (qore#6160)
+    - ?:, if both branches are such expressions
+
+    Any other expression is converted; an expression that is missing here costs an instruction, not a wrong value.
 */
-static bool comparisonMayGiveBuffer(const QoreValue& val) {
+static bool expressionGivesBool(const QoreValue& val) {
     const AbstractQoreNode* node = val.getInternalNode();
+    if (!node) {
+        return val.getType() == NT_BOOLEAN;
+    }
     if (auto* q = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
-        return comparisonMayGiveBuffer(q->get(1)) || comparisonMayGiveBuffer(q->get(2));
+        return expressionGivesBool(q->get(1)) && expressionGivesBool(q->get(2));
+    }
+    // the classes of ||, !== and !~ are derived from those of &&, === and =~, and that of the extraction with a regular
+    // expression, which gives a list, from that of =~
+    if (dynamic_cast<const QoreLogicalAndOperatorNode*>(node)
+            || dynamic_cast<const QoreLogicalNotOperatorNode*>(node)
+            || dynamic_cast<const QoreExistsOperatorNode*>(node)
+            || dynamic_cast<const QoreInstanceOfOperatorNode*>(node)
+            || dynamic_cast<const QoreLogicalAbsoluteEqualsOperatorNode*>(node)) {
+        return true;
+    }
+    if (dynamic_cast<const QoreRegexMatchOperatorNode*>(node)) {
+        return !dynamic_cast<const QoreRegexExtractOperatorNode*>(node);
     }
     const QoreBinaryOperatorNode<>* cmp = nullptr;
+    // also a !=, whose class is derived from that of ==
     if (auto* eq = dynamic_cast<const QoreLogicalEqualsOperatorNode*>(node)) {
         cmp = eq;
     } else if (auto* lt = dynamic_cast<const QoreLogicalLessThanOperatorNode*>(node)) {
@@ -798,15 +826,10 @@ static bool comparisonMayGiveBuffer(const QoreValue& val) {
     } else if (auto* ge = dynamic_cast<const QoreLogicalGreaterThanOrEqualsOperatorNode*>(node)) {
         cmp = ge;
     }
-    return cmp && (comparisonOperandMayBeBuffer(cmp->getLeft()) || comparisonOperandMayBeBuffer(cmp->getRight()));
+    return cmp && !comparisonOperandMayBeBuffer(cmp->getLeft()) && !comparisonOperandMayBeBuffer(cmp->getRight());
 }
 
 static bool conditionValueSurvivesDiscardTemps(const QoreValue& val) {
-    // a comparison with an operand that can be a buffer gives the buffer of the elementwise comparison, a temporary
-    // that discard.temps frees, although the parser types the comparison as bool (qore#6160)
-    if (comparisonMayGiveBuffer(val)) {
-        return false;
-    }
     // A condition value survives the discard.temps emitted just before the
     // branch only if it can never be a refcounted heap temporary that
     // discard.temps would free.  Integers are deliberately excluded here even
@@ -817,10 +840,10 @@ static bool conditionValueSurvivesDiscardTemps(const QoreValue& val) {
     // Treating such a value as a survivor skips the ToBool conversion and lets
     // BrIf's slow path dereference the freed node — a use-after-free (crash or
     // wrong branch).  Converting with ToBool first reads the value while it is
-    // still live, so only a value of type bool qualifies: a condition of any
-    // other parse type is converted, which costs one instruction, and only where
-    // the condition has temporaries.
-    return QoreTypeInfo::isType(getExprTypeInfo(val), NT_BOOLEAN);
+    // still live, so only an operator that gives a bool qualifies, not every
+    // expression of the parse type bool: any other condition is converted, which
+    // costs one instruction, and only where the condition has temporaries.
+    return QoreTypeInfo::isType(getExprTypeInfo(val), NT_BOOLEAN) && expressionGivesBool(val);
 }
 
 static QoreIRPluginOperationRef pluginOperationRefFromInfo(const QorePluginResolvedOperationInfo& info,
