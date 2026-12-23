@@ -556,6 +556,82 @@ authenticate();
     around direct native implementations. Foreign runtime I/O that does not use Qore's policy checks remains outside
     this mechanism; provenance is execution context, not data taint tracking.
 
+    @subsection sandbox_which_capability A System-Policy Call or a Trusted Build
+
+    Host code that runs for a sandboxed caller can do its work through a capability of
+    @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()" or of
+    @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()". The first is for an
+    \e operation for the caller, the second for \e making something that the host keeps for everybody. What the call
+    makes and keeps (an object, a @ref closure "closure", a call reference) behaves as follows afterwards:
+
+    |!Question|!Made in a system-policy call|!Made in a trusted build
+    |whose is it?|the caller's: it keeps the caller's sandbox for its whole life|the host's: as if the host had made it \
+        with no sandboxed caller
+    |used by the host|under the restrictions of the first caller, except for the policy that the call masked|with no \
+        sandbox
+    |used for a sandboxed caller of another isolation domain|two domains govern the code: \c SANDBOX-ISOLATION-ERROR \
+        when it starts a thread, for example|under the restrictions of that caller only
+    |the first caller is interrupted|its code is interrupted for every user|no effect
+    |used directly by sandboxed code|the restrictions of that code apply|the restrictions of that code apply
+    |a closure of the caller that is called in the call or stored|keeps the caller's sandbox|keeps the caller's \
+        sandbox; do not store it in what everybody uses
+
+    While the call runs:
+
+    |!Question|!System-policy call|!Trusted build
+    |the caller's filesystem and network policy|masked|does not apply
+    |the caller's interrupt|ends an operation that waits|does not reach it
+    |the caller's thread limit|counts the threads that are started|does not count them
+    |the isolation domain|the caller's|the caller's
+
+    So host code that keeps an object that it made in a system-policy call, in a cache, a registry or a static member,
+    keeps the sandbox of whoever came first with it. Nothing reports this when the object is stored; it shows when a
+    second caller uses it. Make such objects at startup, or in a trusted build.
+
+    This holds for each object that they keep, too: one that a method makes later, in the call of a sandboxed caller,
+    and stores in its object keeps the sandbox of that caller. Make all parts in the build, or make a late part in a
+    trusted build as well.
+
+    An operation that can wait and also makes a lasting object uses both: a system-policy call for the operation, so
+    that the caller's interrupt still ends it, and in it a trusted build that makes only the object:
+
+    @code{.py}
+class Catalog {
+    private:internal {
+        static hash<string, CatalogEntry> entries;
+        static Mutex lck();
+        # both are created during trusted startup
+        static code fetch = SandboxManager::createSystemPolicyCall(\Catalog::fetchIntern());
+        static code build = SandboxManager::createTrustedBuildCall(\Catalog::buildIntern());
+    }
+
+    static CatalogEntry get(string name) {
+        return entries{name} ?? Catalog::fetch(name);
+    }
+
+    # can wait for the server: the caller's interrupt ends it
+    private:internal static CatalogEntry fetchIntern(string name) {
+        string text = read_from_catalog_server(check_name(name));
+        return Catalog::build(name, text);
+    }
+
+    # makes the object that every caller uses from then on; the text is data, never code
+    private:internal static CatalogEntry buildIntern(string name, string text) {
+        AutoLock al(lck);
+        return entries{name} ?? (entries{name} = new CatalogEntry(text));
+    }
+}
+    @endcode
+
+    A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
+    restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
+    another domain cannot run in it (\c SANDBOX-ISOLATION-ERROR; see @ref sandbox_isolation_domains). This includes
+    the threads that the constructor of an object starts, such as those of a pool. Start them at startup, let a thread
+    that the host started there start them, or use
+    @ref Qore::SandboxManager::createSystemThreadCall() "SandboxManager::createSystemThreadCall()" in a module.
+
+    @since %Qore 3.0
+
     @subsection sandbox_capability_domain_relief Declaring the Domains of a System-Policy Capability
 
     A capability of @ref Qore::SandboxManager::createSystemPolicyCall() masks the sandbox policy of its caller, but the

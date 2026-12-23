@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  CircleDataProviderFactoryShared.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+%requires RestClientIo
+%requires CircleRestClient
+%requires CircleDataProvider
+
+%exec-class CircleDataProviderFactorySharedTest
+
+#! The factory that the module gives every caller works for all of them, whoever asked for it first (qore#9806)
+public class CircleDataProviderFactorySharedTest inherits QUnit::Test {
+    constructor() : Test("CircleDataProviderFactoryShared", "1.0", \ARGV) {
+        addTestCase("the factory works after the tenant that asked for it first was interrupted", \sharedTest());
+        set_return_value(main());
+    }
+
+    sharedTest() {
+        hash<auto> first = getTenant("circle-first");
+        hash<auto> second = getTenant("circle-second");
+        RestClientIo::RestClientIo rest({"url": "http://localhost:1"});
+        code use = string sub () {
+            return CircleDataProvider::CircleDataProviderFactory::getFactory().create({"circlerestclient": rest})
+                .getName();
+        };
+        assertEq("circle", runFor(first, use), "first tenant");
+        first.sm.requestInterrupt();
+        assertEq("circle", runFor(second, use), "another tenant");
+        assertEq("circle", use(), "the host");
+        assertTrue(CircleDataProvider::CircleDataProviderFactory::getFactory()
+            == CircleDataProvider::CircleDataProviderFactory::getFactory(), "one factory for every caller");
+    }
+
+    #! Returns a tenant: a restricted Program with an isolation domain of its own and a function that runs a closure
+    private hash<auto> getTenant(string name) {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | (PO_LOCKDOWN & ~PO_NO_THREAD_CLASSES));
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain(name);
+        p.setSandboxManager(sm);
+        p.parse("auto sub run(code c) { return c(); }", name);
+        return {"pgm": p, "sm": sm};
+    }
+
+    #! Runs a closure for a tenant; returns its result or the error code
+    private auto runFor(hash<auto> tenant, code c) {
+        try {
+            return tenant.pgm.callFunction("run", c);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

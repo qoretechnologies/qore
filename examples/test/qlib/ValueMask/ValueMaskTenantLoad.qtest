@@ -1,0 +1,72 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  ValueMaskTenantLoad.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Util
+%requires QUnit
+
+%exec-class ValueMaskTenantLoadTest
+
+#! ValueMask serves every caller also if the code of a tenant loads it first (qore#9806)
+/** The test must not load the module itself, nor another module that does
+*/
+public class ValueMaskTenantLoadTest inherits QUnit::Test {
+    private {
+        #! A function that reads a date
+        const Source = "%modern\n%requires ValueMask\n"
+            "date sub read() { return ValueMask::ValueMask::parseDate('03/02/2026', 'DD/MM/YYYY'); }\n";
+    }
+
+    constructor() : Test("ValueMaskTenantLoad", "1.0", \ARGV) {
+        addTestCase("a tenant that loads the module first does not own the masks", \loadTest());
+        set_return_value(main());
+    }
+
+    loadTest() {
+        assertFalse(get_module_hash().hasKey("ValueMask"), "the module is not loaded yet");
+        hash<auto> first = getTenant("vml-first");
+        assertEq(2026-02-03, first.pgm.callFunction("read"));
+        first.sm.requestInterrupt();
+        hash<auto> second = getTenant("vml-second");
+        assertEq(2026-02-03, second.pgm.callFunction("read"), "another tenant");
+        Program host();
+        host.parse(Source, "host");
+        assertEq(2026-02-03, host.callFunction("read"), "the host");
+    }
+
+    #! Returns a tenant whose Program loads the module
+    private hash<auto> getTenant(string name) {
+        Program p(PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_PROCESS | PO_NO_NETWORK);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setIsolationDomain(name);
+        p.setSandboxManager(sm);
+        p.parse(Source, name);
+        return {"pgm": p, "sm": sm};
+    }
+}

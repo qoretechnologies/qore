@@ -27,7 +27,7 @@
 %modern
 
 module ValueMask {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for reading and writing dates, times and numbers as text with masks";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -186,6 +186,10 @@ currency := a currency symbol (such as € $ £ ¥) or a 3-letter upper-case cod
       take one for the other)
 
     @section valuemask_relnotes Release Notes
+
+    @subsection valuemask_v1_1 ValueMask v1.1
+    - the masks and patterns that the module keeps for every caller are compiled as library code
+      (<a href="https://github.com/qoretechnologies/qore/issues/9806">issue 9806</a>)
 
     @subsection valuemask_v1_0 ValueMask v1.0
     - initial release
@@ -397,6 +401,21 @@ public class ValueMask {
 
         #! Protects masks
         static Mutex mask_lock();
+
+        #! The kinds of masks that are kept
+        const KeptMaskKinds = {
+            "date": True,
+            "time": True,
+            "number": True,
+            "pattern_regex": True,
+            "pattern_glob": True,
+        };
+
+        #! Compiles and keeps a mask as library code; created when the module is initialized (qore#9806)
+        /** Every caller uses the kept expressions, so they must not belong to the caller that needs them first.
+            Nothing if the module was initialized by code that cannot create it
+        */
+        static *code mask_build = ValueMask::initMaskBuild();
     }
 
     #! Parses a date or time mask
@@ -1520,14 +1539,53 @@ string code = ValueMask::toSpreadsheetFormat("(#,##0.00)");
         with a group separator, the @c group_remover that takes the separators out), or its @c issue
     */
     private static hash<auto> readMask(string kind, string mask) {
-        string key = kind + ":" + mask;
         {
             mask_lock.lock();
             on_exit mask_lock.unlock();
-            if (*hash<auto> rv = masks{key}) {
+            if (*hash<auto> rv = masks{kind + ":" + mask}) {
                 return rv;
             }
         }
+        # what is kept is charged to no caller, so that its size is limited: a longer mask is compiled for each call
+        if (!KeptMaskKinds{kind} || mask.length() > MaxPatternLength) {
+            return ValueMask::compileMask(kind, mask);
+        }
+        if (mask_build) {
+            return call_function(mask_build, kind, mask);
+        }
+        # expressions that belong to the sandbox of the caller are for this call only
+        return SandboxManager::recordsCreationProvenance()
+            ? ValueMask::compileMask(kind, mask)
+            : ValueMask::buildMask(kind, mask);
+    }
+
+    #! Creates the capability; the method is called by name, so that the module can be loaded by any Program
+    private:internal static *code initMaskBuild() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", \ValueMask::buildMask());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: masks compiled for code that a sandbox governs are not kept
+        }
+    }
+
+    #! Compiles a mask and keeps it; returns the one that is kept already, if another thread was first
+    private:internal static hash<auto> buildMask(string kind, string mask) {
+        hash<auto> rv = ValueMask::compileMask(kind, mask);
+        string key = kind + ":" + mask;
+        mask_lock.lock();
+        on_exit mask_lock.unlock();
+        if (*hash<auto> kept = masks{key}) {
+            return kept;
+        }
+        # a bounded cache: the masks in use are few
+        if (masks.size() >= 1000) {
+            masks = {};
+        }
+        return masks{key} = rv;
+    }
+
+    #! Parses a mask and compiles its expressions; see readMask()
+    private static hash<auto> compileMask(string kind, string mask) {
         hash<auto> rv;
         if (kind == "number") {
             rv = parseNumberMask(mask);
@@ -1552,13 +1610,7 @@ string code = ValueMask::toSpreadsheetFormat("(#,##0.00)");
                 rv.matcher = new Regex(rv.regex);
             }
         }
-        mask_lock.lock();
-        on_exit mask_lock.unlock();
-        # a bounded cache: the masks in use are few
-        if (masks.size() >= 1000) {
-            masks = {};
-        }
-        return masks{key} = rv;
+        return rv;
     }
 
     #! The expression a number written in the mask matches
