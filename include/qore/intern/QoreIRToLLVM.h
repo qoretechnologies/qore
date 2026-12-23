@@ -1082,6 +1082,12 @@ private:
     // True when the current function contains deferred on_block_exit handlers.
     bool has_on_block_exit_handlers = false;
 
+    //! True if the function has a find expression or a context statement, whose expressions are evaluated as AST
+    /** Such an expression can change any local variable on the runtime stack.  Not reliable if the function has
+        on_block_exit handlers, as the scan ends at the first of them
+    */
+    bool has_ast_expressions = false;
+
     // Per-scope saved on_block_exit counts (scope_id -> saved count value)
     // Used by ScopeEnter/ScopeExit for nested on_exit handler execution
     std::unordered_map<uint32_t, llvm::Value*> scope_obe_counts;

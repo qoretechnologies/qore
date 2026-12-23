@@ -21812,6 +21812,8 @@ load_local_done:
                     toBits(context_inst->where_exp),
                     toBits(context_inst->sort_exp),
                     context_inst->sort_type, xsink);
+                // the expressions are evaluated as AST, which changes local variables on the runtime stack (qore#9905)
+                invalidateExternalCaches();
                 if (state && !ir_pointer_fits(reinterpret_cast<void*>(state))) {
                     qore_rt_context_destroy(state, xsink);
                     ir_pointer_raise(reinterpret_cast<void*>(state), xsink);
@@ -21881,6 +21883,8 @@ load_local_done:
             case QoreIROpcode::ContextDestroy: {
                 QoreValue state_val = getIRValue(values, inst->operands[0]);
                 qore_rt_context_destroy(ir_value_handle(state_val), xsink);
+                // the release of the data can run a destructor that changes a variable (qore#9905)
+                invalidateExternalCaches();
                 // the object is released: the slot no longer holds its address, so that IR that uses it again (only IR
                 // read from a malformed AOT module) finds no object (qore#6451)
                 setValueSlotDirect(values, inst->operands[0].id, QoreValue(static_cast<int64_t>(0)));
@@ -21911,8 +21915,8 @@ load_local_done:
                 auto* find_inst = static_cast<QoreIRFindInstruction*>(inst);
                 QoreValue result = fromBits(qore_rt_find_mode(toBits(find_inst->exp),
                     toBits(find_inst->find_exp), toBits(find_inst->where), find_inst->mode, xsink));
-                // the expressions of the operator can call code that changes a variable of this frame, also if an
-                // exception is raised (qore#9669)
+                // the expressions are evaluated as AST, which changes local variables on the runtime stack, also if an
+                // exception is raised (qore#9669, qore#9905)
                 invalidateExternalCaches();
                 if (xsink && *xsink) {
                     if (branchToExceptionTarget(inst)) {

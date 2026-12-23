@@ -1,0 +1,254 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class FindContextVariablesTest
+
+#! A find expression and a context statement change local variables
+/** Their expressions are evaluated as AST in every execution mode, so they change a variable on the runtime stack,
+    while the IR interpreter and native code keep a copy of its value.  The copy must not be used afterwards: neither
+    in the code that follows, nor in the condition of a loop, which is compiled before the find expression or the
+    context statement in its body.  Every loop ends after 20 rounds if it does not see the change.  The output must be
+    that of the AST interpreter in every execution mode.
+
+    After an exception in the where or sortBy expression of a context statement, no expression is evaluated for the
+    other rows.
+*/
+class FindContextVariablesTest inherits QUnit::Test {
+    public {
+        #! the data of the find expressions and context statements
+        const Data = "const C = {'a': (3, 1, 2), 'b': ('x', 'y', 'z')};\n";
+
+        #! functions that the programs call
+        const Functions = "bool sub raise() { throw 'E'; }\n*int sub f(*int x) { return x; }\n";
+
+        #! name: (body of a function, output)
+        const Cases = {
+            "find: where": (
+                "string s = 'abc'; int a = s.size();
+                auto z = find %a in C where (s += 'k');
+                printf('%d %d %s', a, s.size(), s);", "3 6 abckkk"),
+            "find: result": (
+                "int i = 1; int a = i;
+                auto z = find (++i) in C where (%a > 1);
+                printf('%d %d %d', a, i, z.size());", "1 3 2"),
+            "find: data": (
+                "int i = 1; int a = i;
+                auto z = find first %a in (++i ? C : C) where (True);
+                printf('%d %d %d', a, i, z);", "1 2 3"),
+            # assignments and not a call read the variables before and after the find expression
+            "find: other types": (
+                "float f = 1.5; bool b = False; date d = 2026-01-01Z; list<int> l = (1,); hash<auto> h = {'n': 1};
+                *int o; auto v = 1; number n = 1n;
+                float f0 = f; bool b0 = b; date d0 = d; list<int> l0 = l; hash<auto> h0 = h; *int o0 = o; auto v0 = v;
+                number n0 = n;
+                auto z = find first %a in C where ((f += 1.0) && (b = True) && exists (d += 1D) && exists (push l, 2)
+                    && ++h.n && (o = 5) && ++v && ++n);
+                float f1 = f; bool b1 = b; date d1 = d; list<int> l1 = l; hash<auto> h1 = h; *int o1 = o; auto v1 = v;
+                number n1 = n;
+                printf('%y %y %y %y %y %y %y %y;', f0, b0, d0.format('DD'), l0, h0, o0, v0, n0);
+                printf('%y %y %y %y %y %y %y %y', f1, b1, d1.format('DD'), l1, h1, o1, v1, n1);",
+                "1.5 False \"01\" [1] {n: 1} null 1 1;2.5 True \"02\" [1, 2] {n: 2} 5 2 2"),
+            "find: exception": (
+                "int i = 1; int a = i;
+                try {
+                    auto z = find %a in C where (++i > 2 ? raise() : True);
+                } catch (hash<ExceptionInfo> ex) {
+                    a += i;
+                }
+                printf('%d %d', a, i);", "4 3"),
+            "find: in map": (
+                "int i = 1; int a = i;
+                list<auto> z = map (find %a in C where (++i > 3)), (1, 2);
+                printf('%d %d %d', a, i, z.size());", "1 7 2"),
+            "find: closure variable": (
+                "int i = 1; code c = sub () { ++i; }; int a = i;
+                auto z = find %a in C where (++i);
+                c();
+                printf('%d %d', a, i);", "1 5"),
+            "find: in a while condition": (
+                "int i = 0; int c = 0;
+                while (i < 4) { if (++c > 20) { break; } auto z = find first %a in C where (++i); }
+                printf('%d %d', c, i);", "4 4"),
+            "find: in a for condition": (
+                "string s = 'a'; int c = 0;
+                for (; s.size() < 5;) { if (++c > 20) { break; } auto z = find first (s += 'x') in C where (True); }
+                printf('%d %s', c, s);", "4 axxxx"),
+            "find: in a nested loop": (
+                "int i = 0; int c = 0;
+                while (True) {
+                    if (++c > 20) { break; }
+                    int k = i;
+                    if (k > 2) { break; }
+                    for (int j = 0; j < 1; ++j) { auto z = find first %a in C where (++i); }
+                }
+                printf('%d %d', c, i);", "4 3"),
+            "context: where": (
+                "int i = 1; int a = i; int n = 0;
+                context (C) where (++i > 2) { ++n; }
+                printf('%d %d %d', a, i, n);", "1 4 2"),
+            "context: sortBy": (
+                "int i = 1; int a = i; string r; int n = 0;
+                context (C) sortBy (%a + ++i * 0) { n += i; r += %b; }
+                printf('%d %d %s', a, n, r);", "1 12 yzx"),
+            "context: data": (
+                "string s = 'abc'; int a = s.size(); int n = 0;
+                context ((s += 'k') ? C : C) { ++n; }
+                printf('%d %s %d', a, s, n);", "3 abck 3"),
+            "context: value in the body": (
+                "string s = 'abc'; int a = s.size(); int n = 0;
+                context (C) where ((s += 'k').size()) { n += s.size(); }
+                printf('%d %d', a, n);", "3 18"),
+            "context: exception": (
+                "int i = 1; int a = i;
+                try {
+                    context (C) where (++i > 2 ? raise() : True) { }
+                } catch (hash<ExceptionInfo> ex) {
+                    printf('%d %d %s', a, i, ex.err);
+                }", "1 3 E"),
+            "context: exception in sortBy": (
+                "int i = 1; int a = i;
+                try {
+                    context (C) sortBy (++i > 2 ? raise() : %b + 'x') { }
+                } catch (hash<ExceptionInfo> ex) {
+                    printf('%d %d %s', a, i, ex.err);
+                }", "1 3 E"),
+            "context: in a while condition": (
+                "int i = 0; int c = 0;
+                while (i < 4) { if (++c > 20) { break; } context (C) where (++i) { break; } }
+                printf('%d %d', c, i);", "2 6"),
+            "context: in a do condition": (
+                "float f = 0.0; int c = 0;
+                do { if (++c > 20) { break; } context ((f += 1.0) ? C : C) { break; } } while (f < 4.0);
+                printf('%d %d', c, f);", "4 4"),
+            "find: size of a list in a condition": (
+                "list<int> l = (); int c = 0;
+                while (l.size() < 9) { if (++c > 20) { break; } auto z = find %a in C where (push l, 1); }
+                printf('%d %d', c, l.size());", "3 9"),
+            "find: length of a string in a condition": (
+                "string s = 'a'; int c = 0;
+                while (strlen(s) < 5) { if (++c > 20) { break; } auto z = find first (s += 'x') in C where (True); }
+                printf('%d %s', c, s);", "4 axxxx"),
+            "context: size of a string in a condition": (
+                "string s = 'a'; int c = 0;
+                while (s.size() < 7) { if (++c > 20) { break; } context (C) where ((s += 'x').size()) { } }
+                printf('%d %s', c, s);", "2 axxxxxx"),
+            "context: size of a hash in a condition": (
+                "hash<auto> h = {}; int c = 0;
+                while (h.size() < 7) { if (++c > 20) { break; } context (C) sortBy (h{'k' + h.size()} = 1) { } }
+                printf('%d %d', c, h.size());", "3 9"),
+            "find: a variable without a value": (
+                "*int o = f(5); auto z = find first %a in C where (!exists (remove o));
+                printf('%y %y %d', o, exists o, o ?? 7);", "null False 7"),
+            "context: a variable without a value": (
+                "*int o = f(5); int q = 0;
+                context (C) where (!exists (remove o) || True) { q += o ?? 7; }
+                printf('%y %y %d', o, exists o, q);", "null False 21"),
+            "context: a variable gets a value": (
+                "*int o = f(NOTHING); int q = o ?? 1;
+                context (C) where (o = 5) { q += o ?? 7; }
+                printf('%y %d', o, q);", "5 16"),
+            "context: in a context": (
+                "int i = 0; int n = 0;
+                context (C) { int k = i; context (C) where (++i) { } n += i - k; }
+                printf('%d %d', i, n);", "9 9"),
+            "context: exception in a loop": (
+                "int i = 0; int c = 0;
+                while (i < 6) {
+                    if (++c > 20) { break; }
+                    try { context (C) where (++i % 2 ? True : raise()) { } } catch (hash<ExceptionInfo> ex) { }
+                }
+                printf('%d %d', c, i);", "3 6"),
+            "loop without a change": (
+                "int i = 0; int c = 0;
+                while (i < 4) { if (++c > 20) { break; } ++i; auto z = find first %a in C where (%a == 1); }
+                printf('%d %d', c, i);", "4 4"),
+        };
+
+        #! name: (program, output): what is called or released changes a variable of the top-level code
+        const TopLevelCases = {
+            "parameters of a function": (
+                "int sub g(int p, *int q) {
+                    int a = p + (q ?? 1);
+                    auto z = find first %a in C where (++p && !exists (remove q));
+                    return a * 100 + p * 10 + (q ?? 7);
+                }
+                printf('%d', g(2, 3));", "547"),
+            "top-level: find in a function": (
+                "int i = 0; int c = 0;
+                sub inc() { auto z = find first %a in C where (++i); }
+                while (i < 4) { if (++c > 20) { break; } inc(); }
+                printf('%d %d', c, i);", "4 4"),
+            "top-level: release of the data of a context": (
+                "int i = 0;
+                class D { destructor() { ++i; } }
+                hash<auto> sub make() { return {'a': (new D(),)}; }
+                int a = i;
+                context (make()) { a = i; }
+                printf('%d %d', a, i);", "0 1"),
+            "top-level: release of the data of a context in a loop": (
+                "string s = 'a'; int c = 0;
+                class D { destructor() { s += 'x'; } }
+                hash<auto> sub make() { return {'a': (new D(),)}; }
+                while (s.size() < 5) { if (++c > 20) { break; } context (make()) { } }
+                printf('%d %s', c, s);", "4 axxxx"),
+        };
+    }
+
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("variables changed by find and context", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::require_qcc_compiler();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+
+        map addTestCase($1.key, \caseTest(), (sprintf("sub run() {\n%s\n}\nrun();", $1.value[0]), $1.value[1])),
+            Cases.pairIterator();
+        map addTestCase($1.key, \caseTest(), $1.value), TopLevelCases.pairIterator();
+        set_return_value(main());
+    }
+
+    caseTest(string program, string expected) {
+        TmpDir dir("find-context-variables-");
+        string script = dir.path + "/case.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n" + Data + Functions + program + "\n");
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(expected, ExecModeHarness::run_command(command(script, mode)).out, mode);
+        }
+        # native code from the first call
+        assertEq(expected, ExecModeHarness::run(command(script, "jit")), "jit (synchronous)");
+
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/case-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s",
+                env, qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe)).out, sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script);
+    }
+}

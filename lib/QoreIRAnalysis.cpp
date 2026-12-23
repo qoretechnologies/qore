@@ -1508,6 +1508,11 @@ bool qore_ir_instruction_may_invalidate_caller_caches(
         case QoreIROpcode::ReleaseHandedOverReturn:
         case QoreIROpcode::HandlerAbandonReturn:
         case QoreIROpcode::Backquote:
+        // the expressions are evaluated as AST and can assign any variable, and the release of the data of a context
+        // can run a destructor (qore#9905)
+        case QoreIROpcode::Find:
+        case QoreIROpcode::Context:
+        case QoreIROpcode::ContextDestroy:
             return true;
 
         case QoreIROpcode::StoreLocal: {
@@ -8351,6 +8356,11 @@ static bool qore_ir_may_mutate_unknown_local(QoreIROpcode opcode) {
         case QoreIROpcode::ReleaseHandedOverReturn:
         case QoreIROpcode::HandlerAbandonReturn:
         case QoreIROpcode::Backquote:
+        // the expressions are evaluated as AST and can assign any variable, and the release of the data of a context
+        // can run a destructor (qore#9905)
+        case QoreIROpcode::Find:
+        case QoreIROpcode::Context:
+        case QoreIROpcode::ContextDestroy:
         case QoreIROpcode::StoreLValue:
         case QoreIROpcode::PreIncLValue:
         case QoreIROpcode::PreDecLValue:
