@@ -191,6 +191,7 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
         addTestCase("send auto-connects transport created from url", \sendAutoConnectTest());
         addTestCase("validation failure rejects invalid message and keeps stream alive", \validationFailureTest());
         addTestCase("unsubscribe stops event delivery", \unsubscribeTest());
+        addTestCase("only the handle of a subscription ends it", \subscriptionHandleTest());
         addTestCase("connection loss updates state cleanly", \connectionLossTest());
         addTestCase("observersReady reconnects after connection loss and resumes delivery",
             \reconnectAfterLossTest());
@@ -410,6 +411,54 @@ public class AsyncApiWebSocketSubscribeTest inherits QUnit::Test {
         assertEq(3, witness_q.get(HangGuard).order.id);
         assertEq(3, observer.get(HangGuard).data.order.id);
         assertTrue(observer.empty());
+    }
+
+    subscriptionHandleTest() {
+        AsyncApiDataProvider::WebSocketTransport transport({"url": ws_url});
+        on_exit transport.disconnect();
+        transport.connect();
+        ShopWsConnection conn = ws_handler.connections.get(HangGuard);
+
+        # the handles of many subscriptions are distinct, also in their first half: they are random, not counted
+        code<nothing(auto, *hash<auto>)> ignore = sub (auto msg, *hash<auto> hdrs) {};
+        hash<string, bool> handles;
+        hash<string, bool> prefixes;
+        for (int i = 0; i < 100; ++i) {
+            string handle = transport.subscribe("events", ignore);
+            assertRegex("^ws-sub-[0-9a-f]{32}$", handle);
+            handles{handle} = True;
+            prefixes{handle.substr(0, "ws-sub-".size() + 16)} = True;
+        }
+        assertEq(100, handles.size());
+        assertEq(100, prefixes.size());
+        map transport.unsubscribe($1), keys handles;
+
+        Queue q1();
+        Queue q2();
+        string sub1 = transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) { q1.push(msg); });
+        string sub2 = transport.subscribe("events", sub (auto msg, *hash<auto> hdrs) { q2.push(msg); });
+
+        # no other value ends a subscription, and none raises an exception
+        for (int i = 0; i <= 110; ++i) {
+            transport.unsubscribe(sprintf("ws-sub-%d", i));
+        }
+        foreach auto value in (NOTHING, NULL, 1, True, "", "ws-sub-", "*", sub1.substr(0, -1), sub1.upr(), sub1 + "0",
+                {"id": sub1}, (sub1, sub2))
+        {
+            transport.unsubscribe(value);
+        }
+        conn.send(make_json({"n": 1}));
+        assertEq({"n": 1}, q1.get(HangGuard));
+        assertEq({"n": 1}, q2.get(HangGuard));
+
+        # a handle ends its own subscription only, and a second call does nothing
+        transport.unsubscribe(sub1);
+        transport.unsubscribe(sub1);
+        conn.send(make_json({"n": 2}));
+        assertEq({"n": 2}, q2.get(HangGuard));
+        # the subscribers are called in the order in which they subscribed: the first one was not called
+        assertEq(0, q1.size());
+        transport.unsubscribe(sub2);
     }
 
     connectionLossTest() {
