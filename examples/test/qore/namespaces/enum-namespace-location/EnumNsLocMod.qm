@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# EnumNsLocMod.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+# test module for enum-namespace-location.qtest: a namespace declared without "public" and a public enum of the same
+# name in two blocks of the module's namespace
+
+module EnumNsLocMod {
+    version = "1.0";
+    desc = "test module: a namespace and a public enum of the same name";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace EnumNsLocMod {
+    namespace B {
+    }
+}
+
+public namespace EnumNsLocMod {
+    public enum B {
+        V = 1
+    }
+}

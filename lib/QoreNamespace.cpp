@@ -6553,6 +6553,8 @@ int qore_ns_private::parseAddPendingEnum(const QoreProgramLocation* loc, QoreEnu
     // Create a namespace for enum member access (e.g., EnumName::MemberName)
     QoreNamespace* enum_ns = new QoreNamespace(enum_name);
     qore_ns_private* ens_priv = qore_ns_private::get(*enum_ns);
+    // the namespace has the location of the enum, which the errors of a namespace that is added give
+    ens_priv->loc = loc;
     if (priv->isPublic()) {
         ens_priv->setPublic();
     }
