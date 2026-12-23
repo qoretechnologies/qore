@@ -97,6 +97,12 @@ class PgsqlStoppedTransactionEndTest inherits QUnit::Test {
         int pid;
         *string err;
         *string other;
+        bool waited = False;
+        code wait = sub () {
+            waited = True;
+            ready.dec();
+            go.waitForZero();
+        };
         int tid = background sub () {
             on_exit done.dec();
             try {
@@ -121,11 +127,15 @@ class PgsqlStoppedTransactionEndTest inherits QUnit::Test {
                 if (stop == "running") {
                     err = endRunning(ds, end_tx);
                 } else {
-                    err = endStopped(stop, sub () { ready.dec(); go.waitForZero(); }, end_tx);
+                    err = endStopped(stop, wait, end_tx);
                 }
                 clear_thread_cancel();
             } catch (hash<ExceptionInfo> ex) {
                 other = sprintf("%s: %s", ex.err, ex.desc);
+                # an unexpected error fails the test and does not block it
+                if (stop == "cancel_thread" && !waited) {
+                    defer_thread_cancel(wait);
+                }
             }
         }();
         if (stop == "cancel_thread") {

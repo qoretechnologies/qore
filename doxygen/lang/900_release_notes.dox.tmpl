@@ -117,6 +117,11 @@
     (pgsql 3.6) raises on ambiguous commits and lost rollbacks and never continues a started transaction in autocommit
     mode (<a href="https://github.com/qoretechnologies/qore/issues/9575">issue 9575</a>).
 
+    @par A Failed Commit Ends the Transaction
+    When @ref Qore::SQL::Datasource::commit() "Datasource::commit()" or its DatasourcePool or SQLStatement form fails, a
+    transaction that is still open is rolled back at once, so the commit cannot be repeated, not even after a locked
+    database (<a href="https://github.com/qoretechnologies/qore/issues/9799">issue 9799</a>).
+
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass

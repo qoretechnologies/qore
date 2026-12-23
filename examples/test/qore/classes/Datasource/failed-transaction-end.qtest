@@ -90,14 +90,24 @@ class FailedTransactionEndTest inherits QUnit::Test {
         Counter go(1);
         Counter done(1);
         list<hash<auto>> errs = ();
+        bool waited = False;
+        code wait = sub () {
+            waited = True;
+            ready.dec();
+            go.waitForZero();
+        };
         int tid = background sub () {
             on_exit done.dec();
             try {
                 first();
-                defer_thread_cancel(sub () { ready.dec(); go.waitForZero(); });
+                defer_thread_cancel(wait);
                 second();
             } catch (hash<ExceptionInfo> ex) {
                 defer_thread_cancel(sub () {
+                    # an unexpected error in the first closure fails the test and does not block it
+                    if (!waited) {
+                        wait();
+                    }
                     for (*hash<ExceptionInfo> x = ex; x; x = x.next) {
                         push errs, x{"err", "desc", "arg"};
                     }
