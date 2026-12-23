@@ -331,6 +331,10 @@ if (state == HttpClientConnectionState::Draining) {
       after a failed logger change of a client of its owner; after a failed change through a client of another owner,
       a shared connection manager can keep the logger of that change until its logger is set again
       (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - @ref HttpClientIo::HttpClientRequestPollOperation "HttpClientRequestPollOperation" in \c "auto" protocol mode
+      falls back once to HTTP/1.1 after \c HTTP2-ALPN-ERROR even when \c max_connect_retries is \c 0, so non-blocking
+      pings over \c https:// through a proxy succeed against HTTP/1.1-only servers
+      (<a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
 
     @subsection httpclientio_v1_13 Version 1.13
     - added

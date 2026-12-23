@@ -1117,10 +1117,10 @@ string sub own_ping(string url) {
 
         foreach hash<auto> kind in ({"name": "HTTP", "make": make_http}, {"name": "JSON-RPC", "make": make_jsonrpc}) {
             # a proxy URL with "?" followed by user information and a port read as the proof's proxy without its path;
-            # the user information ends at the "?", and as release 2.2.1 read it up to the "@", the HTTP client refuses
-            # the URL, and the check of the JSON-RPC connection refuses it before (qore#8827)
+            # both HTTP (plain-HTTP proxy ping checks checkLentAsyncTarget() before creating the async manager,
+            # qore#9757) and JSON-RPC refuse the ambiguous proxy host before creating a client (qore#8827)
             AbstractConnection pconn = kind.make("http://127.0.0.1:" + closed_port, {"proxy": "http://127.0.0.1"});
-            assertEq(kind.name == "HTTP" ? "HTTP-CLIENT-URL-ERROR" : "PERMISSION-DENIED", p.callFunction("proxy_ping",
+            assertEq("PERMISSION-DENIED", p.callFunction("proxy_ping",
                 pconn, "http://127.0.0.1?x:p@127.0.0.1:3129/"), kind.name + ": a proxy host with \"?\"");
 
             string label = sprintf("%s: credentials in the proxy option", kind.name);

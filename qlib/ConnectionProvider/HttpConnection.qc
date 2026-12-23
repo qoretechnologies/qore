@@ -753,7 +753,27 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                 (opts.ping_method == "GET" ? NOTHING : opts.ping_body), logger, "HTTP-PING-ERROR",
                 "HttpConnection");
         }
+        if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
+            hash<auto> ping_opts = opts{keys ConnectionScheme.options} + {"url": url};
+            return new HttpProxyPingPollOperation(getProxyPingConnectionManager(url, ping_opts, logger), url,
+                ping_opts, logger, "HTTP-PING-ERROR");
+        }
         return getPollImpl().startPollConnect();
+    }
+
+    #! Performs the internal ping
+    /** For a plain \c http:// target through an HTTP proxy without \c ping_method, sends one \c HEAD request through
+        the proxy (see @ref HttpProxyPingPollOperation); otherwise connects with @ref get().
+    */
+    private pingImpl() {
+        checkRawHttpNegotiateUnsupported();
+        if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
+            hash<auto> ping_opts = opts{keys ConnectionScheme.options} + {"url": url};
+            HttpProxyPingPollOperation::pingSync(getProxyPingConnectionManager(url, ping_opts, logger), url,
+                ping_opts, logger, "HTTP-PING-ERROR");
+            return;
+        }
+        get();
     }
 
     #! Returns @ref True since HTTP connections support the async request API

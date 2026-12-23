@@ -424,6 +424,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       @ref Logger::LoggerOwnerDelegation::delegateLoggerToCaller() "LoggerOwnerDelegation::delegateLoggerToCaller()"),
       which the owner rule of the logger refused, as trusted code created the client; requires Logger 1.7
       (<a href="https://github.com/qoretechnologies/qore/issues/9623">issue 9623</a>)
+    - synchronous and polling pings of plain \c http:// connections configured with an HTTP \c proxy and no
+      \c ping_method now send a single \c HEAD request through the proxy via
+      @ref ConnectionProvider::HttpProxyPingPollOperation "HttpProxyPingPollOperation" (failing on HTTP \c 407,
+      \c 502-\c 504 with masked proxy URLs and no credentials, or a proxy timeout when the proxy accepts and never
+      answers; all other HTTP statuses succeed) instead of only opening a TCP connection to the proxy
+      (<a href="https://github.com/qoretechnologies/qore/issues/9757">issue 9757</a>)
 
     @section connectionprovider_3_18 ConnectionProvider 3.18
     - stopping a @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" or removing or

@@ -25,6 +25,7 @@ ConnectionProvider::AbstractConnection method getLentDataProviderSource(*hash<au
 ConnectionProvider::AbstractConnection method getLentOptionMembersImpl()
 ConnectionProvider::AbstractConnection method getLentTargetSource(*hash<auto> rtopts)
 ConnectionProvider::AbstractConnection method getLentTargetUrl(string url)
+ConnectionProvider::AbstractConnection method getProxyPingConnectionManager(string base_url, *hash<auto> http_opts, *object<::Qore::Logger::LoggerInterface> logger)
 ConnectionProvider::AbstractConnection method getRedactedHeaderNames()
 ConnectionProvider::AbstractConnection method getSafeOptions(*hash<auto> opts)
 ConnectionProvider::AbstractConnection method getSafeUrl(hash<auto> urlh)

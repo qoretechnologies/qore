@@ -248,6 +248,8 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         bool auth_retry = False;
         #! True once a proxy authentication challenge for a CONNECT request was answered
         bool proxy_connect_answered = False;
+        #! True once an HTTP2-ALPN-ERROR fallback to HTTP/1.1 has been performed in auto mode
+        bool alpn_h1_fallback_done = False;
         #! the error of the last attempt that was retried or resent, with the errors of the attempts before it in its
         #! \c last_attempt_error keys, which the error that ends the request reports (qore#6849, qore#9114)
         *hash<auto> retried_error;
@@ -1091,6 +1093,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         body_size = 0;
         redirecting = False;
         auth_retry = False;
+        alpn_h1_fallback_done = False;
         failures = 0;
         # a new request has no attempt before it, unless its caller records the error that it resends for
         remove retried_error;
@@ -1166,6 +1169,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         if (!proxy_connect_answered
                 && HttpClientIoSocketAccess::processProxyConnectFailure(mgr, rf.getOrigin(), err)) {
             proxy_connect_answered = True;
+            return;
+        }
+        # in automatic protocol selection, HTTP2-ALPN-ERROR means the server only speaks HTTP/1.1 (the manager already
+        # cached "h1" for the host on the I/O thread); fall back to HTTP/1.1 once even when max_connect_retries is 0
+        # (qore#9757)
+        if (!alpn_h1_fallback_done && err.err == "HTTP2-ALPN-ERROR" && mgr.getProtocolMode() == "auto") {
+            alpn_h1_fallback_done = True;
             return;
         }
         if (!http_is_refused_connect_error(err)
