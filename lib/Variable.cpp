@@ -4826,18 +4826,9 @@ void LValueHelper::bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti) 
 void LValueHelper::dropRegisteredWriteIntern() {
     assert(registered_write);
     // the member keeps its value: the copy, if any, is released after the lvalue's locks, as a replaced value is
-    if (registered_write->temp.hasNode()) {
-        AbstractQoreNode* n = registered_write->temp.takeNode();
-        if (n) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(registered_write->temp);
     registered_write->temp = QoreValue();
-    if (registered_write->orig.hasNode()) {
-        if (AbstractQoreNode* n = registered_write->orig.takeNode()) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(registered_write->orig);
     registered_write->orig = QoreValue();
     // the reference that kept the object while its lock was released, released after the lvalue's locks too; the
     // entry first, so that an allocation failure leaves it to the destructor
@@ -4998,11 +4989,7 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
             QoreValue old = *e;
             *e = rw.temp;
             rw.temp = QoreValue();
-            if (old.hasNode()) {
-                if (AbstractQoreNode* n = old.takeNode()) {
-                    tvec.push_back(n);
-                }
-            }
+            saveReplaced(old);
             leaf = e;
         }
     }
@@ -5014,20 +5001,12 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
         if (ve.hash && ve.hash == last_hash) {
             bool exists;
             QoreValue v = ve.hash->takeKeyValueIntern(ve.key.c_str(), exists);
-            if (v.hasNode()) {
-                if (AbstractQoreNode* n = v.takeNode()) {
-                    tvec.push_back(n);
-                }
-            }
+            saveReplaced(v);
             ve.hash = qore_hash_private::get(*static_cast<QoreHashNode*>(copies[k - 1]));
         } else if (ve.list && ve.list == last_list) {
             for (size_t j = ve.list->length; j > ve.list_size; --j) {
                 QoreValue v = ve.list->takeExists(j - 1);
-                if (v.hasNode()) {
-                    if (AbstractQoreNode* n = v.takeNode()) {
-                        tvec.push_back(n);
-                    }
-                }
+                saveReplaced(v);
             }
             ve.list->resize(ve.list_size);
             ve.list = qore_list_private::get(*static_cast<QoreListNode*>(copies[k - 1]));
@@ -5050,11 +5029,7 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
     if (qv == &rw.temp) {
         qv = leaf;
     }
-    if (rw.orig.hasNode()) {
-        if (AbstractQoreNode* n = rw.orig.takeNode()) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(rw.orig);
     rw.slot = rw.member_slot;
     rw.orig = rw.slot->refSelf();
     rw.temp = QoreValue(copies[0]);
@@ -5144,11 +5119,7 @@ void LValueHelper::finishRegisteredWrite() {
             }
         }
         // the value replaced is released after the scan, as any value that a write replaced
-        if (old.hasNode()) {
-            if (AbstractQoreNode* n = old.takeNode()) {
-                tvec.push_back(n);
-            }
-        }
+        saveReplaced(old);
         return;
     }
     // refused: the member keeps its value, and the copy, with what the operation changed in it, is released after
@@ -5176,11 +5147,7 @@ void LValueHelper::finishRegisteredWrite() {
             vl.xsink->outOfMemory();
         }
     }
-    if (rw.temp.hasNode()) {
-        if (AbstractQoreNode* n = rw.temp.takeNode()) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(rw.temp);
     rw.temp = QoreValue();
 }
 
@@ -5276,13 +5243,9 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
                 // the value compared on the next wait; the one compared before is released after the lvalue's locks,
                 // as any value that a write replaced, as its release can run a destructor (it can be the last
                 // reference to a value that another thread stored and replaced meanwhile)
-                if (rw.orig.hasNode()) {
-                    // the entry first, so that an allocation failure leaves the value referenced in orig
-                    tvec.reserve(tvec.size() + 1);
-                    if (AbstractQoreNode* n = rw.orig.takeNode()) {
-                        tvec.push_back(n);
-                    }
-                }
+                // the entry first, so that an allocation failure leaves the value referenced in orig
+                tvec.reserve(tvec.size() + 1);
+                saveReplaced(rw.orig);
                 rw.orig = slot->refSelf();
                 continue;
             }
@@ -5504,11 +5467,7 @@ void LValueHelper::finishRegisteredCellWrite() {
     qv = nullptr;
     val = nullptr;
     robj = nullptr;
-    if (rw.temp.hasNode()) {
-        if (AbstractQoreNode* n = rw.temp.takeNode()) {
-            tvec.push_back(n);
-        }
-    }
+    saveReplaced(rw.temp);
     rw.temp = QoreValue();
 }
 

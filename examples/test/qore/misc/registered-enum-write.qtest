@@ -1,0 +1,246 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A write to a member of a registered object changes a copy of the member's value, and an inline enum value owns a
+    reference to its declaration although it holds no node: every copy and every value replaced must release it
+    (qore#9804).  Without the fix, each write kept a reference, so the declaration was never freed.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class RegisteredEnumWriteTest
+
+enum Label : string { First = "a string value that is not short", Second = "another string value" }
+enum Count { One = 1 }
+
+#! the registered object
+class Holder {
+    public {
+        auto v;
+        auto w;
+        *Label t;
+        hash<auto> h = {};
+        list<auto> l = ();
+    }
+    private {
+        auto p;
+    }
+
+    set(auto x) {
+        p = x;
+    }
+}
+
+public class RegisteredEnumWriteTest inherits QUnit::Test {
+    private {
+        const Key = "registered-enum-write";
+        #! passes before the counts are compared: the call sites hold references of their own from the first ones
+        const Warm = 3;
+        const Passes = 10;
+        Holder h();
+    }
+
+    constructor() : Test("RegisteredEnumWrite", "1.0", \ARGV) {
+        addTestCase("a member", \memberTest());
+        addTestCase("elements of a member", \elementTest());
+        addTestCase("captured variables of a registered closure", \captureTest());
+        addTestCase("writes that fail", \failedTest());
+        addTestCase("writes of sandboxed code that are refused", \refusedTest());
+        addTestCase("concurrent writes", \concurrentTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        set_app_registry(Key, h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+    }
+
+    globalTearDown() {
+        set_app_registry(Key, NOTHING);
+    }
+
+    #! the reference counts of the declarations, or no value in a release build
+    private static *list<auto> counts() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        return (call_function("dbg_enum_decl_reference_count", Label::First),
+            call_function("dbg_enum_decl_reference_count", Count::One));
+    }
+
+    #! runs the code several times and asserts that no reference is kept or released twice
+    private balanced(string name, code c) {
+        for (int i = 0; i < Warm; ++i) {
+            c();
+        }
+        *list<auto> before = counts();
+        for (int i = 0; i < Passes; ++i) {
+            c();
+        }
+        assertEq(before, counts(), name);
+    }
+
+    memberTest() {
+        balanced("not registered", sub () { Holder u(); u.v = Label::First; u.v = NOTHING; });
+        balanced("an enum and no value", sub () { h.v = Label::First; h.v = NOTHING; });
+        balanced("an integer enum", sub () { h.v = Count::One; h.v = NOTHING; });
+        balanced("an enum and a scalar", sub () { h.v = Label::First; h.v = 1; });
+        balanced("an enum and a node", sub () { h.v = Label::First; h.v = {"a": 1}; });
+        balanced("one enum after another", sub () { h.v = Label::First; h.v = Count::One; h.v = Label::Second; });
+        balanced("the same enum", sub () { h.v = Label::First; });
+        assertEq(Label::First, h.v);
+        balanced("remove", sub () { h.v = Label::First; remove h.v; });
+        balanced("delete", sub () { h.v = Label::First; delete h.v; });
+        balanced("a typed member", sub () { h.t = Label::First; h.t = NOTHING; });
+        balanced("a method", sub () { h.set(Label::First); h.set(NOTHING); });
+        balanced("a merge", sub () { h += {"v": Label::First, "w": Count::One}; h.v = h.w = NOTHING; });
+        balanced("a copy of a member", sub () { h.v = Label::First; h.w = h.v; h.v = h.w = NOTHING; });
+        balanced("a reference", sub () {
+            reference<auto> r = \h.v;
+            r = Label::First;
+            r = NOTHING;
+        });
+        balanced("an operator that replaces the enum", sub () {
+            h.v = Count::One;
+            h.v += 1;
+            assertEq(2, h.v);
+        });
+        balanced("a list assignment", sub () { (h.v, h.w) = (Label::First, Count::One); (h.v, h.w) = (1, 2); });
+        h.v = h.w = NOTHING;
+    }
+
+    elementTest() {
+        # the containers hold values of different types: a literal with values of one type accepts only that type
+        balanced("a hash", sub () { h.h = {"a": Label::First}; h.h = {}; });
+        balanced("a new key", sub () { h.h.a = Label::First; remove h.h.a; });
+        balanced("an existing key", sub () { h.h.a = Label::First; h.h.a = Count::One; h.h.a = 1; });
+        balanced("a key two levels down", sub () { h.h.x.y = Label::First; h.h.x.y = Count::One; remove h.h.x; });
+        balanced("another key of a hash with an enum", sub () {
+            h.h = {"a": Label::First, "b": Count::One};
+            h.h.c = 1;
+            h.h.a = 2;
+        });
+        balanced("a list element", sub () { h.l = (1, "a"); h.l[0] = Label::First; h.l[0] = 1; });
+        balanced("a list element past the end", sub () { h.l = (); h.l[3] = Label::First; h.l = (); });
+        balanced("list operators", sub () {
+            h.l = ();
+            push h.l, Label::First;
+            unshift h.l, Count::One;
+            assertEq((Count::One, Label::First), h.l);
+            assertEq(Label::First, pop h.l);
+            assertEq(Count::One, shift h.l);
+        });
+        balanced("splice and extract", sub () {
+            h.l = (Label::First, 1, Count::One);
+            splice h.l, 0, 1, (Count::One, Label::First);
+            assertEq((Count::One, Label::First), extract h.l, 0, 2);
+        });
+        balanced("a shared hash", sub () {
+            hash<auto> s = {"a": Label::First, "x": {"y": Count::One, "z": 1}};
+            h.h = s;
+            h.h.x.y = Label::First;
+            assertEq(Count::One, s.x.y);
+            h.h = {};
+        });
+        h.h = {};
+        h.l = ();
+    }
+
+    captureTest() {
+        auto cv;
+        hash<auto> ch;
+        code c = auto sub () { return (cv, ch); };
+        string key = Key + "-closure";
+        set_app_registry(key, c);
+        on_exit set_app_registry(key, NOTHING);
+        balanced("a captured variable", sub () { cv = Label::First; cv = Count::One; cv = 1; });
+        balanced("an element of a captured variable", sub () { ch.a = Label::First; ch.a = 1; remove ch.a; });
+        assertEq((1, {}), c());
+    }
+
+    failedTest() {
+        balanced("a value of another type", sub () {
+            h.t = Label::First;
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { auto x = Count::One; h.t = x; });
+            assertEq(Label::First, h.t);
+            h.t = NOTHING;
+        });
+        balanced("an exception in an expression", sub () {
+            h.v = Label::First;
+            assertThrows("TEST-ERROR", sub () { h.v = auto sub () { throw "TEST-ERROR"; }(); });
+            assertEq(Label::First, h.v);
+            h.v = NOTHING;
+        });
+    }
+
+    refusedTest() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        # no registered object can hold an object of a class that sandboxed code declared
+        p.parse("%modern\n"
+            "class Own { public { int i = 1; } }\n"
+            "string sub run(code c) { try { c(); } catch (hash<ExceptionInfo> ex) { return ex.err; }"
+            " return 'changed'; }\n"
+            "string sub member(object o) { return run(sub () { o.v = new Own(); }); }\n"
+            "string sub key(object o) { return run(sub () { o.h.a = new Own(); }); }\n"
+            "string sub new_key(object o) { return run(sub () { o.h.b = new Own(); }); }\n"
+            "string sub deep(object o) { return run(sub () { o.h.x.y = new Own(); }); }\n"
+            "string sub element(object o) { return run(sub () { o.l[0] = new Own(); }); }\n"
+            "string sub past(object o) { return run(sub () { o.l[4] = new Own(); }); }\n"
+            "string sub enums(object o, auto e) { return run(sub () { o.v = e; o.h.a = e; o.l[1] = e; }); }\n",
+            "tenant");
+        foreach string f in ("member", "key", "new_key", "deep", "element", "past") {
+            balanced(f, sub () {
+                h.v = Label::First;
+                h.h = {"a": Label::First, "x": {"y": Count::One, "z": 1}};
+                h.l = (Label::First, Count::One);
+                assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction(f, h), f);
+                # nothing changed
+                assertEq(Label::First, h.v, f);
+                assertEq({"a": Label::First, "x": {"y": Count::One, "z": 1}}, h.h, f);
+                assertEq((Label::First, Count::One), h.l, f);
+            });
+        }
+        balanced("accepted", sub () {
+            assertEq("changed", p.callFunction("enums", h, Count::One));
+            assertEq((Count::One, Count::One, Count::One), (h.v, h.h.a, h.l[1]));
+        });
+        h.v = NOTHING;
+        h.h = {};
+        h.l = ();
+    }
+
+    concurrentTest() {
+        code run = sub () {
+            Counter c();
+            Queue errors();
+            for (int t = 0; t < 4; ++t) {
+                c.inc();
+                background sub () {
+                    on_exit c.dec();
+                    try {
+                        for (int i = 0; i < 50; ++i) {
+                            h.v = Label::First;
+                            h.h.a = Count::One;
+                            h.v = Count::One;
+                            h.h.a = Label::First;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        errors.push(ex.err);
+                    }
+                }();
+            }
+            c.waitForZero();
+            assertEq(0, errors.size());
+            h.v = NOTHING;
+            h.h = {};
+        };
+        balanced("four threads", run);
+    }
+}
