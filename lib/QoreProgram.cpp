@@ -1090,6 +1090,9 @@ void qore_program_private::fixupAllAfterFork(int tid, ThreadProgramData* tpd) {
             dp->fixupAfterFork();
         }
     }
+#ifdef DEBUG
+    qore_dbg_debug_call_gap_fixup_after_fork();
+#endif
 }
 
 void qore_program_private::getUserFeaturesOfProgramsWithData(strset_t& features) {
@@ -1807,15 +1810,7 @@ qore_program_private::~qore_program_private() {
         xsink.handleExceptions();
     }
     printd(5, "qore_program_private::~qore_program_private() this: %p pgm: %p, pgmid: " QLLD "\n", this, pgm, (int64)programId);
-    if (qore_debug_program_private* dp = dpgm.load(std::memory_order_relaxed)) {
-        // if the object is being destroyed when thread is terminating via a deref then we send sync detach event to this thread
-        // the thread can be stopped.
-        ThreadLocalProgramData *tlpd = get_thread_local_program_data();
-        if (tlpd) {
-            tlpd->dbgDetach(nullptr);
-        }
-        dp->removeProgram(pgm);
-    }
+    detachFromDebugProgram(nullptr);
     // wait till all debug calls are finished, no new calls possible as dpgm->removeProgram() set dpmg to NULL
     qore_counter_ops(debug_program_counter).waitForZero();
     // the sandbox managers that the Program still holds (a Program is destroyed only once it has been cleared, as
@@ -3651,15 +3646,7 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     qore_run_exit_hooks(pgm);
 
     // detach itself from debug
-    if (qore_debug_program_private* dp = dpgm.load(std::memory_order_relaxed)) {
-        // if the object is being destroyed when thread is terminating via a deref then we send sync detach event to
-        // this thread the thread can be stopped.
-        ThreadLocalProgramData *tlpd = get_thread_local_program_data();
-        if (tlpd) {
-            tlpd->dbgDetach(xsink);
-        }
-        dp->removeProgram(pgm);
-    }
+    detachFromDebugProgram(xsink);
 
     // this is probably not necessary, as the next waiting for thread
     // termination will wait for the same threads as well
@@ -6108,13 +6095,140 @@ QoreHashNode* qore_program_private::getSourceIndicesIntern(name_section_sline_st
     return rv.release();
 }
 
+#ifdef DEBUG
+namespace {
+struct DbgDebugCallGapGate {
+    std::mutex m;
+    std::condition_variable cv;
+    std::atomic<bool> armed{false};
+    bool entered = false;
+    bool released = false;
+    int count_at_wait = -1;
+    int enter_count = 0;
+};
+QoreNeverDestroyed<DbgDebugCallGapGate> dbg_debug_call_gap_gate;
+} // anonymous namespace
+
+void qore_dbg_debug_call_gap_arm() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    g.entered = false;
+    g.released = false;
+    g.count_at_wait = -1;
+    g.enter_count = 0;
+    g.armed.store(true, std::memory_order_release);
+}
+
+void qore_dbg_debug_call_gap_enter(const qore_debug_program_private*) {
+    auto& g = dbg_debug_call_gap_gate.value;
+    if (!g.armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::unique_lock<std::mutex> ul(g.m);
+    if (!g.armed.load(std::memory_order_relaxed) || g.released || g.entered) {
+        return;
+    }
+    g.entered = true;
+    ++g.enter_count;
+    g.cv.notify_all();
+    g.cv.wait(ul, [&g] { return g.released || !g.armed.load(std::memory_order_relaxed); });
+}
+
+void qore_dbg_debug_call_gap_before_wait(const qore_debug_program_private*, int count) {
+    auto& g = dbg_debug_call_gap_gate.value;
+    if (!g.armed.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lg(g.m);
+    if (!g.armed.load(std::memory_order_relaxed)) {
+        return;
+    }
+    g.count_at_wait = count;
+    g.released = true;
+    g.cv.notify_all();
+}
+
+bool qore_dbg_debug_call_gap_wait_enter(int timeout_ms) {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::unique_lock<std::mutex> ul(g.m);
+    return g.cv.wait_for(ul, std::chrono::milliseconds(timeout_ms),
+        [&g] { return g.entered || !g.armed.load(std::memory_order_relaxed); }) && g.entered;
+}
+
+void qore_dbg_debug_call_gap_release() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    g.released = true;
+    g.cv.notify_all();
+}
+
+void qore_dbg_debug_call_gap_disarm() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    g.armed.store(false, std::memory_order_release);
+    g.released = true;
+    g.cv.notify_all();
+}
+
+int qore_dbg_debug_call_gap_count_at_wait() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    return g.count_at_wait;
+}
+
+int qore_dbg_debug_call_gap_enter_count() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    std::lock_guard<std::mutex> lg(g.m);
+    return g.enter_count;
+}
+
+void qore_dbg_debug_call_gap_fixup_after_fork() {
+    auto& g = dbg_debug_call_gap_gate.value;
+    new (&g.m) std::mutex();
+    new (&g.cv) std::condition_variable();
+    g.entered = false;
+    g.released = true;
+    g.count_at_wait = -1;
+    g.enter_count = 0;
+    g.armed.store(false, std::memory_order_release);
+}
+#endif
+
+void qore_program_private::detachFromDebugProgram(ExceptionSink* xsink) {
+    if (!dpgm.load(std::memory_order_acquire)) {
+        return;
+    }
+    // If the Program is being destroyed while this thread is attached, send a sync detach event first
+    // (without holding dpgm_ad across dbgDetach, which acquires its own count via getDebugProgram()).
+    ThreadLocalProgramData* tlpd = get_thread_local_program_data();
+    if (tlpd) {
+        tlpd->dbgDetach(xsink);
+    }
+    // Hold the debugger's call count under pgm->tlock before releasing tlock so a concurrent
+    // DebugProgram::destructor() -> waitForTerminationAndClear() cannot free dp before
+    // dp->removeProgram(pgm) runs (qore#9831).
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* dp;
+    {
+        AutoLocker al(tlock);
+        dp = dpgm.load(std::memory_order_relaxed);
+        if (dp) {
+            dp->incCallCount(dpgm_ad);
+        }
+    }
+    if (dp) {
+        dp->removeProgram(pgm);
+    }
+}
+
 void qore_program_private::giveAotWarning(ExceptionSink* xsink) {
     // once for the Program (qore#7676)
     if (aot_warning_given.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (!p) {
         // the debugger was detached meanwhile: the next one gets the warning
         aot_warning_given.store(false, std::memory_order_release);
@@ -6130,75 +6244,78 @@ void qore_program_private::giveAotWarning(ExceptionSink* xsink) {
         "may give no entry/exit events, and some of its functions cannot be stepped", label.c_str());
     ReferenceHolder<QoreHashNode> info(new QoreHashNode(autoTypeInfo), nullptr);
     info->setKeyValue("label", new QoreStringNode(label), nullptr);
-    p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink);
+    p->onWarning(pgm, "AOT-CODE-WITHOUT-DEBUGGING", desc.c_str(), *info, xsink, dpgm_ad);
 }
 
 void qore_program_private::onAttach(DebugRunStateEnum &rs, const AbstractStatement* &rts, ExceptionSink* xsink) {
+    // a warning for code registered while the debugger is attached (qore#7789); delivered before taking the
+    // outer debugger call count so dropping the last DebugProgram reference inside onWarning() cannot deadlock
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     printd(5, "qore_program_private::onAttach() this: %p, dp: %p\n", this, p);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onAttach(pgm, rs, rts, xsink);
+        p->onAttach(pgm, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 void qore_program_private::onDetach(DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     printd(5, "qore_program_private::onDetach() this: %p, dp: %p\n", this, p);
     if (p) {
-        p->onDetach(pgm, rs, rts, xsink);
+        p->onDetach(pgm, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 
 void qore_program_private::onStep(const StatementBlock *blockStatement, const AbstractStatement *statement, unsigned bkptId, int &flow, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
+        p->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 
 void qore_program_private::onFunctionEnter(const StatementBlock *statement, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onFunctionEnter(pgm, statement, rs, rts, xsink);
+        p->onFunctionEnter(pgm, statement, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 
 void qore_program_private::onFunctionExit(const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
+        p->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
 }
 
 void qore_program_private::onException(const AbstractStatement *statement, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onException(pgm, statement, rs, rts, xsink);
+        p->onException(pgm, statement, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
@@ -6206,12 +6323,12 @@ void qore_program_private::onException(const AbstractStatement *statement, Debug
 
 void qore_program_private::onDataBreakpoint(const AbstractStatement* statement, const QoreListNode* hits,
         DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
+        p->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }
@@ -6219,28 +6336,30 @@ void qore_program_private::onDataBreakpoint(const AbstractStatement* statement, 
 
 void qore_program_private::onDataBreakpointExpired(const QoreListNode* ids, ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        p->onDataBreakpointExpired(pgm, ids, xsink);
+        p->onDataBreakpointExpired(pgm, ids, xsink, dpgm_ad);
     }
 }
 
 void qore_program_private::onDataBreakpointForeignChange(const AbstractStatement* statement, const QoreListNode* hits,
         ExceptionSink* xsink) {
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        p->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
+        p->onDataBreakpointForeignChange(pgm, statement, hits, xsink, dpgm_ad);
     }
 }
 
 void qore_program_private::onExit(const StatementBlock *statement, QoreValue& returnValue, DebugRunStateEnum &rs, const AbstractStatement *&rts, ExceptionSink* xsink) {
+    deliverPendingDebuggerWarning();
     AutoQoreCounterDec ad(&debug_program_counter, false);
-    qore_debug_program_private* p = getDebugProgram(ad);
+    AutoQoreCounterDec dpgm_ad;
+    qore_debug_program_private* p = getDebugProgram(ad, dpgm_ad);
     if (p) {
-        // a warning for code registered while the debugger is attached (qore#7789)
-        deliverPendingDebuggerWarning();
-        p->onExit(pgm, statement, returnValue, rs, rts, xsink);
+        p->onExit(pgm, statement, returnValue, rs, rts, xsink, dpgm_ad);
     } else {
         rs = DBG_RS_DETACH;
     }

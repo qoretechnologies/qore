@@ -157,6 +157,7 @@ private:
 
 public:
    DLLLOCAL QoreDebugProgramWithQoreObject(QoreObject* n_qo): qo(n_qo) {
+      qore_debug_program_private::setCallbackObject(this, n_qo);
       //printd(5, "QoreDebugProgramWithCoreObject::QoreDebugProgramWithCoreObject() this: %p, qo: %p\n", this, n_qo);
    }
    DLLLOCAL virtual void refForCallback() override {

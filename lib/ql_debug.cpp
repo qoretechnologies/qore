@@ -63859,6 +63859,39 @@ static QoreValue f_dbg_load_provider_module(const QoreListNode* params, RuntimeC
     load_xsink.clear();
     return ok;
 }
+
+//! Debug-only: controls the deterministic hold point in qore_program_private::getDebugProgram() and
+//! qore_debug_program_private::waitForTerminationAndClear() for testing the detach/delete race (qore#9831)
+static QoreValue f_dbg_debug_call_gap(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreStringValueHelper op(get_param_value(params, 0));
+    if (!strcmp(op->c_str(), "arm")) {
+        qore_dbg_debug_call_gap_arm();
+        return QoreValue();
+    }
+    if (!strcmp(op->c_str(), "wait_enter")) {
+        int64 timeout_ms = get_param_value(params, 1).getAsBigInt();
+        if (timeout_ms <= 0) {
+            timeout_ms = 10000;
+        }
+        return qore_dbg_debug_call_gap_wait_enter((int)timeout_ms);
+    }
+    if (!strcmp(op->c_str(), "release")) {
+        qore_dbg_debug_call_gap_release();
+        return QoreValue();
+    }
+    if (!strcmp(op->c_str(), "disarm")) {
+        qore_dbg_debug_call_gap_disarm();
+        return QoreValue();
+    }
+    if (!strcmp(op->c_str(), "count_at_wait")) {
+        return QoreValue(qore_dbg_debug_call_gap_count_at_wait());
+    }
+    if (!strcmp(op->c_str(), "enter_count")) {
+        return QoreValue(qore_dbg_debug_call_gap_enter_count());
+    }
+    xsink->raiseException("DBG-DEBUG-CALL-GAP-ERROR", "unknown dbg_debug_call_gap() op '%s'", op->c_str());
+    return QoreValue();
+}
 #endif
 
 namespace {
@@ -66744,6 +66777,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_load_provider_module", f_dbg_load_provider_module, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         boolTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", QC_PROGRAM->getOrNothingTypeInfo(),
         QORE_PARAM_NO_ARG, "path_pgm");
+    qns.addBuiltinVariant("dbg_debug_call_gap", f_dbg_debug_call_gap, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        anyTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "op", timeoutTypeInfo, QoreValue(10000), "timeout_ms");
 #endif
 }
 
