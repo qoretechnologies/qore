@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class HandlerLiteralContainersTest
+
+#! qore#9875: a block exit handler sees the hashes and lists of its function that are made from a literal
+/** The IR optimizer replaces such a local by its single values if the function reads it only by constant keys or
+    indexes. It did this also for a local that a handler uses when it runs on an exception, or at the exit of a block
+    that has an on_error handler too: the handler read no value, or an LVALUE-ERROR was raised in it, and the function
+    did not see a value that a handler assigned to the local.
+
+    handler-literal-containers.q has such functions with hashes, lists and hashdecls; its output must be that of the AST
+    interpreter in every execution mode, with the default thresholds (where code starts in one tier and goes on in
+    another), on the IR tier, with synchronous JIT compilation and as AOT executables.
+*/
+class HandlerLiteralContainersTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! lines of the output that do not depend on the AST interpreter being right
+        const FixedLines = (
+            "hash_auto_error 5 \"a\" (5)",
+            "hash_typed_error 5 6 (5)",
+            "list_exit 5 6 (5)",
+            "hashdecl_error 5 \"s\" (5)",
+            "nested_hash_error 5 2 (5)",
+            "whole_hash {n: 5} (5)",
+            "normal_exit_with_error_handler 5 (5)",
+            "normal_exit_two_kinds on_success 7.5",
+            "normal_exit_three_kinds on_exit 7 (5)",
+            "several_handlers on_error 2",
+            "nested_handler inner 5",
+            "member_assigned_later 7 4 (5)",
+            "changed_by_closure 6 (5)",
+            "changed_by_reference 11 (5)",
+            "hash_from_call 5 6 (5)",
+            "list_from_call 6 (5)",
+            "point 5 3 (5)",
+            "flags True False",
+            "assigned_by_handler 12 (5)",
+            "index_assigned_by_handler 8",
+            "state unlocks(5): handler runs 1, used 0, lock free, exception E",
+            "state gives_back_on_exit(5): handler runs 1, used 0, lock free, exception E",
+            "state gives_back_on_error(0): handler runs 0, used 0, lock free, exception none",
+            "state reads_in_branch(5): handler runs 1, used 0, lock free, exception E",
+            "state method(5): handler runs 1, used 0, lock free, exception E",
+            "config old",
+            "state nested_blocks(5): handler runs 3, used 0, lock free, exception E",
+            "state long_loop(5): handler runs 1, used 0, lock free, exception E",
+            "state closure(5): handler runs 1, used 0, lock free, exception E",
+            "hot hash: {5 5: 0}",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string script = get_script_dir() + "/handler-literal-containers.q";
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("hashes and lists from literals in block exit handlers", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        expected = run("ast", DefaultEnv);
+
+        addTestCase("the AST interpreter", \astTest());
+        # every execution mode with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), mode);
+        }
+        addTestCase("the IR tier", \irTierTest());
+        addTestCase("synchronous JIT compilation", \jitTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! the output that the other cases compare with has the values of the containers
+    astTest() {
+        list<string> lines = expected.split("\n");
+        foreach string line in (FixedLines) {
+            assertTrue(inlist(line, lines), line);
+        }
+        assertFalse(expected =~ /not run/, "no code ran that must not run");
+        assertFalse(expected =~ /LVALUE-ERROR/, "no handler raised an exception");
+    }
+
+    modeTest(string mode) {
+        compare(run(mode, DefaultEnv), mode);
+    }
+
+    #! the functions run on the IR tier in every call
+    irTierTest() {
+        compare(ExecModeHarness::run_ir_tier(command("tiered")), ExecModeHarness::IRTierName);
+    }
+
+    #! the functions run as native code from their first call
+    jitTest() {
+        compare(ExecModeHarness::run(command("jit")), "jit (synchronous)");
+    }
+
+    #! the executables of qcc
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("handler-literal-containers-");
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/handler-literal-containers-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            compare(ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+
+    private string command(string mode) {
+        return sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script);
+    }
+
+    private string run(string mode, string run_env) {
+        return ExecModeHarness::run_command(command(mode), NOTHING, run_env).out;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

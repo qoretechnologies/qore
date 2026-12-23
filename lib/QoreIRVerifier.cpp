@@ -4657,11 +4657,14 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
     }
 
     // the handlers' locals that keep their value in IR storage: those that are on the runtime stack are found there by
-    // the handlers already (#5951)
+    // the handlers already (#5951), as by an AST expression: removing the function's own stores and paths of such a
+    // local does not end its use there (qore#9875)
     for (auto i = handler_ir_locals.begin(); i != handler_ir_locals.end();) {
         if (hasIRStorage(*i)) {
             ++i;
         } else {
+            ast_referenced_locals.insert(*i);
+            non_structured_ast_referenced_locals.insert(*i);
             i = handler_ir_locals.erase(i);
         }
     }
