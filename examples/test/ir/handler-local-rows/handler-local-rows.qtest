@@ -35,6 +35,7 @@ class HandlerLocalRowsTest inherits QUnit::Test {
             "rows-locks.q",
             "rows-normal-exit.q",
             "rows-owners.q",
+            "rows-places.q",
         );
 
         #! the rounds of each program: enough for the functions that become hot to change the tier

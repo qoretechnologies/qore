@@ -6073,7 +6073,7 @@ public:
     // aggregate paths after proving that every path operation is local.
     std::unordered_set<const void*> lvalue_path_locals;
 
-    // Locals kept AST-visible because a weak (":=") store assigns them through
+    // Locals kept AST-visible because a weak (":=") or an opaque ("@=") store assigns them through
     // LValueHelper, which resolves the variable on the runtime local stack.
     // LocalVar::getLValue() fails for a local that was never instantiated
     // there, so an IR-only weak store target would abort execution.

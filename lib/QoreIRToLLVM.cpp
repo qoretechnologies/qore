@@ -7132,8 +7132,8 @@ bool QoreIRToLLVM::releasesReloadStorageForHandlers(const void* key) const {
     // Only a local that a handler references can be assigned or removed by it: the others keep their reload storage,
     // and their caches are only invalidated after the handlers, as for any call that can change locals through the
     // runtime stack.  Only the storage of a local that the reload after the handlers reloads (with the reload
-    // exemption honored) is released: an exempt (IR-only) local, which can have reload storage in AOT code, is never
-    // referenced by a handler, and its cache keeps the reference that backs it.
+    // exemption honored) is released: an exempt (IR-only) local, which can have reload storage in AOT code, gives its
+    // reference to the variable that materializeHandlerIRLocals() makes for the handlers if one of them references it.
     if (handler_locals_known && !handler_locals.count(key)) {
         return false;
     }
@@ -7172,6 +7172,17 @@ void QoreIRToLLVM::finalizeHandlerSites(llvm::Module& module, llvm::Function* ll
     if (handler_sites.empty()) {
         return;
     }
+#ifdef DEBUG
+    // Each IR-only local that a handler of the function references has native storage now, from which
+    // materializeHandlerIRLocals() puts it on the runtime stack for the handlers.  Without it, the handler finds no
+    // variable and raises an LVALUE-ERROR before its first statement: a pass removed the local's stores and loads
+    // without asking for the uses in the handlers (qore#9875)
+    if (current_ir_func && ir_only_locals_set && handler_locals_known) {
+        for (const void* key : current_ir_func->handler_ir_locals) {
+            assert(!handler_locals.count(key) || !ir_only_locals_set->count(key) || local_allocas.count(key));
+        }
+    }
+#endif
     // The references that the native code holds to the locals that the handlers reference (their reload storage) are
     // released before the handlers run, so that the variable on the runtime stack holds the only reference that the
     // frame has, and a handler that assigns or removes a local releases the value it replaces right away (qore#5942).
@@ -7255,10 +7266,11 @@ void QoreIRToLLVM::publishLocalsForHandlers(llvm::Module& module) {
     if (!has_on_block_exit_handlers) {
         return;
     }
-    // Handlers run out of line read and assign the locals that they reference on the runtime local stack (a local
-    // that a handler references is never IR-only, see QoreIRFunction::computeIROnlyLocals()), and find them there by
-    // their LocalVar, innermost frame first.  The native code's own references to them are released before the
-    // handler call that the caller records with recordHandlerSite() (see finalizeHandlerSites()).
+    // Handlers run out of line read and assign the locals that they reference on the runtime local stack, and find them
+    // there by their LocalVar, innermost frame first; one that is IR-only is put there for the run
+    // (QoreIRFunction::handler_ir_locals, see materializeHandlerIRLocals()).  The native code's own references to them
+    // are released before the handler call that the caller records with recordHandlerSite() (see
+    // finalizeHandlerSites()).
     syncLocalsToRuntimeForHandlers(module);
     // the IR-only locals that the handlers reference are put on the runtime stack only for this run
     materializeHandlerIRLocals(module);

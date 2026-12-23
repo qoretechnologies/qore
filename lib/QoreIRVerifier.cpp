@@ -118,7 +118,7 @@ enum class QoreIRLocalAccess : uint8_t {
     Slot,           //!< reads, updates (int operations) or releases the local where it is stored
     Store,          //!< assigns the local where it is stored
     ElementStore,   //!< assigns the variable of a foreach loop its element where the variable is stored
-    WeakStore,      //!< assigns the variable on the runtime stack (":=")
+    WeakStore,      //!< assigns the variable on the runtime stack: a weak (":=") or an opaque ("@=") assignment
     //! assigns an element of the local's hash or list (h.k = v, h{k} = v, l[i] = v): the store can copy the container
     //! or create it, and assigns it to the variable on the runtime stack then
     ContainerStore,
@@ -4669,7 +4669,7 @@ void QoreIRFunction::computeIROnlyLocals(bool aot_method) {
             printd(5, "  local '%s' (%p): removed foreach variable (non-IR-only)\n", lv->getName(), key);
             continue;
         }
-        // Weak (":=") store targets are assigned through LValueHelper, which
+        // Weak (":=") and opaque ("@=") store targets are assigned through LValueHelper, which
         // resolves the variable on the runtime local stack; LocalVar::getLValue()
         // fails for a local that was never instantiated there.
         if (weak_store_locals.count(key)) {
