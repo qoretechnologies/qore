@@ -332,6 +332,9 @@ string sub register(string key) {
         op.registerStreamQueue(sid, sq, new EventNotifier());
         checkValue(op, "stream queue", sub (auto v) { sq.push(v); });
         assertRefused(mgr, "the connection manager of the operation");
+        # the operation holds the replaced queue until the I/O thread applies the new registration: without its value,
+        # only the notifier can be the reason
+        sq.clear();
         op.registerStreamQueue(sid, new Queue(), tenant.callFunction("tenant_object", "notifier"));
         assertRefused(op, "the notifier of a stream queue", "TenantNotifier");
         op.registerStreamQueue(sid, new Queue());
