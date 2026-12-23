@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the rows in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - the locals of native code, JIT and AOT, that is entered again from a closure
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MethodOwnLocalsTest
+
+#! Code that is entered again from a closure that it created has its own locals in every execution mode
+/** The rows (method-own-locals/rows.qc) enter each kind of code again from a closure that captures its locals: every
+    call keeps its own locals, and the closure has its captured variables again after the call, also after an
+    exception, a cancellation and thread_exit.  They run in every execution mode, in executables and in a
+    compiled module.
+*/
+class MethodOwnLocalsTest inherits QUnit::Test {
+    public {
+        const Rows = (
+            "self call", "self.method()", "another object", "static method", "private:internal method", "int method",
+            "synchronized method", "method reference", "call by name", "map", "sort", "block exit handler",
+            "exception", "two methods", "nested closures", "closure given to a method", "parameters", "background",
+            "captured Counter", "thread_exit", "canceled call", "abstract method", "base class method", "constructor",
+            "base class constructor", "copy()", "destructor", "memberGate()", "methodGate()", "iterator",
+            "generic class", "member initialization", "function", "function of int",
+            "function with a reference", "kept closure",
+        );
+
+        const Header = "%modern\n\nmodule MethodOwnLocalsRows {\n    version = \"1.0\";\n"
+            "    desc = \"the rows of method-own-locals.qtest in a module\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n}\n\n";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("own locals of code entered again from its closure", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \executableTest());
+        addTestCase("AOT module", \moduleTest());
+        set_return_value(main());
+    }
+
+    #! runs the rows in every execution mode; in the second round, all code that runs as native code does
+    private modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            check(mode, ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=%s %s 2", env, qore_bin, mode,
+                scriptPath("rows.q"))), True);
+        }
+    }
+
+    #! compiles the rows to an executable
+    private executableTest() {
+        string qcc_bin = getQcc();
+        TmpDir dir("method-own-locals-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/rows%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe,
+                scriptPath("rows.q")));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the program: %s", opt, out));
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s 1", env, exe));
+            assertEq(0, r.rc, sprintf("executable %s: exit status; stderr: %s", opt, r.stderr));
+            check("executable " + opt, r.stdout, True);
+        }
+    }
+
+    #! compiles the rows to a module, which the interpreter calls
+    private moduleTest() {
+        string qcc_bin = getQcc();
+        TmpDir dir("method-own-locals-module-");
+        string src = dir.path + "/MethodOwnLocalsRows.qm";
+        string rows = ReadOnlyFile::readTextFile(scriptPath("rows.qc"));
+        write(src, Header + replace(rows, "\nlist<string> sub own_locals_rows(",
+            "\npublic list<string> sub own_locals_rows("));
+        string prog = dir.path + "/use.q";
+        write(prog, "%modern\n%requires MethodOwnLocalsRows\nmap printf(\"%s\\n\", $1), own_locals_rows(1);\n");
+        foreach string opt in ("-O0", "-O3") {
+            string mod_dir = dir.path + "/" + opt.substr(1);
+            mkdir(mod_dir);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -m -o %s/MethodOwnLocalsRows.qmod %s", env,
+                qcc_bin, opt, mod_dir, src));
+            assertTrue(is_file(mod_dir + "/MethodOwnLocalsRows.qmod"), sprintf("%s: qcc compiles the module: %s",
+                opt, out));
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s --exec-mode=ast %s", env, mod_dir, qore_bin, prog));
+            assertEq(0, r.rc, sprintf("module %s: exit status; stderr: %s", opt, r.stderr));
+            check("module " + opt, r.stdout);
+        }
+    }
+
+    #! checks the line of each row
+    private check(string label, string out, bool top_level = False) {
+        hash<string, string> lines();
+        foreach string line in (out.split("\n")) {
+            int i = line.find(": ");
+            if (i > 0) {
+                lines{line.substr(0, i)} = line.substr(i + 2);
+            }
+        }
+        foreach string row in (Rows) {
+            assertEq("right", remove lines{row}, sprintf("%s: %s", label, row));
+        }
+        if (top_level) {
+            assertEq("right", remove lines."top-level local", label + ": top-level local");
+        }
+        assertEq(0, lines.size(), sprintf("%s: no other rows: %y", label, lines));
+    }
+
+    private string getQcc() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        return qcc_bin;
+    }
+
+    private static write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write(text);
+    }
+
+    private static string scriptPath(string name) {
+        return get_script_dir() + "/method-own-locals/" + name;
+    }
+}

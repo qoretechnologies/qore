@@ -6589,6 +6589,11 @@ private:
 
 DLLLOCAL void thread_push_frame_boundary();
 DLLLOCAL void thread_pop_frame_boundary();
+//! Pushes the frame boundaries of a call and takes the captured variables of the calling closure out of effect; returns
+//! the closure for thread_leave_call_frame(); see ThreadCallFrameHelper
+DLLLOCAL const QoreClosureBase* thread_enter_call_frame();
+//! Pops the frame boundaries of a call and puts the captured variables of \a closure_env into effect again
+DLLLOCAL void thread_leave_call_frame(const QoreClosureBase* closure_env);
 
 //! Add a declaration whose value lives in a native frame to the result of get_local_vars().
 DLLLOCAL void qore_add_unavailable_local(QoreHashNode& h, const LocalVar& lv, ExceptionSink* xsink);
@@ -6889,6 +6894,8 @@ private:
     const qore_class_private* old_class;
     const qore_class_private* old_caller_class;
     QoreObject* old_caller_obj;
+    //! the closure whose captured variables were in effect when the frame was entered; see init()
+    const QoreClosureBase* old_closure_env;
     QoreProgram* old_call_program_context;
     QoreObject* old_rc_obj;
     const qore_class_private* old_rc_class;
@@ -9067,6 +9074,28 @@ public:
 
 private:
     bool doit;
+};
+
+//! The frame of a call of a function or a method (not of a closure) made by a fast call path
+/** As ThreadFrameBoundaryHelper, and the captured variables of a closure that makes the call are not in effect in the
+    frame: the callee has its own locals.  A method that a closure created in the same method calls again would
+    otherwise find its captured local there and use the variable of the call that created the closure instead of
+    instantiating its own (see qore_rt_instantiate_local(), qore#9887).
+*/
+class ThreadCallFrameHelper {
+public:
+    DLLLOCAL ThreadCallFrameHelper() : old_closure_env(thread_enter_call_frame()) {
+    }
+
+    DLLLOCAL ~ThreadCallFrameHelper() {
+        thread_leave_call_frame(old_closure_env);
+    }
+
+    ThreadCallFrameHelper(const ThreadCallFrameHelper&) = delete;
+    ThreadCallFrameHelper& operator=(const ThreadCallFrameHelper&) = delete;
+
+private:
+    const QoreClosureBase* old_closure_env;
 };
 
 //! the attributes of a recursive lock (PTHREAD_MUTEX_RECURSIVE); use qore_recursive_mutex_attr() where the library

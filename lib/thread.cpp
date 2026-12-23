@@ -6230,6 +6230,22 @@ void thread_pop_frame_boundary() {
     td->tlpd->cvstack.popFrameBoundary();
 }
 
+const QoreClosureBase* thread_enter_call_frame() {
+    // if the boundaries cannot be pushed, the closure's variables stay in effect
+    thread_push_frame_boundary();
+    ThreadData* td = thread_data.get();
+    const QoreClosureBase* rv = td->closure_rt_env;
+    td->closure_rt_env = nullptr;
+    return rv;
+}
+
+void thread_leave_call_frame(const QoreClosureBase* closure_env) {
+    ThreadData* td = thread_data.get();
+    td->closure_rt_env = closure_env;
+    td->tlpd->lvstack.popFrameBoundary();
+    td->tlpd->cvstack.popFrameBoundary();
+}
+
 void qore_set_local_var_debug_type(QoreHashNode& v, const QoreTypeInfo* typeInfo, ExceptionSink* xsink) {
     if (!QoreTypeInfo::hasType(typeInfo)) {
         return;
@@ -8978,6 +8994,13 @@ QORE_INTERN_ALWAYS_INLINE void CodeContextHelperBase::init(const char* code, Qor
     td->caller_class = old_class;
     old_caller_obj = td->caller_obj;
     td->caller_obj = old_obj;
+    // the captured variables of a closure that makes the call are not in effect in the body of the user code called: a
+    // constructor or copy method called again by a closure that it created has its own locals (qore#9887); the call
+    // of a closure puts its own captured variables into effect after this (UserClosureVariant::evalClosure())
+    old_closure_env = td->closure_rt_env;
+    if (user_code) {
+        td->closure_rt_env = nullptr;
+    }
     RuntimeConfig& rc = rc_get_tls_ref();
     old_rc_obj = rc.getObject();
     old_rc_class = rc.getClass();
@@ -9072,6 +9095,7 @@ CodeContextHelperBase::~CodeContextHelperBase() {
     td->current_class = old_class;
     td->caller_class = old_caller_class;
     td->caller_obj = old_caller_obj;
+    td->closure_rt_env = old_closure_env;
     if (do_rc_update) {
         RuntimeConfig& rc = rc_get_tls_ref();
         rc.setObject(old_rc_obj);
