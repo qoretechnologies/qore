@@ -50129,6 +50129,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!val) {
                 return false;
             }
+            // a native int, float or bool is a copy that belongs to no scope: it is kept as it is, as its facts say
+            // (QoreIRBuilder::createDiscardTempsKeep()), so that it can be read after the enclosing scope has ended
+            if (!nanboxed_values.count(kept_id) && !val->getType()->isPointerTy()) {
+                emitDiscardTemps(module, inst->temp_scope_id, false);
+                values[inst->result.id] = val;
+                emitExceptionCheck(module, llvm_func, inst);
+                return true;
+            }
             llvm::Value* boxed = boxValue(val, kept_id);
             // When this function owns the kept value's reference in a cleanup slot of the scope (defined in this
             // block, used only here, not a weak-reference load), the reference is moved to the result instead of
