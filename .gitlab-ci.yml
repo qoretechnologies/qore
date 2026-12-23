@@ -237,6 +237,12 @@ build-ubuntu-amd64:
   tags:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - amd64
+  # the runner's defaults are 4 cores and 16Gi; it allows a job up to 8 cores and 24Gi (*_overwrite_max_allowed)
+  variables:
+    KUBERNETES_CPU_LIMIT: "8"
+    KUBERNETES_MEMORY_REQUEST: "12Gi"
+    KUBERNETES_MEMORY_LIMIT: "24Gi"
+    MAKE_JOBS: "8"
   services: []
   before_script: []
   script:
@@ -299,6 +305,12 @@ build-alpine-amd64:
   tags:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - amd64
+  # the runner's defaults are 4 cores and 16Gi; it allows a job up to 8 cores and 24Gi (*_overwrite_max_allowed)
+  variables:
+    KUBERNETES_CPU_LIMIT: "8"
+    KUBERNETES_MEMORY_REQUEST: "12Gi"
+    KUBERNETES_MEMORY_LIMIT: "24Gi"
+    MAKE_JOBS: "8"
   services: []
   before_script: []
   script:
@@ -361,6 +373,12 @@ build-perf:
   tags:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - amd64
+  # the runner's defaults are 4 cores and 16Gi; it allows a job up to 8 cores and 24Gi (*_overwrite_max_allowed)
+  variables:
+    KUBERNETES_CPU_LIMIT: "8"
+    KUBERNETES_MEMORY_REQUEST: "12Gi"
+    KUBERNETES_MEMORY_LIMIT: "24Gi"
+    MAKE_JOBS: "8"
   services: []
   before_script: []
   script:
