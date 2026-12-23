@@ -119,8 +119,8 @@
 
     @par A Failed Commit Ends the Transaction
     When @ref Qore::SQL::Datasource::commit() "Datasource::commit()" or its DatasourcePool or SQLStatement form fails, a
-    transaction that is still open is rolled back, also after a locked database. A second commit() raises no error for
-    the lost work: repeat the whole transaction (<a href="https://github.com/qoretechnologies/qore/issues/9799">issue 9799</a>).
+    transaction that is still open is rolled back, also after a locked database. A second commit() raises an exception,
+    as the work is lost: repeat the whole transaction (<a href="https://github.com/qoretechnologies/qore/issues/9799">issue 9799</a>).
 
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in

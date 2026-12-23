@@ -2498,11 +2498,15 @@ QoreListNode* qore_dbi_make_typed_select_rows_result(Datasource* ds, const QoreL
     been raised in \a xsink and the operation must not be executed
 */
 static int ds_mutation_read_pre(qore_ds_private* priv, ExceptionSink* xsink) {
-    if (!priv->observes(SQL_MUTATION_MASK_READ)) {
-        return 0;
+    if (priv->observes(SQL_MUTATION_MASK_READ)) {
+        SqlMutationEvent ev(SQL_MUTATION_EVENT_PRE_EXEC, SQL_STMT_CLASS_READ);
+        if (int rc = priv->dispatchMutationEvent(ev, xsink)) {
+            return rc;
+        }
     }
-    SqlMutationEvent ev(SQL_MUTATION_EVENT_PRE_EXEC, SQL_STMT_CLASS_READ);
-    return priv->dispatchMutationEvent(ev, xsink);
+    // SQL text given to a select method can also change data
+    qore_thread_clear_failed_commit(priv->identity);
+    return 0;
 }
 
 //! mutation observer result boundary for a read operation
@@ -2707,6 +2711,7 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
     const bool tx_begin = !b->priv->getAutoCommit() && !b->priv->inTransaction();
     if (tx_begin && b->beginImplicitTransaction(xsink))
         return QoreValue();
+    qore_thread_clear_failed_commit(b->priv->identity);
 
     if (tx_begin && b->priv->getMutationCtx()) {
         b->priv->dispatchMutationTxBegin(xsink);
@@ -2839,6 +2844,7 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
     if (tx_begin && beginImplicitTransaction(xsink)) {
         return -1;
     }
+    qore_thread_clear_failed_commit(priv->identity);
     if (tx_begin && priv->getMutationCtx()) {
         priv->dispatchMutationTxBegin(xsink);
     }
@@ -2968,6 +2974,7 @@ int Datasource::beginTransaction(ExceptionSink* xsink) {
     }
     int rc = beginImplicitTransaction(xsink);
     if (!rc && !priv->inTransaction()) {
+        qore_thread_clear_failed_commit(priv->identity);
         priv->setInTransaction(true);
         assert(!priv->active_transaction);
         if (priv->getMutationCtx()) {
@@ -2980,6 +2987,10 @@ int Datasource::beginTransaction(ExceptionSink* xsink) {
 int Datasource::commit(ExceptionSink* xsink) {
     // a connection opened by the parent of a child process created with fork() is not used
     if (priv->forkCheck(xsink)) {
+        return -1;
+    }
+    // in autocommit mode the error is that of a call that is not allowed there
+    if (!priv->getAutoCommit() && priv->checkRepeatedCommit(xsink)) {
         return -1;
     }
     if (!priv->inTransaction() && beginImplicitTransaction(xsink))

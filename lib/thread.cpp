@@ -1808,6 +1808,9 @@ public:
     // marker tells whether restricted code was entered in it, also when that code has returned (qore#8245)
     uint64_t scope_restricted_entries = 0;
 
+    // the datasources whose last commit in this thread failed, with nothing done with them since (qore#9799)
+    std::vector<std::weak_ptr<const char>> failed_commits;
+
     // current generic receiver type for static generic method bodies
     const QoreTypeInfo* current_receiver_type_info = nullptr;
 
@@ -26635,6 +26638,42 @@ void clear_all_program_thread_local_data() {
         td->releaseThreadLocalVars(nullptr);
     }
     td->tlvmap.clear();
+    // the next task of the thread did not make the commit that failed
+    td->failed_commits.clear();
+}
+
+//! returns the entry of the datasource in the failed commits of the thread
+static std::vector<std::weak_ptr<const char>>::iterator qore_find_failed_commit(ThreadData* td,
+        const qore_ds_identity_t& ds) {
+    return std::find_if(td->failed_commits.begin(), td->failed_commits.end(),
+        [&ds](const std::weak_ptr<const char>& w) { return !w.owner_before(ds) && !ds.owner_before(w); });
+}
+
+void qore_thread_set_failed_commit(const qore_ds_identity_t& ds) {
+    ThreadData* td = thread_data.get();
+    if (!td || qore_find_failed_commit(td, ds) != td->failed_commits.end()) {
+        return;
+    }
+    // the entries of deleted datasources are dropped, so the list does not grow in a thread that makes many
+    td->failed_commits.erase(std::remove_if(td->failed_commits.begin(), td->failed_commits.end(),
+        [](const std::weak_ptr<const char>& w) { return w.expired(); }), td->failed_commits.end());
+    td->failed_commits.push_back(ds);
+}
+
+bool qore_thread_has_failed_commit(const qore_ds_identity_t& ds) {
+    ThreadData* td = thread_data.get();
+    return td && !td->failed_commits.empty() && qore_find_failed_commit(td, ds) != td->failed_commits.end();
+}
+
+void qore_thread_clear_failed_commit(const qore_ds_identity_t& ds) {
+    ThreadData* td = thread_data.get();
+    if (!td || td->failed_commits.empty()) {
+        return;
+    }
+    auto i = qore_find_failed_commit(td, ds);
+    if (i != td->failed_commits.end()) {
+        td->failed_commits.erase(i);
+    }
 }
 
 void delete_thread_local_data() {

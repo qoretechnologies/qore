@@ -523,6 +523,11 @@ struct qore_ds_private : public QoreDbiForkObject {
     //! the name of the connection that the datasource was created for, set once (qore#7016)
     QoreDsConnectionName connection_name;
 
+    //! the datasource, or the pool of the connection, for the failed commits of the threads (qore#9799)
+    /** set before the connection is used, and not changed afterwards; a copy has an identity of its own
+    */
+    qore_ds_identity_t identity = std::make_shared<const char>('\0');
+
     // written only by the thread that holds the connection (the transaction lock of a Datasource, or the connection
     // of a DatasourcePool), and read by other threads as a snapshot (Datasource::isInTransaction(), the destruction
     // of a pool), so it is atomic; relaxed ordering is enough, as the holder always reads its own last write
@@ -1571,6 +1576,23 @@ struct qore_ds_private : public QoreDbiForkObject {
         mutation_conn_lost = false;
     }
 
+    //! raises an exception if the thread repeats a commit that failed, with no work in between (qore#9799)
+    /** The work of the failed commit is gone, so a commit that stores nothing would report a success that the
+        application takes for the success of that work
+
+        @return 0 if the commit can go on, -1 if an exception was raised
+    */
+    DLLLOCAL int checkRepeatedCommit(ExceptionSink* xsink) const {
+        if (inTransaction() || !qore_thread_has_failed_commit(identity)) {
+            return 0;
+        }
+        xsink->raiseException("DATASOURCE-COMMIT-ERROR", "there is no transaction to commit: the last commit in this "
+            "thread failed and ended its transaction, so it cannot be repeated alone; repeat the whole transaction, "
+            "or call rollback() to go on without it (if the error of the failed commit says that its outcome is "
+            "unknown, check first what was stored)");
+        return -1;
+    }
+
     //! commits a statement in autocommit mode if the driver does not do that itself
     /** The statement does not stay uncommitted on the connection for its next user if that fails (qore#9799).
 
@@ -1619,8 +1641,14 @@ struct qore_ds_private : public QoreDbiForkObject {
         // the flag is what makes commit ambiguity structural: any failure or connection loss while
         // it is set means the core cannot know whether the server applied the commit
         commit_in_progress = true;
+        // an error that the caller had before, such as that of a statement that could not be closed, is not one of
+        // the commit
+        const bool had_error = *xsink;
         if (!getMutationCtx()) {
             int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
+            if (rc || connection_aborted || (*xsink && !had_error)) {
+                qore_thread_set_failed_commit(identity);
+            }
             if ((rc || connection_aborted) && !*xsink) {
                 rc = raiseCommitOutcomeUnknown(xsink);
             }
@@ -1647,6 +1675,10 @@ struct qore_ds_private : public QoreDbiForkObject {
         int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
 #endif
         commit_in_progress = false;
+        if (rc || connection_aborted || (*xsink && !had_error)) {
+            // before the outcome is reported, as the code of an observer can repeat the work
+            qore_thread_set_failed_commit(identity);
+        }
         if ((rc || connection_aborted) && !*xsink) {
             rc = raiseCommitOutcomeUnknown(xsink);
         }
@@ -1663,6 +1695,7 @@ struct qore_ds_private : public QoreDbiForkObject {
     }
 
     DLLLOCAL int rollbackIntern(ExceptionSink* xsink) {
+        qore_thread_clear_failed_commit(identity);
         //printd(5, "qore_ds_private::rollbackIntern() this: %p in_transaction: %d active_transaction: %d\n", this, in_transaction, active_transaction);
         assert(isopen);
         // keep in_transaction / active_transaction visible to the driver until rollback() returns (qore#9575)

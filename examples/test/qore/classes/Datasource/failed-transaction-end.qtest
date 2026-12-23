@@ -209,7 +209,7 @@ class FailedTransactionEndTest inherits QUnit::Test {
         }
     }
 
-    #! The work of a failed commit is lost: a second commit has nothing to store and raises no error
+    #! The work of a failed commit is lost: a second commit raises an error; see repeated-commit.qtest
     secondCommitTest(string driver) {
         foreach bool use_stmt in (False, True) {
             Datasource ds = cast<Datasource>(getDs(driver, "Datasource", "commit"));
@@ -227,7 +227,7 @@ class FailedTransactionEndTest inherits QUnit::Test {
             string info = sprintf("%s, %s", driver, committer.className());
             assertThrows("DBI-TEST-COMMIT-ERROR", sub () { call_object_method(committer, "commit"); }, NOTHING, info);
             ds.setOption("fault", "");
-            call_object_method(committer, "commit");
+            assertThrows("DATASOURCE-COMMIT-ERROR", sub () { call_object_method(committer, "commit"); }, NOTHING, info);
             assertEq((), Qore::DbiTest::take_committed(), info);
         }
     }

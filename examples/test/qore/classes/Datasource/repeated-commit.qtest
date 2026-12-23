@@ -1,0 +1,471 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A commit that fails ends the transaction, and its work is lost: a commit that the same thread repeats with no work
+    in between raises an exception instead of reporting a success (qore#9799).
+
+    The mock drivers have a small model of the server, which records the statements with the prefix "tx:" that it
+    commits; see failed-transaction-end.qtest.  The SQLite cases have a second connection that locks the database.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+# fixture-by-path: a test fixture that is not a module of the library
+%requires ../../../qlib/SqlUtil/PgsqlTestIsolation.qm
+
+%try-module dbitest
+%define NoDbiTest
+%endtry
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class RepeatedCommitTest
+
+class RepeatedCommitTest inherits QUnit::Test {
+    private {
+        const Drivers = ("dbitest", "dbitesttx");
+        const Kinds = ("Datasource", "DatasourcePool");
+        const Err = "DATASOURCE-COMMIT-ERROR";
+
+        #! the observer of refusedTest() refuses all work
+        bool refuse = False;
+
+        #! the test has a schema on the PostgreSQL server
+        bool live = False;
+
+        #! what a thread can do after a failed commit; each ends the state of the failed commit
+        const Work = {
+            "beginTransaction": sub (auto ds) { ds.beginTransaction(); },
+            "exec": sub (auto ds) { ds.exec("tx:2"); },
+            "execRaw": sub (auto ds) { ds.execRaw("tx:2"); },
+            "select": sub (auto ds) { ds.select("x"); },
+            "selectRow": sub (auto ds) { ds.selectRow("x"); },
+            "selectRows": sub (auto ds) { ds.selectRows("x"); },
+            "rollback": sub (auto ds) { ds.rollback(); },
+            "statement": sub (auto ds) {
+                SQLStatement stmt(ds);
+                stmt.prepare("tx:2");
+                stmt.exec();
+            },
+            "statement begin": sub (auto ds) { SQLStatement stmt(ds); stmt.beginTransaction(); },
+            "statement rollback": sub (auto ds) { SQLStatement stmt(ds); stmt.rollback(); },
+        };
+    }
+
+    constructor() : QUnit::Test("RepeatedCommit", "1.0", \ARGV) {
+%ifndef NoDbiTest
+        foreach string driver in (Drivers) {
+            foreach string kind in (Kinds) {
+                string info = sprintf(", %s, %s", driver, kind);
+                list<string> args = (driver, kind);
+                addTestCase("a repeated commit" + info, \repeatedTest(), args);
+                addTestCase("work after the failed commit" + info, \workTest(), args);
+                if (kind == "Datasource") {
+                    addTestCase("commits that succeed after the failed one" + info, \successTest(), driver);
+                } else {
+                    addTestCase("another connection of the pool" + info, \otherConnectionTest(), driver);
+                }
+                addTestCase("work that is refused" + info, \refusedTest(), args);
+                addTestCase("other threads" + info, \threadTest(), args);
+                addTestCase("no rollback after the failed commit" + info, \noRollbackTest(), args);
+                addTestCase("other datasources" + info, \datasourceTest(), args);
+                addTestCase("nested commit and rollback" + info, \nestedTest(), args);
+                addTestCase("an observer that uses the datasource" + info, \observerTest(), args);
+            }
+        }
+        addTestCase("a statement that cannot be closed", \closeErrorTest());
+        addTestCase("autocommit", \autocommitTest());
+%endif
+%ifndef NoSqlite3
+        foreach string kind in (Kinds) {
+            addTestCase("SQLite: a locked database, " + kind, \sqliteTest(), kind);
+        }
+%endif
+        foreach string kind in (Kinds) {
+            addTestCase("PostgreSQL: a constraint that is checked by the commit, " + kind, \pgsqlTest(), kind);
+        }
+        set_return_value(main());
+    }
+
+%ifndef NoDbiTest
+    setUp() {
+        Qore::DbiTest::take_committed();
+    }
+
+    private AbstractDatasource getDs(string driver, string kind, string fault = "commit") {
+        hash<auto> opts = {"type": driver, "user": "u", "pass": "p", "db": "d", "options": {"fault": fault}};
+        return kind == "Datasource" ? new Datasource(opts)
+            : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 1}});
+    }
+
+    #! makes a commit fail with the fault of the datasource; returns the code of its error
+    private string fail(AbstractDatasource ds, *object committer) {
+        ds.beginTransaction();
+        ds.exec("tx:1");
+        try {
+            call_object_method(committer ?? ds, "commit");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        throw "TEST-ERROR", "the commit did not fail";
+    }
+
+    #! returns the code of the error of a commit, or "ok"
+    private static string commit(object obj) {
+        try {
+            call_object_method(obj, "commit");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    repeatedTest(string driver, string kind) {
+        foreach string fault in ("commit", "commit-rc0", "commit-silent", "commit-done", "commit,rollback",
+                "abort-on-commit") {
+            foreach bool first_stmt in (False, True) {
+                foreach bool second_stmt in (False, True) {
+                    string info = sprintf("%s, statement: %y, %y", fault, first_stmt, second_stmt);
+                    AbstractDatasource ds = getDs(driver, kind, fault);
+                    SQLStatement stmt(ds);
+                    assertNeq(Err, fail(ds, first_stmt ? stmt : ds), info + ": the first error is the driver's");
+                    Qore::DbiTest::take_committed();
+                    object second = second_stmt ? stmt : ds;
+                    # it stays so until the thread does something else
+                    for (int i = 0; i < 2; ++i) {
+                        assertEq(Err, RepeatedCommitTest::commit(second), info);
+                    }
+                    assertFalse(ds.currentThreadInTransaction(), info + ": the connection is released");
+                    # a rollback() that fails ends it, too
+                    try {
+                        ds.rollback();
+                        assertNeq("commit,rollback", fault, info + ": rollback()");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq(("commit,rollback", "DBI-TEST-ROLLBACK-ERROR"), (fault, ex.err), info);
+                    }
+                    assertNeq(Err, RepeatedCommitTest::commit(ds), info + ": after rollback()");
+                    assertEq((), Qore::DbiTest::take_committed(), info);
+                }
+            }
+        }
+        # the exception says what to do
+        AbstractDatasource ds = getDs(driver, kind);
+        fail(ds);
+        assertThrows(Err, "repeat the whole transaction, or call rollback\\(\\)", \ds.commit());
+    }
+
+    workTest(string driver, string kind) {
+        foreach hash<auto> i in (Work.pairIterator()) {
+            AbstractDatasource ds = getDs(driver, kind);
+            fail(ds);
+            i.value(ds);
+            # the fault makes this commit fail as well, but with the error of the driver
+            assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(ds), i.key);
+            assertEq(Err, RepeatedCommitTest::commit(ds), i.key + ": this commit failed, too");
+        }
+    }
+
+    #! after new work that is committed, a further commit is an ordinary one as well
+    successTest(string driver) {
+        hash<auto> work = Work + {
+            "bulk load": sub (auto ds) {
+                ds.bulkLoadBegin("tx:rows", ("a",));
+                ds.bulkLoadRows({"a": (1, 2)});
+                ds.bulkLoadEnd(True);
+            },
+        };
+        foreach hash<auto> i in (work.pairIterator()) {
+            Datasource ds = cast<Datasource>(getDs(driver, "Datasource"));
+            fail(ds);
+            ds.setOption("fault", "");
+            i.value(ds);
+            assertEq("ok", RepeatedCommitTest::commit(ds), i.key);
+            assertEq("ok", RepeatedCommitTest::commit(ds), i.key + ": again");
+        }
+    }
+
+    #! the failed commit belongs to the pool: the repeated one can get another connection
+    otherConnectionTest(string driver) {
+        DatasourcePool ds({"type": driver, "user": "u", "pass": "p", "db": "d", "options": {"fault": "commit",
+            "min": 1, "max": 2}});
+        fail(ds);
+        # another thread takes the connection
+        Counter taken(1);
+        Counter release(1);
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            {
+                on_exit taken.dec();
+                ds.beginTransaction();
+            }
+            release.waitForZero();
+            ds.rollback();
+        }();
+        taken.waitForZero();
+        on_exit {
+            release.dec();
+            done.waitForZero();
+        }
+        assertEq(Err, RepeatedCommitTest::commit(ds));
+        ds.rollback();
+        assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(ds), "after rollback()");
+    }
+
+    #! nothing was done if the datasource or its observer refused the work
+    refusedTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind);
+        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e, auto arg) {
+            if (e.event == SQL_MUTATION_EVENT_PRE_EXEC && refuse) {
+                throw "REFUSED";
+            }
+        }, SQL_MUTATION_MASK_ALL);
+        on_exit ds.clearMutationObserver();
+        fail(ds);
+        refuse = True;
+        on_exit refuse = False;
+        assertThrows("REFUSED", \ds.exec(), "tx:2");
+        assertThrows("REFUSED", \ds.select(), "x");
+        SQLStatement stmt(ds);
+        stmt.prepare("tx:2");
+        assertThrows("REFUSED", \stmt.exec());
+        stmt.close();
+        assertEq(Err, RepeatedCommitTest::commit(ds));
+    }
+
+    threadTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind, "commit-done");
+        fail(ds);
+        # another thread uses the same connection, and its commit reports only its own errors
+        Queue q();
+        background sub () {
+            q.push(RepeatedCommitTest::commit(ds));
+            q.push(RepeatedCommitTest::commit(ds));
+        }();
+        assertEq("DBI-TEST-COMMIT-ERROR", q.get(), "a commit of another thread");
+        assertEq(Err, q.get(), "the other thread repeats its own commit");
+        assertEq(Err, RepeatedCommitTest::commit(ds), "the state of this thread is unchanged");
+
+        # the tasks of a thread pool share a thread
+        ThreadPool tp(1, 1);
+        on_exit tp.stopWait();
+        map tp.submit(sub () { q.push((gettid(), RepeatedCommitTest::commit(ds))); }), xrange(3);
+        list<auto> l = map q.get(), xrange(3);
+        assertEq(1, (map {$1[0]: True}, l).size(), "one thread runs the tasks");
+        assertEq(("DBI-TEST-COMMIT-ERROR", "DBI-TEST-COMMIT-ERROR", "DBI-TEST-COMMIT-ERROR"), (map $1[1], l));
+    }
+
+    #! the failed commit holds no lock and no connection: many programs call no rollback() after it
+    noRollbackTest(string driver, string kind) {
+        foreach bool use_stmt in (False, True) {
+            # the commit stores the work, which shows that it was reached, and raises an error
+            AbstractDatasource ds = getDs(driver, kind, "commit-done");
+            # a thread that waits for the lock or for a connection fails with an error
+            if (kind == "Datasource") {
+                cast<Datasource>(ds).setTransactionLockTimeout(1ms);
+            } else {
+                cast<DatasourcePool>(ds).setErrorTimeout(1ms);
+            }
+            code<list<auto>(string)> work = list<auto> sub (string sql) {
+                *SQLStatement stmt = use_stmt ? new SQLStatement(ds) : NOTHING;
+                try {
+                    if (stmt) {
+                        stmt.prepare(sql);
+                        stmt.exec();
+                        stmt.commit();
+                    } else {
+                        ds.exec(sql);
+                        ds.commit();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    return (ex.err, ex.next.err, Qore::DbiTest::take_committed());
+                }
+                return ();
+            };
+            string info = use_stmt ? "statement" : "datasource";
+            assertEq(("DBI-TEST-COMMIT-ERROR", NOTHING, ("tx:1",)), work("tx:1"), info);
+            assertFalse(ds.currentThreadInTransaction(), info);
+
+            # a thread that ends after its failed commit leaves nothing behind
+            Queue q();
+            Counter done(1);
+            background sub () { on_exit done.dec(); q.push(work("tx:other")); }();
+            done.waitForZero();
+            assertEq(("DBI-TEST-COMMIT-ERROR", NOTHING, ("tx:other",)), q.get(), info + ": another thread, at once");
+            assertEq(("DBI-TEST-COMMIT-ERROR", NOTHING, ("tx:own",)), work("tx:own"), info + ": new work");
+        }
+    }
+
+    datasourceTest(string driver, string kind) {
+        AbstractDatasource ds1 = getDs(driver, kind);
+        AbstractDatasource ds2 = getDs(driver, kind);
+        AbstractDatasource copy = ds1.copy();
+        fail(ds1);
+        assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(ds2), "another datasource");
+        assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(copy), "a copy");
+        ds2.rollback();
+        assertEq((Err, Err), (RepeatedCommitTest::commit(ds1), RepeatedCommitTest::commit(copy)));
+        assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(ds2));
+        # a new datasource can have the address of a deleted one
+        map assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(getDs(driver, kind)), "new " + $1), xrange(20);
+    }
+
+    nestedTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind);
+        code work = sub () {
+            on_error ds.rollback();
+            on_success ds.commit();
+            ds.beginTransaction();
+            ds.exec("tx:1");
+        };
+        # the error of the commit is raised alone, and the next use is not affected
+        for (int i = 0; i < 2; ++i) {
+            try {
+                on_error ds.rollback();
+                work();
+                assertTrue(False, "the commit did not fail");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DBI-TEST-COMMIT-ERROR", ex.err);
+                assertNothing(ex.next);
+            }
+            assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(ds));
+        }
+    }
+
+    #! an observer can repeat the lost work when the outcome is reported
+    observerTest(string driver, string kind) {
+        AbstractDatasource ds = getDs(driver, kind, "commit-done");
+        bool used = False;
+        ds.setMutationObserver(sub (hash<SqlMutationEventInfo> e, auto arg) {
+            if (e.event == SQL_MUTATION_EVENT_OUTCOME && !used) {
+                used = True;
+                ds.select("x");
+            }
+        }, SQL_MUTATION_MASK_ALL);
+        on_exit ds.clearMutationObserver();
+        fail(ds);
+        assertTrue(used);
+        # the state is set before the observer is called, so that what the observer does ends it
+        assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(ds));
+        assertEq(Err, RepeatedCommitTest::commit(ds));
+    }
+
+    #! the work was committed, although the statement raised an error
+    closeErrorTest() {
+        foreach string driver in (Drivers) {
+            Datasource ds = cast<Datasource>(getDs(driver, "Datasource", "stmt-close"));
+            SQLStatement stmt(ds);
+            stmt.beginTransaction();
+            stmt.prepare("tx:1");
+            stmt.exec();
+            assertNeq("ok", RepeatedCommitTest::commit(stmt), driver);
+            assertEq(("tx:1",), Qore::DbiTest::take_committed(), driver);
+            assertEq("ok", RepeatedCommitTest::commit(ds), driver);
+        }
+    }
+
+    autocommitTest() {
+        Datasource ds = cast<Datasource>(getDs("dbitesttx", "Datasource"));
+        fail(ds);
+        ds.setAutoCommit(True);
+        assertThrows("AUTOCOMMIT-ERROR", \ds.commit());
+        ds.exec("tx:2");
+        ds.setAutoCommit(False);
+        assertEq("DBI-TEST-COMMIT-ERROR", RepeatedCommitTest::commit(ds), "the statement ended the state");
+    }
+%endif
+
+    globalTearDown() {
+        if (live) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    pgsqlTest(string kind) {
+%ifdef NoPgsql
+        testSkip("the pgsql module is not available");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        if (!live) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "RepeatedCommit");
+            live = True;
+        }
+        hash<auto> opts = parse_datasource(ENV.QORE_DB_CONNSTR_PGSQL);
+        AbstractDatasource ds = kind == "Datasource" ? new Datasource(opts)
+            : new DatasourcePool(opts + {"options": opts.options + {"min": 1, "max": 1}});
+        ds.exec("drop table if exists repeated_commit");
+        ds.exec("create table repeated_commit (id int unique deferrable initially deferred)");
+        ds.exec("insert into repeated_commit values (1)");
+        ds.commit();
+        ds.exec("insert into repeated_commit values (1)");
+        assertThrows("DBI:PGSQL:ERROR", \ds.commit());
+        assertThrows("DATASOURCE-COMMIT-ERROR", \ds.commit());
+        # the statement of the next transaction ends the state
+        ds.exec("insert into repeated_commit values (2)");
+        ds.commit();
+        assertEq((1, 2), ds.select("select id from repeated_commit order by id").id);
+        ds.commit();
+        SQLStatement stmt(ds);
+        stmt.prepare("insert into repeated_commit values (2)");
+        stmt.exec();
+        assertThrows("DBI:PGSQL:ERROR", \stmt.commit());
+        assertThrows("DATASOURCE-COMMIT-ERROR", \stmt.commit());
+        stmt.rollback();
+        stmt.commit();
+        ds.exec("drop table repeated_commit");
+        ds.commit();
+    }
+
+%ifndef NoSqlite3
+    #! another connection reads the database, so that it is locked for the commit
+    sqliteTest(string kind) {
+        TmpDir tmp("qore-repeated-commit-");
+        string db = tmp.path + DirSep + "test.db";
+        AbstractDatasource ds = kind == "Datasource" ? new Datasource("sqlite3", "", "", db)
+            : new DatasourcePool("sqlite3", "", "", db, NOTHING, NOTHING, 1, 1);
+        ds.exec("create table t (id integer)");
+        ds.exec("insert into t values (0)");
+        ds.commit();
+        code<int()> rows = int sub () {
+            Datasource check("sqlite3", "", "", db);
+            on_exit check.rollback();
+            return check.selectRow("select count(*) c from t").c;
+        };
+
+        Datasource reader("sqlite3", "", "", db);
+        reader.beginTransaction();
+        reader.selectRow("select count(*) c from t");
+        ds.exec("insert into t values (1)");
+        string err;
+        try {
+            ds.commit();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        assertRegex("(?i)lock|busy", err ?? "", "the first commit");
+        reader.rollback();
+        assertThrows("DATASOURCE-COMMIT-ERROR", \ds.commit());
+        assertEq(1, rows(), "the insert is lost, and the program knows it");
+
+        # the whole transaction is repeated
+        ds.exec("insert into t values (1)");
+        ds.commit();
+        assertEq(2, rows());
+        # with nothing done, a commit after a commit is no error
+        ds.commit();
+    }
+%endif
+}
