@@ -40,13 +40,14 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module WooCommerceRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling WooCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
     license = "MIT";
     init = sub () {
         ConnectionSchemeCache::registerScheme("woocommerce", WooCommerceRestConnection::ConnectionScheme);
+        ConnectionSchemeCache::registerScheme("woocommerces", WooCommerceRestConnection::ConnectionScheme);
     };
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
     domains = "PROCESS_CONTROL";
@@ -91,6 +92,10 @@ printf("Status: %Y\n", result.body);
     @endcode
 
     @section woocommercerestclientrelnotes Release Notes
+
+    @subsection woocommercerestclientv1_2 WooCommerceRestClient v1.2
+    - register the HTTPS scheme \c woocommerces of @ref WooCommerceRestClient::WooCommerceRestConnection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9837">issue 9837</a>)
 
     @subsection woocommercerestclientv1_1 WooCommerceRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update

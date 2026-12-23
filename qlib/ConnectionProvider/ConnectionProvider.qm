@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.15";
+    version = "3.16";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -415,6 +415,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_16 ConnectionProvider 3.16
+    - @ref ConnectionProvider::ConnectionSchemeCache::SchemeMap now names the registering module for each local
+      scheme, including JSON-RPC, YAML-RPC I/O, MongoDB SRV, A2A, Azure OpenAI, Connect, DataStream I/O, IMAP,
+      ONE Record, OpenSearch and Vertex AI, and omits four unregistered aliases
+      (<a href="https://github.com/qoretechnologies/qore/issues/9837">issue 9837</a>)
 
     @section connectionprovider_3_15 ConnectionProvider 3.15
     - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached, so that
