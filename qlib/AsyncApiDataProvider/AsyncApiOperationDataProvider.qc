@@ -110,6 +110,16 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         self.op = op;
     }
 
+    #! Copies the object without its cached message type, active transport subscription, or registered observers
+    /** A copy of a shared provider is an ordinary unshared object (qore#7667); resetting the guarded cache
+        and observer state ensures the copy rebuilds its own cache rather than keeping shared state.
+    */
+    copy() {
+        remove message_type;
+        remove subscription;
+        remove observer_map;
+    }
+
     #! Stops any active receive subscription when the provider is destroyed
     destructor() {
         try {
@@ -241,8 +251,30 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         }
         *AbstractDataProviderType mt = getMessageType();
         # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
-        # that caller and is not kept in the instance for the others (qore#7104)
-        return DataProvider::mayRegisterShared() ? (message_type = mt) : mt;
+        # that caller and is not kept in the instance for the others (qore#7104); cached types are frozen and, when
+        # the provider or its schema is published, published via DataProvider::freezePublishedObjects() (qore#6947,
+        # qore#8245)
+        if (mt && prepareCachedType(mt)) {
+            message_type = mt;
+        }
+        return mt;
+    }
+
+    #! Freezes and, when the provider or its schema is published, publishes a message type before caching it
+    private bool prepareCachedType(AbstractDataProviderType val) {
+        if (!DataProvider::mayRegisterShared()) {
+            return False;
+        }
+        bool published = (SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self))
+            || (schema && SandboxManager::isRegisteredObject(schema) && SandboxManager::isSharedObject(schema));
+        if (published && SandboxManager::isSandboxed()) {
+            return False;
+        }
+        val.freeze();
+        if (published) {
+            DataProvider::freezePublishedObjects(val);
+        }
+        return True;
     }
 
     #! Returns the description of a response message, if any

@@ -4,20 +4,29 @@
 
     @tableofcontents
 
-    Protobuf types are automatically converted to and from Qore types:
+    Protobuf types are converted to and from Qore types without silent lossy coercion during
+    @ref Qore::Protobuf::ProtobufSchema::encode() "ProtobufSchema::encode()" and
+    @ref Qore::Protobuf::ProtobufSchema::toJson() "ProtobufSchema::toJson()":
 
-    |!Protobuf Type|!Qore Type|!Notes
-    |\c double|\c float|64-bit floating point
-    |\c float|\c float|32-bit; precision may be reduced
-    |\c int32, \c sint32, \c sfixed32|\c int|Signed 32-bit integer
-    |\c int64, \c sint64, \c sfixed64|\c int|Signed 64-bit integer
-    |\c uint32, \c fixed32|\c int|Unsigned 32-bit (stored as Qore int)
-    |\c uint64, \c fixed64|\c int|Unsigned 64-bit (stored as Qore int)
-    |\c bool|\c bool|Boolean value
-    |\c string|\c string|UTF-8 encoded
-    |\c bytes|\c binary|Raw binary data
-    |\c enum|\c int|Enum values are integers
-    |\c message|\c hash|Nested message as a Qore hash
-    |\c repeated T|\c list|List of the element type
-    |\c map<K,V>|\c hash|Hash with string keys (numeric keys converted to strings)
+    |!Protobuf Type|!Decoded Qore Type|!Accepted Input Types (encode / toJson)|!Notes
+    |\c double|\c float|\c float, \c int, \c number, complete numeric \c string|64-bit IEEE 754 (precision may be reduced for large integers such as \c 2^53 + 1 that a 64-bit IEEE 754 double cannot hold exactly); accepts complete decimal numeric strings and the proto3 JSON names \c "NaN", \c "Infinity", and \c "-Infinity"; finite values overflowing \c double range raise \c PROTOBUF-TYPE-ERROR
+    |\c float|\c float|\c float, \c int, \c number, complete numeric \c string|32-bit IEEE 754 (precision may be reduced); accepts complete decimal numeric strings and the proto3 JSON names \c "NaN", \c "Infinity", and \c "-Infinity"; finite values overflowing \c float range raise \c PROTOBUF-TYPE-ERROR
+    |\c int32, \c sint32, \c sfixed32|\c int|\c int, finite integral \c float / \c number, exact decimal \c string|Exact integer in \c [-2147483648, 2147483647]; non-numeric, fractional, whitespace-padded, non-finite, out-of-range, and \c bool values raise \c PROTOBUF-TYPE-ERROR
+    |\c int64, \c sint64, \c sfixed64|\c int|\c int, finite integral \c float / \c number, exact decimal \c string|Exact integer in \c [-2^63, 2^63 - 1]; exact base-10 strings match proto3 JSON 64-bit integer formatting; non-numeric, fractional, whitespace-padded, non-finite, out-of-range, and \c bool values raise \c PROTOBUF-TYPE-ERROR
+    |\c uint32, \c fixed32|\c int|\c int, finite integral \c float / \c number, exact decimal \c string|Exact integer in \c [0, 4294967295]; negative, non-numeric, fractional, whitespace-padded, out-of-range, and \c bool values raise \c PROTOBUF-TYPE-ERROR
+    |\c uint64, \c fixed64|\c int (\c <= 2^63 - 1) or \c number (\c >= 2^63)|\c int, finite integral \c float / \c number, exact decimal \c string|Exact integer in \c [0, 2^64 - 1]; \c decode() and \c fromJson() return \c number for values above \c 2^63 - 1 everywhere (singular, repeated, packed, map values, oneof, nested, wrapper, and extension fields) so \c encode(decode(x)) and \c toJson(decode(x)) round-trip losslessly; negative, non-numeric, fractional, whitespace-padded, out-of-range, and \c bool values raise \c PROTOBUF-TYPE-ERROR
+    |\c bool|\c bool|\c bool only|No implicit \c int or \c string coercion
+    |\c string|\c string|\c string only|UTF-8 encoded (converted from the string's encoding)
+    |\c bytes|\c binary|\c binary only|Raw binary data
+    |\c enum|\c int|\c int, finite integral \c float / \c number|Exact integer in 32-bit signed range \c [-2147483648, 2147483647]; all \c string values (including numeric strings and enum names) raise \c PROTOBUF-TYPE-ERROR
+    |\c message|\c hash|\c hash (or \c nothing / \c NULL for an unset singular field)|Nested message as a Qore hash; repeated elements and map values of message type require \c hash
+    |\c repeated T|\c list|\c list|List whose elements are each validated by the rules above (repeated message elements must be \c hash)
+    |\c map<K,V>|\c hash|\c hash|Values are validated by the rules above; because Qore hash keys are always strings, integer map keys use the exact same base-10 decimal rule as integer fields and \c bool map keys must be \c "true" or \c "false"
+
+    @note Non-numeric strings (such as \c "free", \c "12x", \c "", or strings with surrounding whitespace), fractional
+    strings for integer fields (such as \c "1.5"), out-of-range values, \c bool values for integer fields, integers or
+    strings for \c bool fields, and all strings for \c enum fields raise \c PROTOBUF-TYPE-ERROR naming the message
+    type, field, and value type.  A \c double or \c float field accepts exact numeric strings (plus \c "NaN",
+    \c "Infinity", and \c "-Infinity") and rounds integers or arbitrary-precision numbers that IEEE 754 cannot
+    represent without loss.
 */

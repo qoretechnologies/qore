@@ -614,8 +614,8 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller in the thread of the drain, or @ref nothing to remove it; an
         exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
-        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
         Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
@@ -637,8 +637,8 @@ public class HttpAsyncSocketIoController {
         completion, when the connection has been removed, or @ref nothing to remove it; an exception that it raises
         is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
-        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
         Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
@@ -660,8 +660,8 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller in the thread of the destructor, or @ref nothing to remove
         it; an exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
-        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
         Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
@@ -685,8 +685,8 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller and the unique hash of the connection in the thread of the
         completion, or @ref nothing to remove it; an exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
-        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
         Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
@@ -710,11 +710,13 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
         remove it; an exception that it raises is ignored; it is not called when the controller was deleted
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetDispatchResultHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the dispatch result hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the dispatch result hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the dispatch result hook of HTTP servers from a context with "
@@ -734,12 +736,14 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
         remove it; an exception that it raises is ignored; it is not called when the controller was deleted
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetRunningDispatchEndHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the dispatch end hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the dispatch end hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the dispatch end hook of HTTP servers from a context with "
@@ -785,8 +789,8 @@ public class HttpAsyncSocketIoController {
         hash that the listener is registered with, or @ref nothing to remove it; an exception that it raises is
         ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
-        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
         Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
@@ -816,8 +820,8 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller, where it is called (\c "stream-start" or \c "header-read")
         and the unique hash of the connection, or @ref nothing to remove it; an exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
-        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
         Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
@@ -844,8 +848,8 @@ public class HttpAsyncSocketIoController {
         registration that the stop is for (\c 0 for any), or @ref nothing to remove it; an exception that it raises is
         ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
-        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
         Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
@@ -886,11 +890,13 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller and the phase, or @ref nothing to remove it; an exception
         that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetStopPhaseHook(*code<nothing(HttpAsyncSocketIoController, string)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the stop phase hook of HTTP I/O controllers");
+        SandboxManager::checkProcessWideRegistrationOf("set the stop phase hook of HTTP I/O controllers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop phase hook of HTTP I/O controllers from a context with "
@@ -907,7 +913,9 @@ public class HttpAsyncSocketIoController {
 
         @param fail @ref True to make the starts fail, @ref False to start the thread again
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetFailPoolStopThread(bool fail) [dom=PROCESS_CONTROL] {
@@ -930,12 +938,14 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller and the unique hash of the connection, or @ref nothing to
         remove it; an exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetConnectionSubmitHook(*code<nothing(HttpAsyncSocketIoController, string)> hook)
             [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the connection submission hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the connection submission hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the connection submission hook of HTTP servers from a context "
@@ -954,11 +964,13 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the controller, or @ref nothing to remove it; an exception that it raises is
         ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetStopSubmitWaitHook(*code<nothing(HttpAsyncSocketIoController)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the stop submission wait hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the stop submission wait hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the stop submission wait hook of HTTP servers from a context with "
@@ -977,11 +989,13 @@ public class HttpAsyncSocketIoController {
         @param hook the hook, called with the unique hash of the connection and @ref True if the controller was
         deleted, or @ref nothing to remove it; an exception that it raises is ignored
 
-        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it, or the hook records sandbox
+        provenance, runs code of a sandboxed Program, or cannot be checked (governed trusted code creates hooks in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetSubmissionRefusedHook(*code<nothing(string, bool)> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the submission refusal hook of HTTP servers");
+        SandboxManager::checkProcessWideRegistrationOf("set the submission refusal hook of HTTP servers", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the submission refusal hook of HTTP servers from a context with "

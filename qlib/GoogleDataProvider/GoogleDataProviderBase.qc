@@ -108,8 +108,11 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     #! Update any connection used by the data provider
     /** @param conn the new AbstractConnection object
         @param connobj the new connection object itself (ex: RestClient for a "rest" connection)
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     updateConnectionObjects(object conn, object connobj) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
         if (!(connobj instanceof RestClientIo::RestClientIo)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a \"RestClientIo\" object; got "
                 "%y instead", self.className(), connobj.className());
@@ -119,7 +122,15 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     }
 
     #! Override REST client
+    /** The client makes the requests of every user of the provider, so code that is sandboxed, or that acts for
+        sandboxed code, sets it only for a provider that its sandbox created.
+
+        @param rest the new client
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+    */
     setRestClient(RestClientIo::RestClientIo rest) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the REST client of");
         self.rest = rest;
     }
 

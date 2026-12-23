@@ -29,7 +29,7 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.1";
+    version = "1.2";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -52,6 +52,15 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_2 HttpClientStreamingIo v1.2
+    - @ref HttpClientStreamingIo::SseObservable::setAsyncApiValidator() "SseObservable::setAsyncApiValidator()" and
+      @ref HttpClientStreamingIo::SseObservable::clearAsyncApiValidator() "SseObservable::clearAsyncApiValidator()"
+      now raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the observable (see
+      @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - clearing the AsyncAPI validator of an observable only releases the schema, which was destroyed also for its
+      other users
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">(issue 9686)</a>
 
     @subsection httpclientstreamingio_v1_1 HttpClientStreamingIo v1.1
     - the poll key and owner of the notifier of an event stream are the engine's identity of the observable

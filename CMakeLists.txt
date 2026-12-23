@@ -2066,6 +2066,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreCounter.cpp
     lib/QoreLazyShared.cpp
     lib/QoreFuture.cpp
+    lib/QorePollOperationValues.cpp
     lib/ReferenceArgumentHelper.cpp
     lib/ReferenceHelper.cpp
     lib/QoreTypeInfo.cpp
@@ -2441,6 +2442,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreCounter.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLazyShared.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreFuture.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QorePollOperationValues.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ReferenceArgumentHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/ReferenceHelper.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreTypeInfo.cpp\"

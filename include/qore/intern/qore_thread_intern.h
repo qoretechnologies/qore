@@ -287,10 +287,22 @@ public:
         return name;
     }
 
+    //! Records that the module's namespace has been merged into the Program's (qore#9292)
+    DLLLOCAL void setNamespaceMerged() {
+        ns_merged = true;
+    }
+
+    //! Returns true if the module's namespace has been merged into the Program's
+    DLLLOCAL bool isNamespaceMerged() const {
+        return ns_merged;
+    }
+
 protected:
     const char* name;
     qore_root_ns_private* rns;
     QoreStringNode* err = nullptr;
+    //! set by the namespace initialization of an AOT module
+    bool ns_merged = false;
     QoreModuleContext* parent;
     ExceptionSink& xsink;
 };
@@ -821,6 +833,12 @@ DLLLOCAL bool qore_scope_creator_is_restricted();
     not restricted
 */
 DLLLOCAL bool qore_sandbox_context_is_restricted(const QoreSandboxContext* ctx);
+
+//! Returns true if the provenance that an object records tells that code that a sandbox governs created it, false if it
+//! records only the restrictions of its creator (qore#6948, qore#8245)
+/** Code that only parse options restrict, with no sandbox, is treated as any code that no sandbox governs
+*/
+DLLLOCAL bool qore_provenance_is_sandbox_made(const QoreSandboxContext& ctx);
 
 //! Returns why the calling code may not run ThreadCapabilityScope::call(), or nullptr if it may (qore#6737)
 /** The call is bound to the frame of the code that makes it, so only that code is judged: it must be Qore code that
@@ -4263,6 +4281,20 @@ private:
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
 
+//! Refuses a change of a Program that no sandbox governs through the debugging API (ProgramControl, Breakpoint,
+//! DebugProgram) to code that a sandbox governs or that may not read external information (qore#6948)
+/** The objects of the debugging API are not the Program object that a process-wide registration may have accepted,
+    so the registered-object check of that object cannot run for them: the change is refused to such code whatever
+    the Program's registration.  Fails closed.
+
+    @param p the Program changed; nullptr for none (nothing is checked)
+    @param what the change, phrased for a Program (ex: \c "assign a breakpoint to")
+    @param xsink raises \c SANDBOX-ACCESS-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_program_control_check_change(const QoreProgram* p, const char* what, ExceptionSink* xsink);
+
 //! Returns a new context of the sandbox that governs the code of a Program, or nullptr if no manager governs it
 /** The context records the sandbox that governs the Program's code whoever calls it (its own manager combined with
     the sandbox of the code that created it, see qore_program_private::getSandboxManagerRef()), as the provenance of
@@ -4487,6 +4519,10 @@ DLLLOCAL int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, con
     Fails closed: true if the governing sandbox cannot be resolved for lack of memory.
 */
 DLLLOCAL bool qore_caller_is_sandboxed(qore_program_id_t* pgm_id = nullptr);
+//! Returns true if the calling code may change a process-wide registry: the decision of
+//! qore_check_process_wide_registration() without the exception (code that is sandboxed, acts for sandboxed code, or
+//! may not read external information, PO_NO_EXTERNAL_INFO, may not; qore#6948); fails closed
+DLLLOCAL bool qore_process_wide_registration_allowed();
 
 class QoreFunction;
 

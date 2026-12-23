@@ -38,6 +38,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/SendRateWindow.h"
 #include "qore/intern/SocketPollEventsOps.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <atomic>
 #include <limits>
@@ -188,7 +189,7 @@ DLLLOCAL QoreListNode* qore_dbg_http_send_bound_steps(int64 stall_ms, int64 min_
 }
 #endif
 
-class DelegatingPollOperationPriv : public SocketPollOperationBase {
+class DelegatingPollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     QoreObject* inner_obj;
     SocketPollOperationBase* inner_base;
@@ -269,6 +270,23 @@ public:
             counter_obj->deref(xsink);
             counter_obj = nullptr;
         }
+    }
+
+    //! gives the inner operation, the completion callback and the counter (qore#9732)
+    /** They are set by the constructor and released with the last reference (cleanup()), and the caller holds a
+        reference: no lock is needed
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override {
+        if (inner_obj) {
+            values.push(inner_obj->refSelf(), nullptr);
+        }
+        if (on_complete_code) {
+            values.push(on_complete_code->refRefSelf(), nullptr);
+        }
+        if (counter_obj) {
+            values.push(counter_obj->refSelf(), nullptr);
+        }
+        return 0;
     }
 
     //! DGC custom scanner for the four raw refs this priv holds
@@ -552,7 +570,8 @@ static void init_delegating_poll_operation(QoreObject* self, const QoreObject* o
 qclass DelegatingPollOperation [
     ns=Qore;
     arg=DelegatingPollOperationPriv* poll;
-    vparent=SocketPollOperationBase<auto>
+    vparent=SocketPollOperationBase<auto>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Creates a delegating poll operation wrapping an inner operation

@@ -42,6 +42,9 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/SocketPollEventsOps.h"
+#include "qore/intern/QorePollOperationValues.h"
+
+#include <typeinfo>
 
 /** @cond INTERNAL */
 
@@ -450,6 +453,41 @@ QoreHashNode* HttpWebSocketPollOperationPriv::continuePoll(ExceptionSink* xsink)
         }
     }
     return result.release();
+}
+
+int HttpWebSocketPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    {
+        QorePollOperationValueLock l(m);
+        if (!l) {
+            return -1;
+        }
+        // a frame handler of another type can hold values
+        if (io_frame_handler && typeid(*io_frame_handler) != typeid(WsEchoFrameHandler)) {
+            return -1;
+        }
+        // the walk reads the contents of a queue with its object
+        if ((recv_queue && !recv_queue_obj) || (send_queue && !send_queue_obj)) {
+            return -1;
+        }
+        if (recv_queue_obj) {
+            values.push(recv_queue_obj->refSelf(), nullptr);
+        }
+        if (send_queue_obj) {
+            values.push(send_queue_obj->refSelf(), nullptr);
+        }
+        if (frame_callback) {
+            values.push(frame_callback->refRefSelf(), nullptr);
+        }
+        // send_op and recv_op are created here for the socket of this operation, and hold only frame data
+    }
+    QorePollOperationValueLock l(error_lock);
+    if (!l) {
+        return -1;
+    }
+    if (error_info) {
+        values.push(error_info->refSelf(), nullptr);
+    }
+    return 0;
 }
 
 void HttpWebSocketPollOperationPriv::abort(ExceptionSink* xsink) {
@@ -1257,7 +1295,8 @@ qclass HttpWebSocketPollOperationBase [
     ns=Qore;
     dom=NETWORK;
     arg=HttpWebSocketPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<hash<auto>>
+    vparent=SocketPollOperationBase<hash<auto>>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Creates the WebSocket poll operation base

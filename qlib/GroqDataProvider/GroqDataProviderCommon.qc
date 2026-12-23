@@ -217,8 +217,7 @@ public class GroqDataProviderCommon inherits DataProvider::AbstractDataProvider 
     #! Downloads file contents without interpreting their MIME type or JSON content
     private binary downloadFile(string path) {
         RestClientIo::RestClientIo client = cast<RestClientIo::RestClientIo>(
-            rest.copyWithUrl(rest.getUrl().toString()));
-        client.setValidator(new GroqFileDownloadValidator());
+            rest.copyWithValidator(new GroqFileDownloadValidator()));
         return binary(client.restGet(apiPath(path)).body);
     }
 

@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../LiveProviderTest.qm
+%requires AsyncApi
+%requires HttpClientIo
+%requires RestClientIo
+%requires AssemblyAiRestClient
+%requires LlamaParseRestClient
+%requires AzureDocumentIntelligenceRestClient
+%requires UnstructuredRestClient
+%requires BflRestClient
+%requires GoogleDocumentAiRestClient
+%requires GoogleDocumentAiDataProvider
+%requires ServerSentEventClient
+%requires HttpClientStreamingIo
+%requires WebSocketClient
+
+%exec-class LentObjectCodeSettersOwnerTest
+
+#! Sandboxed code that was lent an object does not give it a sleeper, a clock or an AsyncAPI validator (qore#9686)
+/** The object calls them for each of its users, so only code whose sandbox created the object sets or clears them, or
+    code that no sandbox restricts.
+*/
+
+const BorrowerCode = "%modern
+%requires AsyncApi
+%requires AssemblyAiRestClient
+%requires LlamaParseRestClient
+%requires AzureDocumentIntelligenceRestClient
+%requires UnstructuredRestClient
+%requires BflRestClient
+%requires GoogleDocumentAiRestClient
+%requires GoogleDocumentAiDataProvider
+%requires ServerSentEventClient
+%requires HttpClientStreamingIo
+%requires WebSocketClient
+
+string sub setSleeper(object o) {
+    try {
+        o.setSleeper(nothing sub (timeout t) {});
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub setClock(object o) {
+    try {
+        o.setClock(date sub () { return 2000-01-01Z; });
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub setValidator(object o, AsyncApi::AsyncApi3Schema schema) {
+    try {
+        o.setAsyncApiValidator(schema, 'planted');
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub clearValidator(object o) {
+    try {
+        o.clearAsyncApiValidator();
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+object sub make(string cls, softlist<auto> args) {
+    return create_object_args(cls, args);
+}
+
+object sub makeWebSocketClient(hash<auto> opts) {
+    return new WebSocketClient::WebSocketClient(sub (*data msg) {}, opts);
+}
+";
+
+class LentObjectCodeSettersOwnerTest inherits QUnit::Test {
+    private {
+        const Refused = "SANDBOX-OBJECT-ACCESS-ERROR";
+        const Url = "http://127.0.0.1:1";
+    }
+
+    constructor() : QUnit::Test("LentObjectCodeSettersOwner", "1.0", \ARGV) {
+        addTestCase("sleepers and clocks", \sleeperTest());
+        addTestCase("AsyncAPI validators", \asyncApiTest());
+        set_return_value(main());
+    }
+
+    private Program tenant(string domain) {
+        Program p(PO_NEW_STYLE);
+        p.parse(BorrowerCode, "borrower");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain(domain);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    private AsyncApi3Schema schema() {
+        return new AsyncApi3Schema("", {
+            "asyncapi": "3.0.0",
+            "info": {"title": "t", "version": "1"},
+            "channels": {"events": {"address": "/", "messages": {"m": {"payload": {"type": "object"}}}}},
+        });
+    }
+
+    sleeperTest() {
+        Program a = tenant("tenant-a");
+        Program b = tenant("tenant-b");
+        GoogleDocumentAiRestClientIo google({"url": Url});
+        hash<string, list<auto>> objects = {
+            "AssemblyAiRestClientIo": ({"url": Url, "apikey": "k"},),
+            "LlamaParseRestClientIo": ({"url": Url, "apikey": "k"},),
+            "AzureDocumentIntelligenceRestClientIo": ({"url": Url, "apikey": "k"},),
+            "UnstructuredRestClientIo": ({"url": Url, "apikey": "k"},),
+            "BflRestClientIo": ({"url": Url, "apikey": "k"},),
+            "GoogleDocumentAiWaitOperationDataProvider": (google, "p"),
+        };
+        int clocks = 0;
+        foreach hash<auto> i in (objects.pairIterator()) {
+            object lent = create_object_args(i.key, i.value);
+            object own = a.callFunction("make", i.key, i.value);
+            assertEq(Refused, a.callFunction("setSleeper", lent), i.key);
+            assertEq("ok", a.callFunction("setSleeper", own), i.key + ": own object");
+            assertEq(Refused, b.callFunction("setSleeper", own), i.key + ": other tenant");
+            lent.setSleeper(nothing sub (timeout t) {});
+            if (lent.hasCallableMethod("setClock")) {
+                ++clocks;
+                assertEq(Refused, a.callFunction("setClock", lent), i.key);
+                assertEq("ok", a.callFunction("setClock", own), i.key + ": own object");
+                assertEq(Refused, b.callFunction("setClock", own), i.key + ": other tenant");
+                lent.setClock(date sub () { return now_us(); });
+            }
+        }
+        assertEq(3, clocks);
+    }
+
+    asyncApiTest() {
+        Program a = tenant("tenant-a");
+        Program b = tenant("tenant-b");
+        HttpClientConnectionManager mgr();
+        hash<string, list<auto>> objects = {
+            "ServerSentEventClient": ({"url": "sse://127.0.0.1:1"},),
+            "ServerSentEventClientIo": ({"url": "sse://127.0.0.1:1"},),
+            "SseObservable": (mgr, "http://127.0.0.1:1", "GET", "/"),
+            "WebSocketClient": (sub (*data msg) {}, {"url": "ws://127.0.0.1:1"}),
+        };
+        AsyncApi3Schema host_schema = schema();
+        AsyncApi3Schema planted = schema();
+        foreach hash<auto> i in (objects.pairIterator()) {
+            object lent = create_object_args(i.key, i.value);
+            # the host sets, clears and sets its validator; clearing it does not destroy the schema
+            lent.setAsyncApiValidator(host_schema, "events");
+            lent.clearAsyncApiValidator();
+            assertNothing(lent.getAsyncApiValidator(), i.key);
+            lent.setAsyncApiValidator(host_schema, "events");
+            assertEq(Refused, a.callFunction("setValidator", lent, planted), i.key);
+            assertEq(Refused, a.callFunction("clearValidator", lent), i.key);
+            assertTrue(lent.getAsyncApiValidator() === host_schema, i.key);
+            assertEq("events", lent.getAsyncApiChannel(), i.key);
+            # a sandbox changes that of its own objects only
+            object own = i.key == "WebSocketClient" ? a.callFunction("makeWebSocketClient", i.value[1])
+                : a.callFunction("make", i.key, i.value);
+            assertEq("ok", a.callFunction("setValidator", own, planted), i.key);
+            assertEq(Refused, b.callFunction("setValidator", own, host_schema), i.key);
+            assertEq(Refused, b.callFunction("clearValidator", own), i.key);
+            assertTrue(own.getAsyncApiValidator() === planted, i.key);
+            assertEq("ok", a.callFunction("clearValidator", own), i.key);
+            assertNothing(own.getAsyncApiValidator(), i.key);
+            assertEq("ok", a.callFunction("setValidator", own, planted), i.key + ": the schema is not destroyed");
+        }
+    }
+}

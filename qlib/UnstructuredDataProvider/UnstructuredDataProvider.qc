@@ -441,7 +441,15 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
     }
 
     #! Sets the Platform API client
+    /** The client makes the requests of every user of the provider, so code that is sandboxed, or that acts for
+        sandboxed code, sets it only for a provider that its sandbox created.
+
+        @param platform_rest the new client
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
+    */
     setPlatformClient(UnstructuredRestClient::UnstructuredPlatformRestClientIo platform_rest) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the Platform API client of");
         self.platform_rest = platform_rest;
     }
 }

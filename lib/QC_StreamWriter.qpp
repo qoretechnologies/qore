@@ -52,7 +52,7 @@ sw.writei4(0xf4f4);
 
     @see @ref OutputStream
  */
-qclass StreamWriter [arg=StreamWriter* sw; ns=Qore; internal_members=OutputStream os];
+qclass StreamWriter [arg=StreamWriter* sw; ns=Qore; internal_members=OutputStream os; flags=noQoreValues];
 
 //! Creates the StreamWriter for writing data to the given @ref OutputStream.
 /** @param output_stream the @ref OutputStream for writing data

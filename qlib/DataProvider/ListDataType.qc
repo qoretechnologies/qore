@@ -205,9 +205,7 @@ public class ListDataType inherits QoreDataType {
             || (self.element_type && name == getListTypeName(self.element_type));
         bool generated_display_name = (display_name == AbstractDataField::getDisplayName(name));
         # a type that a frozen type holds is shared as well (qore#7728)
-        if (frozen) {
-            freezeHeld(element_type);
-        }
+        freezeHeld(element_type);
         self.element_type = element_type;
         if (element_type.getTags().dynamic) {
             setDynamicTag();

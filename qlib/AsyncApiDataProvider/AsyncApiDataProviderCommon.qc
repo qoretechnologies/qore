@@ -64,9 +64,15 @@ public class AsyncApiDataProviderCommon inherits DataProvider::AbstractDataProvi
     }
 
     #! Sets the transport
-    /** @param transport the transport to use for message operations
+    /** The transport carries the messages of every user of the provider, so code that is sandboxed, or that acts for
+        sandboxed code, sets it only for a provider that its sandbox created.
+
+        @param transport the transport to use for message operations
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     setTransport(AbstractAsyncApiTransport transport) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the transport of");
         self.transport = transport;
     }
 }

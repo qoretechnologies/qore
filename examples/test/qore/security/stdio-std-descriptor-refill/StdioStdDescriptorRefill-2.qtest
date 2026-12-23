@@ -1,0 +1,28 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - standard descriptors closed by native code and reopened on the null device when a sandbox manager is given to a Program, descriptor numbering of sockets, pipes and files, the close-on-exec flag of the reopened descriptors, and concurrent changes of the descriptor table
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode, started with standard descriptors closed
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestSocketDir.qm
+%requires ../../../TestInterpreter.qm
+# the children close standard descriptors with the "cppapiuser" test module, which is built into the build tree and is
+# not installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+
+%include StdioStdDescriptorRefill.qc
+
+%exec-class StdioStdDescriptorRefillPart2
+
+#! runs part 2 of 3 of the cases of StdioStdDescriptorRefillBase: descriptors of other threads, and the C++ API
+class StdioStdDescriptorRefillPart2 inherits StdioStdDescriptorRefillBase {
+    constructor() : StdioStdDescriptorRefillBase("StdioStdDescriptorRefillPart2", 2) {
+    }
+}

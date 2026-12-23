@@ -13296,6 +13296,11 @@ QoreValue UserVariantBase::evalIntern(const char* name, ReferenceHolder<QoreList
     }
 
     //QORE_TRACE("UserVariantBase::evalIntern()");
+#ifdef DEBUG
+    // no Qore code runs with the lock of the changes through weak references held: the code can wait for a thread that
+    // waits for it (see LValueHelper::lockWeakWrite(), qore#9641)
+    assert(!qore_thread_holds_weak_write());
+#endif
     // a module's variant that declares a functional domain is refused to restricted code also when other code of the
     // module calls it for that code (qore#6337); the fast-call paths that do not come here do not take such variants
     // (isStaticallyFastCallEligible())

@@ -351,7 +351,8 @@ hash<auto> ProtobufSchema::defaultMessage(string type) {
 
     @return the protobuf-encoded binary data
 
-    @throw PROTOBUF-TYPE-ERROR if the message type is not found, or if \a type contains a NUL character
+    @throw PROTOBUF-TYPE-ERROR if the message type is not found, if \a type contains a NUL character, or if a field
+    value, repeated element, map key, or map value cannot be converted to the field's protobuf type without loss
     @throw PROTOBUF-FIELD-ERROR if a hash key doesn't match a field
     @throw PROTOBUF-ENCODE-ERROR if serialization fails
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see
@@ -407,7 +408,8 @@ hash<auto> ProtobufSchema::decode(string type, binary data) {
 
     @return the JSON string representation
 
-    @throw PROTOBUF-TYPE-ERROR if the message type is not found, or if \a type contains a NUL character
+    @throw PROTOBUF-TYPE-ERROR if the message type is not found, if \a type contains a NUL character, or if a field
+    value, repeated element, map key, or map value cannot be converted to the field's protobuf type without loss
     @throw PROTOBUF-JSON-ERROR if JSON conversion fails, or an extension field is set and the module was built with a
     protobuf version before v22 (see @ref protobufextensions)
     @throw PROTOBUF-DEPTH-ERROR if the message has message fields nested more than 100 levels deep (see

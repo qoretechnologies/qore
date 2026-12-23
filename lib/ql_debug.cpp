@@ -159,6 +159,8 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QorePasswordHash.h"
 #include "qore/intern/QorePendingClassIntern.h"
+#include "qore/intern/QoreDebugLiveCount.h"
+#include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QC_HostAttestation.h"
 
 #include <llvm/MC/TargetRegistry.h>
@@ -58026,8 +58028,11 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     makes one; qore#9509); \c "reset-conn-mgr-before-detach": HTTPClient::resetConnMgr() is about to call
     detachConnMgr() (with the client's lock held and before taking conn_mgr_lock; qore#9663); \c "poll-checked": a
     poll operation of an HTTPClient found its client connected and is about to run the code of its phase, and
-    \c "poll-redirect": it is about to follow a redirect, with a reference to its client (both with the operation's lock
-    held, so its other methods wait; qore#9663); \c "stream-end-close": an
+    \c "poll-redirect": it is about to follow a redirect, with a reference to its client; \c "poll-handed-over": it
+    has its connection handed over and is about to read its state; \c "poll-submit": it found its connection ready and
+    is about to submit the request (all with the operation's lock held, so its other methods wait; qore#9663);
+    \c "conn-mgr-retire": a request of an HTTPClient took the client's connection managers to retire them and has not
+    retired them yet (with no lock held; qore#9663); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
@@ -58258,6 +58263,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::PollChecked);
     } else if (!strcmp(name->c_str(), "poll-redirect")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::PollRedirect);
+    } else if (!strcmp(name->c_str(), "poll-handed-over")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PollHandedOver);
+    } else if (!strcmp(name->c_str(), "poll-submit")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::PollSubmit);
+    } else if (!strcmp(name->c_str(), "conn-mgr-retire")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgrRetire);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -61611,6 +61622,71 @@ static QoreValue f_dbg_registration_check_hook(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Sets the code that the next store of a Promise of the calling thread runs once, after the value is checked and
+//! before the state is set (tests, qore#6948)
+static QoreValue f_dbg_promise_store_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_promise_store_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
+//! Sets the code that the next change of the mutation observer or of the declarations of a datasource or pool of the
+//! calling thread runs once, after it was checked against the registered objects that read its mutation context and
+//! before it is made (tests, qore#6948)
+static QoreValue f_dbg_mutation_guard_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_mutation_guard_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
+//! Returns the number of objects recorded in the own mutation context of a Datasource or DatasourcePool as ones whose
+//! registration walk read it, 0 if it has none (tests of the removal of deleted objects, qore#6948)
+static QoreValue f_dbg_mutation_guard_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* o = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    ReferenceHolder<ManagedDatasource> mds(o->tryGetReferencedPrivateData<ManagedDatasource>(CID_DATASOURCE, xsink),
+        xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (mds) {
+        const SqlMutationContext* ctx = qore_datasource_ops(mds).getMutationContext();
+        return ctx ? (int64)ctx->getGuardCount() : 0;
+    }
+    ReferenceHolder<DatasourcePool> dsp(o->tryGetReferencedPrivateData<DatasourcePool>(CID_DATASOURCEPOOL, xsink),
+        xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (dsp) {
+        const SqlMutationContext* ctx = dsp->getMutationContextForCheck();
+        return ctx ? (int64)ctx->getGuardCount() : 0;
+    }
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_mutation_guard_count() requires a Datasource or "
+        "DatasourcePool argument; got an object of class '%s'", o->getClassName());
+    return QoreValue();
+}
+
+//! Sets the code that the next builtin method of the calling thread that stores values in an object runs once, after
+//! it checked them and before it stores them (tests, qore#6948)
+static QoreValue f_dbg_registered_store_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* hook = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    qore_dbg_set_registered_store_hook(hook ? hook->refRefSelf() : nullptr);
+    return QoreValue();
+}
+
+//! Returns the number of marking walks that wait for the store of a builtin method now (tests, qore#6948)
+static QoreValue f_dbg_registered_store_pin_waiters(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_registered_store_pin_waiters();
+}
+
+//! Returns the index of the entry of the pin table of an object (tests, qore#9569)
+static QoreValue f_dbg_registered_store_stripe(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    return qore_dbg_registered_store_stripe(obj);
+}
+
 //! Sets the code that the governed registration checks of the calling thread run after each walk after the first,
 //! until it is cleared (tests, qore#7882)
 static QoreValue f_dbg_registration_second_walk_hook(const QoreListNode* params, RuntimeConfig& rc,
@@ -61646,6 +61722,15 @@ static QoreValue f_dbg_file_with_io_lock(const QoreListNode* params, RuntimeConf
     return QoreValue();
 }
 
+//! Runs the code with the member lock of the object held for writing, as a member write of another thread holds it;
+//! for tests only: a publication walk in another thread then finds the object's members locked (qore#6947)
+static QoreValue f_dbg_object_with_write_lock(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    const ResolvedCallReferenceNode* code = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    qore_dbg_object_with_write_lock(obj, code, xsink);
+    return QoreValue();
+}
+
 //! Makes the next marking walk that runs with a lock held take the lock of the first object that it reads as held
 //! by another thread, once (qore#7882)
 static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, RuntimeConfig& rc,
@@ -61655,9 +61740,12 @@ static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, Runtim
 }
 
 //! Makes the n-th try-lock of the next publication of the thread (SandboxManager::freezePublishedObjects() or the
-//! process-shared commit of a lazy value) report the lock as held by another thread; 0 for none (qore#6945)
+//! process-shared commit of a lazy value) report the lock as held by another thread; 0 for none (qore#6945); with
+//! skip, of the publication that follows the next skip top-level publication calls of the thread (publications or
+//! checks of one), which run without it (qore#8245)
 static QoreValue f_dbg_publication_busy_next(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    qore_dbg_publication_busy_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    qore_dbg_publication_busy_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()),
+        static_cast<int>(get_param_value(params, 1).getAsBigInt()));
     return QoreValue();
 }
 
@@ -61668,6 +61756,26 @@ static QoreValue f_dbg_publication_resolve_fail_next(const QoreListNode* params,
         ExceptionSink* xsink) {
     qore_dbg_publication_resolve_fail_next(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
     return QoreValue();
+}
+
+//! Overrides the graph-node limit of publication and detached-value walks; 0 restores the default (1,000,000)
+//! (qore#6947)
+static QoreValue f_dbg_publication_node_limit(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_publication_node_limit(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
+//! Overrides the value bound of the registration and publication walks; 0 restores the default (qore#6947)
+static QoreValue f_dbg_registration_step_limit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_registration_step_limit(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
+//! Returns the number of publication check walks performed in the process, optionally resetting the counter to 0
+//! (qore#6947)
+static QoreValue f_dbg_publication_walk_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_publication_walk_count(get_param_value(params, 0).getAsBool());
 }
 
 //! Runs the code with the write lock of the member storage of the object held, the lock that the walk of a publication
@@ -62991,7 +63099,429 @@ static QoreValue f_dbg_cond_wait_before_block_charge(const QoreListNode* params,
     return result;
 }
 
+std::atomic<int64_t> qore_debug_live_counts[QDLT_COUNT];
+
+namespace {
+//! the declarations of a namespace tree, or the references to them, one string for each, to compare
+typedef std::set<std::string> dbg_ns_state_t;
+
+//! adds the declarations of a namespace and of its subnamespaces to \a state
+/** @param state the set
+    @param ns the namespace
+    @param refs true to add the reference counts of the declarations, which a merge from the namespace changes
+*/
+void dbg_add_namespace_state(dbg_ns_state_t& state, qore_ns_private& ns, bool refs) {
+    auto add = [&state, &ns](const char* type, const char* name, const void* ptr, const std::string& extra = "") {
+        QoreString str;
+        str.sprintf("%s: %s '%s' (%p) %s", ns.path.c_str(), type, name, ptr, extra.c_str());
+        state.insert(str.c_str());
+    };
+    auto count = [refs](int n) {
+        return refs ? "refs " + std::to_string(n) : std::string();
+    };
+
+    // the lists that keep an order are compared with it
+    unsigned pos = 0;
+    auto place = [&pos]() {
+        return " at " + std::to_string(pos++);
+    };
+    add("namespace", ns.name.c_str(), &ns, "depth " + std::to_string(ns.depth));
+    for (const std::string& m : ns.getModuleNames()) {
+        add("module", m.c_str(), nullptr, place());
+    }
+    pos = 0;
+    ConstantListIterator cli(ns.constant);
+    while (cli.next()) {
+        QoreValue v = cli.getValue();
+        std::string value_refs = refs && v.hasNode()
+            ? " value refs " + std::to_string(v.getInternalNode()->reference_count()) : std::string();
+        add("constant", cli.getName().c_str(), cli.getEntry(), count(cli.getEntry()->reference_count()) + value_refs
+            + place());
+    }
+    ClassListIterator qcli(ns.classList);
+    while (qcli.next()) {
+        add("class", qcli.getName(), qcli.get(),
+            refs ? qore_dbg_class_ref_state(*qore_class_private::get(*qcli.get())) : std::string());
+    }
+    pos = 0;
+    HashDeclListIterator hdi(ns.hashDeclList);
+    while (hdi.next()) {
+        const typed_hash_decl_private* hd = typed_hash_decl_private::get(*hdi.get());
+        QoreString parent;
+        parent.sprintf(" parent %p", hd->getParentHashDecl());
+        add("hashdecl", hdi.getName(), hdi.get(), count(hd->getTypeOwnerReferenceCount()) + parent.c_str() + place());
+    }
+    ConstEnumListIterator eli(ns.enumList);
+    while (eli.next()) {
+        const QoreEnumDecl* ed = ns.enumList.find(eli.getName());
+        add("enum", eli.getName(), ed, count(qore_enum_decl_private::get(*ed)->referenceCount()));
+    }
+    for (auto& i : ns.func_list) {
+        const QoreFunction* f = i.second->getFunction();
+        std::string variants;
+        QoreFunctionIterator fi(*f);
+        while (fi.next()) {
+            QoreString v;
+            v.sprintf("%p ", fi.getVariant());
+            variants += v.c_str() + count(fi.getVariant()->debugReferenceCount());
+        }
+        add("function", i.first, i.second, variants);
+    }
+    pos = 0;
+    for (auto& i : ns.var_list.vmap) {
+        add("variable", i.first, i.second, count(i.second->referenceCount()) + place());
+    }
+    for (auto& i : ns.typedefMap) {
+        add("typedef", i.first.c_str(), i.second);
+    }
+    for (auto& i : ns.nsl.nsmap) {
+        add("subnamespace", i.first.c_str(), i.second);
+        dbg_add_namespace_state(state, *qore_ns_private::get(*i.second), refs);
+    }
+}
+
+//! compares the entries of an index of a root namespace with what the namespaces have
+/** @param map the index
+    @param type the type of the entries
+    @param expected the lowest depth of a declaration with each name
+    @param has returns true if the namespace of an entry has the object of the entry with the name
+    @param errors the descriptions of the differences are added here
+*/
+template <typename M, typename H>
+void dbg_check_index(const M& map, const char* type, const std::map<std::string, unsigned>& expected, H has,
+        std::vector<std::string>& errors) {
+    for (const auto& i : expected) {
+        auto mi = map.find(i.first.c_str());
+        if (mi == map.end()) {
+            errors.push_back(std::string(type) + " '" + i.first + "' is not indexed");
+        } else if (mi->second.depth() != i.second) {
+            errors.push_back(std::string(type) + " '" + i.first + "' is indexed at depth "
+                + std::to_string(mi->second.depth()) + " and is declared at depth " + std::to_string(i.second));
+        }
+    }
+    for (const auto& i : map) {
+        if (!has(std::string(i.first), i.second)) {
+            errors.push_back(std::string(type) + " '" + std::string(i.first) + "' is indexed and does not exist");
+        }
+    }
+}
+}
+
+void qore_root_ns_private::debugGetState(std::set<std::string>& state) {
+    dbg_add_namespace_state(state, *this, true);
+    auto add = [&state](const char* type, const std::string& name, const void* ns, const void* obj) {
+        QoreString str;
+        str.sprintf("index: %s '%s' (%p) in %p", type, name.c_str(), obj, ns);
+        state.insert(str.c_str());
+    };
+    auto add_map = [&add](const char* type, const auto& map) {
+        for (const auto& i : map) {
+            add(type, i.first, i.second.ns, i.second.obj);
+        }
+    };
+    for (const auto& i : fmap) {
+        add("function", i.first, i.second.getNamespace(), i.second.obj);
+    }
+    add_map("constant", cnmap);
+    add_map("class", clmap);
+    add_map("hashdecl", thdmap);
+    add_map("enum", edmap);
+    add_map("typedef", tdmap);
+    add_map("variable", varmap);
+    ConstAllNamespacesIterator ni(nsmap);
+    while (ni.next()) {
+        add("namespace", ni.get()->getName(), ni.get(), nullptr);
+    }
+    NamespaceDepthListIterator di(nshlist);
+    while (di.next()) {
+        add("namespace by depth", di.get()->name, di.get(), nullptr);
+    }
+}
+
+std::vector<std::string> qore_root_ns_private::debugCheckIndexes() {
+    std::vector<std::string> errors;
+    std::map<std::string, unsigned> functions, constants, classes, hashdecls, enums, typedefs, vars;
+    std::set<const qore_ns_private*> namespaces;
+    auto add = [](std::map<std::string, unsigned>& m, const std::string& name, const qore_ns_private& ns) {
+        auto rv = m.emplace(name, ns.depth);
+        if (!rv.second && rv.first->second > ns.depth) {
+            rv.first->second = ns.depth;
+        }
+    };
+    std::function<void(qore_ns_private&)> scan = [&](qore_ns_private& ns) {
+        namespaces.insert(&ns);
+        for (const auto& i : ns.func_list) {
+            add(functions, i.first, ns);
+        }
+        ConstantListIterator cli(ns.constant);
+        while (cli.next()) {
+            add(constants, cli.getName(), ns);
+        }
+        ClassListIterator qcli(ns.classList);
+        while (qcli.next()) {
+            add(classes, qcli.getName(), ns);
+        }
+        HashDeclListIterator hdi(ns.hashDeclList);
+        while (hdi.next()) {
+            add(hashdecls, hdi.getName(), ns);
+        }
+        ConstEnumListIterator eli(ns.enumList);
+        while (eli.next()) {
+            add(enums, eli.getName(), ns);
+        }
+        for (const auto& i : ns.typedefMap) {
+            add(typedefs, i.first, ns);
+        }
+        for (const auto& i : ns.var_list.vmap) {
+            add(vars, i.first, ns);
+        }
+        for (const auto& i : ns.nsl.nsmap) {
+            qore_ns_private& sub = *qore_ns_private::get(*i.second);
+            if (sub.parent != &ns || sub.depth != ns.depth + 1 || sub.name != i.first
+                    || sub.path != (ns.parent ? ns.path + "::" + sub.name : "::" + sub.name)) {
+                errors.push_back("subnamespace '" + sub.path + "' has a wrong place in '" + ns.path + "'");
+            }
+            scan(sub);
+        }
+    };
+    scan(*this);
+
+    // an index entry can only be read once its namespace is known to exist
+    auto known = [&namespaces](const qore_ns_private* ns) {
+        return namespaces.find(ns) != namespaces.end();
+    };
+    dbg_check_index(fmap, "function", functions, [&](const std::string& n, const FunctionEntryInfo& i) {
+        return known(i.getNamespace()) && i.getNamespace()->func_list.findNode(n.c_str()) == i.obj;
+    }, errors);
+    dbg_check_index(cnmap, "constant", constants, [&](const std::string& n, const NSOInfo<ConstantEntry>& i) {
+        return known(i.ns) && i.ns->constant.findEntry(n.c_str()) == i.obj;
+    }, errors);
+    dbg_check_index(clmap, "class", classes, [&](const std::string& n, const NSOInfo<QoreClass>& i) {
+        return known(i.ns) && i.ns->classList.find(n.c_str()) == i.obj;
+    }, errors);
+    dbg_check_index(thdmap, "hashdecl", hashdecls, [&](const std::string& n, const NSOInfo<TypedHashDecl>& i) {
+        return known(i.ns) && i.ns->hashDeclList.find(n.c_str()) == i.obj;
+    }, errors);
+    dbg_check_index(edmap, "enum", enums, [&](const std::string& n, const NSOInfo<QoreEnumDecl>& i) {
+        return known(i.ns) && i.ns->enumList.find(n.c_str()) == i.obj;
+    }, errors);
+    dbg_check_index(tdmap, "typedef", typedefs, [&](const std::string& n, const NSOInfo<TypedefEntry>& i) {
+        auto ti = known(i.ns) ? i.ns->typedefMap.find(n) : typedef_map_t::iterator();
+        return known(i.ns) && ti != i.ns->typedefMap.end() && ti->second == i.obj;
+    }, errors);
+    dbg_check_index(varmap, "variable", vars, [&](const std::string& n, const NSOInfo<Var>& i) {
+        return known(i.ns) && i.ns->var_list.parseFindVar(n.c_str()) == i.obj;
+    }, errors);
+
+    auto check_namespaces = [&errors, &namespaces](const char* index, const std::set<const qore_ns_private*>& found) {
+        if (found != namespaces) {
+            errors.push_back(std::string("the ") + index + " of the namespaces has " + std::to_string(found.size())
+                + " entries for " + std::to_string(namespaces.size()) + " namespaces, or other ones");
+        }
+    };
+    std::set<const qore_ns_private*> found;
+    ConstAllNamespacesIterator ni(nsmap);
+    while (ni.next()) {
+        found.insert(qore_ns_private::get(*ni.get()));
+    }
+    check_namespaces("map", found);
+    for (const qore_ns_private* ns : namespaces) {
+        NamespaceMapIterator nmi(nsmap, ns->name.c_str());
+        bool ok = false;
+        while (nmi.next()) {
+            ok = ok || nmi.get() == ns;
+        }
+        if (!ok) {
+            errors.push_back("namespace '" + ns->path + "' is not indexed by its name");
+        }
+    }
+    found.clear();
+    NamespaceDepthListIterator di(nshlist);
+    unsigned depth = 0;
+    while (di.next()) {
+        found.insert(di.get());
+        if (known(di.get())) {
+            if (di.get()->depth < depth) {
+                errors.push_back("namespace '" + di.get()->path + "' is out of order in the list by depth");
+            }
+            depth = di.get()->depth;
+        }
+    }
+    check_namespaces("list by depth", found);
+    return errors;
+}
+
+namespace {
+//! a merge that a fault is injected in
+struct DbgModuleMerge {
+    RootQoreNamespace* target;
+    const RootQoreNamespace* source;
+};
+
+//! returns the Program object given as a parameter of a debug function, referenced, or nullptr with an exception
+QoreProgram* dbg_get_program_param(const QoreListNode* params, unsigned pos, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, pos).get<const QoreObject>();
+    return static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink));
+}
+
+//! the state of the two namespace trees of a merge
+struct DbgMergeState {
+    dbg_ns_state_t target, source;
+    int64 live[QDLT_COUNT];
+
+    DbgMergeState(RootQoreNamespace& t, RootQoreNamespace& s) {
+        qore_root_ns_private::get(t)->debugGetState(target);
+        qore_root_ns_private::get(s)->debugGetState(source);
+        for (unsigned i = 0; i < QDLT_COUNT; ++i) {
+            live[i] = qore_debug_live_counts[i].load(std::memory_order_relaxed);
+        }
+    }
+
+    //! adds the differences between the two sets to a list, at most 5
+    static void compare(const char* what, const dbg_ns_state_t& a, const dbg_ns_state_t& b, QoreListNode* l) {
+        std::vector<std::string> diff;
+        std::set_symmetric_difference(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(diff));
+        for (size_t i = 0; i < diff.size() && i < 5; ++i) {
+            l->push(new QoreStringNodeMaker("%s: %s", what, diff[i].c_str()), nullptr);
+        }
+    }
+
+    //! returns the differences between the states
+    QoreListNode* diff(const DbgMergeState& old) const {
+        static const char* names[QDLT_COUNT] = {"namespaces", "constants", "hashdecls", "hashdecl members", "enums",
+            "function entries", "functions", "variables", "typedefs", "classes"};
+        ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
+        compare("target", old.target, target, *l);
+        compare("source", old.source, source, *l);
+        for (unsigned i = 0; i < QDLT_COUNT; ++i) {
+            if (live[i] != old.live[i]) {
+                l->push(new QoreStringNodeMaker("live %s: " QLLD " -> " QLLD, names[i], old.live[i], live[i]),
+                    nullptr);
+            }
+        }
+        return l.release();
+    }
+};
+
+//! returns the result of a debug function that injects a fault in a merge
+QoreHashNode* dbg_merge_fault_result(bool fault, int points, const DbgMergeState& before, QoreProgram& tpgm,
+        QoreProgram& spgm, ExceptionSink* xsink) {
+    DbgMergeState after(*tpgm.getRootNS(), *spgm.getRootNS());
+    ReferenceHolder<QoreListNode> errors(new QoreListNode(stringTypeInfo), xsink);
+    for (const std::string& e : qore_root_ns_private::get(*tpgm.getRootNS())->debugCheckIndexes()) {
+        errors->push(new QoreStringNode(e), xsink);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("fault", fault, xsink);
+    rv->setKeyValue("points", points, xsink);
+    rv->setKeyValue("changes", after.diff(before), xsink);
+    rv->setKeyValue("index_errors", errors.release(), xsink);
+    return rv.release();
+}
+}
+
+//! Merges the exported declarations of a Program into another one, as when a module is imported, with the fault point
+//! \a step of the copy and merge chains armed (qore#9292); DEBUG builds only
+/** The merge is qore_root_ns_private::copyMergeCommittedNamespace(), with the locks of the import of a module.  The
+    fault points are numbered from 1 in the order in which the merge reaches them, and the fault point \a step throws
+    std::bad_alloc, which is caught here; no fault point is armed if it is 0.
+
+    Returns a hash with the keys: \c fault (true if the merge failed at the fault point), \c points (the number of fault
+    points that it reached), \c changes (a list of strings describing what is different after the call: the declarations
+    of the two Programs, their reference counts, the indexes of the root namespaces and the numbers of live objects of
+    each type of declaration in the process; empty if nothing is), \c index_errors (a list of the differences between
+    the indexes of the root namespace of the target and its namespaces)
+*/
+static QoreValue f_dbg_namespace_merge_fault(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> source(dbg_get_program_param(params, 0, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreProgram> target(dbg_get_program_param(params, 1, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(params, 2));
+    if (*source == *target) {
+        xsink->raiseException("NAMESPACE-MERGE-FAULT-ERROR", "a Program cannot be merged into itself");
+        return QoreValue();
+    }
+    ProgramRuntimeParseContextHelper pch(xsink, *target);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    DbgMergeState before(*target->getRootNS(), *source->getRootNS());
+    bool fault = false;
+    int points;
+    {
+        QoreModuleContextHelper qmc("dbg_namespace_merge_fault", *target, *xsink);
+        RuntimeNamespaceMergeLocker rnml(*target->getRootNS(), *source->getRootNS());
+        qore_root_ns_private::scanMergeCommittedNamespace(*target->getRootNS(), *source->getRootNS(), qmc);
+        if (qmc.hasError()) {
+            qmc.rollback();
+            return QoreValue();
+        }
+        DbgModuleMerge m{target->getRootNS(), source->getRootNS()};
+        points = qore_class_copy_fault_run(step, [](void* arg) {
+            DbgModuleMerge& m = *static_cast<DbgModuleMerge*>(arg);
+            qore_root_ns_private::copyMergeCommittedNamespace(*m.target, *m.source);
+        }, &m, fault);
+    }
+    return dbg_merge_fault_result(fault, points, before, **target, **source, xsink);
+}
+
+namespace {
+//! a load of a module that a fault is injected in
+struct DbgModuleLoad {
+    QoreProgram* target;
+    const char* name;
+    ExceptionSink* xsink;
+};
+}
+
+//! Loads a module that the process has loaded into a Program with the fault point \a step of the copy and merge chains
+//! armed (qore#9292); DEBUG builds only
+/** As dbg_namespace_merge_fault() with the whole import of the module \a name (QoreModuleManager::runTimeLoadModule());
+    the hash returned has the additional key \c feature: true if the Program has the module as a feature afterwards
+*/
+static QoreValue f_dbg_load_module_fault(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    ReferenceHolder<QoreProgram> target(dbg_get_program_param(params, 0, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreStringValueHelper name(get_param_value(params, 1));
+    int step = static_cast<int>(HARD_QORE_VALUE_INT(params, 2));
+    QoreAbstractModule* mod = QMM.findModule(name->c_str());
+    QoreProgram* source = mod ? mod->getModuleProgram() : nullptr;
+    if (!source) {
+        xsink->raiseException("LOAD-MODULE-FAULT-ERROR", "the process has not loaded a user module '%s'",
+            name->c_str());
+        return QoreValue();
+    }
+
+    DbgMergeState before(*target->getRootNS(), *source->getRootNS());
+    bool fault = false;
+    DbgModuleLoad m{*target, name->c_str(), xsink};
+    int points = qore_class_copy_fault_run(step, [](void* arg) {
+        DbgModuleLoad& m = *static_cast<DbgModuleLoad*>(arg);
+        QMM.runTimeLoadModule(*m.xsink, *m.xsink, m.name, m.target);
+    }, &m, fault);
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(dbg_merge_fault_result(fault, points, before, **target, *source, xsink), xsink);
+    rv->setKeyValue("feature", qore_program_private::get(**target)->hasFeature(name->c_str()), xsink);
+    return rv.release();
+}
+
 void init_debug_functions(QoreNamespace& qns) {
+    qns.addBuiltinVariant("dbg_namespace_merge_fault", f_dbg_namespace_merge_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "source", QC_PROGRAM->getTypeInfo(),
+        QORE_PARAM_NO_ARG, "target", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");
+    qns.addBuiltinVariant("dbg_load_module_fault", f_dbg_load_module_fault, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_MODULES, hashTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "target",
+        stringTypeInfo, QORE_PARAM_NO_ARG, "name", bigIntTypeInfo, QORE_PARAM_NO_ARG, "step");
     qns.addBuiltinVariant("dbg_cond_wait_before_block_charge", f_dbg_cond_wait_before_block_charge, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "bytes", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "timeout_ms");
@@ -63513,6 +64043,18 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_registration_check_hook", f_dbg_registration_check_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_promise_store_hook", f_dbg_promise_store_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_mutation_guard_hook", f_dbg_mutation_guard_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_mutation_guard_count", f_dbg_mutation_guard_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "ds");
+    qns.addBuiltinVariant("dbg_registered_store_hook", f_dbg_registered_store_hook, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
+    qns.addBuiltinVariant("dbg_registered_store_pin_waiters", f_dbg_registered_store_pin_waiters, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_registered_store_stripe", f_dbg_registered_store_stripe, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
     qns.addBuiltinVariant("dbg_registration_second_walk_hook", f_dbg_registration_second_walk_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registration_contents_hook", f_dbg_registration_contents_hook, QCF_NO_FLAGS,
@@ -63522,6 +64064,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_file_with_io_lock", f_dbg_file_with_io_lock, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "file", codeTypeInfo,
         QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_object_with_write_lock", f_dbg_object_with_write_lock, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", codeTypeInfo,
+        QORE_PARAM_NO_ARG, "code");
     qns.addBuiltinVariant("dbg_registration_closure_busy", f_dbg_registration_closure_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "index", codeOrNothingTypeInfo,
         QORE_PARAM_NO_ARG, "code");
@@ -63530,9 +64075,16 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_registration_walk_busy", f_dbg_registration_walk_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_publication_busy_next", f_dbg_publication_busy_next, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo,
+        QoreValue((int64)0), "skip");
     qns.addBuiltinVariant("dbg_publication_resolve_fail_next", f_dbg_publication_resolve_fail_next, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "what");
+    qns.addBuiltinVariant("dbg_publication_node_limit", f_dbg_publication_node_limit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
+    qns.addBuiltinVariant("dbg_registration_step_limit", f_dbg_registration_step_limit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
+    qns.addBuiltinVariant("dbg_publication_walk_count", f_dbg_publication_walk_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "reset");
     qns.addBuiltinVariant("dbg_with_object_storage_locked", f_dbg_with_object_storage_locked, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "o", codeTypeInfo,
         QORE_PARAM_NO_ARG, "c");

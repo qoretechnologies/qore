@@ -209,8 +209,12 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             - \c hash<A2aTaskInfo> task_info: the task associated with this message
             - \c hash<auto> message: the A2A message
         and should return a response message hash or NOTHING
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the handler
     */
     setMessageHandler(code<auto (hash<A2aTaskInfo>, hash<auto>)> handler) {
+        # the callback runs for the requests of all clients (qore#9701)
+        SandboxManager::checkObjectOwnedByCaller(self, "set the message handler of");
         message_handler = handler;
     }
 
@@ -224,8 +228,12 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         The handler is called in a background thread. It should call \c token_callback for each
         token/chunk and return when done. The task will be transitioned to \c Completed automatically
         when the handler returns, or to \c Failed if an exception is thrown.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the handler
     */
     setStreamMessageHandler(*code<nothing(hash<auto>, hash<auto>, code<nothing(hash<auto>)>)> handler) {
+        # the callback runs for the requests of all clients (qore#9701)
+        SandboxManager::checkObjectOwnedByCaller(self, "set the streaming message handler of");
         stream_message_handler = handler;
     }
 
@@ -1437,10 +1445,13 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @param mgr the connection manager
 
         @throw A2A-SERVER-ERROR the handler already has a connection manager
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the handler
 
         @since A2aServerHandler 1.0
     */
     setPushConnectionManager(HttpClientIo::HttpClientConnectionManager mgr) {
+        # the methods of the manager run for the deliveries of all requests (qore#9701)
+        SandboxManager::checkObjectOwnedByCaller(self, "set the push notification connection manager of");
         AutoLock al(push_mgr_lock);
         if (push_mgr) {
             throw "A2A-SERVER-ERROR", "the handler already has a push notification connection manager";

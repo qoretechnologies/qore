@@ -605,6 +605,13 @@ public:
         phase_state.markSendStart(ts);
     }
 
+    //! Adds a new reference to each value sent and not yet received to \a values (qore#9732)
+    /** The consume hook holds no Qore value
+
+        @return 0 if all values were given, -1 if they cannot be read now
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const;
+
 protected:
     DLLLOCAL virtual ~QoreChannel() {
         // Drain any remaining buffered values to prevent leaks.
@@ -656,5 +663,12 @@ private:
     //! shared HTTP client send/recv phase timestamps and exact-once operation warning guards
     HttpClientRequestPhaseState phase_state;
 };
+
+//! The values visitor of the Channel class (qpp class property \c values_visitor; qore#9732)
+/** The class is not registrable: send() stores values that are not checked against a registered object
+
+    @return a new list of the values; nullptr if they cannot be read
+*/
+DLLLOCAL QoreListNode* qore_channel_check_values(AbstractPrivateData* pd);
 
 #endif // _QORE_INTERN_QORECHANNEL_H

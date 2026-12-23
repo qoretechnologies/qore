@@ -77,9 +77,20 @@ class SseIoRunState {
             when it terminates, so a thread that terminates before the call that started it returns cannot leave a
             stale record.  Kept here, with the client's lock, so that the thread clears it also while the client is
             destroyed, when it cannot call the client (a method call on an object whose destructor runs in another
-            thread is refused): the destructor waits for it (qore#7509)
+            thread is refused): the destructor waits for it (qore#7509).  The thread clears it once it has released
+            the client, so that the reference of the caller of a disconnect() that waited for the thread can be the
+            last one (qore#9683)
         */
         bool thread_active = False;
+
+        #! True once the event thread has decided to terminate: it opens no stream again
+        bool ending = False;
+
+        #! The TID of the event thread; set and cleared by the event thread itself
+        /** Kept until the thread has released the client: the client's destructor can run in the event thread, which
+            must not wait for itself
+        */
+        *int tid;
     }
 
     #! The close request of the run: stops its event thread and ends an open of its event stream in progress at once;
@@ -115,6 +126,18 @@ class SseIoThreadRef {
         self.stop_cond = stop_cond;
         self.state = state;
         self.run = run;
+    }
+
+    #! Returns the client
+    /** @throw OBJECT-ALREADY-DELETED the client has been destroyed: the weak reference has no value then, which could not
+        be assigned to a variable of the client's type (qore#9683)
+    */
+    ServerSentEventClientIo getClient() {
+        *ServerSentEventClientIo rv = client;
+        if (!rv) {
+            throw "OBJECT-ALREADY-DELETED", "the server-sent event client has been destroyed";
+        }
+        return rv;
     }
 }
 
@@ -185,9 +208,6 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         #! Number of non-in-run disconnect() calls in progress waiting for op_lock; protected by \c m (qore#8815)
         int disconnect_pending = 0;
 
-        #! TID of the event thread; set and cleared by the event thread itself
-        *int tid;
-
         #! True if an event stream is open
         bool connected = False;
 
@@ -237,6 +257,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         #! the test hook that the event thread calls after a reopen, before its connected event (see
         #! dbgSetReopenHook())
         static *code<nothing()> dbg_reopen_hook;
+
+        #! the test hook that the event thread calls when it has reported its end (see dbgSetThreadEndHook())
+        static *code<nothing()> dbg_thread_end_hook;
 
         #! the test hook called at connect/disconnect race points (see dbgSetConnectHook())
         static *code<nothing(string)> dbg_connect_hook;
@@ -445,6 +468,22 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
         dbg_connect_hook = hook;
     }
+
+    #! Sets the test hook that an event thread calls when it has reported its end; a debug build of the library only
+    /** For tests of the release of a client after disconnect() (qore#9683): holds the event thread after disconnect()
+        can return.  Process-wide, with the restrictions of dbgSetReopenHook()
+
+        @param hook the hook, or @ref nothing to remove it
+    */
+    static dbgSetThreadEndHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the thread end hook of server-sent event clients", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the thread end hook of server-sent event clients from a context "
+                "with restricted process control";
+        }
+        dbg_thread_end_hook = hook;
+    }
     #! @endcond
 %endif
 
@@ -477,7 +516,6 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         # the original's run, its state and its event thread: the copy's disconnect() would close them
         remove close_run;
         remove close_state;
-        remove tid;
         # defensive: the original's identity never matches the copy's
         remove run_holder;
         # disconnect() calls of the original waiting for its lock: they would refuse every connect() of the copy
@@ -649,7 +687,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     }
 
     #! Disconnects from the SSE endpoint and stops the event loop
-    /** The event stream is canceled and the call blocks until the background event thread terminates; when called
+    /** The event stream is canceled and the call blocks until the background event thread terminates and has released
+        the client, so that the client is destroyed as soon as the caller releases the last other reference; when called
         from the event thread itself or from an event callback of the client in another thread (the connected event
         raised by @ref connect()), the thread is only told to stop.  Clears the reconnect flag to prevent
         automatic reconnection.
@@ -670,7 +709,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                 close_state.signalUnlocked();
                 stop_cond.broadcast();
             }
-            if ((tid && tid == gettid()) || (run && run.inRun())) {
+            if ((run_state.tid && run_state.tid == gettid()) || (run && run.inRun())) {
                 requestStopUnlocked();
                 in_run = True;
             } else {
@@ -705,7 +744,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     */
     bool reconnect() {
         AutoLock al(m);
-        if (!run_state.thread_active) {
+        if (!run_state.thread_active || run_state.ending) {
             return False;
         }
         reconnect_flag = True;
@@ -748,7 +787,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     #! Returns True if the event thread is running but no event stream is open, because it is being reopened
     bool isReconnecting() {
         AutoLock al(m);
-        return run_state.thread_active && !connected;
+        return run_state.thread_active && !run_state.ending && !connected;
     }
 
     #! Returns the reconnect flag
@@ -799,8 +838,11 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     #! Sets an AsyncAPI validator for received SSE event data
     /** @param validator the AsyncAPI schema validator
         @param channel the channel name to use for validation
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
     */
     setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the AsyncAPI validator of");
         asyncapi_validator = validator;
         asyncapi_channel = channel;
     }
@@ -816,9 +858,12 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     }
 
     #! Clears the AsyncAPI validator
+    /** @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+    */
     clearAsyncApiValidator() {
-        delete asyncapi_validator;
-        delete asyncapi_channel;
+        SandboxManager::checkObjectOwnedByCaller(self, "change the AsyncAPI validator of");
+        remove asyncapi_validator;
+        remove asyncapi_channel;
     }
 
     #! Stops the event thread and waits for it to terminate; must be called with @ref op_lock held
@@ -843,7 +888,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     */
     private checkNotInRun(string method) {
         AutoLock al(m);
-        if ((tid && tid == gettid()) || (close_run && close_run.inRun())) {
+        if ((run_state.tid && run_state.tid == gettid()) || (close_run && close_run.inRun())) {
             throw "SSE-ERROR", sprintf("%s::%s() cannot be called from an event callback of the client: it waits for "
                 "the client's event thread to terminate", self.className(), method);
         }
@@ -989,27 +1034,26 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             ref.run.finish();
             ref.run.threadEnded();
         }
+        # the end of the thread is reported last, also after an error, when the thread holds no reference to the client:
+        # a disconnect() that waits for the thread returns then, and its caller can release the last reference
+        # (qore#9683)
+        on_exit ServerSentEventClientIo::eventThreadEnded(ref);
         ref.run.threadRunning();
-        try {
-            ServerSentEventClientIo c = ref.client;
-            c.eventThreadStarted();
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "OBJECT-ALREADY-DELETED") {
-                reader.cancel();
-                ServerSentEventClientIo::threadEndedWithoutClient(ref);
-                return;
-            }
-            rethrow;
+        # recorded before any event is raised: a disconnect() from an observer is then recognized as made from the
+        # event thread, also before the call that started the thread has returned
+        {
+            AutoLock al(ref.m);
+            ref.state.tid = gettid();
         }
         on_exit {
             try {
-                ServerSentEventClientIo c = ref.client;
-                c.eventThreadEnded();
+                ServerSentEventClientIo c = ref.getClient();
+                c.eventThreadEnding();
             } catch (hash<ExceptionInfo> ex) {
+                # the client is being destroyed, or has been
                 if (ex.err != "OBJECT-ALREADY-DELETED") {
                     rethrow;
                 }
-                ServerSentEventClientIo::threadEndedWithoutClient(ref);
             }
         }
 
@@ -1030,7 +1074,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             # the reader is canceled if it has not ended, for example after a stream error
             reader.cancel();
             try {
-                ServerSentEventClientIo c = ref.client;
+                ServerSentEventClientIo c = ref.getClient();
                 c.streamClosed();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "OBJECT-ALREADY-DELETED") {
@@ -1057,7 +1101,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             }
             try {
                 on_exit ref.run.leave();
-                ServerSentEventClientIo c = ref.client;
+                ServerSentEventClientIo c = ref.getClient();
                 c.notifyObservers(EVENT_SSE_CONNECTED, {});
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "OBJECT-ALREADY-DELETED") {
@@ -1072,7 +1116,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     #! logs an error with the client, unless it has been destroyed; returns False if it has
     private static bool threadLogError(SseIoThreadRef ref, string fmt, ...) {
         try {
-            ServerSentEventClientIo c = ref.client;
+            ServerSentEventClientIo c = ref.getClient();
             c.logError("%s", vsprintf(fmt, argv));
             return True;
         } catch (hash<ExceptionInfo> ex) {
@@ -1092,7 +1136,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         while (True) {
             *hash<auto> step;
             {
-                ServerSentEventClientIo c = ref.client;
+                ServerSentEventClientIo c = ref.getClient();
                 step = c.readStep();
             }
             if (!step) {
@@ -1111,7 +1155,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                 continue;
             }
 
-            ServerSentEventClientIo c = ref.client;
+            ServerSentEventClientIo c = ref.getClient();
             c.dispatchEvent(evt, ref.run);
         }
     }
@@ -1126,7 +1170,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         while (True) {
             *hash<auto> decision;
             try {
-                ServerSentEventClientIo c = ref.client;
+                ServerSentEventClientIo c = ref.getClient();
                 decision = c.reconnectDecision(\reconnect_attempts);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "OBJECT-ALREADY-DELETED") {
@@ -1151,7 +1195,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
 
             *hash<auto> rv;
             try {
-                ServerSentEventClientIo c = ref.client;
+                ServerSentEventClientIo c = ref.getClient();
                 rv = c.reopenStep(ref.state);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "OBJECT-ALREADY-DELETED") {
@@ -1169,37 +1213,39 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
     }
 
-    #! records the end of the event thread in the state that it shares with the client, when it cannot call the client
-    /** The client is being destroyed (its destructor waits for the thread in disconnect()), or has been: the thread
-        cannot call it then (qore#7509), and clears the record of the running thread that the destructor waits for
-        itself
+    #! Records the end of the event thread in the state that it shares with the client, and wakes the waiting threads
+    /** Called when the thread holds no reference to the client: a thread that waits for the end releases the client
+        then, and a reference still held by the event thread would destroy the client later, in the event thread
+        (qore#9683).  The client can also be being destroyed (its destructor waits for the thread in disconnect()), or
+        have been: the thread cannot call it then (qore#7509).
+
+        Not interrupted by a cancellation of the thread, which would leave the waiting threads waiting forever
     */
-    private static threadEndedWithoutClient(SseIoThreadRef ref) {
-        AutoLock al(ref.m);
-        ref.state.thread_active = False;
-        ref.stop_cond.broadcast();
+    private static eventThreadEnded(SseIoThreadRef ref) {
+        defer_thread_cancel(sub () {
+            AutoLock al(ref.m);
+            ref.state.thread_active = False;
+            remove ref.state.tid;
+            ref.stop_cond.broadcast();
+        });
+        # test hook (a debug build of the library only): the end has been reported, the thread still runs (see
+        # dbgSetThreadEndHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_thread_end_hook) {
+            call_function(dbg_thread_end_hook);
+        }
     }
 
-    #! records the event thread; called by the event thread before any event is raised
-    /** A disconnect() from an observer is then recognized as made from the event thread, also before the call that
-        started the thread has returned
+    #! Clears the connection state of the client when its event thread terminates; called by the event thread
+    /** The end of the thread is reported afterwards, once the thread has released the client (see eventThreadEnded())
     */
-    private eventThreadStarted() {
-        AutoLock al(m);
-        tid = gettid();
-    }
-
-    #! clears the state of the event thread when it terminates
-    private eventThreadEnded() {
-        AutoLock al(m);
-        run_state.thread_active = False;
-        remove tid;
-        remove run_state.reader;
-        connected = False;
-        cid = -1;
-        run_state.stop = False;
-        run_state.do_reconnect = False;
-        stop_cond.broadcast();
+    private eventThreadEnding() {
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            run_state.ending = True;
+            remove run_state.reader;
+            connected = False;
+            cid = -1;
+        });
         logDebug("SSE I/O thread TID %d terminating", gettid());
     }
 

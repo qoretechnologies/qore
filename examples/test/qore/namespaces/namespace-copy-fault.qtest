@@ -5,7 +5,8 @@
 #
 # The copies of a namespace into a Program that inherits it, and the merge of a module's global variables into a
 # Program, fail at every allocation of their copy chains without a leak (qore#9051): each fault point of the chains
-# (typedefs with their parse-time types and scopes, global variables, subnamespaces, the merge of global variables)
+# (typedefs with their parse-time types and scopes, hashdecls, global variables, subnamespaces, the merge of global
+# variables)
 # throws in turn, through the debug hook dbg_namespace_copy_fault(); run it under valgrind for the leak check
 
 %modern
@@ -58,7 +59,7 @@ class NamespaceCopyFaultTest inherits QUnit::Test {
     constructor() : QUnit::Test("NamespaceCopyFault", "1.0") {
         addTestCase("a copy of a namespace fails at each fault point without a leak", sub () {
             # the fault points of the copy of NamespaceCopyFaultNs: a point lost (or added) in a copy chain changes it
-            stepFaults("::NamespaceCopyFaultNs", False, 98);
+            stepFaults("::NamespaceCopyFaultNs", False, 104);
         });
         addTestCase("a merge of global variables fails at each fault point without a leak", sub () {
             # two fault points for each of the 3 public global variables of NamespaceCopyFaultNs itself

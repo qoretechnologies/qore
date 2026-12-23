@@ -2259,12 +2259,22 @@ public:
     //! true if the object in scan_holder counts the Program in its private data scans; changed only under tlock
     bool scan_registered = false;
 
-    // return value for use with %exec-class
+    // return value for use with %exec-class; changed under tlock, which the private-data visitor reads it under
+    // (replaceExecClassValue(), qore#6948)
     QoreValue exec_class_rv{};
 
     // exec-class instance - kept alive until all threads terminate to prevent
-    // premature destruction of members that background threads may reference
+    // premature destruction of members that background threads may reference; changed under tlock, as exec_class_rv
     QoreValue exec_class_inst{};
+
+    //! the number of threads that read the values of the Program for the value-aware registration checks
+    //! (qore_program_check_values()); under tlock (qore#6948)
+    unsigned values_visitors = 0;
+    //! set under tlock when del() starts releasing the data of the Program: the private-data visitor refuses the
+    //! Program from then on, and del() waits for the visitors counted in values_visitors first (qore#6948)
+    bool values_closed = false;
+    //! signalled under tlock when values_visitors reaches zero while values_closed is set (qore#6948)
+    QoreCondition values_cond;
 
     // public object that owns this private implementation
     QoreProgram* pgm;
@@ -8096,6 +8106,13 @@ public:
         committedFeatureList.insert(f);
     }
 
+    //! as commitFeature(const char*), with the entry of the list, which the caller has made; allocates nothing
+    DLLLOCAL void commitFeature(strset_t::node_type&& f) {
+        QoreSafeRWWriteLocker wl(featureLock);
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        committedFeatureList.insert(std::move(f));
+    }
+
     //! checks if a feature has been fully committed; safe to call WITHOUT plock
     DLLLOCAL bool hasCommittedFeature(const char* f) const {
         QoreSafeRWReadLocker rl(featureLock);
@@ -8266,6 +8283,40 @@ public:
         return qore_root_ns_private::getGlobalVars(*RootNS);
     }
 
+    //! replaces exec_class_rv or exec_class_inst under tlock, which the private-data visitor reads them under, and
+    //! releases the old value after it (qore#6948)
+    DLLLOCAL void replaceExecClassValue(QoreValue& field, QoreValue v, ExceptionSink* xsink) {
+        QoreValue old;
+        {
+            AutoLocker al(tlock);
+            old = field;
+            field = v;
+        }
+        old.discard(xsink);
+    }
+
+    //! takes exec_class_rv or exec_class_inst under tlock (qore#6948)
+    DLLLOCAL QoreValue takeExecClassValue(QoreValue& field) {
+        AutoLocker al(tlock);
+        QoreValue rv = field;
+        field = QoreValue();
+        return rv;
+    }
+
+    //! returns a new reference to exec_class_rv or exec_class_inst, read under tlock (qore#6948)
+    DLLLOCAL QoreValue getExecClassValue(const QoreValue& field) const {
+        AutoLocker al(tlock);
+        return field.refSelf();
+    }
+
+    //! appends the values of the Program to \a rv for the value-aware registration checks; see
+    //! qore_program_check_values() (qore#6948)
+    /** @return 0 for OK, -1 if they cannot be read (the Program is refused: fails closed)
+
+        @throw std::bad_alloc if the list cannot grow
+    */
+    DLLLOCAL int getValuesForCheck(QoreListNode& rv);
+
     //! returns the variables of the Program with a value for each thread, with the current thread's values (qore#2685)
     /** The top-level local variables that are instantiated in the thread (\c "type": \c "local" or \c "closure") and
         the thread_local variables, by their namespace-qualified names (\c "type": \c "thread_local"), as hashes in
@@ -8308,8 +8359,7 @@ public:
             xsink->raiseException("SETRETURNVALUE-ERROR", "cannot set return value when not running in %%exec-class mode; in this case simply return the value directly (or call exit(<val>))");
             return -1;
         }
-        pgm.priv->exec_class_rv.discard(xsink);
-        pgm.priv->exec_class_rv = rv.release();
+        pgm.priv->replaceExecClassValue(pgm.priv->exec_class_rv, rv.release(), xsink);
         return 0;
     }
 
@@ -9442,6 +9492,76 @@ public:
         return rv;
     }
 
+    //! Assigns \a bkpt to the Program if it is still assigned to \a expected_old, the Program that the caller checked
+    //! (ProgramControl::assignBreakpoint(); qore#9569)
+    /** @param expected_old the Program that the caller checked (it holds a reference to it), or nullptr if the
+        breakpoint was assigned to no Program or to one that is not registered (whose last reference was released):
+        then a registered Program that it is assigned to now was not checked
+
+        @return 0 if the breakpoint was assigned (or is already assigned to the Program), -1 if an exception was
+        raised, 1 if the breakpoint was assigned to another Program meanwhile (nothing changed but, possibly, its
+        unassignment from \a expected_old): the caller checks the Program that it is assigned to now and calls again
+    */
+    DLLLOCAL int assignBreakpointIf(QoreBreakpoint* bkpt, qore_program_private* expected_old, ExceptionSink* xsink) {
+        if (!checkAllowDebugging(xsink)) {
+            return -1;
+        }
+        if (expected_old) {
+            if (expected_old == this) {
+                return bkpt->getPgm() == this ? 0 : 1;
+            }
+            // the Program of the breakpoint is written with the breakpoint lock of that Program held: it cannot
+            // change from expected_old while the lock is held
+            QoreAutoRWWriteLocker al(&expected_old->lck_breakpoint);
+            if (bkpt->getPgm() != expected_old) {
+                return 1;
+            }
+            {
+                // fork() waits for the change (see recordLock())
+                std::lock_guard<std::mutex> rl(expected_old->threadContainerLock());
+                expected_old->breakpointList.remove(bkpt);
+                qore_breakpoint_ops(bkpt).unassignAllStatements();
+            }
+            bkpt->pgm = nullptr;
+            // the caller holds a reference to the breakpoint: not the last one
+            bkpt->deref();
+        } else {
+            qore_program_private* old;
+            {
+                // a Program read from a breakpoint with the registry lock held exists until it is released (see
+                // qore_breakpoint_ops::getReferencedProgramImpl())
+                QoreAutoRWReadLocker al(&lck_programMap);
+                old = bkpt->getPgm();
+                if (old == this) {
+                    return 0;
+                }
+                // assigned meanwhile to a Program that the caller did not check
+                if (old && isRegisteredIntern(old->pgm)) {
+                    return 1;
+                }
+            }
+            // a Program that is not registered (its last reference was released): unassigned as before
+            if (old) {
+                bkpt->assignProgram(nullptr, nullptr);
+            }
+        }
+        QoreAutoRWWriteLocker al(&lck_breakpoint);
+        {
+            // fork() waits for the change (see recordLock())
+            std::lock_guard<std::mutex> rl(threadContainerLock());
+            // assigned by another thread meanwhile: the caller checks that Program first
+            qore_program_private* none = nullptr;
+            if (!bkpt->pgm.compare_exchange_strong(none, this, std::memory_order_acq_rel)) {
+                return 1;
+            }
+            QORE_DBG_RECORD_CHANGE(QPRS_BREAKPOINTS, this);
+            breakpointList.push_back(bkpt);
+            // the record and its reference are one change for fork()
+            bkpt->ref();
+        }
+        return 0;
+    }
+
     DLLLOCAL void assignBreakpoint(QoreBreakpoint* bkpt, ExceptionSink *xsink) {
         if (!bkpt || this == bkpt->pgm) return;
         if (!checkAllowDebugging(xsink))
@@ -10306,10 +10426,37 @@ public:
         return dpgm->priv->checkProgramIsolation(xsink);
     }
 
+    //! refuses a change of every Program that the debugger debugs to code that the debugging API may not change it
+    //! for (see qore_program_control_check_change(), qore#6948)
+    DLLLOCAL static int checkProgramChange(QoreDebugProgram* dpgm, const char* what, ExceptionSink* xsink) {
+        return dpgm->priv->checkProgramChange(what, xsink);
+    }
+
     //! requests or checks the jump of a stopped thread to a statement (qore#5566)
     DLLLOCAL static int jumpThread(QoreDebugProgram* dpgm, QoreProgram* pgm, int tid, unsigned long statement_id,
             std::string& reason, bool check_only = false) {
         return dpgm->priv->jumpThread(pgm, tid, statement_id, reason, check_only);
+    }
+
+    DLLLOCAL int checkProgramChange(const char* what, ExceptionSink* xsink) {
+        // referenced under the lock and checked after it is released, as in checkProgramIsolation()
+        std::vector<QoreProgram*> pgms;
+        {
+            QoreAutoRWReadLocker al(&tlock);
+            pgms.reserve(qore_program_map.size());
+            for (auto& i : qore_program_map) {
+                i.first->ref();
+                pgms.push_back(i.first);
+            }
+        }
+        int rc = 0;
+        for (QoreProgram* pgm : pgms) {
+            if (!rc && qore_program_control_check_change(pgm, what, xsink)) {
+                rc = -1;
+            }
+            pgm->deref(xsink);
+        }
+        return rc;
     }
 
     DLLLOCAL int checkProgramIsolation(ExceptionSink* xsink) {
@@ -10816,5 +10963,9 @@ DLLLOCAL bool qore_program_holds_debugger_domain(const QoreProgram* pgm, bool sa
     Program destroyed without being cleared
 */
 DLLLOCAL void qore_drop_exit_hooks(QoreProgram* pgm);
+
+//! Returns the Qore values held by a trusted Program (its thread-init and thread-entry handlers) for the sandbox
+//! trusted-value check, or nullptr if the Program is sandboxed, its lock is contended, or allocation fails
+DLLLOCAL QoreListNode* qore_program_check_values(AbstractPrivateData* pd);
 
 #endif

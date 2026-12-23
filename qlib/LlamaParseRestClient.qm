@@ -34,7 +34,7 @@
 %requires QoreAsyncJobUtils
 
 module LlamaParseRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling LlamaParse document-extraction REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -119,6 +119,12 @@ module LlamaParseRestClient {
     variables.
 
     @section LlamaParseRestClientRelnotes Release Notes
+
+    @subsection LlamaParseRestClientv1_2 LlamaParseRestClient v1.2
+    - \c LlamaParseRestClientIo::setSleeper() now raises
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client (see
+      @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
 
     @subsection LlamaParseRestClientv1_1 LlamaParseRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -236,8 +242,11 @@ public class LlamaParseRestClientIo inherits RestClientIo::RestClientIo, LlamaPa
 
         @param s closure invoked on each poll iteration with the wait
             duration that would otherwise be passed to \c usleep()
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
     */
     setSleeper(code<nothing(timeout)> s) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the sleeper of");
         poller.setSleeper(s);
     }
 

@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its program runs in child processes that set their own execution modes
+
+# the "cppapiuser" test module is built into the build tree and never installed, so QORE_MODULE_DIR must include the
+# build tree (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class WeakReferenceAccessorTest
+
+#! Tests that a change through a weak reference reads each accessor on its path once (qore#9641)
+class WeakReferenceAccessorTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+
+        #! the rows of the program for each kind of reference
+        const Rows = (
+            "nested hash %s: gets=1 sets=0 {sub: {a: 1, m: 7}, l: [{a: 1}]}",
+            "list element %s: gets=1 sets=0 {sub: {a: 1}, l: [{a: 1, m: 7}]}",
+            "hash %s: gets=1 sets=0 {sub: {a: 1}, l: [{a: 1}], m: 7}",
+            "assignment %s: gets=1 sets=0 {sub: {a: 1, x: 1}, l: [{a: 1}]}",
+            "two accessors, object %s: gets=1,1 sets=0,0 {sub: {a: 1, m: 7}}",
+            "two accessors, hash %s: gets=1,1 sets=0,0 {sub: {a: 1, m: 7}}",
+            "static %s: gets=1 sets=1 {sub: {a: 1, m: 7}}",
+            "static through a reference %s: gets=1,1 sets=0,1 [\"a\", \"m\"]",
+            "replaced %s: armed=False list of object",
+        );
+    }
+
+    constructor() : QUnit::Test("WeakReferenceAccessor", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("an accessor on the path is called once: " + mode, \testMode(), mode);
+        }
+        addTestCase("an accessor on the path is called once: qcc executable", \testExecutable());
+
+        set_return_value(main());
+    }
+
+    testMode(string mode) {
+        check(mode, sprintf("%s -b --enable-debug --exec-mode=%s %s", qore_bin, mode,
+            get_script_dir() + "/program.q"));
+    }
+
+    testExecutable() {
+        TmpDir tmp("qore-weak-accessor-");
+        string exe = tmp.path + DirSep + "program";
+        string out = backquote(sprintf("QORE_LIBDIR=%s %s -o %s %s 2>&1", libqore_dir,
+            TestInterpreter::require_qcc_compiler(), exe, get_script_dir() + "/program.q"));
+        assertTrue(is_file(exe), "compiled the executable: " + out);
+        check("executable", exe);
+    }
+
+    #! compares the rows of a run of the program with the expected ones
+    private check(string label, string cmd) {
+        list<string> lines = trim(ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s",
+            libqore_dir, libqore_dir, cmd), ExecModeHarness::NativeCheck::None)).split("\n");
+        list<string> expected = ();
+        foreach string kind in ("strong", "weak") {
+            expected += map sprintf($1, kind), Rows;
+        }
+        expected += "static through a reference, bind weak: gets=1,1 sets=0,1 [\"r\"]";
+        assertEq(expected, lines, label);
+    }
+}

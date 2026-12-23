@@ -1690,13 +1690,20 @@ DLLEXPORT int qore_check_process_wide_registration_of(const char* what, const Qo
 #define QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION_OF 1
 
 //! Returns the class that an object describes (an object of a reflection class), or nullptr if it describes none
+/** A function of this type cannot hold the %Program that declared the class while the caller reads it, which that
+    %Program frees when it is deleted: the value-aware registration checks refuse every object of a class that is
+    registered with it (qore#6948); a module registers a qore_sandbox_held_described_class_t with
+    qore_register_sandbox_held_class_descriptor() instead.  The type and qore_register_sandbox_class_descriptor() are
+    kept unchanged for the modules built for API 2.4 before that function was added.
+*/
 typedef const QoreClass* (*q_sandbox_described_class_t)(const QoreObject* obj);
 
 //! Registers the function that returns the class that the objects of a class describe (qore#7745)
-/** For a module whose objects describe classes, such as the reflection module's \c Reflection::AbstractClass: the
-    value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that describes a class
-    that a sandboxed %Program declared (or one of its base classes), whose code that %Program's sandbox governs for
-    every later user that creates objects of it.  One class can be registered; a later registration replaces it.
+/** Since qore#6948, the value-aware registration checks (qore_check_process_wide_registration_of()) refuse every
+    object of the class \a cid that is registered with this function, as such a function cannot hold the %Program that
+    declared the class that it returns while the check reads it (fails closed); a module registers its function with
+    qore_register_sandbox_held_class_descriptor().  One class can be registered with either function; a later
+    registration replaces it.
 
     @param cid the class ID of the objects (also of subclasses)
     @param fn the function that returns the class that an object describes; nullptr is refused (fails closed)
@@ -1707,6 +1714,120 @@ DLLEXPORT void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sand
 
 //! defined if qore_register_sandbox_class_descriptor() is available
 #define QORE_HAVE_SANDBOX_CLASS_DESCRIPTOR 1
+
+class QoreDeclarationValuesForCheck;
+
+//! Returns the class that an object describes (an object of a reflection class), or nullptr if it describes none,
+//! holding the %Program that declared it (qore#6948)
+/** The function holds the %Program that declared the class with QoreDeclarationValuesForCheck::holdProgram() on
+    \a dv, which keeps the class while the caller reads it, and returns nullptr if it cannot (the %Program has been
+    deleted; the object is then refused)
+*/
+typedef const QoreClass* (*q_sandbox_held_described_class_t)(const QoreObject* obj, QoreDeclarationValuesForCheck& dv);
+
+//! Registers the function that returns the class that the objects of a class describe, holding the %Program that
+//! declared it (qore#6948)
+/** For a module whose objects describe classes, such as the reflection module's \c Reflection::AbstractClass: the
+    value-aware registration checks (qore_check_process_wide_registration_of()) refuse an object that describes a class
+    that a sandboxed %Program declared (or one of its base classes), whose code that %Program's sandbox governs for
+    every later user that creates objects of it, and one whose class the function does not return.  One class can be
+    registered with this function or with qore_register_sandbox_class_descriptor(); a later registration replaces it.
+
+    @param cid the class ID of the objects (also of subclasses)
+    @param fn the function that returns the class that an object describes, holding its %Program on its
+    QoreDeclarationValuesForCheck argument; nullptr is refused (fails closed)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT void qore_register_sandbox_held_class_descriptor(qore_classid_t cid, q_sandbox_held_described_class_t fn);
+
+//! defined if qore_register_sandbox_held_class_descriptor() is available
+#define QORE_HAVE_SANDBOX_HELD_CLASS_DESCRIPTOR 1
+
+class TypedHashDecl;
+class QoreExternalFunction;
+class QoreMethod;
+class QoreNamespace;
+
+//! Gives the values that the declarations that an object of a reflection class designates hold, for its private-data
+//! visitor (q_private_data_values_t; qore#6948)
+/** A module whose objects designate declarations (the reflection module's \c Reflection::TypedHash,
+    \c Reflection::Function or \c Reflection::Namespace, for example) gives these values to the value-aware
+    registration checks (qore_check_process_wide_registration_of()), which apply their tests to each of them: for code
+    that no sandbox governs always, and for code that a sandbox governs only if the class is registrable
+    (qore_class_set_private_data_registrable(); \c Reflection::Class and \c Reflection::Type), otherwise it has no
+    rule for such an object, which it refuses (see qore_class_set_private_data_visitor()).  The marking walk of a
+    registration adds none of these values (the add methods add none then): they stay reachable only through the
+    declarations, with the access checks of the language, so they are not marked as registered.
+
+    Each add method adds the values that the declaration holds and that the object makes reachable: the values of the
+    constants and of the static variables of a class and of its base classes, the default values of the members of a
+    hashdecl and of the parameters of the variants of a function or method that are values (not code), the values of
+    the constants and global variables of a namespace and those of the declarations in it and in its namespaces, and
+    those of the classes and hashdecls that a type names.  It returns -1, after which the object must be refused (the
+    visitor returns nullptr), if a declaration was declared by sandboxed code (its code runs under the sandbox of its
+    %Program for every later user of the object), if the %Program that declared it has been deleted (its provenance
+    cannot be decided; fails closed), or if a value cannot be read without running code (a static variable whose value
+    is kept in the storage of a module).
+
+    Each declaration is visited once, and a chain of declarations deeper than the walk goes is refused; the values
+    are added to the list with a reference, and the visitor returns the list.
+
+    @since %Qore 3.0
+*/
+class QoreDeclarationValuesForCheck {
+public:
+    //! Creates the object, which adds the values to \a values
+    DLLEXPORT QoreDeclarationValuesForCheck(QoreListNode& values);
+
+    DLLEXPORT ~QoreDeclarationValuesForCheck();
+
+    DLLLOCAL QoreDeclarationValuesForCheck(const QoreDeclarationValuesForCheck&) = delete;
+    DLLLOCAL QoreDeclarationValuesForCheck& operator=(const QoreDeclarationValuesForCheck&) = delete;
+
+    //! Holds the declarations of \a pgm against their release until this object is destroyed; returns -1 if the
+    //! Program has started releasing them (the object must be refused)
+    /** A reflection object keeps only a dependency reference to its %Program, whose deletion releases its
+        declarations: the visitor holds it before it adds any declaration of it; \a pgm may be null (no %Program)
+    */
+    DLLEXPORT int holdProgram(QoreProgram* pgm);
+
+    //! Adds the values of a class and of its base classes; returns -1 if the object must be refused
+    DLLEXPORT int addClass(const QoreClass* cls);
+
+    //! Adds the values of a hashdecl and of the declarations that the types of its members name; returns -1 if the
+    //! object must be refused
+    DLLEXPORT int addTypedHashDecl(const TypedHashDecl* hd);
+
+    //! Adds the values of the variants of a function; returns -1 if the object must be refused
+    DLLEXPORT int addFunction(const QoreExternalFunction* f);
+
+    //! Adds the values of a method and of its class; returns -1 if the object must be refused
+    DLLEXPORT int addMethod(const QoreMethod* m);
+
+    //! Adds the values of a namespace, of the declarations in it and of its namespaces; returns -1 if the object must
+    //! be refused
+    DLLEXPORT int addNamespace(const QoreNamespace* ns);
+
+    //! Adds the values of the classes and hashdecls that a type names; returns -1 if the object must be refused
+    DLLEXPORT int addType(const QoreTypeInfo* ti);
+
+    //! Releases the values that a visitor read before it refused the object, when the walk that called it is released
+    /** A value released while the walk runs could run a destructor while the caller of the visitor holds a lock (a
+        walk that waits for none); called outside a walk, the values are released at once
+
+        @param values the list (referenced; the reference is taken over); may be nullptr
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT static void releaseAfterWalk(QoreListNode* values);
+
+private:
+    class qore_declaration_values_private* priv;
+};
+
+//! defined if QoreDeclarationValuesForCheck is available
+#define QORE_HAVE_DECLARATION_VALUES_FOR_CHECK 1
 
 
 //! Returns the ID of the caller Program: the Program whose code called the running code (qore#6852)

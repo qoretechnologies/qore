@@ -82,10 +82,19 @@ public:
         return rv.release();
     }
 
+    DLLLOCAL QoreProgram* getProgram() const {
+        return pgm ? pgm->pgm : nullptr;
+    }
+
 protected:
     qore_program_private* pgm;
     q_exp_t exp = nullptr;
 };
+
+DLLLOCAL inline QoreListNode* qore_expression_check_values(AbstractPrivateData* pd) {
+    QoreProgram* pgm = static_cast<QoreExpression*>(pd)->getProgram();
+    return pgm ? qore_program_check_values(pgm) : nullptr;
+}
 
 DLLEXPORT extern qore_classid_t CID_EXPRESSION;
 DLLEXPORT extern QoreClass* QC_EXPRESSION;

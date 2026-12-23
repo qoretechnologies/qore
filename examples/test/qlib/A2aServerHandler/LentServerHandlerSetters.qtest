@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires A2aServerHandler
+%requires OneRecordServerHandler
+
+%exec-class LentServerHandlerSettersTest
+
+# the host and the borrowers parse the same code
+const CommonCode = '%modern
+%requires Logger
+%requires HttpClientIo
+%requires A2aServerHandler
+%requires OneRecordServerHandler
+
+# a manager of a class of the calling code, whose methods the deliveries would run
+class TestManager inherits HttpClientIo::HttpClientConnectionManager {
+}
+
+object sub make_manager() {
+    return new TestManager();
+}
+
+object sub make_handler(string kind) {
+    Logger::Logger logger("test", Logger::LoggerLevel::getLevelInfo());
+    if (kind == "a2a") {
+        return new A2aServerHandler::A2aServerHandler(logger, {
+            "name": "a",
+            "description": "a",
+            "url": "http://127.0.0.1",
+            "version": "1.0",
+            "capabilities": {"streaming": False, "pushNotifications": True},
+            "defaultInputModes": ("text/plain",),
+            "defaultOutputModes": ("text/plain",),
+            "skills": (),
+        });
+    }
+    return new OneRecordServerHandler::OneRecordServerHandler(logger, "http://127.0.0.1",
+        new OneRecordServerHandler::InMemoryOneRecordStorage(),
+        new OneRecordServerHandler::PermissiveOneRecordAuthorizer());
+}
+
+string sub set_callback(object handler, string method) {
+    switch (method) {
+        case "setMessageHandler":
+            return set_value(handler, method,
+                auto sub (hash<A2aServerHandler::A2aTaskInfo> info, hash<auto> msg) { return NOTHING; });
+        case "setStreamMessageHandler":
+            return set_value(handler, method,
+                nothing sub (hash<auto> info, hash<auto> msg, code<nothing(hash<auto>)> cb) { });
+    }
+    return set_value(handler, method, sub (hash<auto> notification) { });
+}
+
+string sub set_value(object handler, string method, auto arg) {
+    try {
+        call_object_method(handler, method, arg);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
+}
+';
+
+#! Only the owner of a server handler sets its callbacks and the manager that makes its deliveries (qore#9701)
+class LentServerHandlerSettersTest inherits QUnit::Test {
+    private {
+        const Setters = {
+            "a2a": "setPushConnectionManager",
+            "onerecord": "setNotificationConnectionManager",
+        };
+
+        const CallbackSetters = {
+            "a2a": ("setMessageHandler", "setStreamMessageHandler"),
+            "onerecord": ("setNotificationHandler",),
+        };
+    }
+
+    constructor() : QUnit::Test("LentServerHandlerSetters", "1.0", \ARGV) {
+        addTestCase("connection managers", \managerTest());
+        addTestCase("callbacks", \callbackTest());
+        set_return_value(main());
+    }
+
+    private Program program(*bool uncontrolled) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(CommonCode, "code");
+        if (exists uncontrolled) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(uncontrolled);
+            sm.setIsolationDomain("tenant-a");
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    managerTest() {
+        Program host = program();
+        foreach hash<auto> i in (Setters.pairIterator()) {
+            foreach bool uncontrolled in ((False, True)) {
+                Program tenant = program(uncontrolled);
+                string label = sprintf("%s uncontrolled: %y", i.key, uncontrolled);
+                object handler = host.callFunction("make_handler", i.key);
+                foreach object mgr in ((tenant.callFunction("make_manager"), host.callFunction("make_manager"))) {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+                        tenant.callFunction("set_value", handler, i.value, mgr), label);
+                }
+                # a handler takes one manager only: the borrower's was not set
+                assertEq("set", host.callFunction("set_value", handler, i.value,
+                    host.callFunction("make_manager")), label);
+            }
+            # sandboxed code with a handler of its own, and the host for a handler of sandboxed code
+            Program tenant = program(True);
+            assertEq("set", tenant.callFunction("set_value", tenant.callFunction("make_handler", i.key), i.value,
+                tenant.callFunction("make_manager")), i.key);
+            assertEq("set", host.callFunction("set_value", tenant.callFunction("make_handler", i.key), i.value,
+                host.callFunction("make_manager")), i.key);
+        }
+    }
+
+    callbackTest() {
+        Program host = program();
+        foreach hash<auto> i in (CallbackSetters.pairIterator()) {
+            foreach string method in (i.value) {
+                object handler = host.callFunction("make_handler", i.key);
+                foreach bool uncontrolled in ((False, True)) {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR",
+                        program(uncontrolled).callFunction("set_callback", handler, method),
+                        sprintf("%s uncontrolled: %y", method, uncontrolled));
+                }
+                assertEq("set", host.callFunction("set_callback", handler, method), method);
+                Program tenant = program(True);
+                assertEq("set", tenant.callFunction("set_callback", tenant.callFunction("make_handler", i.key), method),
+                    method);
+            }
+        }
+    }
+}

@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.30";
+    version = "3.31";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2310,6 +2310,52 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_31 DataProvider v3.31
+    - fixed @ref DataProvider::Observable::handoverObservers() "Observable::handoverObservers()", which raised
+      \c RUNTIME-TYPE-ERROR for an object without observers, so that a WebSocket data provider without observers could
+      not change its connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
+    - the data types, fields and schema objects that a process-wide catalog or registry stores are published:
+      shared with every Program and immutable (see
+      @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"); a value
+      that cannot be published raises \c DATA-PROVIDER-REGISTRATION-DENIED, and one that another thread holds raises
+      \c SANDBOX-REGISTRATION-BUSY, which can be retried; either leaves the previous entry in place
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - actions that share a schema are registered as one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "registerActions()", and the deferred output
+      types that a getter resolves are published per application (see
+      @ref dataprovider_deferred_output_type_publication), each in one publication walk; a shared object adds the
+      values that an output-type callback builds to that walk with
+      @ref DataProvider::DataProvider::deferPublishedObject() "deferPublishedObject()", and the catalog publishes
+      them with the lock of their owner held, such as the type build lock of a REST schema (see
+      @ref DataProvider::PublishedSchemaObject::runPublication() "PublishedSchemaObject::runPublication()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - added @ref DataProvider::DataProvider::getPublicationBatchId() "DataProvider::getPublicationBatchId()" and
+      @ref DataProvider::DataProvider::registerPublicationBatchCleanup()
+      "DataProvider::registerPublicationBatchCleanup()", with which a schema module reuses the types that it built
+      for one action in the other output-type callbacks of the same publication, and releases them when it ends
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a registration publishes its actions with the lock of the owner that their definitions name in a registration
+      scope (@ref DataProvider::DataProvider::runRegistrationScope() "runRegistrationScope()",
+      @ref DataProvider::DataProvider::noteRegistrationOwner() "noteRegistrationOwner()"), which every deferred
+      initialization runs in (see @ref dataprovider_registration_owner;
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - a catalog read in a type build of a REST schema that would wait for the catalog worker or for another thread's
+      initialization of the application, either of which can need the lock of that schema, is refused with
+      \c DATA-PROVIDER-LAZY-INIT-ERROR or \c SHARED-INIT-CYCLE instead of waiting for ever (see
+      @ref dataprovider_lazy_actions; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - the process-wide registries and caches of the module (the shared registrations of
+      @ref DataProvider::DataProvider::checkSharedRegistrationOf() "checkSharedRegistrationOf()", static
+      initializers, catalog change listeners and callbacks) check and mark as registered also the values that code
+      that no sandbox governs registers, so that sandboxed code cannot change them unchecked, and refuse such a value
+      that runs the code of a sandboxed Program (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
+    - code that no sandbox governs registers in the process-wide catalog (with
+      @ref DataProvider::DataProvider::registerType() "DataProvider::registerType()", for one) a value that trusted
+      sandboxed code created if it holds nothing that a sandbox governs, which is then marked as registered, and the
+      catalog refuses it if it does
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
 
     @section dataprovider_v3_30 DataProvider v3.30
     - fixed @ref DataProvider::DpqlSerializer "DpqlSerializer" and @ref DataProvider::DpqlTokenizer "DpqlTokenizer"

@@ -656,8 +656,6 @@ typed_hash_decl_private::typed_hash_decl_private(const typed_hash_decl_private& 
             || (!old.copied && old.src_pgm && qore_program_has_module_lifetime(old.src_pgm))),
         copied(true),
         orig(old.orig),
-        typeInfo(new QoreHashDeclTypeInfo(thd, name.c_str(), path.c_str(), instance_serial)),
-        orNothingTypeInfo(new QoreHashDeclOrNothingTypeInfo(thd, name.c_str(), path.c_str(), instance_serial)),
         parentHashDecl(old.parentHashDecl),
         // Store parent path while old.parentHashDecl is still valid to avoid use-after-free
         // Use getPath() to get the full namespace path for cross-namespace inheritance
@@ -674,29 +672,52 @@ typed_hash_decl_private::typed_hash_decl_private(const typed_hash_decl_private& 
         // chains: A → B (via reexport) → C will reach C.
         reexport(old.reexport),
         parse_init_done(old.parse_init_done) {
+    // the destructor does not run if the constructor throws, so what it has made is freed here (qore#9292)
+    try {
+        QORE_CLASS_COPY_FAULT_POINT();
+        typeInfo = new QoreHashDeclTypeInfo(thd, name.c_str(), path.c_str(), instance_serial);
+        QORE_CLASS_COPY_FAULT_POINT();
+        orNothingTypeInfo = new QoreHashDeclOrNothingTypeInfo(thd, name.c_str(), path.c_str(), instance_serial);
+        type_params = old.type_params;
+        type_args = old.type_args;
+        parse_parent = old.parse_parent ? old.parse_parent->copy() : nullptr;
+        // copy member list
+        for (auto& i : old.members.member_list) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            std::unique_ptr<HashDeclMemberInfo> new_member(i.second ? new HashDeclMemberInfo(*i.second) : nullptr);
+            // the key is freed with free() (see QoreMemberMapBase)
+            std::unique_ptr<char, decltype(&free)> key(strdup(i.first), free);
+            if (!key) {
+                throw std::bad_alloc();
+            }
+            QORE_CLASS_COPY_FAULT_POINT();
+            members.addNoCheck(key.get(), new_member.get());
+            key.release();
+            new_member.release();
+        }
+        // the member types and the parent are the source's: the module declarations that they name are kept for the
+        // copy (qore#7533)
+        QORE_CLASS_COPY_FAULT_POINT();
+        keepCopyModuleNames(&old);
+    } catch (...) {
+        delete parse_parent;
+        delete orNothingTypeInfo;
+        delete typeInfo;
+        throw;
+    }
+    // nothing is thrown from here on
     // the copy uses the types of the source's members (issue #5790)
     old.ref();
     copy_source = const_cast<typed_hash_decl_private*>(&old);
-    type_params = old.type_params;
     parameterized_base = old.parameterized_base;
     // a copy of a concrete declaration is counted as the destructor uncounts it (issue #5765)
     if (parameterized_base) {
         qore_live_parameterized_hashdecls.fetch_add(1, std::memory_order_relaxed);
     }
-    type_args = old.type_args;
-    parse_parent = old.parse_parent ? old.parse_parent->copy() : nullptr;
     // the copy keeps the parent too (see releaseParentHashDecl())
     if (parentHashDecl) {
         get(*parentHashDecl)->ref();
     }
-    // copy member list
-    for (auto& i : old.members.member_list) {
-        HashDeclMemberInfo* new_member = i.second ? new HashDeclMemberInfo(*i.second) : nullptr;
-        members.addNoCheck(strdup(i.first), new_member);
-    }
-    // the member types and the parent are the source's: the module declarations that they name are kept for the
-    // copy (qore#7533)
-    keepCopyModuleNames(&old);
 }
 
 void typed_hash_decl_private::keepCopyModuleNames(const typed_hash_decl_private* src) {

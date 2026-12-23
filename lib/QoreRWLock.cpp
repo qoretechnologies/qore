@@ -34,6 +34,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/qore_var_rwlock_priv.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
 QoreRWLock::QoreRWLock() : priv(new qore_var_rwlock_priv) {
@@ -91,6 +92,11 @@ thread_local constinit int qore_lvalue_write_locks_held = 0;
 
 //! grabs the write lock
 void qore_var_rwlock_ops::wrlockImpl(QoreVarRWLock* b) {
+#ifdef DEBUG
+    // the lock of a variable or an object is never taken while the lock of the changes through weak references is
+    // held: the lvalue helper releases it first (qore#9641)
+    assert(!qore_thread_holds_weak_write());
+#endif
     b->priv->wrlock();
 }
 
@@ -112,6 +118,9 @@ void QoreVarRWLock::unlock() {
 
 //! grabs the read lock
 void qore_var_rwlock_ops::rdlockImpl(QoreVarRWLock* b) {
+#ifdef DEBUG
+    assert(!qore_thread_holds_weak_write());
+#endif
     b->priv->rdlock();
 }
 

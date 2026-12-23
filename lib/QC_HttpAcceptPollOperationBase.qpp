@@ -41,6 +41,7 @@
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/PollStateCloseHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 /** @cond INTERNAL */
 
@@ -183,6 +184,50 @@ bool HttpAcceptPollOperationPriv::enterSslHandshake(const char* site) {
     return rv;
 }
 
+int HttpAcceptPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // released after the lock, by a callback worker if this is the last reference
+    QorePollOpOffThreadRef<SocketPollOperationBase> op;
+    // the values of a socket that no object gives; read with op_lock held, so that no temporary reference to the socket
+    // can be the last one: the locks of its values are leaf locks
+    auto add_socket = [&values, &xs](QoreSocketObject* s) {
+        ReferenceHolder<QoreListNode> v(qore_socket_check_values(s), &xs);
+        if (!v) {
+            return -1;
+        }
+        ConstListIterator i(*v);
+        while (i.next()) {
+            values.push(i.getReferencedValue(), nullptr);
+        }
+        return 0;
+    };
+    {
+        QorePollOperationValueLock l(op_lock);
+        if (!l) {
+            return -1;
+        }
+        if (current_op_obj) {
+            values.push(current_op_obj->refSelf(), nullptr);
+        } else if (current_op) {
+            current_op->ref();
+            op = current_op;
+        }
+        if (client_sock_obj) {
+            values.push(client_sock_obj->refSelf(), nullptr);
+        } else if (client_sock && add_socket(client_sock)) {
+            return -1;
+        }
+        // the listener is no member of the object (see the constructor), and the accept operation, which has it as a
+        // member, is released once the connection is accepted
+        if (listener_sock && add_socket(listener_sock)) {
+            return -1;
+        }
+    }
+    // peer_info and socket_info are not read, as no lock protects them: they hold strings and numbers
+    return op ? qore_poll_operation_add_inner_values(*op, values) : 0;
+}
+
 void HttpAcceptPollOperationPriv::abort(ExceptionSink* xsink) {
     // abort() runs on any thread: the I/O thread sets and releases the operation and the client socket meanwhile, so
     // they are referenced under op_lock
@@ -257,12 +302,15 @@ void HttpAcceptPollOperationPriv::cleanup(ExceptionSink* xsink) {
     {
         QoreSocketObject* sock;
         QoreObject* sock_obj;
+        QoreSocketObject* listener;
         {
             AutoLocker al(op_lock);
             sock = client_sock;
             sock_obj = client_sock_obj;
+            listener = listener_sock;
             client_sock = nullptr;
             client_sock_obj = nullptr;
+            listener_sock = nullptr;
         }
         if (sock) {
             sock->deref(xsink);
@@ -270,10 +318,9 @@ void HttpAcceptPollOperationPriv::cleanup(ExceptionSink* xsink) {
         if (sock_obj) {
             sock_obj->deref(xsink);
         }
-    }
-    if (listener_sock) {
-        listener_sock->deref(xsink);
-        listener_sock = nullptr;
+        if (listener) {
+            listener->deref(xsink);
+        }
     }
     if (cert) {
         cert->deref(xsink);
@@ -609,7 +656,8 @@ void HttpAcceptPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {
 qclass HttpAcceptPollOperationBase [
     ns=Qore;
     arg=HttpAcceptPollOperationPriv* priv;
-    vparent=SocketPollOperationBase<hash<auto>>
+    vparent=SocketPollOperationBase<hash<auto>>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! Creates the accept poll operation

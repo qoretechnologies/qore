@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class RecordsCreationProvenancePathsTest
+
+#! SandboxManager::recordsCreationProvenance() never answers False where what the code creates is refused (qore#8245)
+/** The answer of the query on a path is compared with the ground truth: whether trusted code can publish the objects
+    (of a class of a module and of a builtin class) that the same path creates (SandboxManager::checkPublication()).
+    The answer is one-sided (the key \c q is its negation): False guarantees that the objects can be published; True
+    is also the answer where they record restrictions that refuse nothing (a restricting parse option without a
+    sandbox: only a sandbox refuses a value for its origin, qore#8245 Part 1), and where they record a trusted sandbox,
+    as the host may publish an object of a class of the host or a module that its code created (qore#6948).  The paths: the host's thread, a background thread of the
+    host, a method of a library object, the initialization of a library module that restricted code loads, sandboxed
+    and trusted-sandbox readers, readers with restricting parse options (the code of the reader, the host's code that
+    it calls directly, under callWithSystemPolicy(), on a background thread, as a closure or through a lent library
+    object, and the host's code calling a closure, a call reference or a method of the reader), and the initialization
+    of a module that is not library code that restricted code loads.  The checks run in
+    records-creation-provenance-paths/records-creation-provenance-paths-worker.q, in each execution mode.
+*/
+class RecordsCreationProvenancePathsTest inherits QUnit::Test {
+    public {
+        #! the parse options of the readers that restrict a functional domain
+        const DomainOptions = (
+            "PO_NO_TERMINAL_IO", "PO_NO_NETWORK", "PO_NO_FILESYSTEM", "PO_NO_EXTERNAL_INFO", "PO_NO_PROCESS_CONTROL",
+            "PO_NO_UNCONTROLLED_APIS",
+        );
+
+        #! the paths of a reader with restricting parse options
+        const ReaderPaths = (
+            "direct", "own_class", "via_import", "via_policy", "via_host_bg", "via_host_closure", "via_lent",
+            "via_own_bg", "host_calls_closure", "host_calls_call_ref", "host_calls_method", "host_calls_closure_policy",
+        );
+
+        #! the paths of a sandboxed reader
+        const SandboxPaths = ("direct", "via_import", "via_lent", "host_calls_closure", "host_calls_method");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string dir = get_script_dir() + DirSep + "records-creation-provenance-paths";
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("RecordsCreationProvenancePathsTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " QORE_DATA_PROVIDERS= QORE_MODULE_DIR="
+            + quote(dir + DirSep + "lib") + ":\"$QORE_MODULE_DIR\" ";
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected answer of the query and the expected ground truth of each path
+    private static hash<string, hash<auto>> expected() {
+        hash<string, hash<auto>> rv;
+        # code that nothing restricts
+        foreach string path in ("host", "host_bg", "host_lent", "library_init") {
+            rv{path} = {"q": True, "publishable": True};
+        }
+        # a parse option that restricts no functional domain restricts nothing that is recorded
+        foreach string path in (ReaderPaths) {
+            rv{"PO_NO_GLOBAL_VARS " + path} = {"q": True, "publishable": True};
+        }
+        # code that a parse option restricts in a functional domain, without a sandbox: what it creates records
+        # nothing (only the creations of sandboxed code record restrictions; qore#8245)
+        foreach string po in (DomainOptions) {
+            foreach string path in (ReaderPaths) {
+                rv{po + " " + path} = {"q": True, "publishable": True};
+            }
+        }
+        # code that a sandbox governs: what it creates records the sandbox.  Code that no sandbox governs may publish an
+        # object of a class of the host or a module that the code of a trusted sandbox created (one that restricts
+        # nothing and has no isolation domain), as it may register it: what the object holds is judged (qore#6948)
+        foreach string path in (SandboxPaths) {
+            rv{"sandboxed " + path} = {"q": False, "publishable": False};
+            rv{"trusted_sandbox " + path} = {"q": False, "publishable": True};
+        }
+        # the initialization of a module that is not library code, loaded first by code that only a parse option
+        # restricts, records nothing either
+        rv.path_init = {"q": True, "publishable": True};
+        # what callDetached() creates records nothing of the trusted sandbox that governs the caller
+        foreach string path in ("via_detached", "via_lent_detached") {
+            rv{"trusted_sandbox " + path} = {"q": True, "publishable": True};
+        }
+        return rv;
+    }
+
+    #! only what the code of a trusted sandbox created, of a class of the host or a module, is accepted: neither its
+    #! sandbox nor its own parse options restrict the code that creates it, and no sandbox that governs that code has an
+    #! isolation domain
+    private checkEdges(string mode, hash<auto> edges) {
+        assertEq(68, edges.size(), mode + ": the creators at the limits of the rule");
+        foreach hash<auto> i in (edges.pairIterator()) {
+            (*string creator, *string what) = (i.key =~ x/^([^:]+): (.*)$/);
+            string exp = "refused";
+            if (creator == "trusted") {
+                if (!inlist(what, ("its class", "TreeMap", "Queue with its closure"))) {
+                    exp = "accepted";
+                }
+            } else if (creator == "parse options"
+                && what =~ /^(code of the host|a library method|closure called by trusted|composed with trusted),/) {
+                # the code that creates the object is the host's or a library's, which no parse option restricts: the
+                # parse options of the code that called it are not recorded with the object
+                exp = "accepted";
+            }
+            foreach string f in (("checkPublication", "freezePublishedObjects", "freezePublishedObjects, strict",
+                    "checkPublishedObjects")) {
+                assertEq(exp, i.value{f}, sprintf("%s: %s: %s", mode, i.key, f));
+            }
+        }
+    }
+
+    private checkMode(string mode, string out) {
+        hash<auto> results = parse_json(out);
+        checkEdges(mode, remove results.edges);
+        assertEq({
+            "isolated: detached": "SANDBOX-CAPABILITY-ERROR",
+            "isolated: detached library method": "SANDBOX-CAPABILITY-ERROR",
+            "untrusted: detached": "SANDBOX-CAPABILITY-ERROR",
+            "untrusted: detached library method": "SANDBOX-CAPABILITY-ERROR",
+        }, remove results.no_detached, mode + ": the creators that cannot call callDetached()");
+        # the publication registered the object that it accepted: the sandbox can store no code in it afterwards
+        assertEq({"registered": True, "store": "refused", "holds": False}, remove results.kept_object,
+            mode + ": an object that the sandbox that created it keeps");
+        hash<string, hash<auto>> exp = RecordsCreationProvenancePathsTest::expected();
+        assertEq(sort(keys exp), sort(keys results), mode + ": the paths");
+        foreach hash<auto> i in (results.pairIterator()) {
+            string what = sprintf("%s: %s", mode, i.key);
+            # the contract: q (no provenance recorded) only if what the code creates can be published
+            if (i.value.q) {
+                assertTrue(i.value.publishable, what + ": True only if publishable");
+            }
+            # the object of a class that Qore code declared and the object of a builtin class agree
+            assertEq(i.value.publishable, i.value.declared_class, what + ": declared class");
+            assertEq(i.value.publishable, i.value.builtin_class, what + ": builtin class");
+            assertEq(exp{i.key}, i.value{"q", "publishable"}, what);
+        }
+    }
+
+    testModes() {
+        string worker = dir + DirSep + "records-creation-provenance-paths-worker.q";
+        string path_module = dir + DirSep + "RecordsProvenancePath.qm";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkMode(mode, ExecModeHarness::run_stdout(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + quote(path_module)));
+        }
+    }
+}

@@ -948,12 +948,13 @@ string sub call(code c) { return (new Caller()).call(c); }";
                 "host: resolved name, cache resolver");
         }
         ds.rollback();
-        # and with a resolver of the tenant's code
-        sqlutil_register_table_resolver(t.callFunction("resolver"));
+        # a resolver of the tenant's code runs the code of a sandboxed Program: the host cannot register it in the
+        # process-wide configuration (qore#6948)
         {
             on_exit sqlutil_register_table_resolver();
-            assertEq("ok", t.callFunction("resolved", (new Table(ds, "pub_t")).getTable(), "secret_t"),
-                "tenant: resolved name, tenant's resolver");
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \sqlutil_register_table_resolver(),
+                t.callFunction("resolver"), "host: tenant's resolver");
+            assertNothing(sqlutil_get_table_resolver(), "host: tenant's resolver is not registered");
         }
         ds.rollback();
 

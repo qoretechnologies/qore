@@ -13,15 +13,18 @@ derived-state qlib/DataProvider/AbstractDataField.qc AbstractDataField::freeze  
 self-derived qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 helper qlib/OpenApi3.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/OpenApi3.qm OpenApi3Schema::setCachedType
+derived-state qlib/OpenApi3.qm OpenApi3Schema::applyCachedType
 derived-state qlib/OpenApi3.qm OpenApi3Schema::undoCachedType
 self-derived qlib/OpenApi3.qm SchemaObject::getAlternativeDataType
+derived-state qlib/OpenApi3.qm SchemaObject::applyAlternativeDataType
 derived-state qlib/OpenApi3.qm SchemaObject::undoAlternativeDataType
 derived-state qlib/OpenApi3.qm SchemaObject::releaseTypeCachesFor
-self-derived qlib/OpenApi3.qm PathComponent::getTemplateRegex  # the Regex of a key of the component's own templates (in tryMatch(), or the template that its constructor adds)
-self-derived qlib/OpenApi3.qm OperationObject::getPathTemplateRegex  # the Regex of the operation's own path template
+self-derived qlib/OpenApi3.qm PathComponent::add  # the Regex of a template of the component's own path, compiled while the document is built (qore#6947)
+self-derived qlib/OpenApi3.qm OperationObject::compilePathTemplate  # the Regex of the operation's own path template, compiled at construction and deserialization (qore#6947)
 helper qlib/RestSchemaValidator.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
-self-derived qlib/RestSchemaValidator.qm AbstractSchemaBaseValidator::getPatternRegex
-self-derived qlib/RestSchemaValidator.qm AbstractSchemaBaseValidator::getPatternRegex#2
+self-derived qlib/RestSchemaValidator.qm AbstractSchemaBaseValidator::checkPattern  # the Regex of the object's own pattern, compiled at construction and deserialization (qore#6947)
+self-derived qlib/RestSchemaValidator.qm AbstractSchemaBaseValidator::checkPattern#2
+derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::applyCacheEntry
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::undoCacheEntry
 self-derived qlib/RestSchemaValidator.qm AbstractRestSchemaObject::setCachedDataType
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::holdCacheEntryOpaquely
@@ -29,7 +32,9 @@ derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::releaseTypeC
 self-derived qlib/RestSchemaValidator.qm AbstractRestSchemaObject::setCachedField
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getFieldIntern
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getFieldIntern#2
-caller-code qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuildIntern  # the build (the outermost one, which runTypeBuild() runs): restricted callers give only closures of trusted classes to a shared schema, and restricted code that runs in a scope cannot change the object or open a scope
+caller-code qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild  # the build (the outermost one, which runTypeBuild() runs through runTypeBuildIntern()): restricted callers give only closures of trusted classes to a shared schema, and restricted code that runs in a scope cannot change the object or open a scope
+derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild#2
+derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::commitDeferredTypeBuildWrites
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::undoTypeBuildWrites
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::holdTypeCacheOpaquely  # a weak reference, only in a build of the schema; a shared schema holds only shared schema objects
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseTypeCaches
@@ -45,7 +50,8 @@ caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::p
 caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::dispatchEvent  # the appender's processing of the event that the caller logs, as for its filters; a direct processEvent() of a caller is refused
 caller-input modules/logger_bin/src/QoreLoggerAppenderWithLayout.cpp QoreLoggerAppenderWithLayout::serializeImpl  # the layout's format() of the event that the caller logs, as for the appender's filters
 helper qlib/Swagger.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
+self-derived qlib/Swagger.qm OperationObject::compilePathTemplate  # the Regex of the operation's own path template, compiled at construction and deserialization (qore#6947)
 self-derived qlib/Swagger.qm SwaggerSchema::getType
+derived-state qlib/Swagger.qm SwaggerSchema::applyCachedType
 derived-state qlib/Swagger.qm SwaggerSchema::undoCachedType
 caller-input qlib/Swagger.qm SwaggerSchema::getResponseDataType  # the type: a shared document caches the response copy of a shared type only, keyed by its identity; another type takes the per-Program cache
-self-derived qlib/Swagger.qm OperationObject::getPathTemplateRegex  # the Regex of the operation's own path template

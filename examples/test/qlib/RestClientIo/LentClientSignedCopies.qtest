@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestSchemaValidator
+%requires Swagger
+%requires RestClient
+%requires RestClientIo
+%requires SwaggerDataProvider
+%requires RestSchemaDataProvider
+%requires OpenApi3DataProvider
+
+%exec-class LentClientSignedCopiesTest
+
+#! The token signer of the copies of a client and of pings, and the client of a lent data provider (qore#9686)
+
+const SwaggerSource = '{"swagger":"2.0","info":{"title":"t","version":"1"},"basePath":"/api",'
+    '"produces":["application/json"],"paths":{"/x":{"get":{"operationId":"x","responses":{"200":'
+    '{"description":"ok","schema":{"type":"object"}}}}}}}';
+
+const OpenApi3Source = '{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/x":{"get":{"operationId":"x",'
+    '"responses":{"200":{"description":"ok","content":{"application/json":{"schema":{"type":"object"}}}}}}}}}';
+
+const BorrowerCode = "%modern
+%requires RestClient
+%requires SwaggerDataProvider
+
+string sub refused(object obj, string method, *softlist<auto> args) {
+    try {
+        call_object_method_args(obj, method, args);
+        return 'accepted';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+object sub makeClient(string url) {
+    return new RestClient::RestClient({'url': url}, True);
+}
+
+object sub startPing(object conn) {
+    return conn.startPollConnect();
+}
+
+auto sub request(object rest, string schema) {
+    object dp = new SwaggerDataProvider::SwaggerDataProvider({'schema': schema, 'restclient': rest});
+    return dp.getChildProvider('x').getChildProvider('GET').doRequest({});
+}
+";
+
+#! Answers a signed token request with a token, refuses another one, and answers any other request with a JSON body
+class SignedTokenHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex lck();
+        list<hash<auto>> requests;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path != "schema") {
+            AutoLock al(lck);
+            requests += {"path": hdr.path, "signature": hdr."x-sig", "key": hdr."x-key"};
+        }
+        bool token = hdr.path =~ /token/;
+        return <HttpHandlerResponseInfo>{
+            "code": token && !hdr."x-sig" ? 401 : 200,
+            "body": token ? '{"access_token":"t1","token_type":"bearer","expires_in":3600}'
+                : hdr.path == "schema" ? SwaggerSource : '{"a":1}',
+            "hdr": {"Content-Type": "application/json"},
+        };
+    }
+
+    list<hash<auto>> take() {
+        AutoLock al(lck);
+        return remove requests ?? ();
+    }
+}
+
+#! A client whose constructor does not take the arguments of RestClientIo
+class KeyClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts, string key) : RestClientIo(opts) {
+        addDefaultHeaders({"X-Key": key});
+    }
+}
+
+class KeyConnection inherits RestClient::RestConnection {
+    constructor(hash<auto> config) : RestConnection(config) {
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new KeyClient(getConnectionOptions(rtopts), "k");
+    }
+}
+
+#! A connection class of trusted code that returns the same clients again
+class CachingConnection inherits RestClient::RestConnection {
+    private {
+        *object sync_client;
+        *object async_client;
+    }
+
+    constructor(hash<auto> config) : RestConnection(config) {
+    }
+
+    private RestClient::RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        sync_client = sync_client ?? RestConnection::getImpl(connect, rtopts);
+        return cast<RestClient::RestClient>(sync_client);
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        async_client = async_client ?? RestConnection::getAsyncImpl(connect, rtopts);
+        return async_client;
+    }
+}
+
+class LentClientSignedCopiesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        SignedTokenHandler handler();
+        string url;
+    }
+
+    constructor() : QUnit::Test("LentClientSignedCopies", "1.0", \ARGV) {
+        addTestCase("the client of a lent data provider", \providerClientTest());
+        addTestCase("the token signer of copies", \signedCopyTest());
+        addTestCase("a client that its connection returns again", \returnedClientTest());
+        addTestCase("signed pings", \signedPingTest());
+        addTestCase("a ping with a client class of the connection", \customClientPingTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("signed", handler);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private Program tenant() {
+        Program p(PO_NEW_STYLE);
+        p.parse(BorrowerCode, "borrower");
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-a");
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    private RestConnection rest(*hash<auto> opts) {
+        return new RestConnection({"name": "lent", "desc": "lent", "url": url, "opts": opts ?? {}});
+    }
+
+    private hash<auto> signedOptions() {
+        return {
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/token",
+            "oauth2_alt_token_url": url + "/alt-token",
+        };
+    }
+
+    providerClientTest() {
+        Program p = tenant();
+        list<object> providers = (
+            new SwaggerDataProvider({"schema": SwaggerSource, "url": url}),
+            new RestSchemaDataProvider({"schema": SwaggerSource, "url": url}),
+            new OpenApi3DataProvider({"schema": OpenApi3Source, "url": url}),
+        );
+        foreach object dp in (providers) {
+            foreach object o in ((dp, dp.getChildProvider("x").getChildProvider("GET"))) {
+                object client = o.tryGetRestClient();
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("refused", o, "setRestClient",
+                    p.callFunction("makeClient", url)), o.className());
+                assertTrue(o.tryGetRestClient() === client, o.className());
+                RestClient other({"url": url}, True);
+                o.setRestClient(other);
+                assertTrue(o.tryGetRestClient() === other, o.className());
+            }
+        }
+    }
+
+    signedCopyTest() {
+        RestConnection conn = rest(signedOptions());
+        conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
+        Program p = tenant();
+        foreach bool async in ((True, False)) {
+            string label = sprintf("async: %y", async);
+            object client = async ? conn.getAsync(False) : conn.get(False);
+            list<object> copies = (client.copyWithUrl(url),);
+            if (async) {
+                copies += client.copyWithValidator(new NullRestSchemaValidator());
+            }
+            foreach object copy in (copies) {
+                handler.take();
+                copy.restDoRequest("GET", "/x");
+                assertEq(({"path": "alt-token", "signature": "host", "key": NOTHING},
+                    {"path": "x", "signature": NOTHING, "key": NOTHING}), handler.take(), label);
+            }
+        }
+        # a data provider uses a lent client in a copy
+        object lent = conn.getAsync(False);
+        handler.take();
+        p.callFunction("request", lent, SwaggerSource);
+        assertEq("host", handler.take()[0].signature);
+    }
+
+    #! A connection gives its signer to a client again after the host cleared or changed that of the client
+    returnedClientTest() {
+        foreach bool async in ((True, False)) {
+            CachingConnection conn({"name": "c", "desc": "c", "url": url, "opts": signedOptions()});
+            conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
+            object client = async ? conn.getAsync(False) : conn.get(False);
+            foreach bool clear in ((True, False)) {
+                string label = sprintf("async: %y clear: %y", async, clear);
+                if (clear) {
+                    client.clearAltTokenSigner();
+                } else {
+                    client.setAltTokenSigner(string sub (hash<auto> h) { return "other"; }, "X-Sig");
+                }
+                object again = async ? conn.getAsync(False) : conn.get(False);
+                assertTrue(again === client, label);
+                handler.take();
+                # a copy signs with the signer of the client and has no token yet
+                again.copyWithUrl(url).restDoRequest("GET", "/x");
+                assertEq("host", handler.take()[0].signature, label);
+            }
+        }
+    }
+
+    private poll(object op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 10s);
+        }
+        assertTrue(op.goalReached());
+    }
+
+    signedPingTest() {
+        foreach hash<auto> ping in (({"ping_path": "x"}, {"ping_path": "x", "swagger": url + "/schema"},
+                {"ping_path": url + "/api/x"}, {"ping_path": url + "/api/x", "swagger": url + "/schema"})) {
+            RestConnection conn = rest(signedOptions() + {
+                "ping_method": "GET",
+                "token": "expired",
+                "oauth2_token_expiry": 2020-01-01Z,
+            } + ping);
+            conn.setAltTokenSigner(string sub (hash<auto> h) { return "host"; }, "X-Sig");
+            handler.take();
+            poll(conn.startPollConnect());
+            assertEq({"path": "alt-token", "signature": "host", "key": NOTHING}, handler.take()[0],
+                sprintf("%y", ping));
+        }
+    }
+
+    customClientPingTest() {
+        foreach *string schema in ((NOTHING, url + "/schema")) {
+            hash<auto> opts = {"ping_method": "GET", "ping_path": "x"};
+            if (schema) {
+                opts.swagger = schema;
+            }
+            KeyConnection conn({"name": "key", "desc": "key", "url": url, "opts": opts});
+            # by the host, and by a borrower of the connection
+            foreach *Program p in ((NOTHING, tenant())) {
+                handler.take();
+                poll(p ? p.callFunction("startPing", conn) : conn.startPollConnect());
+                assertEq({"path": schema ? "api/x" : "x", "signature": NOTHING, "key": "k"}, handler.take().last(),
+                    sprintf("schema: %y borrower: %y", exists schema, exists p));
+            }
+        }
+    }
+}

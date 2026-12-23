@@ -353,10 +353,8 @@ hash<auto> sub full_state() {
             tenant.parseCommit();
             Program p = tenant.callFunction("make");
             tenant.setSandboxManager(sm_factory());
-            Program nm_adder = noManagerProgram();
-            nm_adder.parsePending("sub add(Program x) { x.parsePending(\"sub added() {}\", \"added\"); x.parseCommit(); }",
-                "nm-adder");
-            nm_adder.parseCommit();
+            Program nm_adder = noManagerProgram(
+                "sub add(Program x) { x.parsePending(\"sub added() {}\", \"added\"); x.parseCommit(); }\n");
             nm_adder.callFunction("add", tenant);
             if (del) {
                 delete tenant;
@@ -747,14 +745,17 @@ hash<auto> sub full_state() {
         restricted_marked.  The sandboxes of such a Program were never recorded as trusted (its trust is not known), so
         what its code captures is restricted, and so is what the host's work in a Program that its code created captures
         once it is deleted (the uncontrolled-API walk of the threads finds the captured contexts restricted)
+
+        @param code more code for the Program; it is parsed together with NoManagerCode, whose parse-time constant starts a
+        thread that can still be ending when the parse returns, and a Program with a running thread refuses another parse
     */
-    private static Program noManagerProgram() {
+    private static Program noManagerProgram(string code = "") {
         Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
         tenant.parse("sub touch(Program x) { x.parsePending(\"sub f() {}\", \"t\"); x.parseRollback(); }", "tenant");
         tenant.setSandboxManager(trustingAllowAll());
         Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
         tenant.callFunction("touch", p);
-        p.parse(NoManagerCode, "no-manager");
+        p.parse(NoManagerCode + code, "no-manager");
         return p;
     }
 

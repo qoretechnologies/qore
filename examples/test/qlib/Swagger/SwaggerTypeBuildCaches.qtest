@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Swagger
+%requires json
+%exec-class SwaggerTypeBuildCachesTest
+
+#! A type that records whether a type build of the document runs while it is read
+class RecordingType inherits HashDataType {
+    public {
+        #! the document whose type builds are recorded
+        static *SwaggerSchema doc;
+        #! for each read of the fields, whether a type build of the document ran
+        static list<bool> builds = ();
+    }
+
+    constructor() : HashDataType("RecordingType") {
+        addField(new QoreDataField("a", "a", AbstractDataProviderTypeMap."string"));
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        push builds, doc.isTypeBuildActive();
+        return HashDataType::getFields();
+    }
+}
+
+#! The caches of a shared Swagger document are written in its type builds (qore#6947)
+/** The caches of a document that trusted code created are shared by every Program; a publication walk reads them
+    while another thread can write them, which it does with the document's type build lock held (see
+    RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild()), so that a publication that holds the lock
+    (DataProvider::PublishedSchemaObject::runPublication()) is not changed under it.  What a type build caches is
+    frozen with the build.
+*/
+class SwaggerTypeBuildCachesTest inherits QUnit::Test {
+    constructor() : Test("Swagger type build caches", "1.0", \ARGV) {
+        addTestCase("a described reference caches a variant derived from its replacement in a type build",
+            \describedReferenceTest());
+        addTestCase("the response copy of a type is made in a type build of the document", \responseCopyTest());
+        addTestCase("an orphaned schema object writes no replacement", \orphanedReplaceTest());
+        set_return_value(main());
+    }
+
+    describedReferenceTest() {
+        SwaggerSchema doc = document();
+        Swagger::SchemaObject so = doc.definitions.Holder.properties.owner;
+        assertEq("Owner", so.getDataType().getName());
+        HashDataType replacement("Replacement");
+        replacement.addField(new QoreDataField("x", "x", AbstractDataProviderTypeMap."int"));
+        so.replaceType(replacement);
+        assertEq("Replacement", so.getDataType().getName());
+        # the "or nothing" variant was not cached when the type was replaced: it is derived from the replacement now
+        AbstractDataProviderType variant = so.getDataType(False);
+        assertEq("*Replacement", variant.getName());
+        assertTrue(SandboxManager::isSharedObject(variant),
+            "the variant that the shared schema object caches is frozen and shared, as the document's types are");
+        assertTrue(variant === so.getDataType(False), "the variant is cached");
+    }
+
+    responseCopyTest() {
+        SwaggerSchema doc = document();
+        RecordingType::doc = doc;
+        RecordingType::builds = ();
+        on_exit remove RecordingType::doc;
+        RecordingType t();
+        # a frozen type of trusted code is shared: its response copy is a cache of the document
+        t.freeze();
+        assertTrue(SandboxManager::isSharedObject(t));
+        AbstractDataProviderType copy = doc.getResponseDataType(t);
+        assertTrue(RecordingType::builds.size() > 0, "the copy reads the type");
+        assertEq((map True, RecordingType::builds), RecordingType::builds,
+            "the copy is made in a type build of the document");
+        assertTrue(copy === doc.getResponseDataType(t), "the copy is cached");
+        assertTrue(SandboxManager::isSharedObject(copy));
+    }
+
+    orphanedReplaceTest() {
+        Swagger::SchemaObject so = SwaggerTypeBuildCachesTest::orphanedOwner();
+        assertTrue(so.isOrphanedSharedObject());
+        assertEq("Owner", so.getDataType().getName(), "its cached type is still read");
+        assertThrows("SCHEMA-DOCUMENT-DESTROYED", \so.replaceType(), new HashDataType("Replacement"));
+        # nothing was written: the serialized object has no replacement
+        assertFalse(make_json(Serializable::serializeToData(so)) =~ /Replacement/,
+            "the refused replacement wrote nothing");
+        assertEq("Owner", so.getDataType().getName());
+    }
+
+    #! Returns a schema object with its type cached, whose document is destroyed when the function returns
+    private static Swagger::SchemaObject orphanedOwner() {
+        SwaggerSchema doc = SwaggerTypeBuildCachesTest::document();
+        Swagger::SchemaObject so = doc.definitions.Owner;
+        so.getDataType();
+        return so;
+    }
+
+    private static SwaggerSchema document() {
+        return SwaggerLoader::fromString(make_json({
+            "swagger": "2.0", "info": {"title": "Caches", "version": "1"}, "paths": {},
+            "definitions": {
+                "Owner": {"type": "object", "properties": {
+                    "name": {"type": "string"},
+                    "id": {"type": "string", "readOnly": True},
+                }},
+                "Holder": {"type": "object", "properties": {
+                    "owner": {"allOf": ({"\$ref": "#/definitions/Owner"},), "description": "the owner"},
+                }},
+            },
+        }), True);
+    }
+}

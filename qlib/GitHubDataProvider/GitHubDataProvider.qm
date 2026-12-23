@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.31
 %requires(reexport) RestSchemaActions
 %requires GitHubRestClient
 %requires RestClientIo
@@ -41,7 +41,7 @@
 module GitHubDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for GitHub";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -101,9 +101,25 @@ module GitHubDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(GitHubDataProvider::AppName, sub () {
-            # register every action in the manifest
+            # every action in the manifest and the webhook event actions are registered in one list, so that they are
+            # published together, in one walk (qore#6947)
             RestSchemaActionSet action_set = GitHubSchema::getActionSet();
-            action_set.registerActions(GitHubDataProvider::AppName);
+            list<hash<DataProviderActionInfo>> batch = action_set.getActionInfoList(GitHubDataProvider::AppName);
+            foreach hash<auto> i in (GitHubEventsDataProvider::EventMap.pairIterator()) {
+                Class cls = i.value;
+                push batch, <DataProviderActionInfo>{
+                    "app": GitHubDataProvider::AppName,
+                    "path": "/" + GitHubDataProvider::EventsChildName + "/" + i.key,
+                    "action": i.key,
+                    "display_name": cls.getConstant("DisplayName").getValue(),
+                    "short_desc": cls.getConstant("ShortDesc").getValue(),
+                    "desc": cls.getConstant("Desc").getValue(),
+                    "action_code": DPAT_EVENT,
+                    "action_val": i.key,
+                    "groups": ("Events",),
+                };
+            }
+            DataProviderActionCatalog::registerActions(batch);
 
             # register the record-based table actions; the IDs are those of the TypeScript application this
             # module replaces, so a workflow that already calls them keeps working
@@ -163,22 +179,6 @@ module GitHubDataProvider {
                                 "matches",
                         },
                     });
-            }
-
-            # register the webhook event actions
-            foreach hash<auto> i in (GitHubEventsDataProvider::EventMap.pairIterator()) {
-                Class cls = i.value;
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
-                    "app": GitHubDataProvider::AppName,
-                    "path": "/" + GitHubDataProvider::EventsChildName + "/" + i.key,
-                    "action": i.key,
-                    "display_name": cls.getConstant("DisplayName").getValue(),
-                    "short_desc": cls.getConstant("ShortDesc").getValue(),
-                    "desc": cls.getConstant("Desc").getValue(),
-                    "action_code": DPAT_EVENT,
-                    "action_val": i.key,
-                    "groups": ("Events",),
-                });
             }
         });
     };
@@ -387,6 +387,12 @@ gh.getChildProviderEx("actions-create-or-update-repo-secret").doRequest(scope + 
 */
 /** @page githubdataproviderrelnotes Release Notes
 
+
+    @section githubdataproviderv1_1 GitHubDataProvider v1.1
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.31 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section githubdataproviderv1_0 GitHubDataProvider v1.0
     - initial release

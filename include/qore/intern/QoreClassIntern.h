@@ -38,6 +38,7 @@
 #include <mutex>
 #include "qore/safe_dslist"
 #include "qore/intern/DeclSeq.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 #include "qore/intern/QoreTypeOwner.h"
 #include "qore/intern/QoreKeyCompare.h"
 #include "qore/intern/ConstantList.h"
@@ -1789,10 +1790,13 @@ protected:
             instance_initializer(old.instance_initializer),
             init_needs_object(copy_initializer && old.init_needs_object),
             init_base_owners(copy_initializer ? old.init_base_owners : std::vector<QoreTypeOwner*>()),
-            exp(copy_initializer ? old.exp.refSelf() : QoreValue()),
             loc(old.loc), parseTypeInfo(copy_initializer && old.parseTypeInfo
                 ? new QoreParseTypeInfo(*old.parseTypeInfo) : nullptr),
             decl_pwo(old.decl_pwo), has_decl_po(old.has_decl_po) {
+        // referenced last, as the destructor does not run if the constructor throws (qore#9292)
+        if (copy_initializer) {
+            exp = old.exp.refSelf();
+        }
     }
 
 public:
@@ -9932,6 +9936,9 @@ private:
     DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreNamespaceEntry& h) const;
 
     friend class QoreSourceProgramHolder;
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_CLASS);
 };
 
 //! The tag of the constructor of QoreSourceProgramHolder that always inlines the lookup of the source Program

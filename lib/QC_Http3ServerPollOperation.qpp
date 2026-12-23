@@ -44,6 +44,8 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QorePollOperationValues.h"
+#include "qore/intern/SqlMutationContext.h"
 
 #include <exception>
 
@@ -220,6 +222,138 @@ void Http3ServerPollOperationPriv::cleanup(ExceptionSink* xsink) {
             pending_pk = nullptr;
         }
     }
+}
+
+// Queue objects of a member hash of the operation, with their queues
+class H3QueueObjects {
+public:
+    DLLLOCAL explicit H3QueueObjects(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    DLLLOCAL ~H3QueueObjects() {
+        for (auto& i : queues) {
+            if (i.second) {
+                i.second->deref(xsink);
+            }
+        }
+    }
+
+    H3QueueObjects(const H3QueueObjects&) = delete;
+    H3QueueObjects& operator=(const H3QueueObjects&) = delete;
+
+    //! reads the member; returns -1 if it cannot be read
+    DLLLOCAL int read(const QoreObject* self, const char* member) {
+        objs = const_cast<QoreObject*>(self)->getReferencedMemberNoMethod(member, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        if (objs->getType() != NT_HASH) {
+            return 0;
+        }
+        ConstHashIterator i(objs->get<const QoreHashNode>());
+        while (i.next()) {
+            QoreValue v = i.get();
+            if (v.getType() != NT_OBJECT) {
+                continue;
+            }
+            // the entry first, so that a failed allocation leaves no reference behind
+            AbstractPrivateData*& q = queues[i.getKey()];
+            assert(!q);
+            q = const_cast<QoreObject*>(v.get<const QoreObject>())->tryGetReferencedPrivateData(CID_QUEUE, xsink);
+            if (*xsink) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    //! adds the object of the queue registered with the key; returns -1 if the member has another object or none
+    DLLLOCAL int add(const std::string& key, const Queue* q, QoreListNode& values) const {
+        auto i = queues.find(key);
+        // compared only: the queue registered is not known to be valid (see getValuesForCheck())
+        if (i == queues.end() || !i->second || i->second != static_cast<const AbstractPrivateData*>(q)) {
+            return -1;
+        }
+        values.push(objs->get<const QoreHashNode>()->getKeyValue(key.c_str()).refSelf(), nullptr);
+        return 0;
+    }
+
+private:
+    ExceptionSink* xsink;
+    ValueHolder objs{xsink};
+    std::unordered_map<std::string, AbstractPrivateData*> queues;
+};
+
+int Http3ServerPollOperationPriv::getValuesForCheck(QoreListNode& values) const {
+    ExceptionSink xs;
+    ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
+    // all references are released after the locks; the operations by a callback worker if they are the last ones
+    QorePollOpOffThreadRef<SocketPollOperationBase> r;
+    QorePollOpOffThreadRef<SocketPollOperationBase> s;
+    H3QueueObjects stream_objs(&xs);
+    H3QueueObjects session_objs(&xs);
+    {
+        // The registrations hold only pointers to the queues, whose objects are in the members stream_queue_objs and
+        // persistent_session_queue_objs.  An object is stored before its queue is registered, and a new registration
+        // of a stream replaces the object of the old one before the pointer: so op_lock does not make a pointer valid,
+        // and it is only compared with the queue of the object in the member, whose contents the walk reads with the
+        // object.  A registration whose object is not in the member is in transit: the values are busy.
+        // The lock order is that of getStreamRegistrationInfo()
+        QorePollOperationValueLock ml(stream_member_lock);
+        if (!ml) {
+            return -1;
+        }
+        // reading the members takes the lock of the object, which a check that must not wait can hold already
+        bool waits = qore_private_data_visit_waits();
+        if (waits && (stream_objs.read(*self, "stream_queue_objs")
+                || session_objs.read(*self, "persistent_session_queue_objs"))) {
+            return -1;
+        }
+        QorePollOperationValueLock ol(op_lock);
+        if (!ol) {
+            return -1;
+        }
+        if (!waits && (!stream_queues.empty() || !persistent_session_queues_.empty())) {
+            qore_private_data_values_busy();
+            return -1;
+        }
+        for (const auto& i : stream_queues) {
+            if (stream_objs.add(i.first, i.second, values)) {
+                qore_private_data_values_busy();
+                return -1;
+            }
+        }
+        for (const auto& i : persistent_session_queues_) {
+            if (session_objs.add(std::to_string(i.first), i.second, values)) {
+                qore_private_data_values_busy();
+                return -1;
+            }
+        }
+        if (cached_request) {
+            values.push(cached_request->refSelf(), nullptr);
+        }
+        if (read_op) {
+            read_op->ref();
+            r = read_op;
+        }
+        if (send_op) {
+            send_op->ref();
+            s = send_op;
+        }
+    }
+    {
+        QorePollOperationValueLock el(error_lock);
+        if (!el) {
+            return -1;
+        }
+        if (error_info) {
+            values.push(error_info->refSelf(), nullptr);
+        }
+    }
+    if (r && qore_poll_operation_add_inner_values(*r, values)) {
+        return -1;
+    }
+    return s ? qore_poll_operation_add_inner_values(*s, values) : 0;
 }
 
 void Http3ServerPollOperationPriv::closeStreamQueues() {
@@ -1267,7 +1401,8 @@ static QoreHashNode* takeAllResponseSendCallbacks(QoreObject* self, Http3ServerP
 qclass Http3ServerPollOperation [
     arg=Http3ServerPollOperationPriv* priv;
     ns=Qore;
-    vparent=SocketPollOperationBase<*hash<auto>>
+    vparent=SocketPollOperationBase<*hash<auto>>;
+    values_visitor=qore_poll_operation_check_values;
 ];
 
 //! The default time that a graceful shutdown waits for the in-flight requests of the sessions to complete

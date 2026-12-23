@@ -1,0 +1,311 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxPublicationRefusedMarkTest
+
+#! A refused publication of host code marks no object that the publication refuses itself (qore#9012)
+/** A publication of host code (SandboxManager::freezePublishedObjects()) checks its value, marks its graph as
+    registered and checks it again.  An object that records the provenance of a sandbox, or is of a class of a
+    sandboxed Program, attached between the first check and the marks (by another thread; here by
+    dbg_registration_mark_hook()), is tested by the marking walk before it is marked: the walk stops there and the
+    publication is refused, with that object, and what it holds, left unmarked.  A call reference that the publication
+    refuses itself (a closure of a sandboxed Program) is tested in the same way before the walk follows it, so what it
+    holds is left unmarked too.  Objects that a registration marked before stay marked, and the error says so.
+*/
+
+#! a class of the model that is published (selected)
+class Model {
+    public {
+        auto v;
+    }
+}
+
+#! a class that is not selected
+class Holder {
+    public {
+        auto v;
+    }
+
+    #! a method for a method reference
+    string name() {
+        return "holder";
+    }
+}
+
+#! the classes selected
+const Classes = ("Model",);
+
+#! a Program that a restricting sandbox governs
+our Program sb_pgm;
+
+#! returns a new host object; a sandboxed Program calls it, so that the object records its sandbox
+object sub host_holder() {
+    return new Holder();
+}
+
+class SandboxPublicationRefusedMarkTest inherits QUnit::Test {
+    constructor() : Test("SandboxPublicationRefusedMarkTest", "1.0") {
+        addTestCase("an object of a sandboxed Program attached before the marks", \sandboxClassTest());
+        addTestCase("a host object that records a sandbox, attached before the marks", \provenanceTest());
+        addTestCase("a sandbox object nested in the value, holding a host object", \nestedTest());
+        addTestCase("the walk stops at the object that it refuses", \stopTest());
+        addTestCase("an object registered before stays registered", \previouslyRegisteredTest());
+        addTestCase("a closure of a sandbox attached before the marks", \closureTest());
+        addTestCase("a method reference of a sandbox attached before the marks", \methodReferenceTest());
+        addTestCase("the error of the walk's refusal", \errorMessageTest());
+        addTestCase("a publication that is not refused marks its objects", \positiveTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sb_pgm = new Program(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        sb_pgm.setSandboxManager(sm);
+        sb_pgm.importFunction("host_holder");
+        sb_pgm.parse("
+class SbObj {
+    public {
+        auto v;
+    }
+}
+object sub mk() { return new SbObj(); }
+object sub mk_host() { return host_holder(); }
+code sub mk_closure(object o) { return auto sub () { return o; }; }
+code sub mk_mref(object o) { return \\o.name(); }
+", "refused-mark-sandbox");
+    }
+
+    private {
+        #! the description of the last error of publishAttaching()
+        *string last_desc;
+    }
+
+    #! Publishes \a l with the hook that attaches \a obj to \a holder between the check and the marks; returns the
+    #! error code
+    private string publishAttaching(list<auto> l, Holder holder, auto obj) {
+        bool attached = False;
+        call_function("dbg_registration_mark_hook", sub () {
+            holder.v = obj;
+            attached = True;
+        });
+        on_exit call_function("dbg_registration_mark_hook");
+        *string err;
+        try {
+            SandboxManager::freezePublishedObjects(l, Classes);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+            last_desc = ex.desc;
+        }
+        assertTrue(attached, "the premise: the value was attached between the check and the marks");
+        return err ?? "OK";
+    }
+
+    sandboxClassTest() {
+%ifdef QoreDebug
+        object obj = sb_pgm.callFunction("mk");
+        Holder holder();
+        list<auto> l = (holder, new Model());
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, obj));
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the sandbox's object is not registered");
+        assertFalse(SandboxManager::isSharedObject(obj), "the sandbox's object is not shared");
+        assertFalse(SandboxManager::isSharedObject(l[1]), "nothing is shared");
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    provenanceTest() {
+%ifdef QoreDebug
+        object obj = sb_pgm.callFunction("mk_host");
+        assertEq("Holder", obj.className(), "the premise: an object of a host class");
+        # the premise: the publication refuses it itself
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((obj,)));
+        Holder holder();
+        list<auto> l = (holder, new Model());
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, obj));
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the object that records a sandbox is not registered");
+        assertFalse(SandboxManager::isSharedObject(obj));
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    nestedTest() {
+%ifdef QoreDebug
+        object obj = sb_pgm.callFunction("mk");
+        # a host object that only the sandbox's object holds
+        Model inner();
+        obj.v = inner;
+        Holder holder();
+        Holder outer();
+        outer.v = {"l": (1, holder)};
+        list<auto> l = (outer,);
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, obj));
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the nested sandbox object is not registered");
+        assertFalse(SandboxManager::isRegisteredObject(inner), "what the sandbox object holds is not registered");
+        assertFalse(SandboxManager::isSharedObject(inner));
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    #! the walk stops at the object that the publication refuses: it does not go on to mark the rest of the value
+    stopTest() {
+%ifdef QoreDebug
+        object obj = sb_pgm.callFunction("mk_host");
+        Holder holder();
+        # an object on each side of the holder, each with one that is marked when its side is read: whatever the order
+        # of the walk, one side is read after the holder
+        Holder inner1();
+        Holder inner2();
+        Holder side1();
+        side1.v = inner1;
+        Holder side2();
+        side2.v = inner2;
+        list<auto> l = (side1, holder, side2);
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, obj));
+        assertTrue(SandboxManager::isRegisteredObject(holder), "the premise: the walk had reached the holder");
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the refused object is not registered");
+        assertFalse(SandboxManager::isRegisteredObject(inner1) && SandboxManager::isRegisteredObject(inner2),
+            "the walk stopped: it did not read both sides");
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    previouslyRegisteredTest() {
+%ifdef QoreDebug
+        # a host object that records the sandbox: a registration of host code accepts and marks it, a publication
+        # refuses it (an object of a class that the sandbox declared would be refused by the registration too, qore#6948)
+        object obj = sb_pgm.callFunction("mk_host");
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((obj,)), "the premise: the publication refuses it itself");
+        assertFalse(SandboxManager::isRegisteredObject(obj), "the premise: the refused check marks nothing");
+        SandboxManager::checkProcessWideRegistrationOf("register a test value", (obj,));
+        assertTrue(SandboxManager::isRegisteredObject(obj), "the premise: the host's registration marked it");
+        Holder holder();
+        list<auto> l = (holder,);
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, obj));
+        assertTrue(SandboxManager::isRegisteredObject(obj), "a refused publication unmarks nothing");
+        assertFalse(SandboxManager::isSharedObject(obj));
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    closureTest() {
+%ifdef QoreDebug
+        # a host object that only the sandbox's closure holds
+        Model captured();
+        code c = sb_pgm.callFunction("mk_closure", captured);
+        # the premise: the publication refuses it itself
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((c,)));
+        assertFalse(SandboxManager::isRegisteredObject(captured), "the premise: the refused check marks nothing");
+        Holder holder();
+        list<auto> l = (holder,);
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, c));
+        assertFalse(SandboxManager::isRegisteredObject(captured), "what the sandbox's closure holds is not registered");
+        assertFalse(SandboxManager::isSharedObject(captured));
+        assertRegex("a closure", last_desc);
+        assertRegex("nothing was published or marked as shared", last_desc);
+        assertRegex("marked as registered before the refusal stay registered", last_desc);
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    methodReferenceTest() {
+%ifdef QoreDebug
+        # a host object that only the sandbox's method reference holds
+        Holder bound();
+        code c = sb_pgm.callFunction("mk_mref", bound);
+        # the premise: the publication refuses it itself
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishDirect((c,)));
+        assertFalse(SandboxManager::isRegisteredObject(bound), "the premise: the refused check marks nothing");
+        Holder holder();
+        list<auto> l = (holder,);
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, c));
+        assertFalse(SandboxManager::isRegisteredObject(bound),
+            "the object of the sandbox's method reference is not registered");
+        assertFalse(SandboxManager::isSharedObject(bound));
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    errorMessageTest() {
+%ifdef QoreDebug
+        object obj = sb_pgm.callFunction("mk");
+        Holder holder();
+        list<auto> l = (holder,);
+        assertEq("SANDBOX-REGISTRATION-ERROR", publishAttaching(l, holder, obj));
+        # the walk marked the holder before it refused the object attached to it
+        assertTrue(SandboxManager::isRegisteredObject(holder), "the premise: the holder was marked before");
+        assertFalse(SandboxManager::isSharedObject(holder));
+        assertRegex("an object of class 'SbObj'", last_desc);
+        assertRegex("nothing was published or marked as shared", last_desc);
+        assertRegex("marked as registered before the refusal stay registered", last_desc);
+        # a refusal by the first check marks nothing, and does not say that marks stay
+        object obj2 = sb_pgm.callFunction("mk");
+        Holder holder2();
+        holder2.v = obj2;
+        try {
+            SandboxManager::freezePublishedObjects((holder2,), Classes);
+            fail("the publication must be refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+            assertNRegex("stay registered", ex.desc);
+        }
+        assertFalse(SandboxManager::isRegisteredObject(holder2), "a refusal by the first check marks nothing");
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    positiveTest() {
+        Holder holder();
+        Model m();
+        holder.v = m;
+        list<auto> l = (holder,);
+        assertEq("OK", publishDirect(l));
+        assertTrue(SandboxManager::isRegisteredObject(holder), "the host object is registered");
+        assertTrue(SandboxManager::isRegisteredObject(m), "the model object is registered");
+        assertTrue(SandboxManager::isSharedObject(m), "the model object is shared");
+        assertFalse(SandboxManager::isSharedObject(holder), "an object of a class not selected is not shared");
+%ifdef QoreDebug
+        # a host object attached between the check and the marks is marked and published
+        Holder holder2();
+        Model added();
+        assertEq("OK", publishAttaching((holder2,), holder2, added));
+        assertTrue(SandboxManager::isRegisteredObject(holder2));
+        assertTrue(SandboxManager::isRegisteredObject(added));
+        assertTrue(SandboxManager::isSharedObject(added));
+        # a host closure that holds a host object, attached between the check and the marks, is followed and marked
+        Holder holder3();
+        Model held();
+        code hc = object sub () { return held; };
+        assertEq("OK", publishAttaching((holder3,), holder3, hc));
+        assertTrue(SandboxManager::isRegisteredObject(holder3));
+        assertTrue(SandboxManager::isRegisteredObject(held), "what a host closure holds is marked");
+        assertTrue(SandboxManager::isSharedObject(held));
+%endif
+    }
+
+    #! publishes \a l; returns the error code
+    private static string publishDirect(list<auto> l) {
+        try {
+            SandboxManager::freezePublishedObjects(l, Classes);
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

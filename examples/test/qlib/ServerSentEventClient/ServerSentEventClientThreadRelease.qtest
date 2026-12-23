@@ -1,0 +1,501 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# The event thread of a server-sent event client reports its end only once it holds no reference to the client
+# (qore#9683): the caller of disconnect() releases the last reference then, so the client is destroyed at once, in the
+# caller's thread.  A test hook (dbgSetThreadEndHook()) holds the event thread after it has reported its end, so that
+# the order is checked without a race.  The end is reported on every exit path: after an error in the thread's last
+# call of the client, when the thread is cancelled, and when the thread itself releases the last reference.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ServerSentEventClient
+
+%exec-class ServerSentEventClientThreadReleaseTest
+
+const HangGuard = 30s;
+
+#! An event stream with one event that stays open until the test ends it
+class HeldInputStream inherits InputStream {
+    public {
+        Counter end(1);
+    }
+
+    private {
+        binary data = binary("data: one\n\n");
+        int pos = 0;
+    }
+
+    int peek() {
+        return pos < data.size() ? data[pos] : -1;
+    }
+
+    *binary read(int limit) {
+        if (pos < data.size()) {
+            binary rv = data.substr(pos, min(limit, data.size() - pos));
+            pos += rv.size();
+            return rv;
+        }
+        end.waitForZero(HangGuard);
+    }
+}
+
+#! answers with an event stream that stays open
+class HeldStreamHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue streams();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        HeldInputStream stream();
+        streams.push(stream);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Transfer-Encoding": "chunked",
+            },
+            "chunked_body": stream,
+        };
+    }
+}
+
+#! queues the notifications of the client with the thread that raised them
+class QueueObserver inherits Observer {
+    public {
+        Queue q();
+        #! called for each data event in the thread that raises it
+        *code<nothing()> on_data;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_SSE_DATA && on_data) {
+            on_data();
+        }
+        q.push({"id": event_id, "tid": gettid()});
+    }
+}
+
+#! raises an exception for the last message of the event thread
+class ThrowingLogger inherits Logger {
+    public {
+        Counter thrown(1);
+    }
+
+    constructor() : Logger("client", LoggerLevel::getLevelAll()) {
+    }
+
+    private handle(string message) {
+        if (message =~ /terminating/) {
+            if (thrown.getCount()) {
+                thrown.dec();
+            }
+            throw "TEST-LOGGER-ERROR", "the logger refuses the message";
+        }
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        handle(message);
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        handle(message);
+    }
+}
+
+#! holds the event thread in its last call of the client, which has already decided to end
+class GateLogger inherits Logger {
+    public {
+        Counter entered(1);
+        Counter gate(1);
+    }
+
+    constructor() : Logger("client", LoggerLevel::getLevelAll()) {
+    }
+
+    private handle(string message) {
+        if (message =~ /terminating/ && entered.getCount()) {
+            entered.dec();
+            gate.waitForZero(HangGuard);
+        }
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        handle(message);
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        handle(message);
+    }
+}
+
+#! records the thread that destroys the client
+class TestSseIo inherits ServerSentEventClientIo {
+    private {
+        Queue destroyed;
+    }
+
+    constructor(hash<auto> opts, Queue destroyed) : ServerSentEventClientIo(opts) {
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.push(gettid());
+    }
+}
+
+#! records the thread that destroys the client
+class TestSse inherits ServerSentEventClient {
+    private {
+        Queue destroyed;
+    }
+
+    constructor(hash<auto> opts, Queue destroyed) : ServerSentEventClient(opts) {
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.push(gettid());
+    }
+}
+
+class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        HeldStreamHandler handler();
+        int port;
+
+        const Kinds = ("ServerSentEventClientIo", "ServerSentEventClient");
+    }
+
+    constructor() : QUnit::Test("ServerSentEventClientThreadRelease", "1.0") {
+        addTestCase("the client is destroyed by the caller after disconnect()", \disconnectTest());
+        addTestCase("the client is destroyed by its owner after the server ends the stream", \streamEndTest());
+        addTestCase("the event thread releases the last reference", \lastReferenceTest());
+        addTestCase("disconnect() waits while the ending event thread holds the client", \holdingTest());
+        addTestCase("the end is reported after an error in the last call of the client", \errorTest());
+        addTestCase("the end is reported by a cancelled event thread", \cancelTest());
+        addTestCase("the record of an ended thread does not apply to a new thread with its TID", \staleRecordTest());
+        addTestCase("a restricted context cannot set the hook", \hookAccessTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        server.setHandler("sse", "", NOTHING, handler);
+        server.setDefaultHandler("sse", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private object makeClient(string kind, Queue destroyed, *hash<auto> opts) {
+        hash<auto> h = {
+            "url": sprintf("sse://127.0.0.1:%d/", port),
+            "data": "none",
+        } + opts;
+        return kind == "ServerSentEventClientIo" ? new TestSseIo(h, destroyed) : new TestSse(h, destroyed);
+    }
+
+    #! sets or removes the thread end hook of the class
+    private static setHook(string kind, *code<nothing()> hook) {
+        # called by name: only a debug build of the library has the methods
+        call_static_method("ServerSentEventClient::" + kind, "dbgSetThreadEndHook", hook);
+    }
+
+    #! waits for the first data event; returns the TID of the event thread
+    private static int waitData(QueueObserver observer) {
+        while (True) {
+            hash<auto> h = observer.q.get(HangGuard);
+            if (h.id == EVENT_SSE_DATA) {
+                return h.tid;
+            }
+        }
+    }
+
+    #! runs the code in another thread, so that a wait that never ends fails the test
+    private assertReturns(code<nothing()> c, string label) {
+        Queue done();
+        background sub () {
+            try {
+                c();
+                done.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        string rv;
+        try {
+            rv = done.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        assertEq("returned", rv, label);
+    }
+
+    #! the event thread is held once it has reported its end; the owner's reference is then the last one
+    private heldEndTest(string kind, code<nothing(object, HeldInputStream)> stop) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbgSetThreadEndHook()");
+        }
+        Queue ended();
+        Counter go(1);
+        ServerSentEventClientThreadReleaseTest::setHook(kind, sub () {
+            ended.push(gettid());
+            go.waitForZero(HangGuard);
+        });
+        on_exit {
+            ServerSentEventClientThreadReleaseTest::setHook(kind);
+            go.dec();
+        }
+
+        Queue destroyed();
+        QueueObserver observer();
+        object client = makeClient(kind, destroyed);
+        client.registerObserver(observer);
+        client.connect();
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        on_exit if (stream.end.getCount()) {
+            stream.end.dec();
+        }
+        int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
+        assertNeq(gettid(), tid, kind + ": the event is raised by the event thread");
+
+        stop(client, stream);
+        assertEq(tid, ended.get(HangGuard), kind + ": the event thread has reported its end and is held");
+        assertEq(0, destroyed.size(), kind + ": the client exists while its owner holds it");
+        remove client;
+        assertEq(1, destroyed.size(), kind + ": the owner's reference was the last one");
+        assertEq(gettid(), destroyed.get(HangGuard), kind + ": the client is destroyed in the owner's thread");
+    }
+
+    disconnectTest() {
+        foreach string kind in (Kinds) {
+            heldEndTest(kind, sub (object client, HeldInputStream stream) {
+                client.disconnect();
+            });
+        }
+    }
+
+    streamEndTest() {
+        foreach string kind in (Kinds) {
+            heldEndTest(kind, sub (object client, HeldInputStream stream) {
+                stream.end.dec();
+            });
+        }
+    }
+
+    lastReferenceTest() {
+        foreach string kind in (Kinds) {
+            Queue destroyed();
+            QueueObserver observer();
+            Counter entered(1);
+            # how the event thread ended
+            Queue result();
+            Counter released(1);
+            observer.on_data = sub () {
+                entered.dec();
+                released.waitForZero(HangGuard);
+            };
+            HeldInputStream stream;
+            on_exit if (stream && stream.end.getCount()) {
+                stream.end.dec();
+            }
+            {
+                object client = makeClient(kind, destroyed, {
+                    "start_thread": int sub (code<nothing()> fn) {
+                        return background sub () {
+                            try {
+                                fn();
+                                result.push("ended");
+                            } catch (hash<ExceptionInfo> ex) {
+                                result.push(ex.err + ": " + ex.desc);
+                            }
+                        }();
+                    },
+                });
+                client.registerObserver(observer);
+                client.connect();
+                stream = handler.streams.get(HangGuard);
+                assertEq(0, entered.waitForZero(HangGuard), kind + ": the event thread is in the callback");
+            }
+            # the event thread is in the callback, holding the only reference
+            assertEq(0, destroyed.size(), kind + ": the event thread holds the client in the callback");
+            released.dec();
+            int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
+            int dtid;
+            try {
+                dtid = destroyed.get(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                # the event thread did not end
+            }
+            assertEq(tid, dtid, kind + ": the client is destroyed in its event thread, which does not wait for itself");
+            assertEq("ended", result.get(HangGuard), kind + ": the event thread ends without an exception");
+        }
+    }
+
+    holdingTest() {
+        foreach string kind in (Kinds) {
+            Queue destroyed();
+            QueueObserver observer();
+            GateLogger logger();
+            object client = makeClient(kind, destroyed, {"logger": logger});
+            client.registerObserver(observer);
+            client.connect();
+            HeldInputStream stream = handler.streams.get(HangGuard);
+            ServerSentEventClientThreadReleaseTest::waitData(observer);
+            # the event thread ends by itself, and is held in its last call of the client
+            stream.end.dec();
+            assertEq(0, logger.entered.waitForZero(HangGuard), kind + ": the event thread is ending");
+
+            Class cls = Class::forName("ServerSentEventClient::" + kind);
+            Mutex m = cast<NormalMember>(cls.getMember("m")).getValue(client);
+            Condition cond = cast<NormalMember>(cls.getMember(kind == "ServerSentEventClientIo"
+                ? "stop_cond" : "tid_cond")).getValue(client);
+            Queue done();
+            background sub () {
+                on_exit done.push(True);
+                client.disconnect();
+            }();
+            # until disconnect() waits for the event thread, or returns without waiting
+            date limit = now_us() + milliseconds(HangGuard);
+            while (!cond.wait_count(m) && !done.size() && now_us() < limit) {
+                thread_yield();
+            }
+            assertEq(0, done.size(), kind + ": disconnect() has not returned");
+            assertEq(1, cond.wait_count(m), kind + ": disconnect() waits for the event thread");
+            logger.gate.dec();
+            assertTrue(done.get(HangGuard), kind + ": disconnect() returns once the event thread released the client");
+        }
+    }
+
+    errorTest() {
+        foreach string kind in (Kinds) {
+            Queue destroyed();
+            QueueObserver observer();
+            ThrowingLogger logger();
+            object client = makeClient(kind, destroyed, {"logger": logger});
+            client.registerObserver(observer);
+            client.connect();
+            HeldInputStream stream = handler.streams.get(HangGuard);
+            on_exit if (stream.end.getCount()) {
+                stream.end.dec();
+            }
+            ServerSentEventClientThreadReleaseTest::waitData(observer);
+            assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() returns");
+            assertEq(0, logger.thrown.getCount(), kind + ": the last call of the client failed");
+            # a new event thread runs and ends as the first one
+            client.connect();
+            HeldInputStream stream2 = handler.streams.get(HangGuard);
+            on_exit if (stream2.end.getCount()) {
+                stream2.end.dec();
+            }
+            ServerSentEventClientThreadReleaseTest::waitData(observer);
+            assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() returns again");
+        }
+    }
+
+    staleRecordTest() {
+        # a connect() that fails after it started its event thread forgets the thread's TID, and the thread then leaves
+        # a record of its end that nothing takes; a later event thread can have the same TID
+        Queue destroyed();
+        QueueObserver observer();
+        Counter entered(1);
+        Counter gate(1);
+        observer.on_data = sub () {
+            entered.dec();
+            gate.waitForZero(HangGuard);
+        };
+        Class cls = Class::forName("ServerSentEventClient::ServerSentEventClient");
+        *object client;
+        client = makeClient("ServerSentEventClient", destroyed, {
+            "start_thread": int sub (code<nothing()> fn) {
+                int tid = background fn();
+                # the client's lock is held here
+                auto thread_end = cast<NormalMember>(cls.getMember("thread_end")).getValue(client);
+                thread_end.ended{tid} = True;
+                return tid;
+            },
+        });
+        client.registerObserver(observer);
+        client.connect();
+        HeldInputStream stream = handler.streams.get(HangGuard);
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            if (stream.end.getCount()) {
+                stream.end.dec();
+            }
+        }
+        assertEq(0, entered.waitForZero(HangGuard), "the event thread is in the callback");
+
+        Mutex m = cast<NormalMember>(cls.getMember("m")).getValue(client);
+        Condition cond = cast<NormalMember>(cls.getMember("tid_cond")).getValue(client);
+        Queue done();
+        background sub () {
+            on_exit done.push(True);
+            client.disconnect();
+        }();
+        # until disconnect() waits for the event thread, or returns without waiting
+        date limit = now_us() + milliseconds(HangGuard);
+        while (!cond.wait_count(m) && !done.size() && now_us() < limit) {
+            thread_yield();
+        }
+        assertEq(0, done.size(), "disconnect() has not returned");
+        assertEq(1, cond.wait_count(m), "disconnect() waits for the running event thread");
+        gate.dec();
+        assertTrue(done.get(HangGuard), "disconnect() returns once the event thread has ended");
+    }
+
+    cancelTest() {
+        foreach string kind in (Kinds) {
+            Queue destroyed();
+            QueueObserver observer();
+            object client = makeClient(kind, destroyed);
+            client.registerObserver(observer);
+            client.connect();
+            HeldInputStream stream = handler.streams.get(HangGuard);
+            on_exit if (stream.end.getCount()) {
+                stream.end.dec();
+            }
+            int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
+            cancel_thread(tid, "test");
+            assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() returns");
+            # the client works again with a new event thread
+            client.connect();
+            HeldInputStream stream2 = handler.streams.get(HangGuard);
+            on_exit if (stream2.end.getCount()) {
+                stream2.end.dec();
+            }
+            ServerSentEventClientThreadReleaseTest::waitData(observer);
+            assertReturns(sub () { client.disconnect(); }, kind + ": disconnect() of the next connection returns");
+        }
+    }
+
+    hookAccessTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbgSetThreadEndHook()");
+        }
+        foreach string kind in (Kinds) {
+            Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+            p.loadModule("ServerSentEventClient");
+            p.parse(sprintf("string sub t() { try { call_static_method('ServerSentEventClient::%s', "
+                "'dbgSetThreadEndHook'); } catch (hash<ExceptionInfo> ex) { return ex.err; } return 'set'; }", kind),
+                "hook");
+            assertRegex("^(PERMISSION-DENIED|INVALID-FUNCTION-ACCESS|INVALID-METHOD-ACCESS)$", p.callFunction("t"), kind);
+        }
+    }
+}

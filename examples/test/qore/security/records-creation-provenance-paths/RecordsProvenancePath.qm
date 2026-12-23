@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a module of the records-creation-provenance-paths test that is not library code: the worker loads it by its path
+
+%modern
+%requires DataProvider
+%requires RecordsProvenanceProbe
+
+module RecordsProvenancePath {
+    version = "1.0";
+    desc = "qore#8245 test fixture: a module that is not library code";
+    author = "Qore Technologies";
+    license = "MIT";
+    # a module that is not library code takes the restrictions of the code that loads it
+    init = sub () {
+        RecordsProvenanceProbe::Probe::record("path_init", {
+            "q": !SandboxManager::recordsCreationProvenance(),
+            "value": (new DataProvider::HashDataType("records-provenance-probe"), new StringOutputStream()),
+        });
+    };
+}

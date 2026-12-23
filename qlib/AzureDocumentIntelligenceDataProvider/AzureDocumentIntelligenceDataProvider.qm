@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.31
 %requires(reexport) AzureDocumentIntelligenceRestClient
 %requires RestClientIo
 %requires(reexport) RestSchemaActions
@@ -35,7 +35,7 @@
 module AzureDocumentIntelligenceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Azure Document Intelligence";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -84,7 +84,14 @@ module AzureDocumentIntelligenceDataProvider {
         # the actions are built from the vendored API description the first time that the catalog is asked for
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(AzureDocumentIntelligenceDataProvider::AppName, sub () {
+            # the actions of each set are registered in a list of their own, which is published in one walk with
+            # the lock of the set's schema held, so that a type build of the schema in another thread waits for the
+            # walk instead of making it fail as busy; a list that reached several schemas would take no lock
+            # (qore#6947).  If a list is refused as busy (or the thread is stopped), the next read of the app runs
+            # the registration again, which replaces the actions that its stopped run registered; any other
+            # refusal is retained as the app's initialization failure, with the lists before it registered
             foreach RestSchemaActionSet actions in (AzureDocumentIntelligenceSchema::getActionSets()) {
+                list<hash<DataProviderActionInfo>> batch = ();
                 foreach hash<DataProviderActionInfo> action in (actions.getActionInfoList(
                         AzureDocumentIntelligenceDataProvider::AppName)) {
                     if (inlist(action.action, ("start-analysis", "start-batch-analysis", "start-analysis-stream",
@@ -93,8 +100,9 @@ module AzureDocumentIntelligenceDataProvider {
                     } else if (actions.getOperationEx(action.action).getMethod().upr() == "GET") {
                         action.billing = <DataProviderBillingInfo>{"model": "included"};
                     }
-                    DataProviderActionCatalog::registerAction(action);
+                    push batch, action;
                 }
+                DataProviderActionCatalog::registerActions(batch);
             }
 
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
@@ -188,6 +196,12 @@ hash<auto> invoice = provider.getChildProvider("analyze-document").doRequest({
     service charges and use the resource's permissions.
 
     @section AzureDocumentIntelligenceDataProviderRelnotes Release Notes
+
+    @subsection AzureDocumentIntelligenceDataProviderv1_2 AzureDocumentIntelligenceDataProvider v1.2
+    - the actions generated from each of the module's API descriptions are registered in a list of their own,
+      which the catalog publishes with the lock of that description's schema held, so that the first read of the
+      application waits for a type build of the schema in another thread instead of failing as busy
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection AzureDocumentIntelligenceDataProviderv1_1 AzureDocumentIntelligenceDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

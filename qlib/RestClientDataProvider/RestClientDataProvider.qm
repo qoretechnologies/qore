@@ -32,7 +32,7 @@
 
 %requires(reexport) DataProvider >= 3.5
 %requires Logger >= 1.5
-%requires(reexport) RestClient
+%requires(reexport) RestClient >= 2.18
 %requires(reexport) RestClientIo
 %requires FileLocationHandler
 

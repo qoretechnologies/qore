@@ -103,6 +103,28 @@ void GlobalVariableList::mergePublic(const GlobalVariableList& old, QoreProgram*
     }
 }
 
+void GlobalVariableList::reserveMerged(const GlobalVariableList& merged) {
+    // an empty list takes the whole container
+    if (!vmap.empty() && !merged.vmap.empty()) {
+        QORE_GLOBAL_VAR_COPY_FAULT_POINT();
+        vmap.reserveMore(merged.vmap.size());
+    }
+}
+
+void GlobalVariableList::takeMerged(GlobalVariableList& merged) noexcept {
+    if (vmap.empty()) {
+        vmap.swap(merged.vmap);
+        return;
+    }
+    assert(vmap.size() + merged.vmap.size() <= vmap.capacity());
+    for (auto& i : merged.vmap) {
+        // scanMergeCommittedNamespace() refuses a module with a variable that the importer has
+        assert(!parseFindVar(i.first));
+        vmap.append(i);
+    }
+    merged.vmap.clear();
+}
+
 // adds directly to committed list
 Var* GlobalVariableList::import(Var* v, ExceptionSink* xsink, bool readonly, const char* import_as) {
     const char* name = import_as ? import_as : v->getName();

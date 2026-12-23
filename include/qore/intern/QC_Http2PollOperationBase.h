@@ -39,6 +39,7 @@
 #include "qore/QoreSocketObject.h"
 #include "qore/intern/QoreConsumeHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
+#include "qore/intern/QorePollOperationValues.h"
 
 #include <memory>
 #include <unordered_map>
@@ -77,7 +78,7 @@ class WebSocketStreamFrameState;
 
     @since %Qore 3.0
 */
-class DLLLOCAL Http2PollOperationPriv : public SocketPollOperationBase {
+class DLLLOCAL Http2PollOperationPriv final : public SocketPollOperationBase, public QorePollOperationValues {
 public:
     //! HTTP/2 server poll operation states
     enum class H2ServerState {
@@ -417,6 +418,36 @@ public:
     */
     DLLLOCAL void clearStreamQueues(ExceptionSink* xsink);
 
+    //! Second references to the stream queues and notifiers, for a thread that clears them with @ref op_lock held
+    /** Declared before the lock is taken, so that it is destroyed after the lock is released: the release of the last
+        reference runs the destructors of the values in a queue, which can use this operation (qore#9732)
+    */
+    class StreamQueueRefs {
+    public:
+        DLLLOCAL explicit StreamQueueRefs(ExceptionSink* xsink)
+                : xsink(xsink), objs(new QoreListNode(autoTypeInfo), xsink) {
+        }
+
+        DLLLOCAL ~StreamQueueRefs();
+
+        DLLLOCAL StreamQueueRefs(const StreamQueueRefs&) = delete;
+        DLLLOCAL StreamQueueRefs& operator=(const StreamQueueRefs&) = delete;
+
+        //! Adds the queues and notifiers of \a op; called with its @ref op_lock held
+        DLLLOCAL void hold(Http2PollOperationPriv& op);
+
+    private:
+        ExceptionSink* xsink;
+        ReferenceHolder<QoreListNode> objs;
+        std::vector<Queue*> queues;
+    };
+
+    //! clearStreamQueues() for a caller that does not hold @ref op_lock
+    /** The I/O thread and a registration check read the stream queues with the lock held (qore#9732).  The queues and
+        their contents are released after the lock
+    */
+    DLLLOCAL void lockAndClearStreamQueues(ExceptionSink* xsink);
+
     //! Returns the headers_only flag
     DLLLOCAL bool isHeadersOnly() const {
         return headers_only;
@@ -444,6 +475,9 @@ public:
             delete this;
         }
     }
+
+    //! gives the values of the operation (qore#9732)
+    DLLLOCAL int getValuesForCheck(QoreListNode& values) const override;
 
 protected:
     DLLLOCAL const char* getStateImpl() const override;
@@ -503,7 +537,7 @@ private:
     mutable QoreThreadLock op_lock;             //!< protects handler-thread methods
 
     //! Lock protecting only pending_stream_registrations (app→I/O command queue)
-    QoreThreadLock sq_lock;
+    mutable QoreThreadLock sq_lock;
 
     //! Pending stream queue registrations from app threads (under sq_lock)
     std::vector<std::pair<int32_t, StreamQueueInfo>> pending_stream_registrations;
@@ -520,7 +554,7 @@ private:
 
     // --- I/O-thread-only data (no lock needed) ---
 
-    //! Registered stream queues — I/O-thread-only
+    //! Registered stream queues; changed only with @ref op_lock held, as getValuesForCheck() reads them
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, StreamQueueInfo> stream_queues;
 

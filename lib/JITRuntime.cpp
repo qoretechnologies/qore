@@ -23653,11 +23653,17 @@ QoreValue qore_rt_apply_lvalue_compound(LValueHelper& lvh,
 }
 
 // documented in QoreIRInterpreter.h
-bool qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right) {
+int qore_plus_equals_may_bind(LValueHelper& lvh, const QoreValue& right) {
     if (right.isNothing()) {
-        return false;
+        return 0;
     }
     qore_type_t vt = lvh.getType();
+    if (vt == NT_WEAKREF_HASH || vt == NT_WEAKREF_LIST) [[unlikely]] {
+        if (lvh.viewWeakContainer()) {
+            return -1;
+        }
+        vt = lvh.getType();
+    }
     return ((vt == NT_LIST || vt == NT_HASH) && qore_container_store_may_bind(lvh.getValue()))
         || ((vt == NT_NOTHING || vt == NT_NULL) && QoreTypeInfo::mayBindReference(lvh.getTypeInfo()));
 }
@@ -23671,23 +23677,30 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoun
     // held; the operand is evaluated once (qore#7391)
     QoreBindRetry retry;
     do {
-        // a retry adds the value that an assignment of the first round took
-        if (retry.hasValue()) [[unlikely]] {
-            rhs_holder = retry.takeValue();
-        }
         LValueHelper lvh(xsink);
         lvh.setBindRetry(retry);
         if (resolve(lvh, resolve_arg)) {
             resolve_failed = true;
             return QoreValue();
         }
+        if (retry.hasValue()) [[unlikely]] {
+            // a retry adds the value that an assignment of the first round took
+            lvh.saveTemp(rhs_holder.release());
+            rhs_holder = retry.takeValue();
+        } else if (retry.getOperandCopy()) [[unlikely]] {
+            qore_plus_equals_take_operand_copy(lvh, rhs_holder);
+        }
         // the values that += adds to a container are checked with a probe before it is changed
         std::optional<QoreReferenceBindProbe> probe;
-        if ((compound_op == LVCompoundOp::AddAssign || compound_op == LVCompoundOp::AddAssignTimeout)
-                && qore_plus_equals_may_bind(lvh, *rhs_holder))
-                [[unlikely]] {
-            if (qore_container_store_probe(lvh, *rhs_holder, true, nullptr, probe)) {
-                continue;
+        if (compound_op == LVCompoundOp::AddAssign || compound_op == LVCompoundOp::AddAssignTimeout) {
+            const int check = qore_plus_equals_may_bind(lvh, *rhs_holder);
+            if (check) [[unlikely]] {
+                if (check < 0) {
+                    return QoreValue();
+                }
+                if (qore_container_store_probe(lvh, *rhs_holder, true, nullptr, probe)) {
+                    continue;
+                }
             }
         }
         ValueHolder res(qore_rt_apply_lvalue_compound(lvh, compound_op, rhs_holder, xsink), xsink);
@@ -23722,7 +23735,17 @@ QoreValue qore_compound_assign_value(LVCompoundOp op, const QoreValue& left, con
     ValueHolder rhs_holder(right.refSelf(), xsink);
     // the untyped lvalue that the operation changes
     ValueHolder value(left.refSelf(), xsink);
-    {
+    const qore_type_t lt = left.getType();
+    if (op == LVCompoundOp::AddAssign && (lt == NT_WEAKREF_HASH || lt == NT_WEAKREF_LIST)) [[unlikely]] {
+        // the container is changed with the lock of the changes through weak references, with which no reference is
+        // bound and no lock of an object is taken: the store can have to be made again (qore#9641)
+        bool resolve_failed;
+        ValueHolder res(qore_rt_lvalue_compound_with_bind_retry(op, rhs_holder, xsink,
+            [](LValueHelper& lvh, void* arg) -> int {
+                lvh.setValue(**static_cast<ValueHolder*>(arg), autoTypeInfo);
+                return 0;
+            }, &value, resolve_failed), xsink);
+    } else {
         LValueHelper lvh(xsink);
         // the value is computed as for an "auto" lvalue, whose assignment converts nothing, and not for an lvalue
         // without a type, whose assignment strips the complex type of a container (see

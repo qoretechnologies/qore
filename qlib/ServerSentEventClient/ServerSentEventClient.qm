@@ -54,7 +54,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.7";
+    version = "1.8";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -176,6 +176,20 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_8 Version 1.8
+    - the event thread of a client has released the client when \c disconnect() returns, so the client is destroyed in
+      the caller's thread as soon as the caller releases the last reference; the event thread could destroy it later
+      (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
+    - \c disconnect() and the destructor of a client no longer wait forever for an event thread that was cancelled or
+      whose last call of the client raised an exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/9683">issue 9683</a>)
+    - the \c setAsyncApiValidator() and
+      \c clearAsyncApiValidator() methods of the clients
+      now raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client (see
+      @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - clearing the AsyncAPI validator of a client only releases the schema, which was destroyed also for its other users
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">(issue 9686)</a>
 
     @subsection serversenteventclient_v1_7 Version 1.7
     - a client that sandboxed code or a tenant created or declared gets the logger of a server-sent event data provider

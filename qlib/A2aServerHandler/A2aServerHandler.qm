@@ -42,7 +42,7 @@
 %modern
 
 module A2aServerHandler {
-    version = "1.1";
+    version = "1.2";
     desc = "A2aServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -152,6 +152,14 @@ handler.setPushTlsOptions({"ssl_ca_file": "/etc/pki/webhook-ca.pem"});
     @endcode
 
     @section A2aServerHandler_relnotes A2aServerHandler Release Notes
+
+    @subsection A2aServerHandler_1_2 A2aServerHandler v1.2
+    - @ref A2aServerHandler::A2aServerHandler::setMessageHandler() "setMessageHandler()",
+      @ref A2aServerHandler::A2aServerHandler::setStreamMessageHandler() "setStreamMessageHandler()" and
+      @ref A2aServerHandler::A2aServerHandler::setPushConnectionManager() "setPushConnectionManager()" raise
+      \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the handler (see
+      @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
 
     @subsection A2aServerHandler_1_1 A2aServerHandler v1.1
     - the server-sent event connections of a session are keyed by the identity of the connection object

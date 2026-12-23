@@ -259,13 +259,19 @@ public class Observable {
     }
 
     #! Handover observers to another Observable object
-    /** @param other the Observable object to which observers are handed over
+    /** The observers of this object replace those of the other object; if this object has no observer, the other object
+        keeps its own.
+
+        @param other the Observable object to which observers are handed over
     */
     handoverObservers(Observable other) {
         if (other == self) {
             return;
         }
-        other.observer_map = remove observer_map;
+        # the map has no value if no observer was ever registered or after an earlier handover
+        if (*hash<string, hash<ObserverEventInfo>> observers = remove observer_map) {
+            other.observer_map = observers;
+        }
     }
 
     #! Registers observer events

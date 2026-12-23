@@ -185,8 +185,14 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
         }
 
         if (copts.restclient) {
-            checkRestClient(copts.restclient);
             rest = copts.restclient;
+            if (rest instanceof RestClientIo && rest.getValidator() instanceof NullRestSchemaValidator
+                    && (copts.url || !SandboxManager::isObjectOwnedByCaller(rest))) {
+                # a sibling with the schema: the client for another URL is one, and a client that the caller was lent
+                # is not given the schema, which would run in the requests of its other users (qore#9686)
+                rest = cast<RestClientIo>(rest).copyWithValidator(schema);
+            }
+            checkRestClient(rest);
         }
 
         if (!rest) {
@@ -274,6 +280,14 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
         # NullRestSchemaValidator); treat the null validator as "no schema"
         AbstractRestSchemaValidator validator = rest.getValidator();
         if (validator instanceof NullRestSchemaValidator) {
+            # only the owner of a client gives it a validator, which runs in the requests of its other users
+            if (!SandboxManager::isObjectOwnedByCaller(rest)) {
+                throw "SANDBOX-OBJECT-ACCESS-ERROR", sprintf("the REST client provided in %s::constructor() has no "
+                    "schema, and code that is sandboxed or acts for sandboxed code cannot set the schema of a client "
+                    "that its sandbox did not create; use a client created with the schema in its \"validator\" option, "
+                    "a RestClientIo client, which is used in a copy with the schema, or the \"url\" and "
+                    "\"restclient_options\" options instead of the client", self.className());
+            }
             rest.setValidator(schema);
         } else if (validator.getHash() != schema.getHash()) {
             throw "CONSTRUCTOR-ERROR", sprintf("REST client provided in %s::constructor() is configured with "

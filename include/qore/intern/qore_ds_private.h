@@ -626,6 +626,9 @@ struct qore_ds_private : public QoreDbiForkObject {
     */
     int applying_stored_options = 0;
     // DBI event queue
+    //! leaf lock protecting event_queue and event_arg for ManagedDatasource::getValuesForCheck() (qore#6948, #8061);
+    //! never held across DB I/O or callbacks
+    mutable QoreThreadLock values_m;
     Queue* event_queue = nullptr;
     // DBI Event queue argument
     QoreValue event_arg{};
@@ -1167,11 +1170,19 @@ struct qore_ds_private : public QoreDbiForkObject {
     DLLLOCAL QoreStringNode* getConfigString() const;
 
     DLLLOCAL void setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink) {
-        if (event_queue)
-            event_queue->deref(xsink);
-        event_arg.discard(xsink);
-        event_queue = q;
-        event_arg = arg;
+        Queue* old_q;
+        QoreValue old_arg;
+        {
+            AutoLocker al(values_m);
+            old_q = event_queue;
+            old_arg = event_arg;
+            event_queue = q;
+            event_arg = arg;
+        }
+        if (old_q) {
+            old_q->deref(xsink);
+        }
+        old_arg.discard(xsink);
     }
 
     DLLLOCAL QoreHashNode* getEventQueueHash(Queue*& q, int event_code) const {
@@ -1198,12 +1209,29 @@ struct qore_ds_private : public QoreDbiForkObject {
         return ctx && ctx->observes(mask_bit);
     }
 
-    //! creates the mutation context if it does not yet exist; callers must serialize access
+    //! creates the mutation context if it does not yet exist
+    /** Also called by the registration walk of the datasource (ManagedDatasource::getValuesForCheck()), which holds
+        none of its locks: a registered datasource has a context, in which its registration recorded it, from then on,
+        so that a context shared later (Datasource::copy()) or inherited later (Datasource::newDatasource()) is its own
+        and a change through another object is checked against it (qore#6948).  It is therefore published with a
+        compare-and-swap; it is only replaced (setMutationContext()) in a datasource that no Qore object holds (a new
+        one, or a connection of a pool)
+
+        @throw std::bad_alloc if the context cannot be allocated
+    */
     DLLLOCAL SqlMutationContext* getOrCreateMutationContext() {
         SqlMutationContext* ctx = getMutationCtx();
         if (!ctx) {
-            ctx = new SqlMutationContext;
-            mutation_ctx.store(ctx, std::memory_order_release);
+            SqlMutationContext* nctx = new SqlMutationContext;
+            if (mutation_ctx.compare_exchange_strong(ctx, nctx, std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                ctx = nctx;
+            } else {
+                // another thread published one first; a new context has nothing to release
+                ExceptionSink xs;
+                nctx->deref(&xs);
+                assert(!xs);
+            }
         }
         return ctx;
     }

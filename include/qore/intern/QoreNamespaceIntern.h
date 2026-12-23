@@ -34,6 +34,7 @@
 
 #include "qore/intern/QoreClassList.h"
 #include "qore/intern/DeclSeq.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 #include "qore/intern/HashDeclList.h"
 #include "qore/intern/EnumList.h"
 #include "qore/intern/QoreNamespaceList.h"
@@ -49,6 +50,8 @@
 
 #include <atomic>
 #include <map>
+#include <set>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -155,6 +158,66 @@ DLLLOCAL inline void q_reserve_one(std::vector<T>& v) {
     if (v.size() == v.capacity()) {
         v.reserve(v.empty() ? 4 : v.size() * 2);
     }
+}
+
+//! Makes room for \a count more elements in a vector, growing its capacity geometrically (see q_reserve_one())
+template <typename T>
+DLLLOCAL inline void q_reserve_more(std::vector<T>& v, size_t count) {
+    size_t needed = v.size() + count;
+    if (needed > v.capacity()) {
+        v.reserve(std::max(needed, v.capacity() * 2));
+    }
+}
+
+//! Makes room for \a count more nodes in a hash map, so that q_take_nodes() allocates nothing (qore#9292)
+/** The map is only given more buckets if it needs them, as reserve() can also give it fewer.  An empty map can report a
+    bucket that it does not have yet, so the number of elements must stay below the number of buckets
+*/
+template <typename M>
+DLLLOCAL inline void q_reserve_nodes(M& m, size_t count) {
+    if (!count) {
+        return;
+    }
+    size_t needed = m.size() + count;
+    if (needed >= m.bucket_count() * m.max_load_factor()) {
+        QORE_CLASS_COPY_FAULT_POINT();
+        m.reserve(needed * 2);
+    }
+}
+
+//! Returns the number of buckets of a hash map, and 0 for a map without buckets
+template <typename M>
+DLLLOCAL inline auto q_bucket_count(const M& m, int) noexcept -> decltype(m.bucket_count()) {
+    return m.bucket_count();
+}
+
+template <typename M>
+DLLLOCAL inline size_t q_bucket_count(const M&, long) noexcept {
+    return 0;
+}
+
+//! Moves the nodes of the map \a source, whose keys \a target does not have, to \a target (qore#9292)
+/** Allocates nothing: an empty map takes the whole of \a source, a hash map that is not empty has room for the nodes
+    (see q_reserve_nodes()), and other maps need none
+*/
+template <typename M>
+DLLLOCAL inline void q_take_nodes(M& target, M& source) noexcept {
+    if (target.empty()) {
+        target.swap(source);
+        return;
+    }
+#ifdef DEBUG
+    // more buckets would be an allocation, which must have been made before (q_reserve_nodes())
+    const size_t buckets = q_bucket_count(target, 0);
+#endif
+    while (!source.empty()) {
+        auto rv = target.insert(source.extract(source.begin()));
+        assert(rv.inserted);
+        (void)rv;
+    }
+#ifdef DEBUG
+    assert(q_bucket_count(target, 0) == buckets);
+#endif
 }
 
 #ifdef DEBUG
@@ -278,6 +341,9 @@ struct TypedefEntry {
             from_module = mod_name;
         }
     }
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_TYPEDEF);
 };
 
 //! Map of type aliases
@@ -350,6 +416,8 @@ private:
 };
 
 class qore_ns_private {
+    friend class QoreNamespaceMerge;
+
 public:
     const QoreProgramLocation* loc;
     std::string name;
@@ -500,13 +568,15 @@ public:
         : name(n),
             path(old.getPathString()),
             decl_seq(old.decl_seq),
-            ns(new QoreNamespace(this)),
             constant(this), pub(old.pub),
             builtin(old.builtin),
             from_modules(old.from_modules) {
         assert(name.rfind("::") == std::string::npos);
         assert(path.rfind("::", 0) == 0);
         assert(path.rfind("::::", 0) == std::string::npos);
+        // made last: the QoreNamespace, which owns this object, is not released if the constructor throws (qore#9292)
+        QORE_CLASS_COPY_FAULT_POINT();
+        ns = new QoreNamespace(this);
     }
 
     // called when parsing
@@ -821,6 +891,15 @@ public:
         nsl.getGlobalVars(h);
     }
 
+    //! appends the values of the static variables of the classes of the namespace and its subnamespaces to \a rv,
+    //! referenced (qore#6948); see QoreClassList::getStaticVarValuesForCheck()
+    DLLLOCAL int getStaticVarValuesForCheck(QoreListNode& rv) const {
+        if (classList.getStaticVarValuesForCheck(rv)) {
+            return -1;
+        }
+        return nsl.getStaticVarValuesForCheck(rv);
+    }
+
     //! adds the thread_local variables of the namespace and its subnamespaces with their namespace-qualified names
     //! (qore#2685)
     DLLLOCAL void getThreadVars(std::vector<std::pair<std::string, Var*>>& vars) const {
@@ -919,7 +998,20 @@ public:
 
         Members already present are left alone.
     */
-    DLLLOCAL void addEnumMemberConstants(const qore_enum_decl_private& enum_priv);
+    DLLLOCAL void addEnumMemberConstants(const qore_enum_decl_private& enum_priv) {
+        addEnumMemberConstants(constant, nullptr, enum_priv);
+    }
+
+    //! Adds the members of an enum that neither \a dest nor \a target has to \a dest as constants
+    /** see addEnumMemberConstants(const qore_enum_decl_private&); there is no cancellation check, as an enum would have
+        only a part of its members in its namespace
+
+        @param dest the list that the constants are added to
+        @param target the list that a merge moves the constants of \a dest to, or nullptr (qore#9292)
+        @param enum_priv the enum
+    */
+    DLLLOCAL static void addEnumMemberConstants(ConstantList& dest, const ConstantList* target,
+            const qore_enum_decl_private& enum_priv);
 
     DLLLOCAL bool addGlobalVars(qore_root_ns_private& rns);
 
@@ -1189,7 +1281,10 @@ public:
 
     DLLLOCAL void scanMergeCommittedNamespace(const qore_ns_private& mns, QoreModuleContext& qmc) const;
     //! Merges the exported declarations of a module's namespace into this namespace of an importing Program
-    /** @param mns the module's namespace
+    /** All or nothing: if std::bad_alloc is thrown, this namespace, its subnamespaces and the indexes of the root
+        namespace are as they were (qore#9292; see QoreNamespaceMerge)
+
+        @param mns the module's namespace
         @param module_var_importer the importing Program if the module is trusted, whose references to the module's
         public variables are then read-only when it is restricted (qore#5664), otherwise nullptr
     */
@@ -1422,6 +1517,9 @@ public:
     DLLLOCAL const std::vector<std::string>& getModuleNames() const {
         return from_modules;
     }
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_NAMESPACE);
 };
 
 struct namespace_iterator_element {
@@ -1591,6 +1689,20 @@ public:
         }
     }
 
+    //! as update() for each entry of \a merged, whose nodes are moved to this map; allocates nothing (qore#9292)
+    DLLLOCAL void takeMerged(RootMap& merged) noexcept {
+        while (!merged.empty()) {
+            reserved_t entry = merged.extract(merged.begin());
+            typename map_t::iterator i = this->lower_bound(entry.key());
+            if (i == this->end() || i->first != entry.key()) {
+                this->insert(i, std::move(entry));
+            } else if (i->second.depth() > entry.mapped().depth()) {
+                // if the old depth is > the new depth, then replace
+                i->second = entry.mapped();
+            }
+        }
+    }
+
     DLLLOCAL void update(typename map_t::const_iterator ni) {
         // get current lookup map entry for this object
         typename map_t::iterator i = this->lower_bound(ni->first);
@@ -1681,6 +1793,20 @@ public:
         }
     }
 
+    //! as update() for each entry of \a merged, whose nodes are moved to this map; allocates nothing (qore#9292)
+    DLLLOCAL void takeMerged(FunctionEntryRootMap& merged) noexcept {
+        while (!merged.empty()) {
+            femap_t::node_type entry = merged.extract(merged.begin());
+            femap_t::iterator i = find(entry.key());
+            if (i == end()) {
+                insert(std::move(entry));
+            } else if (i->second.depth() > entry.mapped().depth()) {
+                // if the old depth is > the new depth, then replace
+                i->second = entry.mapped();
+            }
+        }
+    }
+
     FunctionEntry* findObj(const char* name) {
         femap_t::iterator i = find(name);
         return i == end() ? 0 : i->second.obj;
@@ -1710,6 +1836,32 @@ public:
         } else {
             nsmap.emplace(ns, nsdmap.insert(nsdmap_t::value_type(ns->depth, ns)));
         }
+    }
+
+    //! Makes room for the namespaces of \a merged, so that takeMerged() cannot fail; can throw std::bad_alloc
+    DLLLOCAL void reserveMerged(const NamespaceDepthList& merged) {
+        q_reserve_nodes(nsmap, merged.nsmap.size());
+    }
+
+    //! Moves the namespaces of \a merged, none of which the list has, to the list (qore#9292)
+    DLLLOCAL void takeMerged(NamespaceDepthList& merged) noexcept {
+#ifdef DEBUG
+        const size_t buckets = q_bucket_count(nsmap, 0);
+#endif
+        while (!merged.nsdmap.empty()) {
+            auto node = merged.nsdmap.extract(merged.nsdmap.begin());
+            auto entry = merged.nsmap.extract(node.mapped());
+            assert(!entry.empty());
+            // the iterator of the map that the node was taken from is replaced
+            entry.mapped() = nsdmap.insert(std::move(node));
+            auto rv = nsmap.insert(std::move(entry));
+            assert(rv.inserted);
+            (void)rv;
+        }
+        assert(merged.nsmap.empty());
+#ifdef DEBUG
+        assert(q_bucket_count(nsmap, 0) == buckets);
+#endif
     }
 
     DLLLOCAL void clear() {
@@ -1816,6 +1968,36 @@ public:
         for (nsrmap_t::iterator i = pend.nsrmap.begin(), e = pend.nsrmap.end(); i != e; ++i)
             update(i->first);
         pend.clear();
+    }
+
+    //! Makes room for the namespaces of \a merged, so that takeMerged() cannot fail; can throw std::bad_alloc
+    DLLLOCAL void reserveMerged(const NamespaceMap& merged) {
+        if (merged.nsrmap.empty()) {
+            return;
+        }
+        QORE_CLASS_COPY_FAULT_POINT();
+        nsmap.reserveMore(merged.nsmap.size());
+        QORE_CLASS_COPY_FAULT_POINT();
+        nsrmap.reserveMore(merged.nsrmap.size());
+    }
+
+    //! Moves the namespaces of \a merged, none of which the map has, to the map (qore#9292)
+    DLLLOCAL void takeMerged(NamespaceMap& merged) noexcept {
+        for (auto& mi : merged.nsmap) {
+            nsmap_t::iterator i = nsmap.find(mi.first);
+            if (i == nsmap.end()) {
+                nsmap.append(std::move(mi));
+                continue;
+            }
+            while (!mi.second.empty()) {
+                i->second.insert(mi.second.extract(mi.second.begin()));
+            }
+        }
+        for (auto& i : merged.nsrmap) {
+            assert(nsrmap.find(i.first) == nsrmap.end());
+            nsrmap.append(i);
+        }
+        merged.clear();
     }
 
     DLLLOCAL void clear() {
@@ -2014,9 +2196,15 @@ class qore_root_ns_private : public qore_ns_private {
     friend class qore_ns_private;
     friend class QoreNamespace;
     friend class QoreNamespaceEntry;
+    friend class QoreNamespaceMerge;
     friend class qore_class_private;
 
 protected:
+    // Root declarations bypass namespace assimilation. KEEP and KEEP_IF_EQUAL leave the inherited
+    // entry unchanged, so remember its identity until this parse commits or rolls back (qore#9648).
+    // The root owns the entries for the whole parse. Never dereference these keys.
+    std::unordered_set<const void*> pending_root_redecls;
+
     //! The builtin variants of the namespace functions that the Program owns (not added to a namespace that no Program
     //! owns), referenced (qore#7540)
     /** Their references to the mortal declarations that they name are refreshed whenever a declaration of the Program
@@ -2618,6 +2806,7 @@ protected:
             }
             pend_fmap.clear();
 
+            pending_root_redecls.clear();
             qore_ns_private::parseCommit();
         }
         // exceptions can be thrown when performing runtime initialization
@@ -3122,39 +3311,57 @@ protected:
 
     DLLLOCAL static void rebuildConstantIndexes(cnmap_t& cnmap, ConstantList& cl, qore_ns_private* ns) {
         ConstantListIterator cli(cl);
-        while (cli.next())
+        while (cli.next()) {
+            QORE_CLASS_COPY_FAULT_POINT();
             cnmap.update(cli.getName().c_str(), ns, cli.getEntry());
+        }
     }
 
     DLLLOCAL static void rebuildClassIndexes(clmap_t& clmap, QoreClassList& cl, qore_ns_private* ns) {
         ClassListIterator cli(cl);
-        while (cli.next())
+        while (cli.next()) {
+            QORE_CLASS_COPY_FAULT_POINT();
             clmap.update(cli.getName(), ns, cli.get());
+        }
     }
 
     DLLLOCAL static void rebuildHashDeclIndexes(thdmap_t& thdmap, HashDeclList& hdl, qore_ns_private* ns) {
         HashDeclListIterator hdli(hdl);
-        while (hdli.next())
+        while (hdli.next()) {
+            QORE_CLASS_COPY_FAULT_POINT();
             thdmap.update(hdli.getName(), ns, hdli.get());
+        }
     }
 
     DLLLOCAL static void rebuildEnumIndexes(edmap_t& edmap, EnumList& el, qore_ns_private* ns) {
         EnumListIterator eli(el);
-        while (eli.next())
+        while (eli.next()) {
+            QORE_CLASS_COPY_FAULT_POINT();
             edmap.update(eli.getName(), ns, eli.get());
+        }
     }
 
     DLLLOCAL static void rebuildTypedefIndexes(tdmap_t& tdmap, typedef_map_t& tdm, qore_ns_private* ns) {
-        for (typedef_map_t::iterator i = tdm.begin(), e = tdm.end(); i != e; ++i)
+        for (typedef_map_t::iterator i = tdm.begin(), e = tdm.end(); i != e; ++i) {
+            QORE_CLASS_COPY_FAULT_POINT();
             tdmap.update(i->first, ns, i->second);
+        }
     }
 
     DLLLOCAL static void rebuildFunctionIndexes(fmap_t& fmap, fl_map_t& flmap, qore_ns_private* ns) {
         for (fl_map_t::iterator i = flmap.begin(), e = flmap.end(); i != e; ++i) {
             assert(i->second->getNamespace() == ns);
+            QORE_CLASS_COPY_FAULT_POINT();
             fmap.update(i->first, i->second);
             //printd(5, "qore_root_ns_private::rebuildFunctionIndexes() this: %p ns: %p func %s\n", this, ns,
             //  i->first);
+        }
+    }
+
+    DLLLOCAL static void rebuildVariableIndexes(varmap_t& varmap, GlobalVariableList& vl, qore_ns_private* ns) {
+        for (map_var_t::iterator i = vl.vmap.begin(), e = vl.vmap.end(); i != e; ++i) {
+            QORE_CLASS_COPY_FAULT_POINT();
+            varmap.update(i->first, ns, i->second);
         }
     }
 
@@ -3176,9 +3383,7 @@ protected:
         }
 
         if (flags & RIF_VARIABLES) {
-            for (map_var_t::iterator i = ns->var_list.vmap.begin(), e = ns->var_list.vmap.end(); i != e; ++i) {
-                varmap.update(i->first, ns, i->second);
-            }
+            rebuildVariableIndexes(varmap, ns->var_list, ns);
         }
 
         if (flags & RIF_CONSTANTS) {
@@ -3648,6 +3853,7 @@ public:
 
         // With atomic_rollback (PO_ALLOW_REPARSE), preserve committed items and only remove pending items.
         // Without it, do a full destructive reset for backward compatibility.
+        pending_root_redecls.clear();
         qore_ns_private::parseRollback(xsink, atomic_rollback);
 
         // clear all lookup indices
@@ -3785,6 +3991,17 @@ public:
 
     DLLLOCAL static QoreHashNode* getGlobalVars(RootQoreNamespace& rns) {
         return rns.rpriv->getGlobalVars();
+    }
+
+    //! appends the values of the static variables of the classes of the Program to \a rv, referenced, under the
+    //! runtime read lock of the namespace, as getGlobalVars() (qore#6948)
+    /** @return 0 for OK, -1 if a value cannot be read (see QoreClassList::getStaticVarValuesForCheck())
+
+        @throw std::bad_alloc if the list cannot grow
+    */
+    DLLLOCAL static int getStaticVarValuesForCheck(RootQoreNamespace& rns, QoreListNode& rv) {
+        RuntimeNamespaceReadLocker rnl(*rns.rpriv);
+        return rns.rpriv->qore_ns_private::getStaticVarValuesForCheck(rv);
     }
 
     DLLLOCAL static void runtimeImportSystemClasses(RootQoreNamespace& rns, const RootQoreNamespace& source,
@@ -4229,6 +4446,15 @@ public:
     DLLLOCAL static void copyMergeCommittedNamespace(RootQoreNamespace& ns, const RootQoreNamespace& mns) {
         ns.rpriv->copyMergeCommittedModuleNamespace(*mns.rpriv);
     }
+
+#ifdef DEBUG
+    //! Adds the declarations of the namespaces, with their reference counts, and the entries of the indexes to
+    //! \a state, one string for each (qore#9292); see dbg_namespace_merge_fault()
+    DLLLOCAL void debugGetState(std::set<std::string>& state);
+
+    //! Returns the differences between the indexes and the namespaces (qore#9292)
+    DLLLOCAL std::vector<std::string> debugCheckIndexes();
+#endif
 
     //! Merges a module's root namespace into this root namespace; see copyMergeCommittedNamespace()
     DLLLOCAL void copyMergeCommittedModuleNamespace(const qore_root_ns_private& mns);

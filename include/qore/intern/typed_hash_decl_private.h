@@ -35,6 +35,7 @@
 
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QoreDeferredRelease.h"
+#include "qore/intern/QoreDebugLiveCount.h"
 
 #include <algorithm>
 #include <atomic>
@@ -153,6 +154,9 @@ private:
     bool init = false;
     //! the type of the instantiation of a generic hashdecl whose member this is, if it has a default value
     const QoreTypeInfo* default_receiver_type_info = nullptr;
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_HASHDECL_MEMBER);
 };
 
 typedef QoreMemberMapBase<HashDeclMemberInfo> HashDeclMemberMap;
@@ -853,6 +857,13 @@ public:
         return members;
     }
 
+    //! Returns the Program that declared the hashdecl and sets \a id to its ID, or returns nullptr for a hashdecl
+    //! whose initializers are no code of a Program (see setSourceProgram()); the Program can have been deleted
+    DLLLOCAL QoreProgram* getSourceProgram(qore_program_id_t& id) const {
+        id = src_pgm_id;
+        return src_pgm;
+    }
+
     DLLLOCAL const HashDeclMemberInfo* findLocalMember(const char* name) const {
         return members.find(name);
     }
@@ -1102,6 +1113,17 @@ public:
         releaseParentHashDecl();
         parentHashDecl = parent;
         parentHashDeclName = parent ? get(*parent)->getPath() : "";
+        // the initializers of the hierarchy have changed
+        hier_code_init.store(-1, std::memory_order_relaxed);
+    }
+
+    //! Exchanges the parent hashdecl and the reference to it with \a parent, which has the same path (qore#9292)
+    /** Allocates and releases nothing: the caller releases the parent that the hashdecl had
+    */
+    DLLLOCAL void swapParentHashDecl(const TypedHashDecl*& parent) noexcept {
+        assert(parent);
+        assert(parentHashDeclName == get(*parent)->getPath());
+        std::swap(parentHashDecl, parent);
         // the initializers of the hierarchy have changed
         hier_code_init.store(-1, std::memory_order_relaxed);
     }
@@ -1543,6 +1565,9 @@ protected:
             ExceptionSink* xsink) const;
     DLLLOCAL int initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
             bool values_prechecked) const;
+
+private:
+    QORE_DEBUG_LIVE_COUNTER(QDLT_HASHDECL);
 };
 
 #ifdef DEBUG

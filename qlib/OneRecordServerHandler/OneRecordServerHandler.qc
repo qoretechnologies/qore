@@ -210,9 +210,13 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
 
     #! Sets the callback for received notifications
     /** @param handler the callback; receives the parsed notification as a hash
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the handler
+
         @since json 1.12
     */
     setNotificationHandler(code handler) {
+        # the callback runs for the requests of all clients (qore#9701)
+        SandboxManager::checkObjectOwnedByCaller(self, "set the notification handler of");
         worker_mutex.lock();
         on_exit worker_mutex.unlock();
         notification_handler = handler;
@@ -1402,8 +1406,11 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         @param mgr the connection manager
 
         @throw ONE-RECORD-ERROR the handler already has a connection manager
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the handler
     */
     setNotificationConnectionManager(HttpClientIo::HttpClientConnectionManager mgr) {
+        # the methods of the manager run for the deliveries of all requests (qore#9701)
+        SandboxManager::checkObjectOwnedByCaller(self, "set the notification connection manager of");
         AutoLock al(notification_mgr_lock);
         if (notification_mgr) {
             throw "ONE-RECORD-ERROR", "the handler already has a notification connection manager";

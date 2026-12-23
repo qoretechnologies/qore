@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.11";
+    version = "2.12";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -428,6 +428,17 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_12 v2.12
+    - @ref WebSocketClient::WebSocketClient::setAsyncApiValidator() "WebSocketClient::setAsyncApiValidator()" and
+      @ref WebSocketClient::WebSocketClient::clearAsyncApiValidator() "WebSocketClient::clearAsyncApiValidator()"
+      now raise \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the client (see
+      @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9686">issue 9686</a>)
+    - clearing the AsyncAPI validator of a client only releases the schema, which was destroyed also for its other users
+      <a href="https://github.com/qoretechnologies/qore/issues/9686">(issue 9686)</a>
+    - the \c updateConnectionObjects() method of a data provider raises \c SANDBOX-OBJECT-ACCESS-ERROR for
+      sandboxed code whose sandbox did not create the provider (see @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
 
     @section wsc_v2_11 v2.11
     - a WebSocket client that sandboxed code or a tenant created or declared gets the logger of a WebSocket data
@@ -2878,8 +2889,11 @@ WebSocketClient ws(\event(), {
         connection to close. To implement custom error handling, override the handleEvent() methods.
 
         @since WebSocketClient 2.4
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
     */
     setAsyncApiValidator(AsyncApi::AsyncApi3Schema validator, string channel) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the AsyncAPI validator of");
         asyncapi_validator = validator;
         asyncapi_channel = channel;
     }
@@ -2904,10 +2918,13 @@ WebSocketClient ws(\event(), {
 
     #! Clears the AsyncAPI validator
     /** @since WebSocketClient 2.4
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
     */
     clearAsyncApiValidator() {
-        delete asyncapi_validator;
-        delete asyncapi_channel;
+        SandboxManager::checkObjectOwnedByCaller(self, "change the AsyncAPI validator of");
+        remove asyncapi_validator;
+        remove asyncapi_channel;
     }
 
     #! Validates an incoming message against the AsyncAPI schema
@@ -9106,8 +9123,11 @@ public class WebSocketClientDataProviderBase inherits DataProvider::AbstractData
         @param connobj the new connection object itself
 
         This is useful for event-driven providers that require a connection object to generate events
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     updateConnectionObjects(object conn, object connobj) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
         if (!(connobj instanceof WebSocketClientWithSerialization)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires a "
                 "\"WebSocketClientWithSerialization\" object; got %y instead", self.className(), connobj.className());

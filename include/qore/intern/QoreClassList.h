@@ -128,9 +128,26 @@ public:
     DLLLOCAL ~QoreClassList();
     DLLLOCAL QoreClassList(const QoreClassList& old, const QoreParseOptions& po, qore_ns_private* ns);
 
-    //! adds copies of the public user classes of \a old; with \a src, the namespace whose class list \a old is,
-    //! only those that it exports (see qore_ns_private::isExportedClass())
-    DLLLOCAL void mergeUserPublic(const QoreClassList& old, qore_ns_private* ns, const qore_ns_private* src = nullptr);
+    //! adds copies of the public user classes of \a old that \a src, the namespace whose class list \a old is,
+    //! exports (see qore_ns_private::isExportedClass()) and that neither this list nor \a target has (qore#9292)
+    /** see ConstantList::mergeUserPublic(); the copies are added as they would be to \a target, whose data can have
+        been released
+
+        @param old the classes of the module's namespace
+        @param src the module's namespace, or nullptr to add also the classes that it does not export
+        @param target the list that the copies are moved to by takeMerged()
+        @param xsink the sink of the release of a copy that cannot be added, made before any copy (qore#7841)
+    */
+    DLLLOCAL void mergeUserPublic(const QoreClassList& old, const qore_ns_private* src, const QoreClassList& target,
+            ExceptionSink& xsink);
+
+    //! moves the classes of \a merged, none of which the list has, to the list (qore#9292)
+    DLLLOCAL void takeMerged(QoreClassList& merged) noexcept;
+
+    //! releases the classes of a merge that is not made; allocates nothing, as its sink is given (qore#9292)
+    DLLLOCAL void releaseMerged(ExceptionSink& xsink) {
+        deleteAll(&xsink);
+    }
 
     DLLLOCAL size_t size() const {
         return hm.size();
@@ -232,6 +249,17 @@ public:
     DLLLOCAL void clearConstants(ExceptionSink* xsink);
     //! releases the class data held by the Program whose namespace is deleted; see qore_class_private::deleteClassData()
     DLLLOCAL void deleteClassData(const QoreProgram* pgm, ExceptionSink* xsink);
+
+    //! appends the values of the static variables of the classes that are not builtin classes to \a rv, referenced,
+    //! for the value-aware registration checks of a Program (qore#6948)
+    /** Each value is read under the read lock of its variable.
+
+        @return 0 for OK, -1 if a variable keeps its value in the storage of a module, which cannot be read here (the
+        Program is then refused: fails closed)
+
+        @throw std::bad_alloc if the list cannot grow
+    */
+    DLLLOCAL int getStaticVarValuesForCheck(QoreListNode& rv) const;
 
     //! marks the list as owned by a Program that is releasing the values of the static variables of its classes
     /** Called for all of the Program's class lists before any value is released, so that a Program created from it

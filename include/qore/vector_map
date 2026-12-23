@@ -9,7 +9,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     constants can only be defined when parsing
     constants values will be substituted during the 2nd parse phase
@@ -150,6 +150,22 @@ public:
 
     DLLLOCAL void reserve(size_t size) {
         vector.reserve(size);
+    }
+
+    //! Makes room for \a count more values, growing the capacity geometrically, so that append() cannot fail for them
+    DLLLOCAL void reserveMore(size_t count) {
+        size_t needed = vector.size() + count;
+        if (needed > vector.capacity()) {
+            vector.reserve(std::max(needed, vector.capacity() * 2));
+        }
+    }
+
+    DLLLOCAL size_t capacity() const {
+        return vector.capacity();
+    }
+
+    DLLLOCAL void swap(vector_map_t& other) noexcept {
+        vector.swap(other.vector);
     }
 
     DLLLOCAL void erase(iterator i) {

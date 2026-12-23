@@ -136,8 +136,11 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
     /** @param conn the new AbstractConnection object
         @param connobj the new connection object itself (ex: an AbstractRestClient for a "rest" connection); a
         synchronous @ref RestClient::RestClient "RestClient" is converted with @ref getAsyncClient()
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider
     */
     updateConnectionObjects(object conn, object connobj) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the connection of");
         if (!(connobj instanceof RestClient::AbstractRestClient)) {
             throw "UPDATE-CONNECTION-ERROR", sprintf("Data provider %y requires an \"AbstractRestClient\" "
                 "object; got %y instead", self.className(), connobj.className());

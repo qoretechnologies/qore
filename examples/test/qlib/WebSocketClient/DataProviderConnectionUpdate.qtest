@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires WebSocketClient
+
+%exec-class DataProviderConnectionUpdateTest
+
+#! A client that does not connect
+class OfflineClient inherits WebSocketClient::WebSocketClientWithSerialization {
+    public {
+        int connects = 0;
+    }
+
+    constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1"}) {
+    }
+
+    hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
+        ++connects;
+        return {};
+    }
+}
+
+class RecordingObserver inherits DataProvider::Observer {
+    public {
+        list<string> seen = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        push seen, event_id;
+    }
+}
+
+class TestProvider inherits WebSocketClient::WebSocketClientDataProviderBase {
+    constructor(OfflineClient client) : WebSocketClientDataProviderBase({"wsclient": client}) {
+    }
+
+    object current() {
+        return client;
+    }
+
+    string getName() {
+        return "test";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "test", "type": "TestProvider"};
+    }
+}
+
+class DataProviderConnectionUpdateTest inherits QUnit::Test {
+    constructor() : QUnit::Test("DataProviderConnectionUpdate", "1.0", \ARGV) {
+        addTestCase("update", \updateTest());
+        set_return_value(main());
+    }
+
+    #! A provider changes its connection, also when its client has no observer
+    updateTest() {
+        foreach int count in ((0, 1, 3)) {
+            string label = sprintf("%d observers", count);
+            list<RecordingObserver> observers = map new RecordingObserver(), xrange(count);
+            OfflineClient client();
+            map client.registerObserver($1), observers;
+            TestProvider provider(client);
+            list<string> events = ();
+            foreach string event in (("first", "second")) {
+                OfflineClient next_client();
+                provider.updateConnectionObjects(next_client, next_client);
+                assertTrue(provider.current() === next_client, label);
+                assertEq(1, next_client.connects, label);
+                assertEq(count, next_client.getObserverCount(), label);
+                next_client.notifyObservers(event, {});
+                push events, event;
+                assertEq((map events, observers), (map $1.seen, observers), label);
+            }
+        }
+    }
+}

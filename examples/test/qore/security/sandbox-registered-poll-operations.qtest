@@ -1,0 +1,683 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - poll operations of live sockets, HTTP/2, HTTP/3/QUIC and WebSocket connections, read in a walk
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class SandboxRegisteredPollOperationsTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! operations and objects of the host, which the tenant registers
+AbstractPollOperation<?> sub host_operation() {
+    return new DelegatingPollOperation(new OutputOperation(1));
+}
+
+#! returns a closure that captures only the value; one made in a method also captures the test object
+code sub capture(auto v) {
+    return auto sub () { return v; };
+}
+
+#! returns a completion callback of the host
+code sub host_on_complete() {
+    return nothing sub (hash<SocketPollResultInfo> r) {};
+}
+
+#! returns a frame callback of the host
+code sub host_frame_callback() {
+    return sub (auto frame) {};
+}
+
+#! an inner operation of the host whose output is given up when it is read: only the reader then holds it
+class OutputOperation inherits AbstractPollOperation<auto> {
+    private {
+        auto output;
+    }
+
+    constructor(auto output) {
+        self.output = output;
+    }
+
+    string getGoal() {
+        return "output";
+    }
+
+    string getState() {
+        return "done";
+    }
+
+    bool goalReached() {
+        return True;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+    }
+
+    auto getOutput() {
+        return remove output;
+    }
+
+    abort() {
+    }
+}
+
+#! an input stream of the host whose code can run only in a handler thread
+class ValueStream inherits InputStream {
+    *binary read(int limit) {
+        return NOTHING;
+    }
+
+    int peek() {
+        return -1;
+    }
+}
+
+#! a connected TCP socket pair and its listener
+class SocketPair {
+    public {
+        Socket client();
+        Socket server;
+        Socket listener();
+        int port;
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        client.connect("127.0.0.1:" + port, HangGuard);
+        *Socket s = listener.accept(HangGuard);
+        if (!s) {
+            throw "TEST-ERROR", "the connection was not accepted";
+        }
+        server = s;
+    }
+
+    close() {
+        client.close();
+        server.close();
+        listener.close();
+    }
+}
+
+#! gets the queue of each streamed body; not a member of the handler, which the server holds
+class BodyQueues {
+    public {
+        static Queue queues();
+    }
+}
+
+#! answers "/ok" at once; holds every other request, and reads the first part of a streamed body before it does
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! gets the path of each held request
+        Queue entered();
+        #! releases one held request for each value
+        Queue release();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return cx.raw_path =~ /^\/upload/;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/ok") {
+            return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+        }
+        # stays registered with the connection's operation while the request is held
+        Queue body_queue();
+        BodyQueues::queues.push(body_queue);
+        if (cx."header-info".register_body_queue) {
+            cx."header-info".register_body_queue(body_queue);
+            body_queue.get(HangGuard);
+        }
+        entered.push(cx.raw_path);
+        release.get(HangGuard);
+        return makeResponse(200, "released", {"Content-Type": "text/plain"});
+    }
+}
+
+class QuietWsHandler inherits WebSocketHandler {
+    logError(string fmt) {
+    }
+
+    logInfo(string fmt) {
+    }
+
+    logDebug(string fmt) {
+    }
+}
+
+#! The poll operations in the process-wide registrations of code that no sandbox governs (qore#9732)
+/** The visitor of the builtin poll operation classes gives the values that an operation holds to the registration
+    check: host code can register a closure that reaches a live HTTP server, and an operation that holds a
+    value of sandboxed code is still refused, for that value.  The visitor is not registrable: code that a sandbox
+    governs cannot register an operation, and an operation that sandboxed code created is refused for every caller.
+*/
+class SandboxRegisteredPollOperationsTest inherits QUnit::Test {
+    private {
+        #! the keys of the application registry that the test set
+        hash<string, bool> reg_keys;
+        int key_seq = 0;
+        #! the sandboxed Program that makes the refused values
+        Program tenant;
+
+        #! the number of registrations made while requests run
+        const LiveRounds = 60;
+    }
+
+    public {
+        const TenantSource = "
+code sub tenant_closure() {
+    return int sub () { return 1; };
+}
+
+object sub tenant_delegating(object inner) {
+    return new DelegatingPollOperation(inner);
+}
+
+object sub tenant_operation() {
+    return new HttpIdlePollOperationBase(new Socket(), 60s);
+}
+
+string sub register(string key) {
+    try {
+        auto v = SandboxManager::callDetached(auto sub () { return host_operation(); });
+        set_app_registry(key, v);
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredPollOperationsTest", "1.0", \ARGV) {
+        tenant = makeTenant();
+
+        # live connections
+        addTestCase("a running HTTP server with live connections", \liveServerTest());
+
+        addTestCase("a running HTTP server: the queue of a streamed request body", \liveBodyQueueTest());
+
+        # operations without a value of sandboxed code
+        addTestCase("Socket operations are accepted", \socketOperationsTest());
+        addTestCase("Socket operations that send an input stream are accepted", \streamOperationsTest());
+        addTestCase("HTTP and WebSocket server operations are accepted", \httpOperationsTest());
+
+        # one case for each field that can hold a value of other code
+        addTestCase("DelegatingPollOperation: on_complete", \delegatingOnCompleteTest());
+        addTestCase("DelegatingPollOperation: inner operation", \delegatingInnerTest());
+        addTestCase("HttpAcceptPollOperationBase: accept operation", \acceptInnerTest());
+        addTestCase("HttpAcceptPollOperationBase: listening socket during the TLS handshake", \acceptListenerTest());
+        addTestCase("Http2PollOperationBase: read operation", \h2ServerInnerTest());
+        addTestCase("Http2PollOperationBase: pending stream queue", \h2ServerPendingQueueTest());
+        addTestCase("Http2PollOperationBase: persistent session queue", \h2ServerSessionQueueTest());
+        addTestCase("Http3ServerPollOperation: persistent session queue", \h3ServerSessionQueueTest());
+        addTestCase("HttpWebSocketPollOperationBase: frame callback", \wsServerCallbackTest());
+
+        # the callers and creators that stay refused
+        addTestCase("an operation that sandboxed code created is refused", \tenantOperationTest());
+        addTestCase("sandboxed code cannot register an operation", \governedCallerTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    #! ----- live servers and clients -----
+
+    liveServerTest() {
+        hash<auto> env = startServer();
+        HttpServer server = env.server;
+        HoldHandler handler = env.handler;
+        on_exit stopServer(env);
+        # a held request with a streamed body on a connection of each protocol, and an idle keep-alive connection
+        list<auto> streams;
+        list<auto> mgrs;
+        on_exit map $1.closeAll(), mgrs;
+        # the held requests are answered before the connection managers close
+        on_exit map handler.release.push(True), xrange(9);
+        foreach string proto in (protocols(env)) {
+            HttpClientConnectionManager mgr = getManager(proto);
+            mgrs += mgr;
+            assertEq(200, mgr.acquireStream(env.url).request("GET", "/ok").status_code, proto);
+            HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+            stream.startStreaming("POST", "/upload-" + proto, {"Content-Type": "application/octet-stream"}, True);
+            stream.sendData(binary(strmul("x", 4096)));
+            streams += stream;
+            if (proto == "h1") {
+                # the server reads the whole body before it calls the handler: this request stays in its body read, and
+                # another one is held in the handler
+                stream = mgr.acquireStream(env.url);
+                stream.startStreaming("GET", "/hold-h1");
+                streams += stream;
+                assertEq("/hold-h1", handler.entered.get(HangGuard));
+            } else {
+                assertEq("/upload-" + proto, handler.entered.get(HangGuard));
+            }
+        }
+        HttpClientConnectionManager idle_mgr = getManager("h1");
+        mgrs += idle_mgr;
+        assertEq(200, idle_mgr.acquireStream(env.url).request("GET", "/ok").status_code);
+        # WebSocket connections over HTTP/1.1 and HTTP/2
+        list<auto> clients;
+        on_exit map $1.disconnect(), clients;
+        foreach string version in ("1.1", "2.0") {
+            WebSocketClient wsc(sub (*data msg) {}, {
+                "url": sprintf("wss://127.0.0.1:%d/ws", env.port),
+                "http_version": version,
+                "ssl_verify_cert": False,
+                "timeout": HangGuard,
+            });
+            wsc.connect();
+            clients += wsc;
+        }
+
+        whileRequestsRun(env, "h2", sub () {
+            foreach int i in (xrange(LiveRounds)) {
+                assertAccepted(server, sprintf("server, round %d", i));
+            }
+        });
+        # the server still serves its connections
+        assertEq(200, idle_mgr.acquireStream(env.url).request("GET", "/ok").status_code);
+    }
+
+    #! only the HTTP/2 operation of the connection leads from the server to the queue of a request body
+    liveBodyQueueTest() {
+        hash<auto> env = startServer();
+        HttpServer server = env.server;
+        HoldHandler handler = env.handler;
+        on_exit stopServer(env);
+        HttpClientConnectionManager mgr = getManager("h2");
+        on_exit mgr.closeAll();
+        on_exit handler.release.push(True);
+        BodyQueues::queues.clear();
+        HttpClientStreamHandle stream = mgr.acquireStream(env.url);
+        stream.startStreaming("POST", "/upload-h2", {"Content-Type": "application/octet-stream"}, True);
+        stream.sendData(binary(strmul("x", 4096)));
+        assertEq("/upload-h2", handler.entered.get(HangGuard));
+        Queue q = BodyQueues::queues.get(HangGuard);
+        assertAccepted(server, "control");
+        q.push(closure());
+        assertRefused(server, "the queue holds sandboxed code");
+        q.clear();
+        assertAccepted(server, "the queue is empty again");
+    }
+
+    #! ----- operations that hold no value of other code -----
+
+    socketOperationsTest() {
+        SocketPair p();
+        on_exit p.close();
+        assertAccepted(new Socket().startPollConnect("127.0.0.1:" + p.port), "connect");
+        assertAccepted(p.listener.startPollAccept(), "accept");
+        foreach hash<auto> i in ({
+            "send string": object sub (Socket s) { return s.startPollSend("abc"); },
+            "send binary": object sub (Socket s) { return s.startPollSend(<616263>); },
+            "recv string": object sub (Socket s) { return s.startPollRecvString(4); },
+            "recv binary": object sub (Socket s) { return s.startPollRecvBinary(4); },
+            "recv data": object sub (Socket s) { return s.startPollRecvData(); },
+            "recv until": object sub (Socket s) { return s.startPollRecvUntilBytesString("x"); },
+            "read header": object sub (Socket s) { return s.startPollReadHttpHeader(); },
+            "read body": object sub (Socket s) { return s.startPollReadHttpBody(4, False, False); },
+            "read chunked body": object sub (Socket s) { return s.startPollReadHttpBody(0, True, False); },
+            "idle and read header": object sub (Socket s) { return s.startPollIdleAndReadHttpHeader(10s); },
+            "send response": object sub (Socket s) {
+                return s.startPollSendHttpResponse(200, "OK", "1.1", {}, "abc");
+            },
+            "send response and read header": object sub (Socket s) {
+                return s.startPollSendHttpResponseAndReadHeader(200, "OK", "1.1", {}, "abc", 10s);
+            },
+            "TLS client upgrade": object sub (Socket s) { return s.startPollUpgradeClientToSSL(); },
+            "lingering close": object sub (Socket s) { return s.startPollLingeringClose(); },
+        }.pairIterator()) {
+            # an operation can close its socket when it is aborted
+            SocketPair pair();
+            on_exit pair.close();
+            object op = i.value(pair.client);
+            assertAccepted(op, i.key);
+            # and after its first step, when it holds the state of its I/O
+            op.continuePoll();
+            assertAccepted(op, i.key + " after a step");
+            op.abort();
+        }
+    }
+
+    #! the operations take only streams that can be read in the I/O thread: their classes are final and hold no value
+    streamOperationsTest() {
+        foreach hash<auto> i in ({
+            "response": object sub (Socket s, InputStream is) {
+                return s.startPollSendHttpResponseWithStream(200, "OK", "1.1", {}, is, 3);
+            },
+            "response and read header": object sub (Socket s, InputStream is) {
+                return s.startPollSendHttpResponseWithStreamAndReadHeader(200, "OK", "1.1", {}, is, 3, 10s);
+            },
+            "chunked response": object sub (Socket s, InputStream is) {
+                return s.startPollSendHttpChunkedResponseWithStream(200, "OK", "1.1", {}, is);
+            },
+        }.pairIterator()) {
+            foreach InputStream is in (new BinaryInputStream(<616263>), new StringInputStream("abc")) {
+                SocketPair p();
+                on_exit p.close();
+                object op = i.value(p.server, is);
+                assertAccepted(op, i.key);
+                op.continuePoll();
+                assertAccepted(op, i.key + " after a step");
+                op.abort();
+            }
+            SocketPair p();
+            on_exit p.close();
+            *hash<auto> err;
+            try {
+                i.value(p.server, new ValueStream());
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertRegex("not I/O thread safe", err.desc, i.key + ": a stream coded in Qore is refused");
+        }
+    }
+
+    httpOperationsTest() {
+        SocketPair p();
+        on_exit p.close();
+        assertAccepted(new HttpKeepAlivePollOperationBase(p.server, 60000), "keep-alive");
+        assertAccepted(new HttpIdlePollOperationBase(p.server, 60s), "idle");
+        assertAccepted(new HttpWebSocketPollOperationBase(p.server), "WebSocket server");
+    }
+
+    #! ----- fields that hold values of other code -----
+
+    delegatingOnCompleteTest() {
+        SocketPair p();
+        on_exit p.close();
+        object inner = p.listener.startPollAccept();
+        assertAccepted(new DelegatingPollOperation(inner, host_on_complete()), "control");
+        assertRefused(new DelegatingPollOperation(inner, closure()), "on_complete");
+    }
+
+    delegatingInnerTest() {
+        assertAccepted(new DelegatingPollOperation(new OutputOperation(1)), "control");
+        assertRefused(new DelegatingPollOperation(new OutputOperation(closure())), "inner operation");
+    }
+
+    acceptInnerTest() {
+        SocketPair p();
+        on_exit p.close();
+        code make = object sub (object accept) {
+            return new HttpAcceptPollOperationBase(p.listener, accept, False, NOTHING, NOTHING, 0, False, "1.1",
+                False);
+        };
+        assertAccepted(make(p.listener.startPollAccept()), "control");
+        assertRefused(make(new DelegatingPollOperation(p.listener.startPollAccept(), closure())), "accept operation");
+    }
+
+    #! during the TLS handshake the accept operation, which has the listening socket as a member, is gone
+    acceptListenerTest() {
+        # a listening socket for each value: a registered one refuses the value itself
+        foreach hash<auto> i in ({"arg": 1}, {"arg": closure()}) {
+            SocketPair p();
+            on_exit p.close();
+            # sends nothing, so that the handshake waits
+            Socket client();
+            on_exit client.close();
+            client.connect("127.0.0.1:" + p.port, HangGuard);
+            HttpAcceptPollOperationBase op(p.listener, p.listener.startPollAccept(), True,
+                new SSLCertificate(TestCertificates::CertPem), new SSLPrivateKey(TestCertificates::KeyPem), 0, False,
+                "1.1", True);
+            on_exit op.abort();
+            date limit = now_us() + HangGuard;
+            *hash<SocketPollInfo> info = op.continuePoll();
+            while (op.getAcceptState() == "accepting" && info && now_us() < limit) {
+                Socket::poll((info,), HangGuard);
+                info = op.continuePoll();
+            }
+            assertEq("ssl_handshake", op.getAcceptState());
+            # the accepted socket exists already, so only the listening socket has the argument
+            p.listener.setEventQueue(new Queue(), i.arg);
+            if (i.arg.typeCode() == NT_INT) {
+                assertAccepted(op, "control");
+            } else {
+                assertRefused(op, "event argument of the listening socket");
+            }
+        }
+    }
+
+    h2ServerInnerTest() {
+        SocketPair p();
+        on_exit p.close();
+        assertAccepted(h2ServerOperation(p), "control");
+        assertRefused(new Http2PollOperationBase(p.server,
+            new DelegatingPollOperation(p.server.startPollRecvData(), closure()), False), "read operation");
+    }
+
+    h2ServerPendingQueueTest() {
+        SocketPair p();
+        on_exit p.close();
+        Http2PollOperationBase op = h2ServerOperation(p);
+        Queue q();
+        op.registerStreamQueue(1, q, new EventNotifier());
+        assertAccepted(op, "control");
+        q.push(closure());
+        assertRefused(op, "pending stream queue");
+    }
+
+    h2ServerSessionQueueTest() {
+        SocketPair p();
+        on_exit p.close();
+        Http2PollOperationBase op = h2ServerOperation(p);
+        Queue q();
+        op.registerPersistentSessionQueue(q);
+        assertAccepted(op, "control");
+        q.push(closure());
+        assertRefused(op, "persistent session queue");
+    }
+
+    h3ServerSessionQueueTest() {
+        hash<auto> env = h3ServerOperation();
+        on_exit env.udp.close();
+        on_exit env.op.abort();
+        Queue q();
+        env.op.registerPersistentSessionQueue(1, q);
+        assertAccepted(env.op, "control");
+        q.push(closure());
+        assertRefused(env.op, "persistent session queue");
+    }
+
+    wsServerCallbackTest() {
+        SocketPair p();
+        on_exit p.close();
+        HttpWebSocketPollOperationBase op(p.server);
+        op.setFrameCallback(host_frame_callback());
+        assertAccepted(op, "control");
+        op.setFrameCallback(closure());
+        assertRefused(op, "frame callback");
+        op.setFrameCallback();
+        assertAccepted(op, "the callback was removed");
+    }
+
+    #! ----- callers and creators that stay refused -----
+
+    tenantOperationTest() {
+        # everything that the operation holds is the host's: it is refused for its creator only
+        OutputOperation inner(1);
+        assertAccepted(new DelegatingPollOperation(inner), "control: created by the host");
+        assertRefused(tenant.callFunction("tenant_delegating", inner), "DelegatingPollOperation",
+            "created by sandboxed");
+        assertRefused(tenant.callFunction("tenant_operation"), "HttpIdlePollOperationBase", "created by sandboxed");
+    }
+
+    governedCallerTest() {
+        assertAccepted(host_operation(), "control: the host registers it");
+        string k = key();
+        string rv = tenant.callFunction("register", k);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", rv);
+        assertRegex("class 'DelegatingPollOperation'", rv, "the exception names the class");
+        assertNothing(get_app_registry(k));
+    }
+
+    #! ----- helpers -----
+
+    private static Program makeTenant() {
+        Program p(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.importFunction("host_operation");
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns a new closure of the sandboxed Program
+    private code closure() {
+        return tenant.callFunction("tenant_closure");
+    }
+
+    private string key() {
+        string k = sprintf("q9732-%d-%d", ++key_seq, getpid());
+        reg_keys{k} = True;
+        return k;
+    }
+
+    #! host code registers a closure that captures the value
+    private assertAccepted(auto v, string label) {
+        string k = key();
+        try {
+            set_app_registry(k, capture(v));
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: the registration was refused: %s: %s", label, ex.err, ex.desc));
+        }
+        assertTrue(exists get_app_registry(k), label + ": registered");
+        set_app_registry(k, NOTHING);
+    }
+
+    #! host code cannot register the value, for what it holds, and not as private data that the check cannot read
+    private assertRefused(auto v, string label, *string reason) {
+        string k = key();
+        *hash<auto> err;
+        try {
+            set_app_registry(k, capture(v));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, label + ": refused");
+        assertFalse((err.desc ?? "") =~ /cannot be (walked|checked)/, label + ": refused for the value: " + err.desc);
+        if (reason) {
+            assertRegex(reason, err.desc, label);
+        }
+        assertNothing(get_app_registry(k), label + ": not registered");
+    }
+
+    private HttpClientConnectionManager getManager(string proto) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+    }
+
+    #! starts a server for HTTP/1.1, HTTP/2, WebSocket and, where QUIC is available, HTTP/3 connections
+    private hash<auto> startServer() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        HoldHandler handler();
+        server.setDefaultHandler("hold", handler);
+        server.setHandler("ws", "/ws", MimeTypeHtml, new QuietWsHandler(), NOTHING, False);
+        hash<auto> rv = {"server": server, "handler": handler, "h3": Option::HAVE_HTTP3};
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": Option::HAVE_HTTP3,
+        };
+        rv.port = server.addListener(info).port;
+        server.waitForAsyncIo();
+        rv.url = sprintf("https://127.0.0.1:%d", rv.port);
+        return rv;
+    }
+
+    private stopServer(hash<auto> env) {
+        map env.handler.release.push(True), xrange(9);
+        env.server.stop();
+    }
+
+    private list<string> protocols(hash<auto> env) {
+        return env.h3 ? ("h1", "h2", "h3") : ("h1", "h2");
+    }
+
+    #! calls the code while another thread makes requests without a pause
+    private whileRequestsRun(hash<auto> env, string proto, code call, *HttpClientConnectionManager use_mgr) {
+        HttpClientConnectionManager mgr = use_mgr ?? getManager(proto);
+        on_exit if (!use_mgr) {
+            mgr.closeAll();
+        }
+        Counter started(1);
+        Counter done(1);
+        Queue stop();
+        int requests = 0;
+        *hash<auto> err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                while (stop.empty()) {
+                    mgr.acquireStream(env.url).request("POST", "/ok", {"Content-Type": "text/plain"}, "body");
+                    if (!requests++) {
+                        started.dec();
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+                if (!requests) {
+                    started.dec();
+                }
+            }
+        }();
+        {
+            on_exit {
+                stop.push(True);
+                assertEq(0, done.waitForZero(HangGuard), "the requests ended");
+            }
+            assertEq(0, started.waitForZero(HangGuard), "the requests started");
+            call();
+        }
+        assertNothing(err, "no request failed");
+        assertGt(0, requests);
+    }
+
+    #! returns an operation that reads from the server side of the pair
+    private Http2PollOperationBase h2ServerOperation(SocketPair p) {
+        return new Http2PollOperationBase(p.server, new DelegatingPollOperation(p.server.startPollRecvData()), False);
+    }
+
+    #! returns an operation on a new QUIC socket, or skips the test case where QUIC is not available
+    private hash<auto> h3ServerOperation() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        Socket udp();
+        udp.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        return {"udp": udp, "op": new Http3ServerPollOperation(udp)};
+    }
+}

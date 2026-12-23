@@ -145,14 +145,31 @@ public:
     DLLEXPORT void setDefaultPath(const char* pth);
 
     //! returns the default path or 0 if none is set
-    /** @since Qore 0.8.8
+    /** @deprecated Use getDefaultPathString() instead; the returned pointer refers to internal storage that a
+        concurrent setDefaultPath() call can replace (qore#9664)
+
+        @since Qore 0.8.8
     */
     DLLEXPORT const char* getDefaultPath() const;
 
+    //! returns a copy of the default path, or nullptr if none is set, taken under the client's lock
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT QoreStringNode* getDefaultPathString() const;
+
     //! returns the current connection path or 0 if none is set
-    /** @since Qore 0.8.8
+    /** @deprecated Use getConnectionPathString() instead; the returned pointer refers to internal storage that a
+        concurrent setConnectionPath(), setDefaultPath(), or setURL() call can replace (qore#9664)
+
+        @since Qore 0.8.8
     */
     DLLEXPORT const char* getConnectionPath() const;
+
+    //! returns a copy of the current connection path (or default path if none is set), or nullptr if none is set,
+    //! taken under the client's lock
+    /** @since %Qore 3.0
+    */
+    DLLEXPORT QoreStringNode* getConnectionPathString() const;
 
     //! sets or clears the connection path
     /** @since Qore 0.9.3.2

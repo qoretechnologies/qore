@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# CatalogExternalInfoRestricted.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# code restricted from external information (PO_NO_EXTERNAL_INFO), which may not read the process ID (qore#9153),
+# registers apps and actions in the process-wide action catalog: the catalog's publication reservations record the
+# fork generation of the process, not its PID (qore#6947)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class CatalogExternalInfoRestrictedTest
+
+class CatalogExternalInfoRestrictedTest inherits QUnit::Test {
+    public {
+        #! the code of the restricted Program: registers an app and an action, and returns the result or the error
+        const RestrictedSource = "%requires DataProvider
+
+string sub reg_app(string app) {
+    try {
+        DataProvider::DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            'name': app,
+            'display_name': app,
+            'short_desc': app,
+            'desc': app,
+            'groups': (AppGroup::DataTransformation,),
+            'logo': 'data',
+            'logo_file_name': 'test.svg',
+            'logo_mime_type': MimeTypeSvg,
+            'dynamic': True,
+        });
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf('error: %s: %s', ex.err, ex.desc);
+    }
+}
+
+string sub reg_action(string app, string action) {
+    try {
+        DataProvider::DataProviderActionCatalog::registerAction(cast<hash<DataProviderActionInfo>>({
+            'app': app,
+            'action': action,
+            'path': '/' + action,
+            'display_name': action,
+            'short_desc': action,
+            'desc': action,
+            'action_code': DPAT_API,
+        }));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf('error: %s: %s', ex.err, ex.desc);
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("CatalogExternalInfoRestrictedTest", "1.0") {
+        addTestCase("code restricted from external information registers an app and an action", \registerTest());
+        set_return_value(main());
+    }
+
+    registerTest() {
+        # the precondition: such code may not read the process ID itself
+        {
+            Program pid_reader(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            assertThrows("PARSE-EXCEPTION", "getpid", \pid_reader.parse(), ("int sub f() { return getpid(); }",
+                "pid-reader"));
+        }
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse(RestrictedSource, "restricted");
+
+        string app = sprintf("q6947_extinfo_%d", clock_getnanos());
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        assertEq("registered", p.callFunction("reg_app", app));
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "the app is registered");
+        assertEq("registered", p.callFunction("reg_action", app, "a1"));
+        # a second action of the app, after the first publication's reservation ended
+        assertEq("registered", p.callFunction("reg_action", app, "a2"));
+        assertEq(("a1", "a2"), sort(keys DataProviderActionCatalog::getActionHash(app)), "the actions are registered");
+    }
+}

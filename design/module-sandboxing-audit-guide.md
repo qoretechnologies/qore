@@ -629,7 +629,7 @@ sandbox with an isolation domain governs (the admission rule of `callDetached()`
 level, walked with a visited set and bounds that fail closed) that records
 the provenance of a sandbox or the restrictions of the code that created it, or that runs the code of a sandboxed
 Program (an object of one of its classes, its closure, function or method, or a `Reflection::Class` that describes one
-of its classes, through `qore_register_sandbox_class_descriptor()`): a manager reaches the later users of such a value
+of its classes, through `qore_register_sandbox_held_class_descriptor()`): a manager reaches the later users of such a value
 through its provenance, which can be left out, or through the Program of its code, which cannot.  Such code creates
 the objects and callbacks of library code that it registers in `SandboxManager::callDetached()`
 (`qore_sandbox_call_detached()`): the code still runs governed (interrupts, limits, accounting), but the objects and
@@ -656,18 +656,64 @@ judged by the rule that the class declares, and refused without one (fails close
   one
 - a builtin class whose private data holds Qore values may register a visitor with the qpp class property
   `values_visitor=<function>` (`qore_class_set_private_data_visitor()`): it gives the values under the class's own
-  lock, and nullptr if they cannot be read safely now, and each value is checked
+  lock, and nullptr if they cannot be read safely now, and each value is checked.  A visitor only makes the values
+  readable for the checks of code that no sandbox governs, which check them and do not mark what they hold: whether
+  an object of the class may be held by a registered object is a separate decision per class, declared with the qpp
+  class flag `registrable` (`qore_class_set_private_data_registrable()`) after a review of the class (qore#6948).
+  Without it, code that a sandbox governs cannot register an object of the class, and the marking walk of a
+  registration does not read its private data, as for a class with no rule
 - the private data of any other class makes its object refused to code that a sandbox governs, with an exception
   that names the class and says that its private data cannot be walked;
   `examples/test/runner/test_private_data_rules.py` lists those classes
 
-The gap (qore#7882): a class whose private data holds Qore values and has no visitor (among them `Socket`,
-`Datasource`, `DatasourcePool`, `HTTPClient`, `ThreadPool`, `Channel`, `Future`/`Promise`, the iterators, `Program`
-and the reflection classes) cannot be registered by code that a sandbox governs.  A registration of code that no
-sandbox governs accepts such an object as before: it marks the object, and does not reach what its private data
-holds, so a change of that data by governed code that kept a reference to it is not checked.  Adding visitors to these
-classes closes the gap for both: governed registrations can then accept them, and host registrations mark what they
-hold.
+The poll operation classes share one visitor, `qore_poll_operation_check_values()` (`lib/QorePollOperationValues.cpp`,
+qore#9732), so that host code can register an object that reaches a running `HttpServer`.  They are not registrable:
+their methods store values (stream queues, listeners, callbacks) without the check of a registered object, so a value
+stored in a poll operation or a `Channel` after its registration is not checked until qore#9746 is done (the `open`
+entries of `examples/test/runner/registered-store-setters.txt` name the methods).  The visitor
+judges the C++ operation, not the class, as a `SocketPollOperation` object holds one of many operation types:
+
+- an operation that holds Qore values derives from the internal class `QorePollOperationValues` as well and gives them
+  in `getValuesForCheck()`; the public operation classes do not change, as binary modules derive from them.  Each value
+  is read under the lock that protects it, taken with `QorePollOperationValueLock`, which reports the lock as busy
+  instead of waiting when the check must not wait; references are released after the locks.  A field that only the I/O
+  thread uses, without a lock, is not read: it must hold no value but data received from the network, or the operation
+  must be refused.  The object of a stream is held in a `PollOperationStreamObject`, which has a lock for this
+- an operation that holds only its socket, strings, binary data, numbers and C++ state is listed by its exact type in
+  `poll_operation_holds_socket_only()`, after its members were read
+- any other type is refused, also a type that a binary module derives from a listed one
+- the contents of a queue are read with its object by the rule of `Queue`.  `Http3ServerPollOperation` keeps the
+  objects in members and registers only pointers: a registration whose object is not in the member is reported as
+  busy.  A check that must not wait reports it as busy as long as a stream or session queue is registered, so repeating
+  such a check does not help while the connection has one
+
+Three gaps remain:
+
+- the visitor of `Socket`, `qore_socket_check_values()`, gives the event and warning queues and their arguments, but not
+  the queues that `Socket::registerQuicDatagramQueue()`, `registerQuicConnectStreamQueue()` and
+  `registerQuicConnectStreamFrameState()` give to a QUIC session of the socket, nor the streams that a session sends: a
+  value in them is not judged (qore#9742)
+- an operation that keeps a socket without its object (the listening socket of `HttpAcceptPollOperationBase` once the
+  inner accept operation is gone, for example) gives the values of the socket, but the `Socket` object itself is not
+  judged, so code that kept that object can still change the socket
+- the operations of the blocking stream methods of `Socket` are in neither list, so they are refused
+
+A running server also reaches a `Channel` (the event channel of an SSE stream): its visitor,
+`qore_channel_check_values()`, gives the values sent and not yet received, and it is not registrable either, as
+`send()` stores values without the check of a registered object.
+
+The client operations (HTTP/1, HTTP/2, HTTP/3, WebSocket, ping, FTP), `PollPipeline` and `FilePollOperation` declare no
+rule yet and stay refused; `test_private_data_rules.py` names them and fails for any other poll operation class
+without the rule.
+
+The gap (qore#7882): a class whose private data holds Qore values and is not registrable (among them `Socket`,
+`Datasource`, `DatasourcePool`, `HTTPClient`, `ThreadPool`, `Channel`, `Future`/`Promise`, the iterators and `Program`)
+cannot be registered by code that a sandbox governs.  A registration of code that no
+sandbox governs accepts such an object: it marks the object and does not mark what its private data holds, so a
+change of that data by governed code that kept a reference to it is not checked.  The classes of them that have a
+visitor (qore#6948) are read by the checks of host registrations, which refuse such an object if its private data
+holds the code of a sandboxed Program or a value with sandbox provenance; only a reviewed `registrable` declaration
+per class lets governed registrations accept them and the marking walk mark what they hold.
 
 The reflection classes Type, Class and PseudoClass are value-free: their private data holds a type or a class and its
 Program.  A Class object is judged by the class that it describes (the class descriptor); a Type object can name a
@@ -792,7 +838,10 @@ fails for a marked definition that the list does not have as a getter, for a lis
 marker that is neither directly above a definition nor directly above its doc comment.  **A new getter of a registry
 gets both the marker and a `getter` line**: dropping either one fails the test.
 `test_process_wide_registry_inventory.py` scans `include`, `lib` and `modules/*/src` (`.cpp`, `.h`, `.hpp`, `.c`, `.mm`,
-`.qpp`) and `qlib` (`.qm`, `.qc`) for every definition that calls a registration check, another check that refuses
+`.qpp`) and `qlib` (`.qm`, `.qc`) for every definition that calls a registration check (the publication counts as one:
+`SandboxManager::freezePublishedObjects()` and `checkPublication()`, matched by name so that `DataProvider`'s wrappers of
+the same names count too, and C++ `qore_freeze_published_objects()`, check the caller and the value as
+`checkProcessWideRegistrationOf()` does before they mark anything), another check that refuses
 sandboxed, restricted or untrusted callers or callers restricted from process control (the C++ caller checks such as
 `qore_caller_is_restricted()`, `qore_caller_is_restricted_or_untrusted()` and `qore_check_process_control()`;
 `SandboxManager::isSandboxed()`, `isRestricted()`, `isGoverned()` and `isUncontrolledApiAllowed()`; and the checks of
@@ -854,10 +903,58 @@ the contents of a `Queue` are channel data, not part of the graph: they are chec
 walk reaches first in a `Queue`'s contents is visited again, and its objects marked, when the walk reaches it outside
 them (an object member, a hash, a list, a closure or call reference), so the order of the edges does not decide
 what is marked; each node is walked at most twice, and every value that the walk reaches, a node reached again
-included, counts toward the value limit of the check (`MaxValues`).  A registration of code that no sandbox governs
-marks its graph with `QoreRegisteredGraphMarker`, which does not walk a `Queue`'s contents at all (it checks them with
-the non-collecting walk), so the order does not arise there.  A mark set by a
-check whose registration then fails for another reason stays set (fails closed).
+included, counts toward the value bound of the walk (`QoreDetachedValueCheck::MaxSteps`), and every node toward
+its node bound (`MaxNodes`, 1M).  `MaxSteps` (16M values, scalars included) is an absolute bound of the work of a
+walk, independent of the limits of the calling code's sandbox; the walk's checkpoint, every 4096 values, applies it
+together with those limits and the cancellation and interrupts of the thread (qore#6947), so that it costs nothing per
+value.  The bound therefore has the granularity of the checkpoint: a walk that ends fewer than 4096 values past it,
+before its next checkpoint, passes (up to 16,004,095 values), and so does the lower bound that a debug build's test
+hook sets; an error that says that a walk visited more than 16000000 values is true of every walk that it stops.
+16M is 16 times the largest walk of a real graph, the eager action set of a large REST schema (1,000,667
+values, of which 118,340 graph nodes).  A walk that follows a reference to the storage that it designates (a host
+publication's check and the marking walk, qore#9043) counts each hop of a chain of references as a value too, so the
+chains, at most 256 hops each, are bounded with the values.  The walks and their bounds:
+
+- the walks of `QoreDetachedValueCheck` (the check of a governed registration, its walk after the marks included; a
+  publication, of host or governed code; the check of the value of a lazy build; the check of the contents of the
+  queues that a checked marking walk reads, which shares the counts of that walk): the depth bound (256 levels), the
+  node bound `MaxNodes`, the value bound `MaxSteps` and the checkpoint;
+- the walks of `QoreRegisteredGraphMarker` (below), checked (the read on demand of a pending object for governed
+  code) or not (a registration, a store in a registered object and the hand-out of a value of a registered object):
+  the value bound `MaxSteps` and the checkpoint, and for a checked walk the node bound `MaxNodes` too; it keeps a work
+  list rather than recursing, so it has no depth bound;
+- the checks of a change of a registered object by governed code (`QoreRegisteredValueCheck`,
+  `QoreRegisteredHeldCollector`): their own bound of 1M values and the depth bound (256 levels), with the checkpoint
+  (every caller passes a sink);
+- the shallow checks of one object or call reference (`hostSkipsBoundObject()`, `passesRegistrationTest()`,
+  `qore_registered_object_is_detached()`) visit a few values and reach no checkpoint.
+
+So no walk is left with only the checkpoint, and code that no sandbox limits cannot drive a walk past 16M values.
+Each bound refuses a value with an error that names the limit that it exceeds and the limits of the walk
+(`qore_value_limit_desc()` with `QoreValueLimit::Depth`, `Nodes` or `Values`, the one form of every limit of these
+walks: rc 13 of the registration decision, the marker's `QRMR_TOO_DEEP`, `QRMR_TOO_MANY_NODES` and
+`QRMR_TOO_MANY_VALUES`, the change checks; ex: "a value that holds too many graph nodes to be checked (the check follows
+at most 256 levels of nesting below the value itself, visits at most 1000000 graph nodes (lists, hashes, objects,
+closures and call references) and at most 16000000 values in all; ...)"). A stop at a checkpoint refuses the value: it
+is not a C++ exception in the walk, the decision returns the stopped code, and every caller raises it; nothing is
+registered. A stop of the first walk of a governed registration comes before any mark; a stop of its walk after the
+marks leaves the objects that the first walk marked pending (fails closed), and the next walk that reaches them reads
+them.
+
+A registration of code that no sandbox governs marks its graph with `QoreRegisteredGraphMarker`, which does not walk
+a `Queue`'s contents at all (it checks them with the non-collecting walk), so the order does not arise there.  Every
+walk of the marker, also one of code that no sandbox governs (a registration, a store in a registered object, the
+hand-out of a value of a registered object such as `LazySharedValue::get()`), has the value bound `MaxSteps` at its
+checkpoint, every 4096 values: such an operation on a value that holds more than 16M values (scalars included) is
+refused with `SANDBOX-REGISTRATION-ERROR` (qore#6947).  The largest walk of the marker for a real graph in the tests
+of the tree is the mark of the eager action set of a large REST schema by its publication (1,029,730 values), about a
+sixteenth of the bound; the largest of a value made to be large is a store of 450,000 objects (1,350,007 values), and
+the registrations, stores and hand-outs of the modules' graphs are far smaller.  An object that a walk
+marked and read completely is done, and a later walk does not read it again; lists and hashes carry no mark, so a
+walk reads every list and hash that it reaches each time: the hand-out of a value of a registered object walks the
+lists and hashes of that value at each call (each `get()` of a registered `LazySharedValue` or `LazySharedMap`), at a
+cost linear in their size, within the value bound.  A mark set by a check whose registration then fails for another
+reason stays set (fails closed).
 
 The rule (qore#7882), decided with the registration classification (`qore_registered_caller_decision()`), not the
 restricted one of shared objects (qore#7879):
@@ -1367,6 +1464,16 @@ and ping state, and a lent `SqlUtil` table's name, description and SQL callback,
 object sees the change: hosts must lend each tenant an object of its own (a copy, or a wrapper that exposes only what
 that tenant needs), never one object shared between tenants or with the host's own later use.  An `HttpServer` is
 not lent to restricted code.
+
+The design of the application must make it impossible that restricted code gets a host's `HttpServer`, or its handlers,
+authenticators and callbacks, so the public setters of the server side need no owner check, and a scan for setters
+without one need not report them: `HttpServer::setHandler()`, `setDefaultHandler()`, `setDynamicHandler()`,
+`addHandlerToListener()` and `addHandlerToListenerID()`, the `register*()` and codec methods of `ConnectHandler`,
+`McpServerHandler::registerTool()`, `registerToolWithTypeInfo()` and `registerUiTool()`, `JsonRpcHandler::addMethod()`
+and `addMethods()` (also as inherited by `A2aServerHandler`), and `setAuthCallback()` of `DpqlWebSocketHandler` and
+`QoreReplWebSocketHandler` (qore#9701).  The checks that such classes do have
+(`AbstractHttpRequestHandler::setAuthenticator()`, and the callbacks and connection managers of `A2aServerHandler` and
+`OneRecordServerHandler`) are defence in depth.
 
 The SQL text check of the core reads the frame of the call: the runtime marks the frame of a call that library code
 makes through a call reference that the code of a library module did not create (a callback that its caller gave it,
