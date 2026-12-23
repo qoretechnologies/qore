@@ -1636,14 +1636,14 @@ set_thread_init(sub () {});
 
     #! a sandboxed Program of the host, lent to the tenant, with variables that an expression can store values in
     private Program storeProgram() {
-        Program hp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        Program hp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_WEAK_REFERENCES);
         hp.parse("
 our auto cb;
 our auto v;
 our auto n = 12;
 our string s = 'a';
-our hash<auto> h = {'a': 1, 'b': 2};
-our list<auto> l = (1, 2, 3);
+our hash<auto> h = {'a': 1, 'b': 'x'};
+our list<auto> l = (1, 'x', 3);
 our Queue own();
 class SC { public { static auto m; } }
 int sub f() { return 1; }
@@ -1651,6 +1651,14 @@ string sub state() { return sprintf('%y', (cb, v, n, s, h, l, SC::m)); }
 string sub own_assign() { cb = own.get(); h.c = cb; push l, cb; return 'done'; }
 sub local(code c) { auto loc = 1; c(); cb = loc; }
 sub closure_local(code c) { auto loc = 1; code get = auto sub () { return loc; }; c(); cb = get(); }
+bool sub own_local() { auto loc = 1; set_local_var_value(0, 'loc', sub () {}); cb = loc; return cb.callp(); }
+bool sub own_closure_local() {
+    auto loc = 1;
+    code get = auto sub () { return loc; };
+    set_local_var_value(0, 'loc', sub () {});
+    cb = get();
+    return cb.callp();
+}
 ", "store-handle");
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
@@ -1732,9 +1740,13 @@ sub closure_local(code c) { auto loc = 1; code get = auto sub () { return loc; }
             assertRegex("^error: SANDBOX-REGISTRATION-ERROR: cannot set a local variable of a Program through the "
                 "debugging API", t.callFunction("store_local", func), func);
             assertNothing(hp.getGlobalVariable("cb"), func + ": nothing stored");
-            # the host's callback sets it
-            hp.callFunction(func, sub () { set_local_var_value(1, "loc", 5); });
-            assertEq(5, hp.getGlobalVariable("cb"), func + ": the host");
+            # host code that the Program calls acts for the Program's sandbox, as in every other store
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () {
+                hp.callFunction(func, sub () { set_local_var_value(1, "loc", 5); });
+            }, NOTHING, func + ": a callback of the host");
+            # the Program's own code sets its own variables, whoever calls it
+            assertTrue(hp.callFunction("own_" + func), func + ": the host calls the Program's function");
+            assertEq("True", t.callFunction("run_own", "own_" + func), func + ": the tenant calls it");
         }
     }
 
