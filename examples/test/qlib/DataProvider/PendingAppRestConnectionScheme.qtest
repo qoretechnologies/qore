@@ -44,6 +44,7 @@ string sub read_app(string name) {
             "SSL_CERT_FILE": normalize_dir(get_script_dir()) + "/../RestClient/sealed-oauth2-localhost.pem",
             "SSL_CERT_DIR": ca_dir.path,
         };
+        # live-provider-optin: SSL_CERT_FILE and SSL_CERT_DIR are saved and restored
         hash<auto> old_env = map {$1: ENV{$1}}, keys ca_env, ENV.hasKey($1);
         on_exit map old_env.hasKey($1) ? setenv($1, old_env{$1}) : unsetenv($1), keys ca_env;
         map setenv($1.key, $1.value), ca_env.pairIterator();
