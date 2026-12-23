@@ -104,6 +104,9 @@ public class ConnectionSchemeCache {
 
             "aftership": "AftershipRestClient",
 
+            "agui": "AgUi",
+            "aguis": "AgUi",
+
             "anthropic": "AnthropicRestClient",
 
             "assemblyai": "AssemblyAiRestClient",
@@ -111,6 +114,7 @@ public class ConnectionSchemeCache {
             "awsrests": "AwsRestClient",
             "s3": "AwsRestClient",
             "s3compatible": "AwsRestClient",
+            "s3compatibles": "AwsRestClient",
 
             "aws-textract": "AwsTextractRestClient",
 

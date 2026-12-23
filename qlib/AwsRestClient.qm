@@ -41,7 +41,7 @@
 %requires AwsEventStream >= 1.1
 
 module AwsRestClient {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -50,6 +50,7 @@ module AwsRestClient {
         ConnectionSchemeCache::registerScheme("awsrests", AwsRestConnection::ConnectionScheme);
         ConnectionSchemeCache::registerScheme("s3", AwsS3RestConnection::ConnectionScheme);
         ConnectionSchemeCache::registerScheme("s3compatible", AwsS3CompatibleRestConnection::ConnectionScheme);
+        ConnectionSchemeCache::registerScheme("s3compatibles", AwsS3CompatibleRestConnection::ConnectionScheme);
     };
     # the module's own code defers thread cancellation while it completes a request (defer_thread_cancel())
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
@@ -155,6 +156,10 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_8 AwsRestClient v1.8
+    - register the HTTPS scheme \c s3compatibles of @ref AwsRestClient::AwsS3CompatibleRestConnection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9840">issue 9840</a>)
 
     @subsection awsrestclientv1_7 AwsRestClient v1.7
     - the S3 connection keeps an explicit URL host and port (issue 9264)
