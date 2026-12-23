@@ -631,6 +631,13 @@ auto schema = EdifactSchemaRegistry::loadRelease("D01B", (
       untouched, and code that relied on the constructor to make or empty the file must call \c finishCreate(). The output
       is opened with the access of the code that created the provider, also if the provider was lent
       (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - The inherited member \c m_writer of a class derived from
+      @ref EdifactUtil::EdifactWriteDataProvider "EdifactWriteDataProvider" is an
+      @ref EdifactUtil::EdifactWriter "EdifactWriter" and no longer an
+      @ref EdifactUtil::EdifactFileWriter "EdifactFileWriter": a cast to that class and a call of \c getFileName() on it
+      fail. The methods of @ref EdifactUtil::EdifactAbstractWriter "EdifactAbstractWriter" can be used as before, and the
+      path is in the inherited member \c m_path; the derived class can also set \c m_writer to a writer of its own in
+      its constructor (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
 
     @section edifactutil_v1_1 Version 1.1
     - the schema registry refuses a schema that reaches an object that is not frozen, and stores nothing: every

@@ -124,6 +124,12 @@
     \c finishCreate(); see @ref csvutil_v1_16, @ref fixedlengthutil_v1_8 and @ref edifactutil_v1_2
     (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>).
 
+    @par The Inherited Writer of a Write Data Provider Has Another Class
+    A class derived from the CSV, fixed-length or EDIFACT write provider that was given a path can no longer cast the
+    inherited writer to a writer class such as \c CsvFileWriter, or call \c getFileName() on it; see
+    @ref csvutil_v1_16, @ref fixedlengthutil_v1_8 and @ref edifactutil_v1_2 for alternatives
+    (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>).
+
     @par File APIs Convert Path Strings to the Default Encoding
     Path-taking filesystem APIs (@ref Qore::ReadOnlyFile "ReadOnlyFile", @ref Qore::File "File",
     @ref Qore::FileInputStream "FileInputStream", @ref Qore::FileOutputStream "FileOutputStream", @ref Qore::Dir "Dir",

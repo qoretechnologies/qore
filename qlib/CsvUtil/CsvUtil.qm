@@ -239,6 +239,14 @@ module CsvUtil {
       untouched, and code that relied on the constructor to make or empty the file must call \c finishCreate(). The output
       is opened with the access of the code that created the provider, also if the provider was lent
       (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
+    - The inherited member \c writer of a class derived from
+      @ref CsvUtil::CsvWriteDataProvider "CsvWriteDataProvider" is no longer a
+      @ref CsvUtil::CsvWriter "CsvWriter" or @ref CsvUtil::CsvFileWriter "CsvFileWriter" if a path was given: a cast to
+      one of these classes and a call of \c getFileName() on it fail. The methods of
+      @ref CsvUtil::AbstractCsvWriter "AbstractCsvWriter" can be used as before, and
+      @ref CsvUtil::CsvWriteDataProvider::getName() "getName()" returns the path with any password masked; the derived
+      class can also set \c writer to a writer of its own in its constructor
+      (<a href="https://github.com/qoretechnologies/qore/issues/9835">issue 9835</a>)
 
     @section csvutil_v1_15 Version 1.15
     - the @ref csvutil_bom "CSV readers" use the line iterator to skip exactly one leading UTF-8 byte order mark
