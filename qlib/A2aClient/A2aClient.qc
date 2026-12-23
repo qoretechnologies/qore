@@ -662,7 +662,8 @@ public class A2aClient {
             field, in any case (since A2aClient 1.5 also with streaming calls)
         @param opts optional client options:
             - \c connect_timeout: connection timeout in milliseconds (default: 30000)
-            - \c timeout: transfer timeout in milliseconds (default: 60000)
+            - \c timeout: transfer timeout in milliseconds (default: 60000); a streaming call waits for the
+              response for this time at most, and has no time limit once the server has answered; 0 means no limit
             - \c logger: a LoggerInterface object for logging
             - \c headers: extra default headers as a hash
             - \c username and \c password: the login sent as HTTP basic authentication, unless the URL has a login or
@@ -858,6 +859,9 @@ public class A2aClient {
         @throw A2A-ERROR if the request fails
         @throw A2A-HTTP-ERROR the response has an HTTP status other than 2xx, also for a redirect, which streaming calls
         do not follow (since A2aClient 1.4)
+
+        @note the \c timeout option of the client limits the wait for the response of the server, which raises
+        \c A2A-ERROR; an open stream has no time limit (since A2aClient 1.4)
     */
     sendMessageStream(hash<auto> msg, code<auto (string, hash<auto>)> on_event, *hash<auto> config) {
         # Ensure messageId is set
@@ -917,6 +921,9 @@ public class A2aClient {
         @throw A2A-ERROR if the resubscription fails
         @throw A2A-HTTP-ERROR the response has an HTTP status other than 2xx, also for a redirect, which streaming calls
         do not follow (since A2aClient 1.4)
+
+        @note the \c timeout option of the client limits the wait for the response of the server, which raises
+        \c A2A-ERROR; an open stream has no time limit (since A2aClient 1.4)
     */
     resubscribe(string id, code<auto (string, hash<auto>)> on_event) {
         doRpcStream("tasks/resubscribe", {"id": id}, on_event);
@@ -1316,8 +1323,19 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             "Accept": MimeTypeSse,
             "Content-Type": MimeTypeJson,
         } + default_headers + extra_headers);
-        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "POST", url_path, stream_headers, False, body);
+        # the time limit of the response, not of the stream (qore#9841)
+        int deadline = clock_get_monotonic_us() + timeout * 1000;
+        HttpClientIo::HttpClientStreamHandle stream;
+        try {
+            stream = mgr.acquireAndStartStreaming(url, "POST", url_path, stream_headers, False, body,
+                timeout > 0 ? deadline : NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "HTTPCLIENT-TIMEOUT") {
+                rethrow;
+            }
+            # as a response that does not arrive in time
+            throw "A2A-ERROR", sprintf("Stream request failed for %y: %s: %s", method, ex.err, ex.desc);
+        }
         on_exit {
             # Ensure the streaming connection is properly closed so it's not
             # returned to the connection pool with unread SSE data
@@ -1331,14 +1349,22 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             # an error response has no events: it is not a stream that ended (qore#9770)
             *int status;
             while (!closing.getCount() && !exists status && !reader.isDone()) {
-                status = reader.waitForResponse(timeout);
+                int remaining = DefaultTimeout;
+                if (timeout > 0) {
+                    # rounded up, so that the wait does not end before the deadline
+                    remaining = (deadline - clock_get_monotonic_us() + 999) / 1000;
+                    if (remaining <= 0) {
+                        throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms", timeout);
+                    }
+                }
+                status = reader.waitForResponse(remaining);
             }
             if (exists status && (status < 200 || status >= 300)) {
                 throw "A2A-HTTP-ERROR", sprintf("HTTP %d calling %y", status, method);
             }
 
             while (!closing.getCount()) {
-                *hash<SseMessageInfo> evt = reader.readEvent(timeout);
+                *hash<SseMessageInfo> evt = reader.readEvent(timeout > 0 ? timeout : DefaultTimeout);
                 if (!evt) {
                     if (reader.isDone()) {
                         break;

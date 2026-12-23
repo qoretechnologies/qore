@@ -140,6 +140,8 @@ module A2aClient {
       @ref A2aClient::A2aClient::resubscribe() "A2aClient::resubscribe()" raise \c A2A-HTTP-ERROR with the HTTP status
       of an error response, as the calls that do not stream do
       (<a href="https://github.com/qoretechnologies/qore/issues/9770">issue 9770</a>)
+    - these calls raise \c A2A-ERROR if the agent does not answer within the \c timeout option of the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
 
     @subsection A2aClient_1_4 A2aClient v1.4
     - fixed a bug where @ref A2aClient::A2aClient::close() "A2aClient::close()" changed the client also when the call

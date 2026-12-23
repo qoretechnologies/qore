@@ -49,10 +49,15 @@ class ErrorHandler inherits AbstractHttpRequestHandler {
         *string content_type;
         *string body;
         int count = 0;
+        #! if set, a request is answered once the test allows it
+        *Queue gate;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data request_body) {
         ++count;
+        if (gate) {
+            gate.get(60s);
+        }
         return <HttpResponseInfo>{
             "code": code,
             "hdr": content_type ? {"Content-Type": content_type} : {},
@@ -101,6 +106,8 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
         addTestCase("AgUiHttpAgent", \agUiTest());
         addTestCase("waitForResponse()", \waitForResponseTest());
         addTestCase("HTTP/2 and HTTP/3", \protocolTest());
+        addTestCase("A2aClient: an agent that does not answer", \a2aTimeoutTest());
+        addTestCase("A2aClient: the time limit does not end an open stream", \a2aOpenStreamTest());
         set_return_value(main());
     }
 
@@ -297,5 +304,98 @@ class StreamingRequestHttpErrorTest inherits QUnit::Test {
                 agent.run(<AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"});
             }, version);
         }
+    }
+
+    #! Calls the code for a client of each protocol; the options are added to those of the client
+    private eachA2aClient(hash<auto> opts, code<nothing(A2aClient, string)> call) {
+        foreach string version in ("1.1", "2.0", "3.0") {
+            if (version != "1.1" && !tls_port) {
+                continue;
+            }
+            string url = version == "1.1" ? getUrl() : sprintf("https://127.0.0.1:%d/", tls_port);
+            A2aClient client(url, opts + {"http_version": version, "ssl_verify_cert": False});
+            on_exit client.close();
+            call(client, "HTTP " + version);
+        }
+    }
+
+    #! Returns the exception of the call
+    private static *hash<ExceptionInfo> getError(code<nothing()> call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    a2aTimeoutTest() {
+        setResponse(200, SseType, "data: {\"a\":1}\n\n");
+        handler.gate = new Queue();
+        on_exit remove handler.gate;
+        eachA2aClient({"timeout": 200}, sub (A2aClient client, string label) {
+            on_exit handler.gate.push(True);
+            int start = clock_get_monotonic_us();
+            *hash<ExceptionInfo> ex = getError(sub () {
+                client.resubscribe("t1", auto sub (string type, hash<auto> data) {});
+            });
+            assertEq("A2A-ERROR", ex.err, label);
+            # the time can also run out before the connection is ready
+            assertRegex("^Stream request failed for \"tasks/resubscribe\": HTTPCLIENT-TIMEOUT: ", ex.desc, label);
+            assertGe(200000, clock_get_monotonic_us() - start, label);
+        });
+        # a server that does not answer the TLS handshake
+        {
+            Socket listener();
+            listener.bind("127.0.0.1:0");
+            listener.listen();
+            on_exit listener.close();
+            A2aClient client(sprintf("https://127.0.0.1:%d/", listener.getSocketInfo().port), {
+                "timeout": 200,
+                "http_version": "1.1",
+            });
+            on_exit client.close();
+            *hash<ExceptionInfo> ex = getError(sub () {
+                client.resubscribe("t1", auto sub (string type, hash<auto> data) {});
+            });
+            assertEq("A2A-ERROR", ex.err);
+            assertRegex("^Stream request failed for \"tasks/resubscribe\": HTTPCLIENT-TIMEOUT: ", ex.desc);
+        }
+        # 0: no limit
+        eachA2aClient({"timeout": 0}, sub (A2aClient client, string label) {
+            handler.gate.push(True);
+            list<auto> events = ();
+            client.resubscribe("t1", auto sub (string type, hash<auto> data) { push events, data.a; });
+            assertEq((1,), events, label);
+        });
+    }
+
+    a2aOpenStreamTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        A2aClient client(sprintf("http://127.0.0.1:%d/", listener.getSocketInfo().port), {
+            "timeout": 200,
+            "http_version": "1.1",
+        });
+        on_exit client.close();
+        Queue results();
+        background sub () {
+            list<auto> events = ();
+            try {
+                client.resubscribe("t1", auto sub (string type, hash<auto> data) { push events, data.a; });
+                results.push(events);
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        Socket sock = listener.accept(30s);
+        sock.readHTTPHeader(30s);
+        sock.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+        # the stream is open and silent for longer than the time limit
+        assertThrows("QUEUE-TIMEOUT", \results.get(), 700ms);
+        sock.send("data: {\"a\":1}\n\n");
+        sock.close();
+        assertEq((1,), results.get(30s));
     }
 }
