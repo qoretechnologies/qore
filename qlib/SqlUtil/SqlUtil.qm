@@ -786,6 +786,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       list
     - an \c "in" or \c "not in" expression without values supports a value in its first argument, also in an expression
       (<a href="https://github.com/qoretechnologies/qore/issues/9758">issue 9758</a>)
+    - @ref SqlUtil::RestartableTransaction "RestartableTransaction" no longer restarts a transaction that the database
+      may have committed although the commit raised an exception, unless it is created with
+      \a restart_unknown_commit = @ref True; @ref SqlUtil::get_restart_transaction_reason()
+      "get_restart_transaction_reason()" returns @ref nothing for it by default; added
+      @ref SqlUtil::is_commit_outcome_unknown() "is_commit_outcome_unknown()", which recognizes the case
+      (<a href="https://github.com/qoretechnologies/qore/issues/9845">issue 9845</a>)
 
     @section sqlutilv3_24_0 SqlUtil v3.24.0
     - @ref SqlUtil::AbstractTable::UpsertSelectFirst updates a column when the value changes between SQL NULL

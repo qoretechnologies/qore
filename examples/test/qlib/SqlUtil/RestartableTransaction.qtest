@@ -22,6 +22,8 @@ class RestartableTransactionTest inherits QUnit::Test {
         addTestCase("Oracle errors that are not restartable",
             \oracleNonRestartableErrorTest());
         addTestCase("bounded restart policy", \boundedRestartPolicyTest());
+        addTestCase("unknown outcome of a commit is recognized", \unknownCommitTest());
+        addTestCase("unknown outcome of a commit is not restarted by default", \unknownCommitPolicyTest());
         addTestCase("invalid policy arguments", \invalidArgumentsTest());
         set_return_value(main());
     }
@@ -266,6 +268,110 @@ class RestartableTransactionTest inherits QUnit::Test {
             exception("DBI:PGSQL:ERROR", "syntax error",
                 {"alterr": "42601"})));
         assertEq(0, policy.getCount());
+    }
+
+    #! returns an exception that is chained to others: the first one was raised last
+    private hash<ExceptionInfo> chain(hash<ExceptionInfo> first, hash<ExceptionInfo> second) {
+        first.next = second;
+        return first;
+    }
+
+    unknownCommitTest() {
+        hash<ExceptionInfo> plain = exception("DBI:PGSQL:CONNECTION-ERROR", "connection lost");
+        hash<ExceptionInfo> unknown = exception("DBI:PGSQL:CONNECTION-ERROR", "connection lost",
+            {"commit_outcome_unknown": True});
+        assertFalse(SqlUtil::is_commit_outcome_unknown(plain));
+        assertTrue(SqlUtil::is_commit_outcome_unknown(unknown));
+        # every position in a chain
+        assertTrue(SqlUtil::is_commit_outcome_unknown(chain(plain, unknown)));
+        assertTrue(SqlUtil::is_commit_outcome_unknown(chain(unknown, plain)));
+        assertTrue(SqlUtil::is_commit_outcome_unknown(chain(plain, chain(plain, unknown))));
+        assertFalse(SqlUtil::is_commit_outcome_unknown(chain(plain, chain(plain, plain))));
+
+        # the key without the value True
+        foreach auto value in ((False, 0, NOTHING, NULL)) {
+            assertFalse(SqlUtil::is_commit_outcome_unknown(exception("DBI:MYSQL:ERROR", "failure",
+                {"commit_outcome_unknown": value})), sprintf("%y", value));
+        }
+
+        # an argument of any type
+        foreach auto arg in ((NOTHING, NULL, 1, "commit_outcome_unknown", ("commit_outcome_unknown",), new Mutex(),
+                <DateTimeInfo>{}, {})) {
+            hash<ExceptionInfo> ex = <ExceptionInfo>{"err": "DBI:PGSQL:ERROR", "desc": "failure", "arg": arg};
+            assertFalse(SqlUtil::is_commit_outcome_unknown(ex), arg.fullType());
+            assertTrue(SqlUtil::is_commit_outcome_unknown(chain(ex, unknown)), arg.fullType());
+        }
+
+        # the server's own report: transaction_resolution_unknown
+        assertTrue(SqlUtil::is_commit_outcome_unknown(exception("DBI:PGSQL:ERROR", "failure", {"alterr": "08007"})));
+        assertFalse(SqlUtil::is_commit_outcome_unknown(exception("DBI:PGSQL:ERROR", "failure", {"alterr": "08006"})));
+        assertFalse(SqlUtil::is_commit_outcome_unknown(exception("DBI:MYSQL:ERROR", "failure", {"alterr": "08007"})));
+
+        # the classification of one exception
+        assertEq(NOTHING, SqlUtil::get_restart_transaction_reason("pgsql", unknown));
+        assertRegex("connection lost", SqlUtil::get_restart_transaction_reason("pgsql", unknown, True));
+        assertRegex("connection lost", SqlUtil::get_restart_transaction_reason("pgsql", plain));
+    }
+
+    unknownCommitPolicyTest() {
+        hash<auto> key = {"commit_outcome_unknown": True};
+        # errors that are restarted without the key
+        hash<string, list<hash<ExceptionInfo>>> errors = {
+            "pgsql": (
+                exception("DBI:PGSQL:CONNECTION-ERROR", "connection lost"),
+                exception("DBI:PGSQL:ERROR", "connection failure", {"alterr": "08006"}),
+                exception("DATASOURCEPOOL-PROCESS-ERROR", "failover"),
+                exception("DATASOURCEPOOL-TIMEOUT", "timeout"),
+            ),
+            "mysql": (
+                exception("DBI:MYSQL:ERROR", "server has gone away", {"alterr": "HY000", "alterr_code": 2006}),
+                exception("DBI:MYSQL:ERROR", "lost connection", {"alterr": "HY000", "alterr_code": 2013}),
+            ),
+            "oracle": (
+                oracleError("ORA-03113: end-of-file on communication channel"),
+                exception("DBI:ORACLE:TRANSACTION-ERROR", "transaction has been lost"),
+            ),
+        };
+        foreach hash<auto> i in (errors.pairIterator()) {
+            foreach hash<ExceptionInfo> plain in (i.value) {
+                string label = sprintf("%s: %s: %s", i.key, plain.err, plain.desc);
+                hash<ExceptionInfo> unknown = plain;
+                unknown.arg = plain.arg + key;
+                hash<ExceptionInfo> other = exception("OTHER-ERROR", "raised while the exception was handled");
+                foreach hash<ExceptionInfo> ex in ((unknown, chain(plain, unknown), chain(unknown, plain),
+                        chain(other, unknown))) {
+                    list<string> logs = ();
+                    code<nothing(string)> logger = sub (string message) {
+                        logs += message;
+                    };
+                    SqlUtil::RestartableTransaction policy(i.key, 3, 0s, 3, logger);
+                    assertEq(NOTHING, policy.restartTransaction(ex), label);
+                    assertEq(0, policy.getCount(), label);
+                    assertEq((), logs, label);
+                    # the policy still restarts for the same error without the key
+                    assertTrue(exists policy.restartTransaction(plain), label);
+                    assertEq(1, policy.getCount(), label);
+
+                    SqlUtil::RestartableTransaction repeat(i.key, 3, 0s, 3, logger, True);
+                    assertTrue(exists repeat.restartTransaction(ex), label);
+                    assertEq(1, repeat.getCount(), label);
+                    assertEq(2, logs.size(), label);
+                }
+            }
+        }
+
+        # an unknown resolution of the transaction that the server reports
+        hash<ExceptionInfo> resolution = exception("DBI:PGSQL:ERROR", "unknown", {"alterr": "08007"});
+        SqlUtil::RestartableTransaction policy("pgsql", 3, 0s, 3);
+        assertEq(NOTHING, policy.restartTransaction(resolution));
+        SqlUtil::RestartableTransaction repeat("pgsql", 1, 0s, 1, NOTHING, True);
+        assertTrue(exists repeat.restartTransaction(resolution));
+        # the limit applies
+        assertEq(NOTHING, repeat.restartTransaction(resolution));
+        # an error that is not restartable without the key is not restarted because of it
+        repeat.reset();
+        assertEq(NOTHING, repeat.restartTransaction(exception("DBI:PGSQL:QUERY-TIMEOUT", "timeout", key)));
+        assertEq(0, repeat.getCount());
     }
 
     invalidArgumentsTest() {

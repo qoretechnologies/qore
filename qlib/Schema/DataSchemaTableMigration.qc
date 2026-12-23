@@ -941,7 +941,11 @@ sub apply_page(SqlUtil::AbstractTable table,
         hash<auto> contract, hash<string, hash<auto>> specs,
         list<string> quarantine_columns,
         reference<int> updated, reference<int> quarantined) {
-    SqlUtil::RestartableTransaction trans(table.getDriverName());
+    # A page can be repeated after a commit whose outcome is unknown: the values come from the page as it was read, a
+    # row that was quarantined is found in the quarantine table by its unique cursor and not copied again, its
+    # deletion affects no row, and the counts are taken from the last attempt only.
+    SqlUtil::RestartableTransaction trans(table.getDriverName(), 10, 10s, 2,
+        NOTHING, True);
     while (True) {
         try {
             # Publish attempt-local counts only after apply_page_attempt() has

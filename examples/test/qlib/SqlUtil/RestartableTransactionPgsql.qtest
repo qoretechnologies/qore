@@ -1,0 +1,343 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# Restarts of transactions whose connection is lost at a known point: a proxy between the client and a PostgreSQL server
+# closes the connection when the server's answer to a chosen statement arrives, and does not pass the answer on
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires SqlUtil
+%requires PgsqlSqlUtil
+%requires Schema
+%requires Util
+%requires QUnit
+%requires PgsqlTestIsolation.qm
+
+%exec-class RestartableTransactionPgsqlTest
+
+#! Passes the data between PostgreSQL clients and the server, and loses the answers that it is told to lose
+class PgsqlProxy {
+    public {
+        #! the number of answers lost
+        int lost = 0;
+    }
+
+    private {
+        string host;
+        int port;
+        Socket listener();
+        Counter threads();
+        Mutex lck();
+        bool stopping = False;
+
+        #! the command tag (ex: "COMMIT") of the answer to lose
+        *string lose;
+        #! the answer is only lost after an answer with this command tag
+        *string after;
+
+        #! The requests for an encrypted connection (TLS and GSSAPI), sent before anything else
+        const EncryptionRequests = (<0000000804d2162f>, <0000000804d21630>);
+    }
+
+    constructor(string host, int port) {
+        self.host = host;
+        self.port = port;
+        listener.bindINET("127.0.0.1", 0);
+        listener.listen();
+        threads.inc();
+        background acceptClients();
+    }
+
+    int getPort() {
+        return listener.getSocketInfo().port;
+    }
+
+    #! The next answer with the command tag is lost, if an answer with the other command tag came before it
+    loseAnswer(string tag, *string after) {
+        AutoLock al(lck);
+        lose = tag;
+        self.after = after;
+    }
+
+    #! Ends the proxy; all clients must be closed
+    stop() {
+        {
+            AutoLock al(lck);
+            stopping = True;
+        }
+        # wakes up the thread that accepts clients
+        Socket sock();
+        sock.connect("127.0.0.1:" + getPort());
+        sock.close();
+        threads.waitForZero();
+    }
+
+    private acceptClients() {
+        on_exit threads.dec();
+        while (True) {
+            Socket client = listener.accept();
+            {
+                AutoLock al(lck);
+                if (stopping) {
+                    return;
+                }
+            }
+            threads.inc();
+            background pass(client);
+        }
+    }
+
+    private pass(Socket client) {
+        on_exit threads.dec();
+        on_exit client.close();
+        Socket server();
+        on_exit server.close();
+        try {
+            server.connect(sprintf("%s:%d", host, port));
+            # the messages must not be encrypted: refuse it as a server without support for it does
+            binary data = client.recvBinary(8);
+            while (inlist(data, EncryptionRequests)) {
+                client.send("N");
+                data = client.recvBinary(8);
+            }
+            server.send(data);
+
+            binary answers = binary();
+            while (True) {
+                foreach hash<SocketPollInfo> info in (Socket::poll((
+                        <SocketPollInfo>{"events": SOCK_POLLIN, "socket": client},
+                        <SocketPollInfo>{"events": SOCK_POLLIN, "socket": server},
+                    ), -1)) {
+                    Socket from = cast<Socket>(info.socket);
+                    data = from.recvBinary(0);
+                    if (!data) {
+                        return;
+                    }
+                    if (from == client) {
+                        server.send(data);
+                        continue;
+                    }
+                    if (loses(\answers, data)) {
+                        return;
+                    }
+                    client.send(data);
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client or the server closed the connection
+            if (ex.err !~ /^SOCKET-/) {
+                rethrow;
+            }
+        }
+    }
+
+    #! Returns True if the data completes the answer to lose
+    private bool loses(reference<binary> answers, binary data) {
+        AutoLock al(lck);
+        if (!lose) {
+            answers = binary();
+            return False;
+        }
+        # an answer can arrive in parts
+        answers += data;
+        string text = answers.toHex();
+        if (after) {
+            int pos = text.find(binary(after + " ").toHex());
+            if (pos < 0) {
+                return False;
+            }
+            text = text.substr(pos);
+        }
+        # a command tag ends with a zero byte or has numbers after a space
+        if (text.find(binary(lose).toHex() + "00") < 0 && text.find(binary(lose + " ").toHex()) < 0) {
+            return False;
+        }
+        lose = after = NOTHING;
+        ++lost;
+        return True;
+    }
+}
+
+class RestartableTransactionPgsqlTest inherits QUnit::Test {
+    private {
+        *string connstr;
+        *PgsqlProxy proxy;
+        #! what each test case opened
+        list<Datasource> clients = ();
+    }
+
+    constructor() : Test("RestartableTransactionPgsql", "1.0", \ARGV) {
+        addTestCase("answer to a commit is lost", \lostCommitTest());
+        addTestCase("connection is lost before the commit", \lostStatementTest());
+        addTestCase("table migration", \migrationTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        connstr = getenv("QORE_DB_CONNSTR_PGSQL");
+        if (connstr) {
+            PgsqlRunSchema::setup(connstr, "RestartableTransactionPgsql");
+        }
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    tearDown() {
+        map $1.close(), clients;
+        clients = ();
+        if (proxy) {
+            proxy.stop();
+            proxy = NOTHING;
+        }
+    }
+
+    #! Returns a direct connection
+    private Datasource direct() {
+        if (!connstr) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        Datasource ds(connstr);
+        clients += ds;
+        return ds;
+    }
+
+    #! Returns a connection through the proxy
+    private Datasource proxied() {
+        hash<auto> info = parse_datasource(connstr);
+        if (!info.host || info.host =~ /^\//) {
+            testSkip("the PostgreSQL server is not reached over TCP");
+        }
+        proxy = new PgsqlProxy(info.host, info.port ?? 5432);
+        info.host = "127.0.0.1";
+        info.port = proxy.getPort();
+        Datasource ds(info);
+        clients += ds;
+        ds.open();
+        return ds;
+    }
+
+    #! Executes one transaction with a restart policy; returns the number of attempts and any exception
+    private hash<auto> run(AbstractTable table, bool restart_unknown_commit, code body) {
+        RestartableTransaction policy("pgsql", 3, 0s, 3, NOTHING, restart_unknown_commit);
+        hash<auto> rv = {"attempts": 0};
+        while (True) {
+            try {
+                {
+                    on_error table.rollback();
+                    on_success table.commit();
+                    table.beginTransaction();
+                    ++rv.attempts;
+                    body();
+                }
+                return rv;
+            } catch (hash<ExceptionInfo> ex) {
+                if (!policy.restartTransaction(ex)) {
+                    return rv + {"ex": ex};
+                }
+            }
+        }
+    }
+
+    lostCommitTest() {
+        Datasource admin = direct();
+        string version = get_module_hash().pgsql.version;
+        if (compare_version(version, "3.7") < 0) {
+            testSkip(sprintf("pgsql module %s does not mark commits with an unknown outcome", version));
+        }
+        admin.exec("create table lost_commit (id int, keyname varchar(20) primary key)");
+        admin.exec("create table lost_commit_log (id int)");
+        admin.commit();
+
+        Datasource ds = proxied();
+        AbstractTable table = (new Table(ds, "lost_commit")).getTable();
+        AbstractTable log = (new Table(ds, "lost_commit_log")).getTable();
+        # reads the descriptions, so that nothing else is sent in the transactions below
+        table.getDescriptionHash();
+        log.getDescriptionHash();
+        ds.commit();
+
+        # the server has committed: the transaction is not restarted, and the caller gets the exception
+        proxy.loseAnswer("COMMIT");
+        hash<auto> h = run(log, False, sub () { log.insert({"id": 1}); });
+        assertEq(1, proxy.lost);
+        assertEq(1, h.attempts);
+        assertTrue(exists h.ex, "the caller gets the exception");
+        assertRegex("^DBI:PGSQL:", h.ex.err);
+        assertTrue(is_commit_outcome_unknown(h.ex));
+        assertEq((1,), admin.select("select id from lost_commit_log").id);
+        admin.commit();
+
+        # a caller that allows it for a transaction that must not be repeated writes the row twice
+        proxy.loseAnswer("COMMIT");
+        h = run(log, True, sub () { log.insert({"id": 2}); });
+        assertEq({"attempts": 2}, h);
+        assertEq(2, proxy.lost);
+        assertEq((1, 2, 2), admin.select("select id from lost_commit_log order by id").id);
+        admin.commit();
+
+        # a transaction with the same result
+        proxy.loseAnswer("COMMIT");
+        h = run(table, True, sub () { table.upsert({"id": 3, "keyname": "a"}); });
+        assertEq({"attempts": 2}, h);
+        assertEq(3, proxy.lost);
+        assertEq({"id": (3,), "keyname": ("a",)}, admin.select("select * from lost_commit"));
+    }
+
+    lostStatementTest() {
+        Datasource admin = direct();
+        admin.exec("create table lost_statement (id int)");
+        admin.commit();
+
+        Datasource ds = proxied();
+        AbstractTable table = (new Table(ds, "lost_statement")).getTable();
+        table.getDescriptionHash();
+        ds.commit();
+
+        # the server cannot have committed: the transaction is restarted without the option
+        proxy.loseAnswer("INSERT");
+        hash<auto> h = run(table, False, sub () { table.insert({"id": 1}); });
+        assertEq({"attempts": 2}, h);
+        assertEq(1, proxy.lost);
+        assertEq((1,), admin.select("select id from lost_statement").id);
+    }
+
+    migrationTest() {
+        Datasource admin = direct();
+        admin.exec("create table payments (id integer primary key not null, legacy text)");
+        map admin.exec("insert into payments (id, legacy) values (%v, %v)", $#, $1), ("0", "x", "2", "3");
+        admin.commit();
+
+        hash<auto> plan = {
+            "contract_version": 1,
+            "migration_id": "lost-commit",
+            "table": "payments",
+            "canonical_columns": (
+                {"name": "id", "type": "int", "notnull": True, "primary_key": True},
+                {"name": "amount", "type": "int", "missing_live": True},
+            ),
+            "column_mappings": (
+                {"target": "id", "source": "id", "source_kind": "existing_column"},
+                {"target": "amount", "source": "legacy", "source_kind": "legacy_column",
+                    "conversion": "validated_cast"},
+            ),
+            "backfill": {"batch_size": 2, "quarantine_table": "payments_quarantine"},
+            "constraints_and_indexes": {
+                "primary_key": {"name": "pk_payments", "columns": ("id",)},
+                "indexes": (),
+            },
+        };
+        Datasource ds = proxied();
+        # the first page: one row is updated and one is quarantined
+        proxy.loseAnswer("COMMIT", "DELETE");
+        hash<auto> report = Schema::DataSchemaTableMigration::execute_with_report(ds, plan);
+        assertEq(1, proxy.lost);
+        assertEq(3, report.updated_rows);
+        assertEq(1, report.newly_quarantined_rows);
+        assertEq({"id": (0, 2, 3), "amount": (0, 2, 3)}, admin.select("select id, amount from payments order by id"));
+        assertEq({"id": (1,), "legacy": ("x",)}, admin.select("select id, legacy from payments_quarantine"));
+    }
+}
