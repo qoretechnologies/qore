@@ -3276,7 +3276,48 @@ bool qore_program_private_base::noteGovernedStore(const char* what, const QorePr
     return true;
 }
 
+//! true while no code of the process can be governed: no sandbox was ever created and no Program ever restricted
+/** Both flags are needed: code that may not read external information counts as governed also without a sandbox (see
+    qore_registered_caller_decision()).  Both are set before what they tell of can be seen, and are never cleared
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_no_governed_code_seen() {
+    if (qore_sandbox_seen() || qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
+        return false;
+    }
+#ifdef DEBUG
+    return qore_dbg_sandbox_fast_path_allowed();
+#else
+    return true;
+#endif
+}
+
+//! true if no argument can hold code or an object: such a store passes whoever makes it, so the caller is not judged
+static bool qore_scalar_args(const QoreListNode* args) {
+    ConstListIterator i(args);
+    while (i.next()) {
+        switch (i.getValue().getType()) {
+            case NT_NOTHING:
+            case NT_NULL:
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_STRING:
+            case NT_DATE:
+            case NT_BINARY:
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
 bool qore_program_change_allowed(const QoreObject* self, const QoreProgram* p) {
+    // a process without a sandbox or a restriction: the answer that the decision below gives (qore#7374)
+    if (qore_no_governed_code_seen()) {
+        return true;
+    }
     // the decision of the calling code, as for an attach by name (see QoreRegisteredStore); fails closed
     int decision;
     try {
@@ -3316,7 +3357,7 @@ static int check_governed_store_intern(const QoreObject* self, QoreProgram* p, c
 
 int qore_program_check_governed_store(const QoreObject* self, QoreProgram* p, const QoreListNode* args,
         const char* what, ExceptionSink* xsink) {
-    if (qore_program_change_allowed(self, p)) [[likely]] {
+    if (!args || qore_scalar_args(args) || qore_program_change_allowed(self, p)) [[likely]] {
         return 0;
     }
     return check_governed_store_intern(self, p, args, what, qore_program_change_caller(p), xsink);

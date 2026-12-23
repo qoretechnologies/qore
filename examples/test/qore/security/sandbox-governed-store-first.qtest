@@ -1,0 +1,73 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class GovernedStoreFirstTest
+
+#! The store of code that may not read external information, which counts as governed also without a sandbox, is
+#! recorded in a process where no sandbox exists yet: a later registration does not accept the Program (qore#9790)
+/** Nothing in this process may create a sandbox before the store: the check of the store has a fast path for a process
+    without a sandbox and without a restricted Program, and this test is the case that has only the restriction.  It has
+    one test case for that reason.
+*/
+
+#! the Program that the host lends
+our Program lent_program;
+
+#! the host lends its caller its Program
+Program sub host_program() {
+    return lent_program;
+}
+
+class GovernedStoreFirstTest inherits QUnit::Test {
+    constructor() : Test("GovernedStoreFirstTest", "1.0", \ARGV) {
+        addTestCase("a store of restricted code before the first sandbox of the process is recorded", \storeTest());
+        set_return_value(main());
+    }
+
+    private storeTest() {
+        # the store of the restricted Program is the first one; those of the host are controls
+        lent_program = new Program(PO_NEW_STYLE);
+        lent_program.parse("our auto g; int sub f() { return 1; }", "lent");
+        Program restricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        restricted.importFunction("host_program");
+        restricted.parse("sub store() { host_program().setGlobalVarValue('g', sub () {}); }
+sub store_plain() { host_program().setGlobalVarValue('g', 1); }", "restricted");
+        restricted.callFunction("store");
+        Program stored = lent_program;
+
+        lent_program = new Program(PO_NEW_STYLE);
+        lent_program.parse("our auto g; int sub f() { return 1; }", "lent-plain");
+        restricted.callFunction("store_plain");
+        Program plain = lent_program;
+
+        Program host(PO_NEW_STYLE);
+        host.parse("our auto g; int sub f() { return 1; }", "host");
+        host.setGlobalVarValue("g", sub () {});
+
+        # only now the first sandbox of the process
+        map $1.setSandboxManager(new SandboxManager()), (stored, plain, host);
+
+        *hash<ExceptionInfo> ex = registerEx("stored", stored);
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, "the Program with the closure is refused");
+        assertRegex("set a global variable of", ex.desc ?? "", "the error names the change");
+        assertNothing(registerEx("plain", plain).err, "a Program with plain data is accepted");
+        assertNothing(registerEx("host", host).err, "a Program with the host's closure is accepted");
+    }
+
+    private *hash<ExceptionInfo> registerEx(string name, Program p) {
+        string k = sprintf("q9790-first-%s-%d", name, getpid());
+        try {
+            set_app_registry(k, p);
+            set_app_registry(k, NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}
