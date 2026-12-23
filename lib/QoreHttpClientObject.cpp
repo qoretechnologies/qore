@@ -5677,9 +5677,9 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
                 "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", xsink)) {
             return;
         }
-        // the origin is read strictly in every URL parse mode, as a redirect origin is (setRedirectOriginUnlocked()):
-        // the compatibility reading takes text before a raw '#' or '?' for user information, so that
-        // "https://a.example#@b.example" would bind the credentials to b.example (qore#8827)
+        // the origin is read strictly in every URL parse mode, as a redirect origin is (setRedirectOriginUnlocked()),
+        // so that only a URL that the strict reading accepts is an origin; a URL with user information after a raw
+        // '#' or '?' ("https://a.example#@b.example") is refused by the parser in every mode (qore#8827, qore#9640)
         QoreURL url(value.c_str(), QURL_MODE_STRICT);
         const QoreString* scheme = url.getProtocol();
         if (!url.isValid() || !url.getHost() || !scheme

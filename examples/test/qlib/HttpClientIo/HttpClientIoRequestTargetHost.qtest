@@ -347,7 +347,7 @@ public class HttpClientIoRequestTargetHostTest inherits QUnit::Test {
     }
 
     #! the request target of a URL that only the compatibility reading accepts (a raw '/' in the password) is the path
-    #! of that reading, never text of the user information (qore#9640)
+    #! of that reading (qore#9640)
     compatTargetTest() {
         set_global_url_parse_mode(UrlParseMode::Compat);
         on_exit set_global_url_parse_mode(UrlParseMode::Strict);

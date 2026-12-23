@@ -96,6 +96,7 @@ public class JsonLdAmbiguousAuthorityTest inherits QUnit::Test {
         addTestCase("an @import reference", \importTest());
         addTestCase("a Link header context reference", \linkTest());
         addTestCase("a URL whose readings agree is loaded", \agreeTest());
+        addTestCase("a URL that only the compatibility reading accepts is not loaded", \compatOnlyTest());
         set_return_value(main());
     }
 
@@ -201,4 +202,29 @@ public class JsonLdAmbiguousAuthorityTest inherits QUnit::Test {
             assertEq("Basic " + make_base64_string("user:" + Secret), reqs[0].authorization, mi.key);
         }
     }
+
+    #! a URL that only the compatibility reading accepts (a raw '/' in its password) is not loaded: parse_url() reads
+    #! it in Compat and Warn, and the document loader refuses it, as the strict reading refuses it (qore#9640)
+    compatOnlyTest() {
+        on_exit set_global_url_parse_mode(UrlParseMode::Compat);
+        HttpJsonLdDocumentLoader loader();
+        string url = sprintf("http://user:a/%s@127.0.0.1:%d/ctx", Secret, other_port);
+        foreach hash<auto> mi in ({"Compat": UrlParseMode::Compat, "Warn": UrlParseMode::Warn}.pairIterator()) {
+            set_global_url_parse_mode(mi.value);
+            string ml = mi.key + ": ";
+            hash<UrlInfo> h = parse_url(url);
+            assertEq(other_port, h.port, ml + "parse_url() reads the URL");
+            *hash<ExceptionInfo> err;
+            try {
+                loader.loadDocument(url);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            list<hash<auto>> reqs = capture.take();
+            assertEq(0, reqs.size(), ml + "no request");
+            assertEq("JSON-LD-ERROR", err.err, ml + "the error");
+            assertEq(-1, sprintf("%s %y", err.desc, err.arg).find(Secret), ml + "the error gives no password");
+        }
+    }
+
 }

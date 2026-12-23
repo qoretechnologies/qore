@@ -53,10 +53,11 @@
       given TLS client credentials, the
       \c origin_tls_credentials of the connection manager of @ref httpclientiointro "HttpClientIo", and the origins
       of the TLS credentials of a REST connection (the URL of the client, its other origins, and the token and ping
-      endpoints), as well as the URLs that are checked against them; the compatibility reading takes text before a
-      raw \c "\#" for user information, so that <tt>https://a.example\#\@b.example</tt> would name the host
-      \c "b.example"; a URL that the mode in effect reads with another origin than the strict reading is refused
-      with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR, as a request reads its URL in that mode
+      endpoints), as well as the URLs that are checked against them; a URL with user information after a raw
+      \c "\#" (ex: <tt>https://a.example\#\@b.example</tt>) is refused in every mode (see
+      @ref url_parse_mode_text_authority), and a URL that only the compatibility reading accepts, or that the mode in
+      effect reads with another origin than the strict reading, is refused with
+      \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR, as a request reads its URL in that mode
     - the connection and name resolution errors and the other exceptions and log messages of the sockets, the
       clients and the user modules that connect to the host of a URL (ex: the connection manager of
       @ref httpclientiointro "HttpClientIo", RestClient, WebSocketClient, ServerSentEventClient, SmtpClient,
