@@ -1655,9 +1655,11 @@ public namespace RestHandler {
                 return cast<hash<HttpHandlerResponseInfo>>(call_object_method_args(self, mn, (cx, ah)));
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "METHOD-DOES-NOT-EXIST") {
-                    string astr = rest_get_masked_args_log_string(rh, cx, ah);
+                    # the message is always given to logError(), which a subclass can reimplement
+                    bool log = rh.isLogErrorEnabled();
                     rh.logError("DISPATCH-ERROR: cannot dispatch to unimplemented method %y: class %y, args: %s: %s",
-                        mn, name(), astr, rh.maskData(get_exception_string(ex)));
+                        mn, name(), log ? rest_get_masked_args_log_string(rh, cx, ah) : "<omitted>",
+                        log ? rh.maskData(get_exception_string(ex)) : ex.err);
                     # see if alternate methods would work
                     list<string> hl = ();
                     # break flag
@@ -2915,6 +2917,19 @@ public namespace RestHandler {
         */
         logTrace(string fmt, ...) {
             logArgs(LoggerLevel::TRACE, fmt, argv);
+        }
+
+        #! Returns @ref True if the arguments of messages for @ref logError() should be prepared
+        /** Reimplement in a subclass that reimplements @ref logError() and can tell whether the message will be logged.
+
+            This implementation returns @ref True if a logger allowing error messages is set, or if no logger is set,
+            as a subclass can reimplement @ref logError() without one.  If it returns @ref False, @ref logError() is
+            still called, with the arguments of a request left out.
+
+            @since RestHandler 1.11.1
+        */
+        bool isLogErrorEnabled() {
+            return !getLogger() || isErrorEnabled();
         }
 
         #! Returns @ref True if the arguments of messages for @ref logDebug() should be prepared

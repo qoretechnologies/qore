@@ -3183,6 +3183,130 @@ public string sub http_get_value_summary(auto value) {
     return log_get_value_summary(value);
 }
 
+# the most hash keys and list elements, and the most bytes of key names, strings and binary data, that a log message has
+# of a value; see http_bound_log_value()
+const HttpLogMaxParts = 256;
+const HttpLogMaxSize = 16384;
+# the deepest hash or list that http_mask_value() gives
+const HttpLogMaxDepth = 32;
+# the most bits of precision of an arbitrary-precision number in a log message, and the limits of its magnitude: "%y"
+# writes every digit of a number
+const HttpLogMaxPrecision = 512;
+const HttpLogMaxNumber = 1e64n;
+const HttpLogMinNumber = 1e-64n;
+# the end of the text of a value of which parts were left out
+const HttpLogCutText = " (parts of the value are omitted)";
+
+# returns a value for a log message with a bounded number of parts, size and depth: the parts beyond the limits are not
+# read, and a text in their place says that they are omitted; a value within the limits is returned as it is
+/* INVARIANT: the limits apply while the value is read, never to the text made of it.
+
+   INVARIANT: the masking of the result gives nothing that the masking of the whole value masks for its name or form:
+   - a string and a key name are given whole or not at all, as a part of a string can hide what it is (user
+     information without its "@")
+   - a value that is masked for the name beside it, such as {"name": ..., "value": ...} or a list that starts with a
+     name, is masked here where that name can be omitted
+   - a masking of a request context of which parts are omitted masks everything
+*/
+auto sub http_bound_log_value(auto value, reference<bool> cut) {
+    int parts = HttpLogMaxParts;
+    int size = HttpLogMaxSize;
+    int omitted = 0;
+    auto rv = http_bound_log_value_intern(value, \parts, \size, \omitted, 0);
+    cut = omitted > 0;
+    return omitted ? rv : value;
+}
+
+# returns a value with the parts that the remaining limits allow; "omitted" counts the places where a part is omitted;
+# see http_bound_log_value()
+auto sub http_bound_log_value_intern(auto value, reference<int> parts, reference<int> size, reference<int> omitted,
+        int depth) {
+    switch (value.typeCode()) {
+        case NT_STRING:
+        case NT_BINARY: {
+            int len = value.size();
+            if (len > size) {
+                ++omitted;
+                return sprintf("<omitted: %s of %d bytes>", value.type(), len);
+            }
+            size -= len;
+            return value;
+        }
+        case NT_NUMBER: {
+            number n = abs(value);
+            if (value.prec() > HttpLogMaxPrecision || n >= HttpLogMaxNumber || (n && n < HttpLogMinNumber)) {
+                ++omitted;
+                return "<omitted: number>";
+            }
+            return value;
+        }
+        case NT_HASH: {
+            if (depth >= HttpLogMaxDepth) {
+                ++omitted;
+                return "<omitted: nested too deeply>";
+            }
+            hash<auto> rv = {};
+            int start = omitted;
+            # True if the name of a value in the hash can be omitted
+            bool name_omitted = False;
+            int count = 0;
+            foreach hash<auto> i in (value.pairIterator()) {
+                int len = i.key.size();
+                if (parts <= 0 || len > size) {
+                    ++omitted;
+                    name_omitted = True;
+                    rv."<omitted>" = sprintf("%d hash keys", value.size() - count);
+                    break;
+                }
+                ++count;
+                --parts;
+                size -= len;
+                int before = omitted;
+                rv{i.key} = http_bound_log_value_intern(i.value, \parts, \size, \omitted, depth + 1);
+                if (omitted > before && i.value.typeCode() == NT_STRING) {
+                    name_omitted = True;
+                }
+            }
+            if (name_omitted) {
+                foreach string key in (keys rv) {
+                    # as in http_mask_data(), which also finds "x-value"
+                    if (!key.isEncodingValid() || key =~ /(?:^|\W)(?:value|values|val|data|content)\W*$/i) {
+                        rv{key} = "<masked>";
+                    }
+                }
+            }
+            if (omitted > start && value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
+                rv.query_log_mask = {"mode": HttpQueryLogMasking::MaskAll};
+            }
+            return rv;
+        }
+        case NT_LIST: {
+            if (depth >= HttpLogMaxDepth) {
+                ++omitted;
+                return "<omitted: nested too deeply>";
+            }
+            list<auto> rv = ();
+            foreach auto e in (value) {
+                if (parts <= 0) {
+                    ++omitted;
+                    push rv, sprintf("<omitted: %d list elements>", value.size() - rv.size());
+                    break;
+                }
+                --parts;
+                int before = omitted;
+                push rv, http_bound_log_value_intern(e, \parts, \size, \omitted, depth + 1);
+                # the string that is omitted can be the name of what follows it
+                if (omitted > before && e.typeCode() == NT_STRING && rv.size() < value.size()) {
+                    push rv, "<masked>";
+                    break;
+                }
+            }
+            return rv;
+        }
+    }
+    return value;
+}
+
 #! returns a copy of a string with the credentials that URLs in it can carry masked
 /** Every query, fragment and path parameter (such as \c ";jsessionid=...") value of each URL in the string is
     replaced by \c "<masked>", keeping the parameter names, and the user information of a URL (\c "user:password@" or
@@ -9160,11 +9284,20 @@ public class AbstractHttpRequestHandler {
         @return the value as with the \c "%y" format, processed with @ref maskValue() and @ref maskData(); this method
         does not throw exceptions: a log message must not make a request fail
 
+        @note the text has a bounded size: at most 256 hash keys and list elements and 16384 bytes of key names,
+        strings and binary data of the value are given, at most 32 levels deep, and no arbitrary-precision number that
+        is infinite, has more than 512 bits of precision, or whose magnitude is not from 1e-64 to 1e64; a string is
+        given whole or not at all; a text in their place says that parts are omitted, and the text of the value then
+        ends with <tt>(parts of the value are omitted)</tt>
+
         @since HttpServerUtil 1.6
     */
     string getMaskedLogString(auto value) {
         try {
-            return maskData(sprintf("%y", maskValue(value)));
+            bool cut;
+            value = http_bound_log_value(value, \cut);
+            string rv = maskData(sprintf("%y", maskValue(value)));
+            return cut ? rv + HttpLogCutText : rv;
         } catch (hash<ExceptionInfo> ex) {
             return sprintf("<masked: %s>", ex.err);
         }
@@ -9187,11 +9320,16 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
         @return the arguments as with the \c "%y" format, masked; this method does not throw exceptions: a log
         message must not make a request fail
 
+        @note the text has a bounded size; see @ref getMaskedLogString()
+
         @since HttpServerUtil 1.6
     */
     string getMaskedArgsLogString(*hash<auto> cx, auto args) {
         try {
-            return maskData(sprintf("%y", maskValue(AbstractHttpRequestHandler::maskQueryArgs(cx, args))));
+            bool cut;
+            args = http_bound_log_value(args, \cut);
+            string rv = maskData(sprintf("%y", maskValue(AbstractHttpRequestHandler::maskQueryArgs(cx, args))));
+            return cut ? rv + HttpLogCutText : rv;
         } catch (hash<ExceptionInfo> ex) {
             return sprintf("<masked: %s>", ex.err);
         }
@@ -11082,7 +11220,8 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             if (api.maskargs)
                 map amh.$1 = True, api.maskargs;
             # params itself is the argument list of the call and must not be changed
-            foreach auto arg in (http_mask_value(params)) {
+            bool cut;
+            foreach auto arg in (http_mask_value(http_bound_log_value(params, \cut))) {
                 if (amh.(i++))
                     args += "<masked>, ";
                 else if (arg.typeCode() == NT_HASH && arg) {
@@ -11098,6 +11237,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             # remove the last two characters from the string if any were added
             args =~ s/, $//;
             args += ")";
+            if (cut) {
+                args += HttpLogCutText;
+            }
         }
 
         return sprintf("%s(%s)", msg, args);
