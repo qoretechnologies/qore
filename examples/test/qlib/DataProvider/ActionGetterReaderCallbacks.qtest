@@ -643,8 +643,8 @@ hash<auto> sub check_options(string app) {
     }
 
     #! Returns a reader that a sandbox governs, with the given parse options too
-    /** Parse options alone restrict nothing that a sandbox does not enforce (qore#8245), so the readers that may not
-        publish what they build are governed by a sandbox
+    /** The catalog worker also runs trusted callbacks for readers restricted only by parse options
+        (qore#8804).  parseOptionsOnlyTest() covers those readers separately.
     */
     private Program getSandboxedReader(int po = 0) {
         Program reader = getReader(po);
