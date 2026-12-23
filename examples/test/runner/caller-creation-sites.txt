@@ -645,6 +645,8 @@ internal modules/yaml/src/YamlStreamReadHandler.cpp YamlStreamReadHandler::readT
 #                       read that object with it, judge its provenance and its values, and register both or neither
 #     shared-refused    no registration accepts the object: its class declares no value rule, or the rule refuses the
 #                       C++ operation that it holds (qore_poll_operation_check_values())
+#                       a definition can also create an object of a class that holds no values beside such an
+#                       operation, such as its EventNotifier: that one is accepted, and shares no values
 #     shared-plain      the shared state holds no Qore values, so no change of it stores code or an object
 state lib/Datasource.cpp Datasource::getSQLStatementObjectForResultSet shared-refused # the statement or its result uses the datasource; its class declares no value rule, so no registration accepts it
 state lib/QC_AbstractDatasource.qpp qore_abstract_datasource_vselect_columnar own
@@ -697,12 +699,12 @@ state lib/QC_Socket.qpp Socket::getSslPinnedCertificate own
 state lib/QC_Socket.qpp Socket::startPollAccept shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollConnect shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollConnectSsl shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
-state lib/QC_Socket.qpp Socket::startPollHttp2ClientMultiplex shared-refused # the operation uses the socket; the rule of the poll operations refuses its C++ type (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollHttp2ClientMultiplex shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollHttp2Flush shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollIdleAndReadHttpHeader shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollLingeringClose shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollQuicAccept shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
-state lib/QC_Socket.qpp Socket::startPollQuicConnect shared-refused # the operation uses the socket; the rule of the poll operations refuses its C++ type (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollQuicConnect shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollQuicSendResponse shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollQuicSendStreamingResponse shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollReadHttp2Request shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
@@ -730,8 +732,8 @@ state lib/QC_Socket.qpp Socket::startPollUpgradeServerToSSL shared-held # the op
 state lib/QC_Socket.qpp socket_exec_accept own
 state lib/QC_SocketPollOperationBase.qpp SocketPollOperationBase::getOutput own
 state lib/QoreFile.cpp File::startPollRead shared-refused # the operation uses the file; its class declares no value rule, so no registration accepts it
-state lib/QoreHttpClientObject.cpp qore_httpclient_priv::deferredAcquireErrorPollOp shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732)
+state lib/QoreHttpClientObject.cpp qore_httpclient_priv::deferredAcquireErrorPollOp shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732); its EventNotifier can be registered, as it holds no values (qore#9868)
 state lib/QoreHttpClientObject.cpp qore_httpclient_priv::getConfig own
-state lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollConnectConnMgr shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732)
-state lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollSendRecvConnMgr shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732)
+state lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollConnectConnMgr shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732); its EventNotifier can be registered, as it holds no values (qore#9868)
+state lib/QoreHttpClientObject.cpp qore_httpclient_priv::startPollSendRecvConnMgr shared-refused # the operation uses the client; the value rule of its class refuses its C++ type, HttpClientConnMgrPollOp, which it does not know (qore#9732); its EventNotifier can be registered, as it holds no values (qore#9868)
 state lib/QoreSandboxManager.cpp qore_sandbox_grant_network_lease own
