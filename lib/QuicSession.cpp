@@ -4585,7 +4585,6 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
                                  bool end_stream, ExceptionSink* xsink, bool ignore_limit) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 
-    // If the peer reset the stream with an error (RESET_STREAM, or a close carrying an application error code),
     // Check locally_cancelled BEFORE peer_reset_streams_ so a peer's response to our cancelStream() does not flip
     // the error from QUIC-STREAM-CLOSED to QUIC-STREAM-RESET, and so further writes end immediately instead of
     // staging data or re-entering send-rate tracking (qore#9829).
@@ -4599,6 +4598,7 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
         return sendOnClosedStream(stream_id, len, end_stream, xsink);
     }
 
+    // If the peer reset the stream with an error (RESET_STREAM, or a close carrying an application error code),
     // surface a typed exception rather than silently appending to a staging buffer that nghttp3 will discard —
     // this is what lets producer loops break out of an otherwise infinite send.  The standalone
     // peer_reset_streams_ map outlives the streams_ entry, which streamCloseCallback() erases.  Mirrors
@@ -6668,11 +6668,14 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
     // Do NOT erase body_data_ here: nghttp3 may still hold nghttp3_vec pointers
     // into the body data buffer from h3ReadDataCallback().  Cleanup happens in
     // streamCloseCallback() after nghttp3_conn_close_stream() releases all
-    // internal references.  Record the stream as locally cancelled (both in
-    // locally_cancelled_streams_, which outlives streamCloseCallback(), and on
+    // internal references.  Record the stream as locally cancelled (in
+    // locally_cancelled_streams_ only while ngtcp2 still has the stream open so
+    // cancelling an already-closed stream never leaks a record, and on
     // streaming_body_data_) so further sends/trailers are refused immediately
     // with QUIC-STREAM-CLOSED and drain waiters wake up (qore#9829).
-    locally_cancelled_streams_.insert(stream_id);
+    if (open_bidi_streams_.count(stream_id)) {
+        locally_cancelled_streams_.insert(stream_id);
+    }
     {
         auto sbit = streaming_body_data_.find(stream_id);
         if (sbit != streaming_body_data_.end()) {
@@ -6717,6 +6720,7 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() const {
     set("released_open_streams", released_open_streams_.size());
     set("stop_sending_streams", stop_sending_streams_.size());
     set("peer_reset_streams", peer_reset_streams_.size());
+    set("locally_cancelled_streams", locally_cancelled_streams_.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports_.size());
     set("response_send_watches", response_send_watches_.size());
     set("response_send_results", response_send_results_.size());

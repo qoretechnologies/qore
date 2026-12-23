@@ -237,6 +237,8 @@ class Http23AbortedResetStreamsTest inherits QUnit::Test {
             \h3StopSendingCompleteResponseTest());
         addTestCase("HTTP/3 #9829: server writes after local cancelQuicStream are refused immediately",
             \h3ServerWriteAfterLocalCancelTest());
+        addTestCase("HTTP/3 #9829: client cancel and already-closed cancel leave no locally_cancelled_streams",
+            \h3ClientCancelReleasesLocallyCancelledRecordsTest());
         set_return_value(main());
     }
 
@@ -253,59 +255,77 @@ class Http23AbortedResetStreamsTest inherits QUnit::Test {
         return port;
     }
 
-    #! #9816: cancelling an HTTP/2 streaming upload and immediately closing the connection must flush pending output
-    #! once without blocking so the peer receives RST_STREAM before the socket closes
+    #! #9816: cancelling an HTTP/2 streaming upload and immediately calling abort() without an intervening
+    #! continuePoll() must flush pending output once without blocking so the peer receives RST_STREAM before
+    #! the socket closes (100% deterministic — drives Http2ClientPollOperationBase directly with no I/O thread)
     h2CancelThenCloseTest() {
         H2RstProbeServer server();
         on_exit server.stop();
 
-        string url = sprintf("http://127.0.0.1:%d", server.port);
-        int resets_received = 0;
-        const int Iterations = 5;
-        for (int i = 0; i < Iterations; ++i) {
-            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-                "protocol": "h2",
-                "connect_timeout": HangGuard,
-                "request_timeout": HangGuard,
-            });
-            on_exit mgr.closeAll();
+        # Drive Http2ClientPollOperationBase directly from the test thread (no AsyncIoController I/O thread),
+        # so after cancelStream() queues RST_STREAM in nghttp2's send buffer, ONLY abort()'s non-blocking
+        # flush can deliver RST_STREAM before sock.close() closes the TCP socket.
+        Socket sock();
+        on_exit sock.close();
+        Http2ClientConnection dummy_conn({
+            "host": "127.0.0.1",
+            "port": server.port,
+            "protocol": "http",
+        }, HangGuard);
+        Http2ClientPollOperationBase op(sock, sprintf("127.0.0.1:%d", server.port), "127.0.0.1", server.port,
+            False, False, dummy_conn);
 
-            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
-            stream.startStreaming("POST", "/upload", {"content-type": "application/octet-stream"}, True);
-            stream.sendData(binary("partial-body-chunk"), False);
+        # Complete TCP connect + HTTP/2 preface/SETTINGS handshake
+        date deadline = now_us() + HangGuard;
+        while (!op.isReady()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), 50ms);
+            }
+            assertLt(deadline, now_us(), "#9816: HTTP/2 handshake completed before deadline");
+        }
 
-            # Wait until the server has received the request HEADERS so the stream is open on the wire
-            int open_stream = 0;
-            while (True) {
-                hash<auto> ev = server.events.get(HangGuard);
-                if (ev.type == "held") {
-                    open_stream = ev.stream;
+        # Submit a streaming request (no END_STREAM) and poll until the server receives HEADERS ("held")
+        Channel ch(-1);
+        int sid = op.submitRequestStreaming("POST", "/upload", {"content-type": "application/octet-stream"},
+            NOTHING, ch, 100, True);
+        bool held = False;
+        while (!held) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), 20ms);
+            }
+            while (server.events.size() > 0) {
+                hash<auto> ev = server.events.get();
+                if (ev.type == "held" && ev.stream == sid) {
+                    held = True;
                     break;
                 }
             }
+            assertLt(deadline, now_us(), "#9816: server received held HEADERS before deadline");
+        }
 
-            # Cancel the stream (queues RST_STREAM in nghttp2) and immediately close the connection (calls abort())
-            stream.cancel();
-            mgr.closeAll();
+        # Queue RST_STREAM in nghttp2 WITHOUT calling continuePoll(), then immediately abort() and close().
+        # Without #9816, abort() does not flush nghttp2's outbound buffer and the server sees only TCP EOF.
+        assertTrue(op.cancelStream(sid), "#9816: cancelStream settled stream");
+        sock.cancelHttp2Stream(sid);
+        op.abort();
+        sock.close();
 
-            # Server must observe RST_STREAM for open_stream before the connection closes
-            bool saw_reset = False;
-            while (True) {
-                hash<auto> ev = server.events.get(HangGuard);
-                if (ev.type == "reset" && ev.stream == open_stream) {
-                    saw_reset = True;
-                } else if (ev.type == "closed") {
-                    break;
-                }
-            }
-            if (saw_reset) {
-                ++resets_received;
+        bool saw_reset = False;
+        bool saw_closed = False;
+        while (!saw_closed) {
+            hash<auto> ev = server.events.get(HangGuard);
+            if (ev.type == "reset" && ev.stream == sid) {
+                saw_reset = True;
+            } else if (ev.type == "closed") {
+                saw_closed = True;
             }
         }
-        assertEq(Iterations, resets_received,
-            "peer received RST_STREAM before connection close on every cancel-then-close iteration");
+        assertTrue(saw_reset, "#9816: server received RST_STREAM before EOF after cancelStream() + abort()");
 
         # Verify a subsequent normal HTTP/2 request on a fresh manager succeeds cleanly
+        string url = sprintf("http://127.0.0.1:%d", server.port);
         HttpClientIo::HttpClientConnectionManager ok_mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": "h2",
             "connect_timeout": HangGuard,
@@ -433,5 +453,57 @@ class Http23AbortedResetStreamsTest inherits QUnit::Test {
         assertEq(-1, res.acked_rc, "getQuicStreamAckedBytes returns -1 after server cancelQuicStream");
         mgr.closeAll();
         req_done.waitForZero(HangGuard);
+    }
+
+    #! #9829: Http3ClientConnection::cancelRequest() and cancelling an already-closed stream must not leave
+    #! stale entries in QuicSession::locally_cancelled_streams_
+    h3ClientCancelReleasesLocallyCancelledRecordsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_socket_stream_records()");
+        }
+        Logger logger("test", LoggerLevel::getLevelFatal());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+        H3StopSendingResponseHandler handler();
+        server.setDefaultHandler("default", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+        HttpClientIo::HttpClientConnection conn = stream.getConnection();
+        Socket sock = conn.getSocket();
+
+        # Start a streaming request, wait for server entry, then cancel from the client side
+        stream.startStreaming("POST", "/hold", {"content-type": "application/octet-stream"}, True);
+        stream.sendData(binary("partial"), False);
+        handler.entered.get(HangGuard);
+        int session_id = cast<HttpClientIo::Http3ClientConnection>(conn).getSessionId();
+        assertGt(0, session_id, "#9829: valid QUIC session_id");
+        stream.cancel();
+
+        # Also cancel a stream ID that ngtcp2 has never opened / already closed (NGTCP2_ERR_STREAM_NOT_FOUND)
+        sock.cancelQuicStream(session_id, 999996);
+
+        assertTrue(call_function("dbg_quic_wait_send_ready", session_id, HangGuard.durationMilliseconds()),
+            "#9829: QUIC session drained after client cancel");
+        hash<auto> rec = call_function("dbg_socket_stream_records", sock, session_id);
+        assertEq(0, rec.locally_cancelled_streams,
+            "#9829: locally_cancelled_streams is 0 after client cancelRequest() and already-closed cancel");
     }
 }

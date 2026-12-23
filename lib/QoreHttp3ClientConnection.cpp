@@ -741,6 +741,7 @@ bool Http3ClientConnection::cancelRequest(int64_t stream_id, ExceptionSink* xsin
     int64_t session_id = op_ref->getSessionId();
     if (session_id && sock_priv) {
         sock_priv->cancelQuicStream(session_id, stream_id, xsink);
+        qore_socket_object_private(sock_priv).releaseQuicStream(session_id, stream_id);
     }
     return true;
 }
