@@ -1,0 +1,548 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - which thread a condition variable signal wakes when several senders and receivers wait
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ChannelWaitersTest
+
+#! A call on a Channel made by a thread of its own
+class ChannelCall {
+    public {
+        #! the thread ID
+        int tid;
+    }
+
+    private {
+        Queue started();
+        Queue result();
+    }
+
+    constructor(code c) {
+        background run(c);
+        tid = started.get(60s);
+    }
+
+    private run(code c) {
+        started.push(gettid());
+        try {
+            result.push({"value": c()});
+        } catch (hash<ExceptionInfo> ex) {
+            result.push({"err": ex.err});
+        }
+    }
+
+    #! returns the result of the call, or the error "RUNNING" if it does not end in time
+    hash<auto> get(timeout limit = 60s) {
+        try {
+            return result.get(limit);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            return {"err": "RUNNING"};
+        }
+    }
+
+    #! waits until the call has ended; get() returns its result later
+    waitEnd() {
+        result.push(result.get(60s));
+    }
+
+    #! waits until the thread is blocked in a cancellable wait
+    waitBlocked() {
+        if (!call_function("dbg_wait_for_cancellable_wait", tid, 60000)) {
+            throw "TEST-ERROR", sprintf("thread %d did not block", tid);
+        }
+    }
+}
+
+#! A value whose destructor waits until another thread has ended its call
+class WaitingValue {
+    public {
+        #! gets what the destructor saw
+        static Queue<string> seen();
+    }
+
+    private {
+        Queue<string> ended;
+    }
+
+    constructor(Queue<string> ended) {
+        self.ended = ended;
+    }
+
+    destructor() {
+        try {
+            seen.push(ended.get(10s));
+        } catch (hash<ExceptionInfo> ex) {
+            seen.push(ex.err);
+        }
+    }
+}
+
+#! Tests which thread is told when a value of a Channel is taken, or a waiting call ends without a value (qore#9795)
+/** No test waits for a fixed time: a debug build of the library reports when a thread is blocked in a wait
+*/
+class ChannelWaitersTest inherits QUnit::Test {
+    private {
+        #! how long a call that must end can take
+        const Limit = 60s;
+
+        #! a timeout of a call that must run into it
+        const Short = 50ms;
+    }
+
+    constructor() : Test("ChannelWaiters", "1.0", \ARGV) {
+        addTestCase("each sender of an unbuffered channel is told about its own value", \testSenders());
+        addTestCase("a sender that times out takes its value back", \testTimeoutInSlot());
+        addTestCase("a waiting sender that times out leaves the value of another one", \testTimeoutWaiting());
+        addTestCase("a cancelled sender takes its value back", \testCancelInSlot());
+        addTestCase("a cancelled waiting sender leaves the others", \testCancelWaiting());
+        addTestCase("close with waiting senders", \testClose());
+        addTestCase("a value is delivered or its send times out", \testDecision());
+        addTestCase("a wake-up does not start the timeout of a send again", \testWakeups());
+        addTestCase("a wake-up does not start the timeout of a receive again", \testRecvWakeups());
+        addTestCase("a wake-up does not end the wait for a readable channel", \testReadable());
+        addTestCase("a wait for a readable channel passes the wake-up on", \testReadablePass());
+        addTestCase("deletion with waiting senders", \testDelete());
+        addTestCase("the values left are released after the lock", \testDeleteValues());
+        addTestCase("several receivers", \testReceivers());
+        addTestCase("a buffered channel with several senders", \testBuffered());
+        addTestCase("trySend while senders wait", \testTrySend());
+        addTestCase("channel_select: send case and a later receiver", \testSelectSend());
+        addTestCase("channel_select: receive case with several senders", \testSelectRecv());
+        addTestCase("senders and receivers without an order", \testRounds());
+        addTestCase("a receiver is cancelled while a value is sent", \testCancelRace());
+        set_return_value(main());
+    }
+
+    #! starts a send that blocks
+    private ChannelCall send(Channel ch, auto v, timeout limit = 0) {
+        ChannelCall rv(sub () { ch.send(v, limit); });
+        rv.waitBlocked();
+        return rv;
+    }
+
+    #! starts a receive that blocks
+    private ChannelCall recv(Channel ch, timeout limit = 0) {
+        ChannelCall rv(auto sub () { return ch.recv(limit); });
+        rv.waitBlocked();
+        return rv;
+    }
+
+    #! starts a send that can end at once
+    private ChannelCall startSend(Channel ch, auto v, timeout limit = 0) {
+        return new ChannelCall(sub () { ch.send(v, limit); });
+    }
+
+    #! starts a channel_select() call that blocks
+    private ChannelCall select(list<hash<auto>> cases) {
+        ChannelCall rv(auto sub () { return channel_select(cases); });
+        rv.waitBlocked();
+        return rv;
+    }
+
+    private needDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+    }
+
+    testSenders() {
+        needDebug();
+        Channel ch();
+        # the first value is in the slot; the other senders wait for the slot
+        list<ChannelCall> senders = map send(ch, $1), xrange(0, 3);
+        foreach int i in (xrange(0, 3)) {
+            auto v = ch.recv(Limit);
+            # the sender of this value returns, although no other value is received
+            assertEq({"value": NOTHING}, senders[v].get(), sprintf("receive %d: the send of value %y has ended", i, v));
+        }
+        assertEq(0, ch.size(), "nothing is left");
+    }
+
+    testTimeoutInSlot() {
+        needDebug();
+        Channel ch();
+        assertThrows("CHANNEL-TIMEOUT", \ch.send(), (1, Short));
+        assertEq(0, ch.size(), "the value was taken back");
+        assertNothing(ch.tryRecv(), "no receiver gets it");
+
+        # the next sender gets the slot
+        ChannelCall first = startSend(ch, "first", Short);
+        ChannelCall second = startSend(ch, "second");
+        assertEq({"err": "CHANNEL-TIMEOUT"}, first.get(), "nobody took the first value");
+        assertEq("second", ch.recv(Limit), "the value of the other sender is next");
+        assertEq({"value": NOTHING}, second.get(), "its send has ended");
+        assertEq(0, ch.size(), "nothing is left");
+    }
+
+    testTimeoutWaiting() {
+        needDebug();
+        Channel ch();
+        ChannelCall first = send(ch, "first");
+        assertThrows("CHANNEL-TIMEOUT", \ch.send(), ("second", Short));
+        assertEq(1, ch.size(), "the value of the first sender is still there");
+        assertEq("first", ch.recv(Limit));
+        assertEq({"value": NOTHING}, first.get());
+        assertNothing(ch.tryRecv(), "the second value was never stored");
+    }
+
+    testCancelInSlot() {
+        needDebug();
+        Channel ch();
+        ChannelCall first = send(ch, "first");
+        ChannelCall second = send(ch, "second");
+        assertEq(1, ch.size());
+        cancel_thread(first.tid);
+        assertEq({"err": "THREAD-CANCELLED"}, first.get());
+        assertEq("second", ch.recv(Limit), "the cancelled value was taken back, and the slot went to the next sender");
+        assertEq({"value": NOTHING}, second.get());
+        assertEq(0, ch.size());
+    }
+
+    testCancelWaiting() {
+        needDebug();
+        Channel ch();
+        ChannelCall first = send(ch, "first");
+        ChannelCall second = send(ch, "second");
+        ChannelCall third = send(ch, "third");
+        cancel_thread(second.tid);
+        assertEq({"err": "THREAD-CANCELLED"}, second.get());
+        assertEq("first", ch.recv(Limit));
+        assertEq({"value": NOTHING}, first.get());
+        assertEq("third", ch.recv(Limit));
+        assertEq({"value": NOTHING}, third.get());
+        assertEq(0, ch.size());
+    }
+
+    testClose() {
+        needDebug();
+        Channel ch();
+        ChannelCall first = send(ch, "first");
+        ChannelCall second = send(ch, "second");
+        ChannelCall third = send(ch, "third");
+        ch.close();
+        assertEq({"err": "CHANNEL-CLOSED"}, second.get());
+        assertEq({"err": "CHANNEL-CLOSED"}, third.get());
+        assertEq("first", ch.recv(Limit), "the value sent before the close can be received");
+        assertEq({"value": NOTHING}, first.get());
+        assertNothing(ch.recv(Limit), "the channel is drained");
+    }
+
+    testDecision() {
+        needDebug();
+        # a send that ends without an exception was received, and one that ends with an exception was not, also if the
+        # receiver comes when the timeout ends: the number of values received is the number of successful sends
+        int sent = 0;
+        int received = 0;
+        int undecided = 0;
+        for (int i = 0; i < 200; ++i) {
+            Channel ch();
+            ChannelCall s = startSend(ch, "v", 1ms);
+            # no other thread takes the value
+            if (i % 2) {
+                s.waitEnd();
+            }
+            *hash<auto> r = ch.tryRecv();
+            hash<auto> end = s.get();
+            if (r) {
+                ++received;
+            }
+            if (!end.err) {
+                ++sent;
+            } else if (end.err != "CHANNEL-TIMEOUT") {
+                ++undecided;
+            }
+        }
+        assertEq(received, sent, "each value received belongs to a send that succeeded");
+        assertEq(0, undecided, "each other send timed out");
+    }
+
+    testWakeups() {
+        needDebug();
+        # a send that is woken more often than its timeout still ends, whether it waits for room or for the receiver of
+        # its value
+        foreach string kind in (("buffer", "slot", "receiver")) {
+            Channel ch(kind == "buffer" ? 1 : 0);
+            *ChannelCall first;
+            if (kind == "buffer") {
+                ch.send("first");
+            } else if (kind == "slot") {
+                first = send(ch, "first");
+            }
+            ChannelCall call = startSend(ch, "v", 200ms);
+            assertEq("CHANNEL-TIMEOUT", wakeUntilEnd(call).err, kind);
+            assertEq(kind == "receiver" ? 0 : 1, ch.size(), kind);
+            if (first) {
+                assertEq("first", ch.recv(Limit));
+                assertEq({"value": NOTHING}, first.get());
+            }
+        }
+    }
+
+    testRecvWakeups() {
+        needDebug();
+        foreach int cap in ((0, 1)) {
+            Channel ch(cap);
+            ChannelCall call(auto sub () { return ch.recv(200ms); });
+            assertEq("CHANNEL-TIMEOUT", wakeUntilEnd(call).err, sprintf("capacity %d", cap));
+            # a receive that is woken without a value goes on waiting for one
+            call = recv(ch);
+            wake();
+            ch.send("v", Limit);
+            assertEq({"value": "v"}, call.get(), sprintf("capacity %d: a value after a wake-up", cap));
+        }
+    }
+
+    #! HTTPClient::isDataAvailable() waits until the channel of a response that is streamed is readable
+    testReadable() {
+        needDebug();
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        string url = sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port);
+
+        # no timeout, and one that does not pass
+        foreach timeout limit in ((-1, Limit)) {
+            Queue<Socket> peers();
+            background sub () {
+                Socket s = listener.accept(Limit);
+                s.readHTTPHeader(Limit);
+                s.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+                peers.push(s);
+            }();
+            HTTPClient client({"url": url});
+            client.sendAndStream("GET", "/");
+            Socket peer = peers.get(Limit);
+
+            assertFalse(client.isDataAvailable(0), sprintf("%d: no data yet", limit));
+            ChannelCall timed(bool sub () { return client.isDataAvailable(200ms); });
+            assertEq({"value": False}, wakeUntilEnd(timed), sprintf("%d: no data in time", limit));
+
+            ChannelCall call(bool sub () { return client.isDataAvailable(limit); });
+            call.waitBlocked();
+            wake();
+            call.waitBlocked();
+            peer.send("5\r\nhello\r\n");
+            assertEq({"value": True}, call.get(), sprintf("%d: data after a wake-up", limit));
+            assertTrue(client.isDataAvailable(0), sprintf("%d: the wait took no data", limit));
+        }
+    }
+
+    #! two threads wait for data; its arrival wakes one of them, which takes no data and must wake the other one
+    testReadablePass() {
+        needDebug();
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Queue<Socket> peers();
+        background sub () {
+            Socket s = listener.accept(Limit);
+            s.readHTTPHeader(Limit);
+            s.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+            peers.push(s);
+        }();
+        HTTPClient client({"url": sprintf("http://127.0.0.1:%d", listener.getSocketInfo().port)});
+        client.sendAndStream("GET", "/");
+        # referenced until the end: closing the connection would wake both threads
+        Socket peer = peers.get(Limit);
+
+        ChannelCall first(bool sub () { return client.isDataAvailable(-1); });
+        ChannelCall second(bool sub () { return client.isDataAvailable(-1); });
+        first.waitBlocked();
+        second.waitBlocked();
+        peer.send("5\r\nhello\r\n");
+        list<hash<auto>> results = (first.get(), second.get());
+        # ends a wait that is left
+        peer.close();
+        assertEq(({"value": True}, {"value": True}), results);
+    }
+
+    #! wakes each waiting thread: an interrupt request does, and the threads of other Programs wait again
+    private wake() {
+        SandboxManager sm();
+        sm.requestInterrupt();
+        sm.clearInterrupt();
+    }
+
+    #! wakes the thread of the call again and again until the call ends, and returns its result
+    private hash<auto> wakeUntilEnd(ChannelCall call) {
+        # a hang guard: no other time matters, and too few wake-ups can only miss the fault
+        date end = now_us() + Limit;
+        hash<auto> result;
+        do {
+            wake();
+            result = call.get(1ms);
+        } while (result.err == "RUNNING" && now_us() < end);
+        return result;
+    }
+
+    testDelete() {
+        needDebug();
+        Channel ch();
+        ChannelCall first = send(ch, "first");
+        ChannelCall second = send(ch, "second");
+        try {
+            delete ch;
+            fail("the deletion with a waiting thread did not raise an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CHANNEL-ERROR", ex.err);
+        }
+        assertEq({"err": "CHANNEL-ERROR"}, first.get(), "the sender of the value in the slot");
+        assertEq({"err": "CHANNEL-ERROR"}, second.get(), "the sender that waited for the slot");
+    }
+
+    testDeleteValues() {
+        needDebug();
+        # the destructor of a value that is left waits for a sender or a select that the deletion ends
+        foreach string kind in (("send", "select")) {
+            Channel ch(1);
+            Queue<string> ended();
+            ch.send(new WaitingValue(ended));
+            ChannelCall call = kind == "send"
+                ? send(ch, "v")
+                : select(({"channel": ch, "op": "send", "value": "v"},));
+            background sub () { ended.push(call.get().err ?? "no error"); }();
+            WaitingValue::seen.clear();
+            try {
+                delete ch;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CHANNEL-ERROR", ex.err, kind);
+            }
+            # a select whose channels are all closed returns nothing
+            assertEq(kind == "send" ? "CHANNEL-ERROR" : "no error", WaitingValue::seen.get(Limit),
+                kind + ": the call ended before the destructor did");
+        }
+    }
+
+    testReceivers() {
+        needDebug();
+        foreach int cap in ((0, 2)) {
+            Channel ch(cap);
+            list<ChannelCall> receivers = map recv(ch), xrange(0, 3);
+            # a cancelled receiver does not take a value or a signal from the others
+            cancel_thread(receivers[1].tid);
+            assertEq({"err": "THREAD-CANCELLED"}, receivers[1].get(), sprintf("capacity %d", cap));
+            ch.send(1, Limit);
+            ch.send(2, Limit);
+            list<auto> l = sort((receivers[0].get().value, receivers[2].get().value));
+            assertEq((1, 2), l, sprintf("capacity %d: each receiver got one value", cap));
+            assertEq(0, ch.size());
+        }
+    }
+
+    testBuffered() {
+        needDebug();
+        Channel ch(1);
+        ch.send(0);
+        list<ChannelCall> senders = map send(ch, $1), xrange(1, 4);
+        cancel_thread(senders[1].tid);
+        assertEq({"err": "THREAD-CANCELLED"}, senders[1].get());
+        list<int> l = map ch.recv(Limit), xrange(0, 3);
+        assertEq((0, 1, 3), sort(l), "all values but the cancelled one");
+        assertEq({"value": NOTHING}, senders[0].get());
+        assertEq({"value": NOTHING}, senders[2].get());
+        assertEq(0, ch.size());
+    }
+
+    testTrySend() {
+        needDebug();
+        Channel ch();
+        ChannelCall first = send(ch, "first");
+        ChannelCall second = send(ch, "second");
+        assertFalse(ch.trySend("third"), "the slot is taken");
+        list<auto> l = (ch.recv(Limit), ch.recv(Limit));
+        assertEq(("first", "second"), l);
+        assertEq({"value": NOTHING}, first.get());
+        assertEq({"value": NOTHING}, second.get());
+        assertFalse(ch.trySend("third"), "no receiver waits");
+        ChannelCall r = recv(ch);
+        assertTrue(ch.trySend("third"), "a receiver waits");
+        assertEq({"value": "third"}, r.get());
+    }
+
+    testSelectSend() {
+        needDebug();
+        Channel ch();
+        ChannelCall sel = select(({"channel": ch, "op": "send", "value": "v"},));
+        # the receiver starts to wait after the select does
+        assertEq("v", ch.recv(Limit), "the select is told that a receiver waits");
+        assertEq({"value": {"index": 0, "value": NOTHING}}, sel.get());
+        assertEq(0, ch.size());
+    }
+
+    testSelectRecv() {
+        needDebug();
+        Channel ch();
+        Channel other();
+        list<hash<auto>> cases = (
+            {"channel": other, "op": "recv"},
+            {"channel": ch, "op": "recv"},
+        );
+        list<ChannelCall> selects = map select(cases), xrange(0, 2);
+        list<ChannelCall> senders = map startSend(ch, $1), xrange(0, 2);
+        list<auto> l = map $1.get().value.value, selects;
+        assertEq((0, 1), sort(l), "each select got one value");
+        assertEq(({"value": NOTHING}, {"value": NOTHING}), map $1.get(), senders);
+        assertEq(0, ch.size() + other.size());
+    }
+
+    testRounds() {
+        # in addition to the cases above: any order of three senders and two receivers
+        int ok = 0;
+        for (int round = 0; round < 100; ++round) {
+            Channel ch();
+            list<ChannelCall> senders = map startSend(ch, $1, Limit), xrange(0, 3);
+            ChannelCall r(auto sub () { return ch.recv(Limit); });
+            list<auto> l = (ch.recv(Limit), ch.recv(Limit), r.get().value);
+            list<hash<auto>> ended = map $1.get(), senders;
+            if (sort(l) == (0, 1, 2) && !(map $1, ended, $1.err)) {
+                ++ok;
+            }
+        }
+        assertEq(100, ok, "each round delivered every value and ended every send");
+    }
+
+    testCancelRace() {
+        needDebug();
+        # the wake-up for the value can reach the receiver that is cancelled, which must pass it on to the other one.
+        # This depends on the order of the threads, so the case can miss the fault, but it cannot fail without one
+        date end = now_us() + 1s;
+        int rounds = 0;
+        *string lost;
+        while (!lost && rounds < 1000 && now_us() < end) {
+            int cap = rounds % 2 ? 4 : 0;
+            Channel ch(cap);
+            ChannelCall first = recv(ch);
+            ChannelCall second = recv(ch);
+            Counter go(1);
+            ChannelCall sender(sub () { go.waitForZero(); ch.send("v"); });
+            ChannelCall canceller(sub () { go.waitForZero(); cancel_thread(first.tid); });
+            go.dec();
+            hash<auto> r = first.get();
+            if (r.err == "THREAD-CANCELLED") {
+                r = second.get();
+            } else {
+                # the second receiver has nothing to take
+                ch.close();
+                second.get();
+            }
+            if (r.value != "v") {
+                lost = sprintf("round %d, capacity %d: %y", rounds, cap, r);
+                ch.close();
+            }
+            sender.get();
+            canceller.get();
+            ++rounds;
+        }
+        assertNothing(lost, "a receiver got the value in each round");
+        assertGt(0, rounds, "at least one round ran");
+    }
+}

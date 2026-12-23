@@ -299,8 +299,13 @@ Channel::copy() {
 }
 
 //! Sends a value into the channel, blocking if the channel is full
-/** @param value the value to send
-    @param timeout_ms a @ref timeout_type "timeout" value; 0 (the default) means wait indefinitely
+/** The call on an unbuffered channel returns when a receiver has taken the value; the timeout covers the wait for the
+    senders before it and for the receiver.  If the call ends with a \c CHANNEL-TIMEOUT exception or because the thread
+    is cancelled, the value was not delivered: it is taken back, and no receiver gets it.  If the channel is closed
+    while a value waits for its receiver, the value can still be received, and the call goes on waiting for that.
+
+    @param value the value to send
+    @param timeout_ms a @ref timeout_type "timeout" value for the whole call; 0 (the default) means wait indefinitely
 
     @par Example:
     @code{.py}
@@ -317,7 +322,7 @@ nothing Channel::send(T value, timeout timeout_ms = 0) [flags=NAMED_ARGS] {
 }
 
 //! Receives a value from the channel, blocking until a value is available
-/** @param timeout_ms a @ref timeout_type "timeout" value; 0 (the default) means wait indefinitely
+/** @param timeout_ms a @ref timeout_type "timeout" value for the whole call; 0 (the default) means wait indefinitely
 
     @return the received value, or @ref NOTHING if the channel is closed and drained
 

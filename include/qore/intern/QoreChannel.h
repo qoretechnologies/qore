@@ -42,6 +42,7 @@
 
 #include <atomic>
 #include <deque>
+#include <optional>
 #include <vector>
 
 //! Heap-allocated, refcounted waiter for channel_select deterministic wakeup
@@ -109,139 +110,21 @@ public:
     }
 
     //! Sends a value into the channel
-    /** @param val the value to send
-        @param timeout_ms timeout in milliseconds; 0 = infinite
+    /** An unbuffered channel hands the value over: the call returns when a receiver has taken it.  A call that ends
+        before that (a timeout or an interrupt) takes its value back, so that no receiver gets it.
+
+        @param val the value to send; the channel takes the reference in every case
+        @param timeout_ms timeout in milliseconds for the whole call; 0 = infinite
         @param xsink exception sink
         @return 0 on success, -1 on error/timeout
     */
     DLLLOCAL int send(QoreValue val, int64 timeout_ms, ExceptionSink* xsink) {
-        // Convention: timeout_ms <= 0 means infinite; waitWithInterrupt uses -1 for infinite
-        int64 cond_timeout = (timeout_ms <= 0) ? -1 : timeout_ms;
-
-        if (cap == 0) {
-            // Unbuffered: synchronous handoff — two-phase with deferred notification
-            uint64_t handoff;
-            // Phase 1: Wait for slot to be empty, place value, notify external waiters
-            {
-                WaiterNotifyHelper wnh;
-                AutoLocker al(&lck);
-
-                if (closed) {
-                    val.discard(xsink);
-                    xsink->raiseException("CHANNEL-CLOSED", "cannot send on a closed channel");
-                    return -1;
-                }
-
-                // Each handoff wakes all contenders. Keep the original timeout across those wake-ups.
-                QoreWaitDeadline deadline(timeout_ms);
-                ++send_waiting;
-                while (unbuffered_has_value && !deleted && !closed) {
-                    int64 remaining = deadline.active() ? deadline.remainingMs() : -1;
-                    int rc = remaining ? send_cond.waitWithInterrupt(&lck, remaining, xsink)
-                        : QORE_COND_RESULT_TIMEOUT;
-                    if (rc == QORE_COND_RESULT_INTERRUPTED) {
-                        --send_waiting;
-                        val.discard(xsink);
-                        return -1;
-                    }
-                    if (deleted || closed || !unbuffered_has_value) {
-                        break;
-                    }
-                    if (rc == QORE_COND_RESULT_TIMEOUT) {
-                        --send_waiting;
-                        val.discard(xsink);
-                        xsink->raiseException("CHANNEL-TIMEOUT",
-                            "timed out after " QLLD "ms waiting to send on channel", timeout_ms);
-                        return -1;
-                    }
-                }
-                --send_waiting;
-
-                if (deleted) {
-                    val.discard(xsink);
-                    xsink->raiseException("CHANNEL-ERROR", "Channel has been deleted in another thread");
-                    return -1;
-                }
-                if (closed) {
-                    val.discard(xsink);
-                    xsink->raiseException("CHANNEL-CLOSED", "cannot send on a closed channel");
-                    return -1;
-                }
-
-                handoff = handoffs_completed;
-                unbuffered_value = val;
-                unbuffered_has_value = true;
-                recv_cond.signal();
-                wnh.addAll(external_waiters);
-            }
-            // AutoLocker releases channel lock first, then WaiterNotifyHelper fires notifications
-
-            // Phase 2: Wait for receiver to take the value (infinite wait — handoff must complete)
-            {
-                AutoLocker al(&lck);
-                // Another sender can refill the slot before we reacquire the lock (qore#9769).
-                while (handoffs_completed == handoff && !deleted) {
-                    int rc = send_cond.waitWithInterrupt(&lck, -1, xsink);
-                    if (rc == QORE_COND_RESULT_INTERRUPTED) {
-                        return -1;
-                    }
-                }
-
-                if (deleted) {
-                    xsink->raiseException("CHANNEL-ERROR", "Channel has been deleted in another thread");
-                    return -1;
-                }
-            }
-
-            return 0;
-        }
-
-        // Buffered: wait for space (cap < 0 means unlimited — never wait)
-        WaiterNotifyHelper wnh;
-        AutoLocker al(&lck);
-
-        if (closed) {
+        SendResult rc = cap ? sendBuffered(val, timeout_ms, xsink) : sendUnbuffered(val, timeout_ms, xsink);
+        if (rc == SendResult::NotSent) {
+            // released here, after the lock
             val.discard(xsink);
-            xsink->raiseException("CHANNEL-CLOSED", "cannot send on a closed channel");
-            return -1;
         }
-
-        ++send_waiting;
-        while (cap > 0 && (int)buffer.size() >= cap && !deleted && !closed) {
-            int rc = send_cond.waitWithInterrupt(&lck, cond_timeout, xsink);
-            if (rc == QORE_COND_RESULT_INTERRUPTED) {
-                --send_waiting;
-                val.discard(xsink);
-                return -1;
-            }
-            if (deleted || closed || (int)buffer.size() < cap) {
-                break;
-            }
-            if (rc == QORE_COND_RESULT_TIMEOUT) {
-                --send_waiting;
-                val.discard(xsink);
-                xsink->raiseException("CHANNEL-TIMEOUT",
-                    "timed out after " QLLD "ms waiting to send on channel", timeout_ms);
-                return -1;
-            }
-        }
-        --send_waiting;
-
-        if (deleted) {
-            val.discard(xsink);
-            xsink->raiseException("CHANNEL-ERROR", "Channel has been deleted in another thread");
-            return -1;
-        }
-        if (closed) {
-            val.discard(xsink);
-            xsink->raiseException("CHANNEL-CLOSED", "cannot send on a closed channel");
-            return -1;
-        }
-
-        buffer.push_back(val);
-        recv_cond.signal();
-        wnh.addAll(external_waiters);
-        return 0;
+        return rc == SendResult::Sent ? 0 : -1;
     }
 
     //! Receives a value from the channel
@@ -252,8 +135,6 @@ public:
         @return the received value, or NOTHING if channel is closed and drained
     */
     DLLLOCAL QoreValue recv(int64 timeout_ms, ExceptionSink* xsink, bool& timed_out, bool& has_value) {
-        // Convention: timeout_ms <= 0 means infinite; waitWithInterrupt uses -1 for infinite
-        int64 cond_timeout = (timeout_ms <= 0) ? -1 : timeout_ms;
         timed_out = false;
         has_value = false;
 
@@ -262,84 +143,33 @@ public:
         WaiterNotifyHelper wnh;
         AutoLocker al(&lck);
 
-        if (cap == 0) {
-            // Unbuffered: wait for sender to provide a value
-            ++recv_waiting;
-            while (!unbuffered_has_value && !deleted && !closed) {
-                int rc = recv_cond.waitWithInterrupt(&lck, cond_timeout, xsink);
-                if (rc == QORE_COND_RESULT_INTERRUPTED) {
-                    --recv_waiting;
-                    return QoreValue();
-                }
-                if (deleted || closed || unbuffered_has_value) {
-                    break;
-                }
-                if (rc == QORE_COND_RESULT_TIMEOUT) {
-                    --recv_waiting;
-                    timed_out = true;
-                    return QoreValue();
-                }
-            }
-            --recv_waiting;
-
-            if (deleted) {
-                xsink->raiseException("CHANNEL-ERROR", "Channel has been deleted in another thread");
-                return QoreValue();
-            }
-
-            if (!unbuffered_has_value) {
-                // Channel closed with no value available
-                return QoreValue();
-            }
-
-            QoreValue rv = unbuffered_value;
-            unbuffered_value = QoreValue();
-            unbuffered_has_value = false;
-            has_value = true;
-            if (consume_hook) {
-                cn.set(consume_hook, consume_hook->measure(rv));
-            }
-            completeHandoff();
-            wnh.addAll(external_waiters);
-            return rv;
+        int rc = waitForValueLocked(timeout_ms, xsink);
+        if (rc == QORE_COND_RESULT_INTERRUPTED) {
+            passOnReadableLocked();
+            return QoreValue();
         }
-
-        // Buffered: wait for data
-        ++recv_waiting;
-        while (buffer.empty() && !deleted && !closed) {
-            int rc = recv_cond.waitWithInterrupt(&lck, cond_timeout, xsink);
-            if (rc == QORE_COND_RESULT_INTERRUPTED) {
-                --recv_waiting;
-                return QoreValue();
-            }
-            if (deleted || closed || !buffer.empty()) {
-                break;
-            }
-            if (rc == QORE_COND_RESULT_TIMEOUT) {
-                --recv_waiting;
-                timed_out = true;
-                return QoreValue();
-            }
-        }
-        --recv_waiting;
-
         if (deleted) {
             xsink->raiseException("CHANNEL-ERROR", "Channel has been deleted in another thread");
             return QoreValue();
         }
-
-        if (buffer.empty()) {
-            // Channel closed with no buffered data
+        if (!hasValueLocked()) {
+            // the timeout, or the channel is closed with no value available
+            timed_out = rc == QORE_COND_RESULT_TIMEOUT;
             return QoreValue();
         }
 
-        QoreValue rv = buffer.front();
-        buffer.pop_front();
+        QoreValue rv;
+        if (cap == 0) {
+            rv = takeUnbufferedLocked();
+        } else {
+            rv = buffer.front();
+            buffer.pop_front();
+            send_cond.signal();
+        }
         has_value = true;
         if (consume_hook) {
             cn.set(consume_hook, consume_hook->measure(rv));
         }
-        send_cond.signal();
         wnh.addAll(external_waiters);
         return rv;
     }
@@ -354,9 +184,7 @@ public:
         if (cap == 0) {
             // Unbuffered: can only send if a receiver is waiting and slot is empty
             if (!unbuffered_has_value && recv_waiting > 0) {
-                unbuffered_value = val;
-                unbuffered_has_value = true;
-                recv_cond.signal();
+                storeUnbufferedLocked(val);
                 wnh.addAll(external_waiters);
                 return true;
             }
@@ -383,13 +211,10 @@ public:
         has_value = false;
         if (cap == 0) {
             if (unbuffered_has_value) {
-                QoreValue rv = unbuffered_value;
-                unbuffered_value = QoreValue();
-                unbuffered_has_value = false;
+                QoreValue rv = takeUnbufferedLocked();
                 if (consume_hook) {
                     cn.set(consume_hook, consume_hook->measure(rv));
                 }
-                completeHandoff();
                 wnh.addAll(external_waiters);
                 has_value = true;
                 return rv;
@@ -436,8 +261,7 @@ public:
         if (!closed && !deleted) {
             if (cap == 0) {
                 if (!unbuffered_has_value && recv_waiting > 0) {
-                    unbuffered_value = val;
-                    unbuffered_has_value = true;
+                    storeUnbufferedLocked(val);
                     sent = true;
                 }
             } else if (cap < 0 || (int)buffer.size() < cap) {
@@ -537,37 +361,18 @@ public:
         // the condition variable.  This is the correct async-friendly
         // path for isDataAvailable(0) — no poll, no wait.
         if (timeout_ms == 0) {
-            if (cap == 0) {
-                return unbuffered_has_value || closed || deleted;
-            }
-            return !buffer.empty() || closed || deleted;
+            return hasValueLocked() || closed || deleted;
         }
 
         // timeout_ms < 0  → wait indefinitely
         // timeout_ms > 0  → wait up to timeout_ms milliseconds
-        int64 cond_timeout = (timeout_ms < 0) ? -1 : timeout_ms;
-        if (cap == 0) {
-            if (unbuffered_has_value || closed || deleted) {
-                return true;
-            }
-            ++recv_waiting;
-            int rc = recv_cond.waitWithInterrupt(&lck, cond_timeout, xsink);
-            --recv_waiting;
-            if (rc == QORE_COND_RESULT_INTERRUPTED) {
-                return false;
-            }
-            return unbuffered_has_value || closed || deleted;
-        }
-        if (!buffer.empty() || closed || deleted) {
+        if (hasValueLocked() || closed || deleted) {
             return true;
         }
-        ++recv_waiting;
-        int rc = recv_cond.waitWithInterrupt(&lck, cond_timeout, xsink);
-        --recv_waiting;
-        if (rc == QORE_COND_RESULT_INTERRUPTED) {
-            return false;
-        }
-        return !buffer.empty() || closed || deleted;
+        int rc = waitForValueLocked(timeout_ms, xsink);
+        // this wait takes no value
+        passOnReadableLocked();
+        return rc != QORE_COND_RESULT_INTERRUPTED && (hasValueLocked() || closed || deleted);
     }
 
     DLLLOCAL bool empty() const {
@@ -580,6 +385,9 @@ public:
 
     //! Called from destructor
     DLLLOCAL void destructor(ExceptionSink* xsink) {
+        // released last, after the lock and when every waiter is told: the destructor of a value can wait for a thread
+        // that uses the channel
+        ValueRelease values(xsink);
         // reports the values dropped with the channel to the consume hook after the lock is released
         QoreConsumeNotifier cn;
         WaiterNotifyHelper wnh;
@@ -596,24 +404,17 @@ public:
         recv_cond.broadcast();
         wnh.addAll(external_waiters);
 
-        // Clean up any buffered values; they are reported to the consume hook as consumed
-        size_t dropped = 0;
-        for (auto& v : buffer) {
-            if (consume_hook) {
-                dropped += consume_hook->measure(v);
-            }
-            v.discard(xsink);
-        }
-        buffer.clear();
+        // take the values left; they are reported to the consume hook as consumed
+        values.take(buffer);
         if (unbuffered_has_value) {
-            if (consume_hook) {
-                dropped += consume_hook->measure(unbuffered_value);
-            }
-            unbuffered_value.discard(xsink);
+            values.add(unbuffered_value);
+            unbuffered_value = QoreValue();
             unbuffered_has_value = false;
         }
-        if (dropped) {
-            cn.set(consume_hook, dropped);
+        if (consume_hook) {
+            if (size_t dropped = values.measure(*consume_hook)) {
+                cn.set(consume_hook, dropped);
+            }
         }
     }
 
@@ -689,8 +490,248 @@ protected:
     }
 
 private:
+    //! Values taken from the channel, which are released when it is destroyed; declared before the lock
+    class ValueRelease {
+    public:
+        DLLLOCAL explicit ValueRelease(ExceptionSink* xsink) : xsink(xsink) {
+        }
+
+        DLLLOCAL ValueRelease(const ValueRelease&) = delete;
+        DLLLOCAL ValueRelease& operator=(const ValueRelease&) = delete;
+
+        DLLLOCAL ~ValueRelease() {
+            for (auto& v : values) {
+                v.discard(xsink);
+            }
+        }
+
+        //! Takes all values of the buffer; does not allocate memory
+        DLLLOCAL void take(std::deque<QoreValue>& buffer) {
+            assert(values.empty());
+            values.swap(buffer);
+        }
+
+        //! Adds a value, whose reference is taken
+        DLLLOCAL void add(QoreValue v) {
+            values.push_back(v);
+        }
+
+        //! Returns the size of the values for the hook
+        DLLLOCAL size_t measure(QoreConsumeHook& hook) const {
+            size_t rv = 0;
+            for (auto& v : values) {
+                rv += hook.measure(v);
+            }
+            return rv;
+        }
+
+    private:
+        ExceptionSink* xsink;
+        std::deque<QoreValue> values;
+    };
+
+    //! What became of the value of a send
+    enum class SendResult {
+        Sent,       //!< the channel or a receiver has it
+        NotSent,    //!< an exception was raised, and the caller still has it
+        Dropped,    //!< an exception was raised, and the channel released it
+    };
+
+    //! Returns the timeout of the next wait of a call: -1 for none, 0 if its time has passed
+    /** @param deadline the deadline of the whole call, set with its first wait: a call that does not wait does not
+        read the clock
+        @param timeout_ms the timeout of the call; none if it is not positive
+    */
+    DLLLOCAL static int64 nextWaitMs(std::optional<QoreWaitDeadline>& deadline, int64 timeout_ms) {
+        if (!deadline) {
+            deadline.emplace(timeout_ms);
+        }
+        return deadline->active() ? deadline->remainingMs() : -1;
+    }
+
+    //! Returns true if a sender can store its value; called with the lock held
+    DLLLOCAL bool hasRoomLocked() const {
+        return cap ? cap < 0 || (int)buffer.size() < cap : !unbuffered_has_value;
+    }
+
+    //! Returns true if a receiver can take a value; called with the lock held
+    DLLLOCAL bool hasValueLocked() const {
+        return cap ? !buffer.empty() : unbuffered_has_value;
+    }
+
+    //! Waits until there is a value, or the channel is closed or deleted; called with the lock held
+    /** @param timeout_ms the timeout of the whole wait, however often it is woken; none if it is not positive
+        @param xsink exception sink
+
+        @return QORE_COND_RESULT_INTERRUPTED if an exception was raised, QORE_COND_RESULT_TIMEOUT if the time has passed
+        without any of these, 0 otherwise
+    */
+    DLLLOCAL int waitForValueLocked(int64 timeout_ms, ExceptionSink* xsink) {
+        std::optional<QoreWaitDeadline> deadline;
+        while (!hasValueLocked() && !deleted && !closed) {
+            int64 wait_ms = nextWaitMs(deadline, timeout_ms);
+            if (!wait_ms) {
+                return QORE_COND_RESULT_TIMEOUT;
+            }
+            ++recv_waiting;
+            if (!cap && !external_waiters.empty()) {
+                // a send case of channel_select() can only hand its value to a receiver that waits: tell it that there
+                // is one; under the channel's lock, as nothing takes that lock with a waiter's lock held
+                WaiterNotifyHelper wnh;
+                wnh.addAll(external_waiters);
+            }
+            int rc = recv_cond.waitWithInterrupt(&lck, wait_ms, xsink);
+            --recv_waiting;
+            if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                return rc;
+            }
+        }
+        return 0;
+    }
+
+    //! Wakes another receiver if a waiter that may have used up a signal leaves a value; called with the lock held
+    DLLLOCAL void passOnReadableLocked() {
+        if (recv_waiting && hasValueLocked()) {
+            recv_cond.signal();
+        }
+    }
+
+    //! Stores a value in the empty slot of an unbuffered channel, which takes the reference; called with the lock held
+    DLLLOCAL void storeUnbufferedLocked(QoreValue val) {
+        assert(!unbuffered_has_value);
+        unbuffered_value = val;
+        unbuffered_has_value = true;
+        recv_cond.signal();
+    }
+
+    //! Takes the value from the slot of an unbuffered channel; called with the lock held
+    /** The sender that waits for the handoff of its value and the senders that wait for the slot share a condition
+    */
+    DLLLOCAL QoreValue takeUnbufferedLocked() {
+        assert(unbuffered_has_value);
+        QoreValue rv = unbuffered_value;
+        unbuffered_value = QoreValue();
+        unbuffered_has_value = false;
+        ++handoffs_completed;
+        send_cond.broadcast();
+        return rv;
+    }
+
+    //! Waits until a sender can store its value; called with the lock held
+    /** @return 0 if there is room, -1 if an exception was raised
+    */
+    DLLLOCAL int waitForRoomLocked(std::optional<QoreWaitDeadline>& deadline, int64 timeout_ms,
+            ExceptionSink* xsink) {
+        if (closed) {
+            xsink->raiseException("CHANNEL-CLOSED", "cannot send on a closed channel");
+            return -1;
+        }
+        while (!hasRoomLocked()) {
+            int64 wait_ms = nextWaitMs(deadline, timeout_ms);
+            int rc = QORE_COND_RESULT_TIMEOUT;
+            if (wait_ms) {
+                ++send_waiting;
+                rc = send_cond.waitWithInterrupt(&lck, wait_ms, xsink);
+                --send_waiting;
+            }
+            if (rc == QORE_COND_RESULT_INTERRUPTED) {
+                // the signal of a slot that became free can have woken this sender: it is for the next one then
+                if (send_waiting && hasRoomLocked()) {
+                    send_cond.signal();
+                }
+                return -1;
+            }
+            if (deleted) {
+                xsink->raiseException("CHANNEL-ERROR", "Channel has been deleted in another thread");
+                return -1;
+            }
+            if (closed) {
+                xsink->raiseException("CHANNEL-CLOSED", "cannot send on a closed channel");
+                return -1;
+            }
+            if (rc == QORE_COND_RESULT_TIMEOUT && !hasRoomLocked()) {
+                raiseSendTimeout(timeout_ms, xsink);
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    DLLLOCAL static void raiseSendTimeout(int64 timeout_ms, ExceptionSink* xsink) {
+        xsink->raiseException("CHANNEL-TIMEOUT", "timed out after " QLLD "ms waiting to send on channel", timeout_ms);
+    }
+
+    //! send() for a channel with a buffer
+    DLLLOCAL SendResult sendBuffered(QoreValue val, int64 timeout_ms, ExceptionSink* xsink) {
+        std::optional<QoreWaitDeadline> deadline;
+        WaiterNotifyHelper wnh;
+        AutoLocker al(&lck);
+        if (waitForRoomLocked(deadline, timeout_ms, xsink)) {
+            return SendResult::NotSent;
+        }
+        buffer.push_back(val);
+        recv_cond.signal();
+        wnh.addAll(external_waiters);
+        return SendResult::Sent;
+    }
+
+    //! send() for a channel without a buffer: returns when a receiver has taken the value
+    DLLLOCAL SendResult sendUnbuffered(QoreValue val, int64 timeout_ms, ExceptionSink* xsink) {
+        std::optional<QoreWaitDeadline> deadline;
+        uint64_t handoff;
+        {
+            // the external waiters are told once the lock is released, before this sender waits
+            WaiterNotifyHelper wnh;
+            AutoLocker al(&lck);
+            if (waitForRoomLocked(deadline, timeout_ms, xsink)) {
+                return SendResult::NotSent;
+            }
+            handoff = handoffs_completed;
+            storeUnbufferedLocked(val);
+            wnh.addAll(external_waiters);
+        }
+
+        WaiterNotifyHelper wnh;
+        AutoLocker al(&lck);
+        // the first handoff after the value was stored is that of this value, also if another sender has filled the
+        // slot again before this one has the lock (qore#9769); a value sent before the channel was closed can still be
+        // received
+        while (handoffs_completed == handoff && !deleted) {
+            int64 wait_ms = nextWaitMs(deadline, timeout_ms);
+            // without the exception sink: whether the value was delivered is decided here, once and with the lock held,
+            // and an exception means that it was not
+            int rc = wait_ms ? send_cond.waitWithInterrupt(&lck, wait_ms) : QORE_COND_RESULT_TIMEOUT;
+            if (handoffs_completed != handoff || deleted) {
+                // a cancellation of a thread whose value was taken is raised at its next cancellation point
+                break;
+            }
+            if (rc == QORE_COND_RESULT_TIMEOUT) {
+                raiseSendTimeout(timeout_ms, xsink);
+            } else if (rc != QORE_COND_RESULT_INTERRUPTED || !qore_check_cancel(xsink, "send on a channel")) {
+                continue;
+            }
+            // take the value back: the slot is this sender's until its value is taken
+            assert(unbuffered_has_value);
+            unbuffered_value = QoreValue();
+            unbuffered_has_value = false;
+            // no other sender waits for a handoff now: all of them wait for the slot
+            send_cond.signal();
+            // nor a send case of channel_select(), which can hand its value to a receiver that waits: the wake-up of
+            // the slot's value may have gone to another receiver, whose own wait has ended meanwhile
+            wnh.addAll(external_waiters);
+            return SendResult::NotSent;
+        }
+        if (handoffs_completed == handoff) {
+            xsink->raiseException("CHANNEL-ERROR", "Channel has been deleted in another thread");
+            return SendResult::Dropped;
+        }
+        return SendResult::Sent;
+    }
+
     mutable QoreThreadLock lck;
+    //! for the senders that wait until they can store a value, and the one that waits until its value is taken
     QoreCondition send_cond;
+    //! signalled when there is a value to take
     QoreCondition recv_cond;
     std::deque<QoreValue> buffer;
     int cap;
@@ -704,13 +745,6 @@ private:
     QoreValue failure;
     int send_waiting;
     int recv_waiting;
-
-    // Called with lck held after recv() or tryRecv() empties the unbuffered slot. The sender
-    // awaiting acknowledgement and the senders waiting for space share the same condition.
-    DLLLOCAL void completeHandoff() {
-        ++handoffs_completed;
-        send_cond.broadcast();
-    }
 
     // Unbuffered mode
     uint64_t handoffs_completed = 0;
