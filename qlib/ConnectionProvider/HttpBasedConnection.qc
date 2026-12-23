@@ -718,11 +718,9 @@ public class HttpProxyPingPollOperation inherits HttpClientIoPollOperation {
         self.err_code = err_code;
     }
 
-    #! Runs the plain-HTTP proxy ping synchronously, closing its temporary connection manager on exit
-    static pingSync(string base_url, *hash<auto> http_opts, *Logger::LoggerInterface logger,
-            string err_code = "HTTP-PING-ERROR") {
-        HttpClientIo::HttpClientConnectionManager mgr = HttpConnection::getAsyncConnectionManager(http_opts, logger,
-            base_url);
+    #! Runs the plain-HTTP proxy ping synchronously using the given connection manager, closing it on exit
+    static pingSync(HttpClientIo::HttpClientConnectionManager mgr, string base_url, *hash<auto> http_opts,
+            *Logger::LoggerInterface logger, string err_code = "HTTP-PING-ERROR") {
         on_exit mgr.closeAll();
         HttpProxyPingPollOperation op(mgr, base_url, http_opts, logger, err_code);
         on_exit {
@@ -740,6 +738,13 @@ public class HttpProxyPingPollOperation inherits HttpClientIoPollOperation {
             }
             HttpClientIoPollOperation::rethrowError(ex);
         }
+    }
+
+    #! Runs the plain-HTTP proxy ping synchronously, closing its temporary connection manager on exit
+    static pingSync(string base_url, *hash<auto> http_opts, *Logger::LoggerInterface logger,
+            string err_code = "HTTP-PING-ERROR") {
+        HttpProxyPingPollOperation::pingSync(HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url),
+            base_url, http_opts, logger, err_code);
     }
 
     private static hash<HttpClientIoPollOptions> getProxyPingOptions(string base_url, *hash<auto> http_opts) {
@@ -981,7 +986,10 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
                 getPingHeaders(), getPingBody(opts.ping_method), logger);
         }
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
-            return new HttpProxyPingPollOperation(getPingBaseUrl(), getPingHttpOpts(), logger);
+            string base_url = getPingBaseUrl();
+            hash<auto> ping_opts = getPingHttpOpts();
+            return new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url, ping_opts, logger), base_url,
+                ping_opts, logger);
         }
         object client = getPollImpl();
         if (client.hasCallableMethod("startPollConnect")) {
@@ -1023,7 +1031,10 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
     private pingImpl() {
         if (usesConnectOnlyPing() && !opts.ping_method
                 && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
-            HttpProxyPingPollOperation::pingSync(getPingBaseUrl(), getPingHttpOpts(), logger);
+            string base_url = getPingBaseUrl();
+            hash<auto> ping_opts = getPingHttpOpts();
+            HttpProxyPingPollOperation::pingSync(getProxyPingConnectionManager(base_url, ping_opts, logger), base_url,
+                ping_opts, logger);
             return;
         }
         AbstractConnectionWithInfo::pingImpl();

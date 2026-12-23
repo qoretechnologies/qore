@@ -3013,6 +3013,25 @@ conn.checkSandboxAccess(True);
         }
     }
 
+    #! Creates a connection manager for a plain-HTTP proxy ping, honoring lent-connection creator proofs (qore#9757)
+    /** For a restricted borrower (see @ref isRestrictedBorrower()), checks the connection's target and proxy with
+        @ref checkLentAsyncTarget() first and grants the connection's creator proof to the new manager so the borrower
+        can ping a lent connection through its own proxy without being able to reach any other target or proxy.
+    */
+    final private HttpClientIo::HttpClientConnectionManager getProxyPingConnectionManager(string base_url,
+            *hash<auto> http_opts, *Logger::LoggerInterface logger) {
+        *HttpClientIo::HttpClientCreatorProofGrant grant;
+        if (isRestrictedBorrower()) {
+            checkLentAsyncTarget();
+            *string proxy = http_opts.proxy.val() ? getLentTargetUrl(http_opts.proxy) : NOTHING;
+            checkBorrowerTarget(getLentTargetUrl(base_url), proxy);
+            if (creator_proof) {
+                grant = creator_proof.grantNext();
+            }
+        }
+        return HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url);
+    }
+
     #! Marks the connection up when the async client that getAsync() created was first connected
     /** An async HTTP or REST client connects on demand: when its first request is submitted on a connection, which is
         possible only on a connection that was made successfully (connected, and with the TLS handshake made for

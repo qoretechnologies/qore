@@ -187,6 +187,10 @@ class PlainHttpProxyPingTest inherits QUnit::Test {
         on_exit proxy.shutdown();
 
         addTestCase("matrix: connection type x proxy answer x sync/polling", \matrixTest());
+        addTestCase("mcp, a2a, and onerecord sync ping still checks the server (B1)",
+            \activeInitSyncPingPreservedTest());
+        addTestCase("lent connection proxy ping under PO_NO_NETWORK sandbox (B2)",
+            \lentProxyPingSandboxTest());
         addTestCase("407 and 502-504 mask proxy password and leak no credentials", \credentialMaskingTest());
         addTestCase("proxy with valid Basic auth succeeds", \proxyAuthSuccessTest());
         addTestCase("ping_method set stays as it is", \pingMethodUnchangedTest());
@@ -250,36 +254,46 @@ class PlainHttpProxyPingTest inherits QUnit::Test {
             {"code": 500, "msg": "Internal Server Error", "ok": True},
         );
 
+        # schemes whose sync ping performs only a connect-only check (mcp, a2a, onerecord do real initialization on
+        # sync ping so they keep their real sync ping while their polling ping uses the HEAD probe)
+        hash<string, bool> active_sync_schemes = {
+            "a2a": True,
+            "mcp": True,
+            "onerecord": True,
+        };
+
         foreach string scheme in (schemes) {
             foreach hash<auto> ans in (answers) {
-                # --- SYNC ping ---
-                proxy.setResponse(ans.code, ans.msg, ans.hdrs);
                 AbstractConnection c = makeConn(scheme);
-                string label = sprintf("%s %d sync", scheme, ans.code);
-                if (ans.ok) {
-                    hash<PingInfo> r = c.ping(True);
-                    assertTrue(r.ok, label + ": expected ok");
-                } else {
-                    try {
-                        c.ping(True);
-                        fail(label + ": expected exception");
-                    } catch (hash<ExceptionInfo> ex) {
-                        assertEq("HTTP-PING-ERROR", ex.err, label + ": err code");
-                        assertRegex(sprintf("HTTP %d", ans.code), ex.desc, label + ": status in desc");
-                        assertRegex(sprintf("http://127\\.0\\.0\\.1:%d", proxy.getPort()), ex.desc,
-                            label + ": proxy named in desc");
-                        if (ans.code >= 502 && ans.code <= 504) {
-                            assertRegex("target server", ex.desc, label + ": mentions target server");
-                        }
-                    }
-                    # also verify ping(False) returns ok=False
+                # --- SYNC ping (for connect-only sync schemes) ---
+                if (!active_sync_schemes{scheme}) {
                     proxy.setResponse(ans.code, ans.msg, ans.hdrs);
-                    hash<PingInfo> r0 = c.ping(False);
-                    assertFalse(r0.ok, label + ": ping(False) ok=False");
+                    string label = sprintf("%s %d sync", scheme, ans.code);
+                    if (ans.ok) {
+                        hash<PingInfo> r = c.ping(True);
+                        assertTrue(r.ok, label + ": expected ok");
+                    } else {
+                        try {
+                            c.ping(True);
+                            fail(label + ": expected exception");
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertEq("HTTP-PING-ERROR", ex.err, label + ": err code");
+                            assertRegex(sprintf("HTTP %d", ans.code), ex.desc, label + ": status in desc");
+                            assertRegex(sprintf("http://127\\.0\\.0\\.1:%d", proxy.getPort()), ex.desc,
+                                label + ": proxy named in desc");
+                            if (ans.code >= 502 && ans.code <= 504) {
+                                assertRegex("target server", ex.desc, label + ": mentions target server");
+                            }
+                        }
+                        # also verify ping(False) returns ok=False
+                        proxy.setResponse(ans.code, ans.msg, ans.hdrs);
+                        hash<PingInfo> r0 = c.ping(False);
+                        assertFalse(r0.ok, label + ": ping(False) ok=False");
+                    }
+                    list<hash<auto>> seen = proxy.takeRequests();
+                    assertEq(1, seen.size(), label + ": exactly 1 request sent to proxy");
+                    assertEq("HEAD", seen[0].method, label + ": method is HEAD");
                 }
-                list<hash<auto>> seen = proxy.takeRequests();
-                assertEq(1, seen.size(), label + ": exactly 1 request sent to proxy");
-                assertEq("HEAD", seen[0].method, label + ": method is HEAD");
 
                 # --- POLLING ping ---
                 proxy.setResponse(ans.code, ans.msg, ans.hdrs);
@@ -307,6 +321,113 @@ class PlainHttpProxyPingTest inherits QUnit::Test {
                 assertEq("HEAD", pseen[0].method, plabel + ": method is HEAD");
             }
         }
+    }
+
+    #! mcp, a2a, and onerecord sync pings do real server initialization and must still fail on 404
+    activeInitSyncPingPreservedTest() {
+        hash<string, string> expected_err = {
+            "mcp": "MCP-HTTP-ERROR",
+            "a2a": "A2A-HTTP-ERROR",
+            "onerecord": "ONE-RECORD-HTTP-ERROR",
+        };
+        foreach hash<auto> kv in (expected_err.pairIterator()) {
+            string scheme = kv.key;
+            proxy.setResponse(404, "Not Found");
+            AbstractConnection c = makeConn(scheme);
+            assertThrows(kv.value, sub () {
+                c.ping(True);
+            });
+            list<hash<auto>> seen = proxy.takeRequests();
+            assertTrue(seen.size() >= 1, scheme + " sync ping sent request through proxy");
+            assertNeq("HEAD", seen[0].method, scheme + " sync ping did not use connect-only HEAD");
+        }
+    }
+
+    #! Sandboxed borrower (PO_NO_NETWORK) can ping a lent connection through its own proxy, and cannot reach another
+    #! proxy or another target (sync and polling)
+    lentProxyPingSandboxTest() {
+        Socket other_proxy();
+        other_proxy.bind("127.0.0.1:0");
+        other_proxy.listen();
+        on_exit other_proxy.close();
+        string other_proxy_url = sprintf("http://127.0.0.1:%d", other_proxy.getSocketInfo().port);
+
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.loadModule("ConnectionProvider");
+        p.parse("
+string sub do_sync(AbstractConnection c, *string new_proxy, *string new_url) {
+    if (exists new_proxy) {
+        c.opts.proxy = new_proxy;
+    }
+    if (exists new_url) {
+        c.url = new_url;
+    }
+    try {
+        c.ping(True);
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub do_poll(AbstractConnection c, code wait_fn, *string new_proxy, *string new_url) {
+    if (exists new_proxy) {
+        c.opts.proxy = new_proxy;
+    }
+    if (exists new_url) {
+        c.url = new_url;
+    }
+    try {
+        AbstractPollOperation op = c.startPollConnect();
+        on_exit {
+            if (!op.goalReached()) {
+                op.abort();
+            }
+        }
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            wait_fn(info);
+        }
+        return op.goalReached() ? 'OK' : 'INCOMPLETE';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", "sandbox-borrower");
+
+        code wait_fn = sub (hash<SocketPollInfo> info) {
+            Socket::poll((info,), 1s);
+        };
+
+        foreach string scheme in ("http", "rest", "jsonrpc") {
+            # 1. Own proxy -> OK (sync & polling)
+            proxy.setResponse(200, "OK");
+            AbstractConnection c1 = makeConn(scheme);
+            assertEq("OK", p.callFunction("do_sync", c1), scheme + ": lent own proxy sync");
+            assertEq(1, proxy.takeRequests().size(), scheme + ": lent own proxy sync sent 1 HEAD");
+
+            proxy.setResponse(200, "OK");
+            AbstractConnection c2 = makeConn(scheme);
+            assertEq("OK", p.callFunction("do_poll", c2, wait_fn), scheme + ": lent own proxy poll");
+            assertEq(1, proxy.takeRequests().size(), scheme + ": lent own proxy poll sent 1 HEAD");
+
+            # 2. Another proxy -> PERMISSION-DENIED (sync & polling), no connection to other proxy
+            AbstractConnection c3 = makeConn(scheme);
+            assertEq("PERMISSION-DENIED", p.callFunction("do_sync", c3, other_proxy_url),
+                scheme + ": lent other proxy sync refused");
+            AbstractConnection c4 = makeConn(scheme);
+            assertEq("PERMISSION-DENIED", p.callFunction("do_poll", c4, wait_fn, other_proxy_url),
+                scheme + ": lent other proxy poll refused");
+
+            # 3. Another target -> PERMISSION-DENIED (sync & polling), no request sent to own proxy
+            string other_target = scheme + "://evil.invalid/api/v1";
+            AbstractConnection c5 = makeConn(scheme);
+            assertEq("PERMISSION-DENIED", p.callFunction("do_sync", c5, NOTHING, other_target),
+                scheme + ": lent other target sync refused");
+            AbstractConnection c6 = makeConn(scheme);
+            assertEq("PERMISSION-DENIED", p.callFunction("do_poll", c6, wait_fn, NOTHING, other_target),
+                scheme + ": lent other target poll refused");
+            assertEq(0, proxy.takeRequests().size(), scheme + ": no request sent on refused target/proxy");
+        }
+        assertNothing(other_proxy.accept(0), "no connection reached the other proxy");
     }
 
     #! Credentials in proxy URL, target URL, and headers must never appear in error text or arg

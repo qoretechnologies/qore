@@ -12244,7 +12244,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         *string ping_path;
         if (!opts.ping_method || !exists (ping_path = getPingPath())) {
             if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
-                return new HttpProxyPingPollOperation(getPingBaseUrl(), getPingHttpOpts(), logger);
+                string base_url = getPingBaseUrl();
+                hash<auto> ping_opts = getPingHttpOpts();
+                return new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url, ping_opts, logger),
+                    base_url, ping_opts, logger);
             }
             # the synchronous client connects outside get() and getAsync(): code restricted from NETWORK may connect only
             # to the target of a connection that was lent to it (qore#7262), checked before connecting
@@ -13366,11 +13369,13 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         return rest;
     }
 
-    #! Checks the connection for a ping without a ping request: connects to the server and disconnects
-    /** Connects the client of @ref getPollImpl() (and makes the TLS handshake for an HTTPS URL), as the polling ping
-        does with @ref Qore::HTTPClient::startPollConnect() "HTTPClient::startPollConnect()", without logging in or
-        sending a request; the client's connect timeout applies.  Code restricted from the \c NETWORK domain may
-        connect only to the target of a connection that unrestricted code created and lent to it (see
+    #! Checks the connection for a ping without a ping request
+    /** For a plain \c http:// target through an HTTP \c proxy without \c ping_method, sends a single \c HEAD probe
+        through the proxy via @ref ConnectionProvider::HttpProxyPingPollOperation "HttpProxyPingPollOperation";
+        otherwise connects the client of @ref getPollImpl() (and makes the TLS handshake for an HTTPS URL), as the
+        polling ping does with @ref Qore::HTTPClient::startPollConnect() "HTTPClient::startPollConnect()", without
+        logging in or sending a request; the client's connect timeout applies.  Code restricted from the \c NETWORK
+        domain may connect only to the target of a connection that unrestricted code created and lent to it (see
         @ref ConnectionProvider::AbstractConnection::checkLentNetworkTarget() "checkLentNetworkTarget()")
 
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK domain, and the connection is not a
@@ -13380,8 +13385,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     */
     private pingConnect() {
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
-            checkLentNetworkTarget(getLentTargetUrl(getPingBaseUrl()), getLentTargetUrl(opts.proxy));
-            HttpProxyPingPollOperation::pingSync(getPingBaseUrl(), getPingHttpOpts(), logger);
+            string base_url = getPingBaseUrl();
+            hash<auto> ping_opts = getPingHttpOpts();
+            HttpProxyPingPollOperation::pingSync(getProxyPingConnectionManager(base_url, ping_opts, logger), base_url,
+                ping_opts, logger);
             return;
         }
         RestClient conn_client = getPingClient();

@@ -162,10 +162,6 @@ public class McpConnection inherits ConnectionProvider::HttpBasedConnection {
         return getImpl(connect, rtopts);
     }
 
-    private bool usesConnectOnlyPing() {
-        return True;
-    }
-
     #! Returns the ConnectionSchemeInfo hash for this object
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         return ConnectionScheme;

@@ -754,8 +754,9 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                 "HttpConnection");
         }
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
-            return new HttpProxyPingPollOperation(url, opts{keys ConnectionScheme.options} + {"url": url}, logger,
-                "HTTP-PING-ERROR");
+            hash<auto> ping_opts = opts{keys ConnectionScheme.options} + {"url": url};
+            return new HttpProxyPingPollOperation(getProxyPingConnectionManager(url, ping_opts, logger), url,
+                ping_opts, logger, "HTTP-PING-ERROR");
         }
         return getPollImpl().startPollConnect();
     }
@@ -767,8 +768,9 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     private pingImpl() {
         checkRawHttpNegotiateUnsupported();
         if (!opts.ping_method && HttpProxyPingPollOperation::applies(url, opts.proxy)) {
-            HttpProxyPingPollOperation::pingSync(url, opts{keys ConnectionScheme.options} + {"url": url}, logger,
-                "HTTP-PING-ERROR");
+            hash<auto> ping_opts = opts{keys ConnectionScheme.options} + {"url": url};
+            HttpProxyPingPollOperation::pingSync(getProxyPingConnectionManager(url, ping_opts, logger), url,
+                ping_opts, logger, "HTTP-PING-ERROR");
             return;
         }
         get();
