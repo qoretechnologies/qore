@@ -412,14 +412,15 @@ bool sub check(string n) { LogUrlNameChecker c(); return c.isSensitiveName(n) &&
         LogUrlNameChecker c();
         foreach string name in (("headers", "Headers", "HEADERS", "oauth2_headers", "oauth2-headers", "oauth2Headers",
                 "request_headers", "X-Request-Headers", "requestHeaders", "headers[x]", "opts[headers]", "opts.headers",
-                "a+headers")) {
+                "a+headers", "customheaders", "REQUESTHEADERS", "HttpHeaders", "httpheaders[x]", "myheaders",
+                "subheaders")) {
             assertTrue(log_is_sensitive_query_param(name), name);
             assertTrue(c.isSensitiveName(name), name + ": checker");
             assertEq("/x?" + name + "=<masked>&page=2", log_mask_url_query_values("/x?" + name + "=v1&page=2"), name);
         }
-        foreach string name in (("header", "csv_header", "headers_only", "header_names", "headersize", "myheaders",
+        foreach string name in (("header", "csv_header", "headers_only", "header_names", "headersize",
                 "signed_headers", "signed-headers", "SignedHeaders", "X-Amz-SignedHeaders", "x-amz-signedheaders",
-                "subheaders", "page")) {
+                "SIGNEDHEADERS", "page")) {
             assertFalse(log_is_sensitive_query_param(name), name);
             assertFalse(c.isSensitiveName(name), name + ": checker");
             assertEq("/x?" + name + "=v1&page=2", log_mask_url_query_values("/x?" + name + "=v1&page=2"), name);
