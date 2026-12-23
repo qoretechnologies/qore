@@ -765,8 +765,16 @@ static bool comparisonMayGiveBuffer(const QoreValue& val);
 //! that is itself such a comparison (`(b > x) == True`) is typed bool
 static bool comparisonOperandMayBeBuffer(const QoreValue& operand) {
     const QoreTypeInfo* type_info = getExprTypeInfo(operand);
-    return !type_info || QoreTypeInfo::parseReturns(type_info, NT_BUFFER) != QTI_NOT_EQUAL
-        || comparisonMayGiveBuffer(operand);
+    if (!type_info || QoreTypeInfo::parseReturns(type_info, NT_BUFFER) != QTI_NOT_EQUAL) {
+        return true;
+    }
+    // parseReturns() does not look through a type parameter that is a member of a union
+    for (const QoreReturnSpec& r : type_info->return_vec) {
+        if (r.spec.getTypeParameterTypeInfo()) {
+            return true;
+        }
+    }
+    return comparisonMayGiveBuffer(operand);
 }
 
 //! returns true for a comparison whose value can be a buffer although its parse type is bool (qore#6160)
@@ -809,14 +817,10 @@ static bool conditionValueSurvivesDiscardTemps(const QoreValue& val) {
     // Treating such a value as a survivor skips the ToBool conversion and lets
     // BrIf's slow path dereference the freed node — a use-after-free (crash or
     // wrong branch).  Converting with ToBool first reads the value while it is
-    // still live, so only the genuinely never-boxed immediate types qualify:
-    // bool, float (always a native double), char, NOTHING and NULL.
-    const QoreTypeInfo* type_info = getExprTypeInfo(val);
-    return QoreTypeInfo::isType(type_info, NT_BOOLEAN)
-        || QoreTypeInfo::isType(type_info, NT_FLOAT)
-        || QoreTypeInfo::isType(type_info, NT_CHAR)
-        || QoreTypeInfo::isType(type_info, NT_NOTHING)
-        || QoreTypeInfo::isType(type_info, NT_NULL);
+    // still live, so only a value of type bool qualifies: a condition of any
+    // other parse type is converted, which costs one instruction, and only where
+    // the condition has temporaries.
+    return QoreTypeInfo::isType(getExprTypeInfo(val), NT_BOOLEAN);
 }
 
 static QoreIRPluginOperationRef pluginOperationRefFromInfo(const QorePluginResolvedOperationInfo& info,
