@@ -163,9 +163,13 @@ class BulkModifiersTest inherits Test {
     private arrays() {
         Datasource ds = database();
         on_exit ds.rollback();
-        ds.exec("create table bulk_arrays (k char(5)[] primary key, v varchar(5)[])");
+        ds.exec("create table bulk_arrays (k char(5)[] primary key, v varchar(5)[], n integer)");
         Table t(ds, "bulk_arrays");
         t.insert({"k": (("abcde",), ("other",)), "v": (("a",), ("b",))});
+        # An array used only in the condition still needs row binding.
+        code by_array = t.getBulkUpdateClosure({"n": 0}, {"k": ("abcde",)});
+        assertEq(2, by_array({"n": (1, 2)}, {"k": (("abcde",), ("other",))}));
+        assertEq(2, t.selectRow({"where": {"k": ("other",)}}).n);
         code update = t.getBulkUpdateClosure({"v": ("a",)}, {"k": ("abcde",)});
         assertEq(1, update({"v": (("one",), ("two", "three"))}, {"k": (("abcdef",), ("other",))}));
         assertEq(("a",), t.selectRow({"where": {"k": ("abcde",)}}).v);

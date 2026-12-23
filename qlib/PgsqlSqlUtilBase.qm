@@ -8135,6 +8135,24 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             : "%v::" + getBindCastType(col.array_bind_type);
     }
 
+    private:internal {
+        #! Casts for common built-ins whose SQL type and modifiers are separate in column metadata
+        # Avoid formatting a type with its length and then parsing it back in every bulk statement.
+        # Other types, including extension types with modifiers, use getBindCastType().
+        const BulkCastTypes = {
+            "integer": "integer", "smallint": "smallint", "bigint": "bigint", "boolean": "boolean",
+            "double precision": "double precision", "real": "real", "text": "text", "bytea": "bytea",
+            "varchar": "varchar", "character varying": "character varying", "numeric": "numeric",
+            "decimal": "decimal", "char": "pg_catalog.bpchar", "character": "pg_catalog.bpchar",
+            "bpchar": "pg_catalog.bpchar", "bit": "pg_catalog.bit", "varbit": "varbit", "bit varying": "bit varying",
+            "date": "date", "timestamp": "timestamp", "timestamptz": "timestamptz", "time": "time", "timetz": "timetz",
+            "timestamp with time zone": "timestamp with time zone",
+            "timestamp without time zone": "timestamp without time zone",
+            "time with time zone": "time with time zone", "time without time zone": "time without time zone",
+            "interval": "interval", "uuid": "uuid", "json": "json", "jsonb": "jsonb",
+        };
+    }
+
     #! Casts of UNNEST elements and array values must leave length and precision checks to assignment
     private static string getBindCastType(string ntype) {
         # An explicit cast to varchar(n), char(n) or bit(n) silently truncates. Bare char and bit
@@ -8304,8 +8322,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             getColumnsUnlocked();
         }
 
-        # separate insert operator columns from regular columns
-        hash<auto> regular_cols;
+        # Collect only the operators. Regular values are read directly from the row below.
         hash<auto> iop_cols;
         *hash<auto> im;
 
@@ -8330,7 +8347,6 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                     throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                         getDesc(), DataProvider::AbstractDataProvider::getErrorName(i.key), columns.keys());
                 }
-                regular_cols{i.key} = v;
             }
         }
 
@@ -8387,7 +8403,8 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 *AbstractColumn col = columns{i.key};
                 string ntype = col ? col.getNativeTypeString() : "text";
                 # cast individual elements to the target type in SELECT
-                select_exprs += sprintf("u.c%d::%s", unnest_col_idx, getBindCastType(ntype));
+                select_exprs += sprintf("u.c%d::%s", unnest_col_idx,
+                    BulkCastTypes{col.native_type} ?? getBindCastType(ntype));
                 # use plain %v; the bind hash carries the explicit array type via ^pgtype^
                 unnest_args += "%v";
                 # create typed array bind hash so driver knows the exact PostgreSQL array type
@@ -8551,11 +8568,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
-            string ntype = col.getNativeTypeString();
+            string ntype = BulkCastTypes{col.native_type} ?? getBindCastType(col.getNativeTypeString());
             # cast individual elements to the target type in SELECT
             string alias = sprintf("c%d", unnest_idx);
             unnest_aliases += alias;
-            select_exprs += sprintf("u.%s::%s", alias, getBindCastType(ntype));
+            select_exprs += sprintf("u.%s::%s", alias, ntype);
             # use plain %v; the bind hash carries the explicit array type via ^pgtype^
             unnest_placeholders += "%v";
             ++unnest_idx;
@@ -8645,6 +8662,33 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         };
     }
 
+    #! UNNEST flattens array values, so bind each row through update() to keep its array wrappers
+    private:internal code<int(hash<auto>, hash<auto>)> getArrayColumnUpdateClosure(hash<auto> example_set,
+            hash<auto> example_cond) {
+        list<string> array_set_keys = keys example_set;
+        list<string> array_cond_keys = keys example_cond;
+        return int sub (hash<auto> set_data, hash<auto> cond_data) {
+            checkBulkUpdateKeys("set", set_data, array_set_keys);
+            checkBulkUpdateKeys("condition", cond_data, array_cond_keys);
+            if (!isBulkInsertRow(set_data) && !isBulkInsertRow(cond_data)) {
+                return self.update(set_data, cond_data);
+            }
+            int size = set_data.firstValue().size();
+            foreach auto vals in (set_data.values() + cond_data.values()) {
+                if (vals.typeCode() != NT_LIST || vals.size() != size) {
+                    throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
+                }
+            }
+            int count = 0;
+            for (int idx = 0; idx < size; ++idx) {
+                hash<auto> row = map {$1.key: $1.value[idx]}, set_data.pairIterator();
+                hash<auto> cond = map {$1.key: $1.value[idx]}, cond_data.pairIterator();
+                count += self.update(row, cond);
+            }
+            return count;
+        };
+    }
+
     #! Returns a closure for performing bulk update operations using UNNEST
     /** Generates an efficient UPDATE ... FROM (SELECT unnest(...)) WHERE ... statement that processes
         all rows in a single SQL execution. Rows with PostgreSQL array columns are updated individually
@@ -8672,33 +8716,6 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             getColumnsUnlocked();
         }
 
-        # As for inserts and upserts, UNNEST would flatten each array column into individual
-        # elements. Bind each row through update() so even the second row keeps its array wrappers.
-        if (hasArrayColumnValue(example_set) || hasArrayColumnValue(example_cond)) {
-            list<string> array_set_keys = keys example_set;
-            list<string> array_cond_keys = keys example_cond;
-            return int sub (hash<auto> set_data, hash<auto> cond_data) {
-                checkBulkUpdateKeys("set", set_data, array_set_keys);
-                checkBulkUpdateKeys("condition", cond_data, array_cond_keys);
-                if (!isBulkInsertRow(set_data) && !isBulkInsertRow(cond_data)) {
-                    return self.update(set_data, cond_data);
-                }
-                int size = set_data.firstValue().size();
-                foreach auto vals in (set_data.values() + cond_data.values()) {
-                    if (vals.typeCode() != NT_LIST || vals.size() != size) {
-                        throw "UPDATE-ERROR", "expected lists of equal length for a bulk update";
-                    }
-                }
-                int count = 0;
-                for (int idx = 0; idx < size; ++idx) {
-                    hash<auto> row = map {$1.key: $1.value[idx]}, set_data.pairIterator();
-                    hash<auto> cond = map {$1.key: $1.value[idx]}, cond_data.pairIterator();
-                    count += self.update(row, cond);
-                }
-                return count;
-            };
-        }
-
         # build the UNNEST-based UPDATE SQL:
         # UPDATE table_name AS t
         # SET col1 = dq.s0::type1, col2 = dq.s1::type2
@@ -8718,11 +8735,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
+            string ntype = col.native_type;
+            if (ntype == "ARRAY") {
+                return getArrayColumnUpdateClosure(example_set, example_cond);
+            }
             string alias = sprintf("s%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
             set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias,
-                getBindCastType(col.getNativeTypeString()));
+                BulkCastTypes{ntype} ?? getBindCastType(col.getNativeTypeString()));
             ++idx;
         }
 
@@ -8735,11 +8756,15 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
+            string ntype = col.native_type;
+            if (ntype == "ARRAY") {
+                return getArrayColumnUpdateClosure(example_set, example_cond);
+            }
             string alias = sprintf("c%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
             where_clauses += sprintf("t.%s = dq.%s::%s", getColumnSqlName(k), alias,
-                getBindCastType(col.getNativeTypeString()));
+                BulkCastTypes{ntype} ?? getBindCastType(col.getNativeTypeString()));
             ++idx;
         }
 
