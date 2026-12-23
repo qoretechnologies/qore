@@ -4422,6 +4422,9 @@
       - a schema alignment of two tables of the same name in two schemas, of which one is described without its schema,
         no longer changes that table to the description of the other one
         (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
+      - @ref SqlUtil::AbstractTable::UpsertSelectFirst now writes changes between SQL NULL and zero, false
+        or a non-NULL empty string, so update triggers can run for rows previously reported as unchanged
+        (<a href="https://github.com/qoretechnologies/qore/issues/9802">issue 9802</a>)
       - the process-wide table cache and the configuration registrations check and mark their values as registered
         (see @ref sqlutilv3_22_0; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
       - see @ref sqlutilv3_23_0, @ref sqlutilv3_22_0, @ref sqlutilv3_21_0, @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,

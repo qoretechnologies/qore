@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SQLite driver binding and reading nullable columns
+
+%modern
+%requires SqlUtil
+%requires QUnit
+%requires ./PgsqlTestIsolation.qm
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+%exec-class UpsertNullTest
+
+class UpsertNullTest inherits QUnit::Test {
+    constructor() : Test("UpsertNull", "1.0", \ARGV) {
+        addTestCase("select-first upsert of NULL", \upsertTest());
+        set_return_value(main());
+    }
+
+    upsertTest() {
+        *string pg = getenv("QORE_DB_CONNSTR_PGSQL");
+%ifdef NoSqlite3
+        if (!pg) {
+            testSkip("no sqlite3 module");
+        }
+%endif
+        if (pg) {
+            PgsqlRunSchema::setup(pg, "UpsertNull");
+        }
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(pg ?? "sqlite3:@:memory:");
+        on_exit ds.rollback();
+        ds.exec("create table payments (id integer primary key not null, amount integer, price numeric(12,2), "
+            + "rate " + (pg ? "double precision" : "real") + ", flag " + (pg ? "boolean" : "integer")
+            + ", label text, stamp timestamp, fixed char(5), payload " + (pg ? "bytea" : "blob") + ")");
+        ds.exec("insert into payments (id) values (1)");
+        ds.commit();
+        AbstractTable table = new Table(ds, "payments").getTable();
+        # Only the second non-key column changes. Keep significant spaces in a TEXT column.
+        hash<auto!> mixed = {"id": 1, "amount": NULL, "label": ""};
+        code write_row = table.getUpsertClosure(mixed, AbstractTable::UpsertSelectFirst);
+        assertEq(AbstractTable::UR_Updated, write_row(mixed));
+        assertEq(AbstractTable::UR_Unchanged, write_row(mixed));
+        mixed.label = " ";
+        assertEq(AbstractTable::UR_Updated, write_row(mixed));
+        assertEq(" ", ds.selectRow("select label from payments").label);
+        assertEq(AbstractTable::UR_Unchanged, write_row(mixed));
+
+        foreach int strategy in ((AbstractTable::UpsertSelectFirst, AbstractTable::UpsertInsertFirst,
+                AbstractTable::UpsertUpdateFirst, AbstractTable::UpsertInsertOnly, AbstractTable::UpsertUpdateOnly,
+                AbstractTable::UpsertAuto)) {
+            nullMatrix(ds, table, strategy);
+            foreach string path in (("direct", "closure", "lists", "bulk")) {
+                foreach hash<auto> pair in (({"amount": 0, "rate": 0.0, "flag": False, "label": "",
+                        "price": 1.00n, "stamp": date("2024-01-02T03:04:05"), "fixed": "x",
+                        "payload": <0041>}).pairIterator()) {
+                    exercise(ds, table, strategy, path, pair.key, pair.value);
+                }
+                exercise(ds, table, strategy, path, NOTHING, NOTHING);
+            }
+        }
+    }
+
+    # SQL has one NULL for both NOTHING and NULL. Use native columns for each type and its NULL
+    # transitions. For unlike non-null types use TEXT and observe each driver's conversion on a control write.
+    private nullMatrix(Datasource ds, AbstractTable table, int strategy) {
+        list<auto> vals = (NOTHING, NULL, 0, 0.0, False, "");
+        list<string> cols = ("label", "label", "amount", "rate", "flag", "label");
+        string counter = ds.getDriverName() == "pgsql" ? "select ctid::text as n from payments"
+            : "select total_changes() as n";
+        for (int i = 0; i < 6; ++i) {
+            for (int j = 0; j < 6; ++j) {
+                string col = i < 2 || i == j ? cols[j] : j < 2 ? cols[i] : "label";
+                string update = "update payments set " + col + " = %v";
+                string read = "select " + col + " as v from payments";
+                ds.exec(update, vals[j]);
+                auto target = ds.selectRow(read).v;
+                ds.exec(update, vals[i]);
+                auto stored = ds.selectRow(read).v;
+                string msg = sprintf("strategy %d stored %d input %d", strategy, i, j);
+                assertEq(i < 2, stored === NULL, msg);
+                assertEq(j < 2, target === NULL, msg);
+                hash<auto!> row = {"id": 1, col: vals[j]};
+                assertTrue(row.hasKey(col), msg);
+                bool different = i < 2 || j < 2 ? (i < 2) != (j < 2) : stored != vals[j];
+                bool keep = strategy == AbstractTable::UpsertInsertOnly
+                    || (strategy == AbstractTable::UpsertSelectFirst && !different);
+                int expected = keep ? AbstractTable::UR_Unchanged : strategy == AbstractTable::UpsertSelectFirst
+                    ? AbstractTable::UR_Updated : AbstractTable::UR_Verified;
+                auto before = ds.selectRow(counter).n;
+                assertEq(expected, table.upsert(row, strategy), msg);
+                assertEq(keep, before === ds.selectRow(counter).n, msg + " write count");
+                assertTrue(ds.selectRow(read).v === (keep ? stored : target), msg + " stored value");
+            }
+        }
+    }
+
+    private exercise(Datasource ds, AbstractTable table, int strategy, string path, *string col, auto value) {
+        bool lists = path == "lists" || path == "bulk";
+        bool select_first = strategy == AbstractTable::UpsertSelectFirst;
+        bool keep = !col || strategy == AbstractTable::UpsertInsertOnly;
+        string msg = sprintf("%d %s %s", strategy, path, col ?? "key");
+        hash<auto!> row = {"id": 1};
+        if (col) {
+            ds.exec("update payments set " + col + " = null");
+            row{col} = value;
+        }
+        if (lists) {
+            row = map {$1.key: ($1.value,)}, row.pairIterator();
+        }
+        code apply = path == "direct" ? int sub (hash<auto> r) { return table.upsert(r, strategy); }
+            : path == "bulk" ? table.getBulkUpsertClosure(row, strategy) : table.getUpsertClosure(row, strategy);
+        string counter = ds.getDriverName() == "pgsql" ? "select ctid::text as n from payments"
+            : "select total_changes() as n";
+        foreach int step in ((1, 2, 3, 4)) {
+            if (step == 2 && col == "price") {
+                row{col} = lists ? (1,) : 1;
+            }
+            if (step == 2 && col == "fixed" && ds.getDriverName() == "pgsql") {
+                row{col} = lists ? ("x    ",) : "x    ";
+            }
+            if (step == 3 && col) {
+                row{col} = lists ? (NULL,) : NULL;
+            }
+            bool change = !keep && (step == 1 || step == 3);
+            int expected = lists ? AbstractTable::UR_Verified : keep ? AbstractTable::UR_Unchanged
+                : !select_first ? AbstractTable::UR_Verified
+                : change ? AbstractTable::UR_Updated : AbstractTable::UR_Unchanged;
+            auto before = ds.selectRow(counter).n;
+            string desc = msg + " step " + step;
+            assertEq(expected, apply(row), desc);
+            if (keep || (select_first && !change)) {
+                assertEq(before, ds.selectRow(counter).n, desc + " no write");
+            }
+            if (col) {
+                auto stored = ds.selectRow("select " + col + " as v from payments").v;
+                if (keep || step >= 3) {
+                    assertTrue(stored === NULL, desc);
+                } else {
+                    assertTrue(stored !== NULL && exists stored, desc);
+                    if (col == "stamp" && stored.typeCode() == NT_STRING) {
+                        stored = date(stored);
+                    }
+                    if (col == "fixed" && ds.getDriverName() == "pgsql") {
+                        assertEq("x", stored, desc);
+                        assertEq(5, ds.selectRow("select octet_length(fixed) as n from payments").n);
+                    } else {
+                        assertTrue(stored == value, desc);
+                    }
+                }
+            }
+        }
+    }
+}

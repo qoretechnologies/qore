@@ -48,6 +48,7 @@ class DataSchemaVersionRecordTest inherits QUnit::Test {
             ("a version table without a primary key", \noKeyTableTest()),
             ("schemas share a version table", \sharedTableTest()),
             ("a version where clause with several columns", \compositeWhereTest()),
+            ("a NULL tenant does not supply the version row for tenant zero", \nullOwnerTest()),
             ("a version row that cannot be added", \errorTest()),
             ("missing migration baseline blocks stamping", \versionlessTest()),
             ("version records advance without replay", \replayTest()),
@@ -301,6 +302,20 @@ class DataSchemaVersionRecordTest inherits QUnit::Test {
         assertEq(("app", "tenant"), data.tables.app_versions.primary_key.columns);
         s.align(False, -1);
         assertEq(({"app": "shop", "tenant": 7, "ver": "1.0.0"},), versionRows(ds, "app_versions"));
+    }
+
+    nullOwnerTest() {
+        Datasource ds = newDatasource();
+        hash<auto> def = shop("1.0.0", {
+            "schema": {"name": "Shop", "version": "1.0.0", "version_where": {"tenant": 0}},
+            "reference_data": {"strict": {"schema_version": {
+                "columns": ("tenant", "version"),
+                "rows": ((NULL, "1.0.0"),),
+            }}},
+        });
+        assertThrows("SCHEMA-VERSION-ERROR", "does not have the version row", sub () {
+            new DataSchema(ds, def);
+        });
     }
 
     errorTest() {

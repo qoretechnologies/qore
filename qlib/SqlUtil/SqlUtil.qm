@@ -829,6 +829,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       reference a table of the same name in another schema: they are dropped before the key that they reference changes
       and added again, and the other ones are left as they are
       (<a href="https://github.com/qoretechnologies/qore/issues/9725">issue 9725</a>)
+    - @ref SqlUtil::AbstractTable::UpsertSelectFirst updates a column when the value changes between SQL NULL
+      (including NOTHING and Oracle empty text) and zero, false or a non-NULL empty string, and ignores
+      fixed-width character padding
+      (<a href="https://github.com/qoretechnologies/qore/issues/9802">issue 9802</a>)
 
     @section sqlutilv3_22_0 SqlUtil v3.22.0
     - a table that the process-wide table cache keeps, and the serializers and resolvers that the module's
