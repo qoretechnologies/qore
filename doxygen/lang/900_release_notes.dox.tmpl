@@ -136,6 +136,12 @@
     and @ref filesystem_functions "filesystem functions") now convert paths to the @ref default_encoding "default encoding"
     before sandbox checks and syscalls; callers using a non-default tag for raw bytes may open a different file (<a href="https://github.com/qoretechnologies/qore/issues/9474">issue 9474</a>).
 
+    @par Program and Time Zone APIs Convert Path Strings to the Default Encoding
+    @ref Qore::Program::setTempDir() "Program::setTempDir()",
+    @ref Qore::Program::setScriptPath() "Program::setScriptPath()" and the APIs that take a time zone region or path
+    convert it to the @ref default_encoding "default encoding" as the file APIs do
+    (<a href="https://github.com/qoretechnologies/qore/issues/9661">issue 9661</a>).
+
     @par SQLStatement Executions Start a Server Transaction
     @parblock
     An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
