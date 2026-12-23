@@ -138,6 +138,21 @@ class Renewer {
     }
 }
 
+#! saves a new object of its class in the thread-local data when it is destroyed, until the thread refuses it
+class DataRenewer {
+    destructor() {
+        if (save_refused) {
+            return;
+        }
+        DataRenewer value();
+        save_thread_data("renewed", value);
+        if (!get_thread_data("renewed")) {
+            save_refused = True;
+            stderr.printf("+refused\n");
+        }
+    }
+}
+
 #! throws an exception that holds a new Renewer when it is destroyed, so that the two follow each other for ever
 class RenewingThrower {
     destructor() {
@@ -230,6 +245,26 @@ sub renew_resource(string name) {
     set_thread_resource(\renew_resource(), name);
 }
 
+#! a thread resource handler that sets another one, which sets itself again, and runs the cleanup itself
+sub renew_and_clean(string name) {
+    set_thread_resource(\renew_resource(), name);
+    throw_thread_resource_exceptions();
+}
+
+#! a thread resource handler that sets itself again and then a mark, which leaves the innermost list empty
+sub renew_with_mark(string name) {
+    set_thread_resource(\renew_with_mark(), name);
+    mark_thread_resources();
+}
+
+#! a thread resource handler that uses the data of the thread and sets itself again until the last one
+sub chain_resource(int i) {
+    stderr.printf("+chain %d %s\n", i, get_thread_data("chain") ? "data" : "no data");
+    if (i < 19) {
+        set_thread_resource(\chain_resource(), i + 1);
+    }
+}
+
 # the code of a child Program
 const ProgramCode = "
 class Named { private { string name; } constructor(string name) { self.name = name; }
@@ -237,6 +272,7 @@ class Named { private { string name; } constructor(string name) { self.name = na
 Named sub make(string name) { return new Named(name); }
 our auto kept;
 sub keep(string name) { kept = new Named(name); }
+sub renew(string name) { set_thread_resource(\\renew(), name); }
 sub hold(auto value, Counter go) {
     background sub () {
         go.waitForZero();
@@ -335,6 +371,49 @@ const Cases = {
     },
     "resource-renews": sub () {
         background sub () { set_thread_resource(\renew_resource(), "renewed"); }();
+    },
+    "main-renews": sub () {
+        set_thread_resource(\renew_resource(), "renewed");
+    },
+    "saved-data-renews": sub () {
+        background sub () { save_thread_data("renewed", new DataRenewer()); }();
+    },
+    "marked-renews": sub () {
+        background sub () { set_thread_resource(\renew_with_mark(), "marked"); }();
+    },
+    "program-renews": sub () {
+        background sub () {
+            {
+                Program p(PO_NEW_STYLE, True);
+                p.parse(ProgramCode, "child");
+                p.callFunction("renew", "renewed");
+                try {
+                    delete p;
+                } catch (hash<ExceptionInfo> ex) {
+                    stderr.printf("%s: %s\n", ex.err, ex.desc);
+                }
+            }
+            stderr.printf("+deleted\n");
+            set_thread_resource(\free_resource(), "after");
+        }();
+    },
+    "pool-task-renews": sub () {
+        ThreadPool tp(1);
+        tp.submit(sub () { set_thread_resource(\renew_resource(), "renewed"); });
+        tp.submit(sub () {
+            stderr.printf("+second task\n");
+            set_thread_resource(\free_resource(), "second");
+        });
+        tp.stopWait();
+    },
+    "nested-renews": sub () {
+        background sub () { set_thread_resource(\renew_and_clean(), "nested"); }();
+    },
+    "resource-chain": sub () {
+        background sub () {
+            save_thread_data("chain", new Named("chain data"));
+            set_thread_resource(\chain_resource(), 0);
+        }();
     },
     "object-renews": sub () {
         background sub () { set_thread_resource(renewing); }();

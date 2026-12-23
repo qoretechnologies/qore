@@ -2535,13 +2535,15 @@ public:
             left, and refuses new data in its last pass, so that it always ends, as that of thread_local variables
             does (tlv_clearing)
 
-            Also true at the end of a thread that was given data again in each round of its release (see
-            end_thread_data())
+            Also true at the end of a thread that has reached the limit of its rounds (see count_release_round())
         */
         tld_save_refused : 1,
-        //! true at the end of a thread that set thread resources, or was given data, again in each round of their
-        //! release: no resource whose cleanup can run Qore code is taken then (see end_thread_data(), qore#9699)
+        //! true in a release of thread resources that has reached the limit of its rounds: no resource whose cleanup
+        //! can run Qore code is taken then (see count_release_round(), qore#9699)
         thread_resources_refused : 1;
+
+    //! the rounds of the release of thread resources and data that runs, or 0 (see count_release_round())
+    unsigned release_rounds = 0;
 
     //! the generation of the work that the thread runs: its own, unique in the process (unlike its TID, which is
     //! reused), or that of the work item of other code that it runs (see runtime_get_thread_generation(), qore#7010)
@@ -4473,8 +4475,11 @@ QoreHashNode* ThreadProgramData::detachThreadData(qore_program_private* root) {
     return h;
 }
 
+// see below
+static void count_release_round(ThreadData* td);
+
 void ThreadProgramData::freeAllThreadData(ExceptionSink* xsink) {
-    while (true) {
+    for (bool repeated = false; ; repeated = true) {
         tld_map_t m;
         {
             AutoLocker al(pslock);
@@ -4493,6 +4498,10 @@ void ThreadProgramData::freeAllThreadData(ExceptionSink* xsink) {
                     i.first->unregisterThreadData(this);
                 }
             }
+        }
+        // the data was saved by the destructors run in the last round
+        if (repeated) {
+            count_release_round(thread_data.get());
         }
         // no lock is held here: dereferencing a hash can run destructors, which can save thread-local data again;
         // the loop frees that too
@@ -4565,10 +4574,13 @@ void ThreadProgramData::del(ExceptionSink* xsink) {
         }
 
         // the destructors run above can have saved thread-local data or entered a Program again
-        AutoLocker al(pslock);
-        if (pgm_set.empty() && tld_map.empty()) {
-            break;
+        {
+            AutoLocker al(pslock);
+            if (pgm_set.empty() && tld_map.empty()) {
+                break;
+            }
         }
+        count_release_round(thread_data.get());
     }
 }
 
@@ -5578,8 +5590,8 @@ int qore_check_set_thread_resource(ExceptionSink* xsink) {
     if (!thread_data.get()->thread_resources_refused) {
         return 0;
     }
-    xsink->raiseException("THREAD-RESOURCE-ERROR", "cannot set a thread resource: the thread is ending, and its code "
-        "set thread resources or saved thread-local data again each time that they were released");
+    xsink->raiseException("THREAD-RESOURCE-ERROR", "cannot set a thread resource: the resources of the thread are being "
+        "released, and its code set thread resources or saved thread-local data again each time");
     return -1;
 }
 
@@ -6450,6 +6462,80 @@ void mark_thread_resources() {
 }
 
 
+//! The number of rounds of a release of thread resources and data in which their cleanup can leave new ones
+/** High enough for a chain of resources, each of which sets the next one, that ends by itself (qore#9789).
+*/
+constexpr unsigned QORE_THREAD_RELEASE_ROUNDS = 100;
+
+//! Counts a round of the release of thread resources and data after which there are new ones, wherever it is made
+/** Code that sets a resource, or saves data, again each time that they are released (ex: a thread resource handler that
+    sets itself again) would keep the release going for ever, and with it the process, which waits for its threads.
+    After QORE_THREAD_RELEASE_ROUNDS rounds, the thread therefore refuses new data, as the release of a pool worker's
+    data between two tasks does (see ThreadProgramData::clearAllProgramThreadData()), and the resources whose cleanup can
+    run Qore code: they are refused before they are taken (see qore_check_set_thread_resource()).  The others, the
+    locks, are still tracked and released: their cleanup cannot set them again.  The resources that the thread has then
+    are cleaned up as before: none is dropped.
+
+    This is the one limit of all releases that the library makes itself: at the end of a thread, where it is not
+    reset (end_thread_resources(), end_thread_data() and the loops of ThreadProgramData::del()), and in a
+    ReleaseRoundsHelper. The data of a pool worker's task has a limit of its own, as above. A cleanup function that
+    a program calls has none (ThreadData::release_rounds is 0), except when a cleanup routine of such a release
+    calls it.
+*/
+static void count_release_round(ThreadData* td) {
+    if (td->release_rounds && !td->thread_resources_refused
+            && ++td->release_rounds > QORE_THREAD_RELEASE_ROUNDS) {
+        td->tld_save_refused = true;
+        td->thread_resources_refused = true;
+    }
+}
+
+namespace {
+//! Limits the rounds of a release of thread resources in a thread that goes on after it (see count_release_round())
+/** Does nothing in the release of another one or at the end of a thread, whose count goes on.
+*/
+class ReleaseRoundsHelper {
+public:
+    DLLLOCAL ReleaseRoundsHelper(ThreadData* td) : td(td->release_rounds ? nullptr : td),
+            tld_save_refused(td->tld_save_refused) {
+        if (this->td) {
+            assert(!td->thread_resources_refused);
+            td->release_rounds = 1;
+        }
+    }
+
+    DLLLOCAL ~ReleaseRoundsHelper() {
+        if (td) {
+            td->release_rounds = 0;
+            td->thread_resources_refused = false;
+            td->tld_save_refused = tld_save_refused;
+        }
+    }
+
+    ReleaseRoundsHelper(const ReleaseRoundsHelper&) = delete;
+    ReleaseRoundsHelper& operator=(const ReleaseRoundsHelper&) = delete;
+
+private:
+    ThreadData* td;
+    bool tld_save_refused;
+};
+}
+
+//! Returns true if the cleanup of the resources of a list has set others
+/** @param td the data of the calling thread
+    @param purged the list that was purged, the top one then; the cleanup can have set marks, that is lists, above it
+*/
+static bool thread_resources_left(const ThreadData* td, const ThreadResourceList* purged) {
+    for (const ThreadResourceList* tr = td->trlist; ; tr = tr->prev) {
+        if (!tr->empty()) {
+            return true;
+        }
+        if (tr == purged) {
+            return false;
+        }
+    }
+}
+
 // purges the resources set since the last mark, and those that the cleanup sets meanwhile, then removes the mark;
 // returns 0 if the last mark has been cleared, -1 if there are more marks to check
 static int purge_thread_resources_to_mark(ThreadData* td, ExceptionSink* xsink) {
@@ -6458,6 +6544,9 @@ static int purge_thread_resources_to_mark(ThreadData* td, ExceptionSink* xsink) 
         // the list on the top is that of the mark, or that of a mark that the cleanup set above it
         ThreadResourceList* top = td->trlist;
         top->purge(xsink);
+        if (thread_resources_left(td, top)) {
+            count_release_round(td);
+        }
         if (top != td->trlist || !top->empty()) {
             // the cleanup set a mark or resources: they are purged as well
             continue;
@@ -6499,19 +6588,67 @@ void purge_thread_resources(ExceptionSink* xsink) {
     }
 }
 
+// documented in qore_thread_intern.h
+void release_thread_resources(ExceptionSink* xsink) {
+    ReleaseRoundsHelper rounds(thread_data.get());
+    purge_thread_resources(xsink);
+}
+
+// documented in qore_thread_intern.h
+void end_thread_resources(ExceptionSink* xsink) {
+    ThreadData* td = thread_data.get();
+    if (!td->release_rounds) {
+        // not reset: the thread is ending
+        td->release_rounds = 1;
+    }
+    while (true) {
+        ThreadResourceList* top = td->trlist;
+        if (top->empty()) {
+            if (!top->prev) {
+                return;
+            }
+            assert(!top->isPurging());
+            td->trlist = top->prev;
+            delete top;
+            continue;
+        }
+        const bool refused = td->thread_resources_refused;
+        top->purge(xsink);
+        if (thread_resources_left(td, top)) {
+            count_release_round(td);
+        }
+        if (td->thread_resources_refused != refused) {
+            // the limit was reached, here or in a cleanup function that a cleanup routine called: the caller releases
+            // the thread's data, which can use the resources that the thread holds, before the last resources are
+            // cleaned up (see end_thread_data())
+            return;
+        }
+    }
+}
+
 void purge_pgm_thread_resources(const QoreProgram* pgm, ExceptionSink* xsink) {
     ThreadData* td = thread_data.get();
+    ReleaseRoundsHelper rounds(td);
 
     // the cleanup of the Program's resources can set others of the Program: repeated until there is none left
-    bool purged;
-    do {
-        purged = false;
+    while (true) {
+        bool purged = false;
         for (ThreadResourceList* tr = td->trlist; tr; tr = tr->prev) {
             if (tr->purge(pgm, xsink)) {
                 purged = true;
             }
         }
-    } while (purged);
+        if (!purged) {
+            break;
+        }
+        // the cleanup can have set others; the limit is for these only
+        for (ThreadResourceList* tr = td->trlist; tr; tr = tr->prev) {
+            if (tr->hasResources(pgm)) {
+                count_release_round(td);
+                break;
+            }
+        }
+    }
 }
 
 void parse_try_module_inc() {
@@ -7774,7 +7911,9 @@ void qore_get_runtime_context(QoreRuntimeContext* rc) {
 }
 
 void end_signal_thread(ExceptionSink* xsink) {
-    ThreadProgramData* tpd = thread_data.get()->tpd;
+    ThreadData* td = thread_data.get();
+    ReleaseRoundsHelper rounds(td);
+    ThreadProgramData* tpd = td->tpd;
     tpd->del(xsink);
     // the signal thread runs the next handler with the same data (qore#7025)
     tpd->reuseAfterDel();
@@ -24964,20 +25103,11 @@ int q_register_foreign_thread() {
     return QFT_OK;
 }
 
-//! The round of end_thread_data() from which on the thread refuses data, and resources whose cleanup can run Qore code
-constexpr unsigned QORE_THREAD_END_LAST_ROUND = 16;
-
 //! Releases the data of an ending thread, and reports the exceptions that this raises
 /** The values of an exception are destroyed when it has been reported.  Their destructors, and those of the data, run
     Qore code, which needs the thread's Program data, and can leave new data there and take thread resources.  Both are
-    therefore released again until no exception was reported and no resource was left (qore#9699).
-
-    Code that leaves something new each time (ex: a thread resource handler that sets itself again) would keep these
-    rounds going for ever, and with them the process, which waits for its threads.  From the round
-    QORE_THREAD_END_LAST_ROUND on, the thread therefore refuses new data, as the release of a pool worker's data between
-    two tasks does (see ThreadProgramData::clearAllProgramThreadData()), and the resources whose cleanup can run Qore
-    code: they are refused before they are taken (see qore_check_set_thread_resource()).  The others, the locks, are
-    still tracked and released: their cleanup cannot set them again.
+    therefore released again until no exception was reported and no resource was left (qore#9699).  The number of rounds
+    in which the thread can take new ones is limited (see count_release_round()).
 
     @param td the data of the calling thread
     @param xsink the thread's exception sink; it is empty on return
@@ -24985,12 +25115,11 @@ constexpr unsigned QORE_THREAD_END_LAST_ROUND = 16;
 */
 template <typename F>
 static void end_thread_data(ThreadData* td, ExceptionSink& xsink, F&& before_report) {
-    for (unsigned round = 1; ; ++round) {
-        if (round == QORE_THREAD_END_LAST_ROUND) {
-            // not reset: the thread is ending
-            td->tld_save_refused = true;
-            td->thread_resources_refused = true;
-        }
+    if (!td->release_rounds) {
+        // not reset: the thread is ending
+        td->release_rounds = 1;
+    }
+    while (true) {
         td->releaseProgramData(&xsink);
         bool reported = xsink.isException();
         before_report();
@@ -24999,11 +25128,12 @@ static void end_thread_data(ThreadData* td, ExceptionSink& xsink, F&& before_rep
         bool resources = !td->trlist->empty() || td->trlist->prev;
         if (resources) {
             // the exceptions of the handlers are reported in the next round
-            purge_thread_resources(&xsink);
+            end_thread_resources(&xsink);
         }
         if (!reported && !resources) {
             break;
         }
+        count_release_round(td);
     }
 }
 
@@ -25040,7 +25170,7 @@ int q_deregister_foreign_thread() {
     ExceptionSink xsink;
 
     // cleanup thread resources before deleting thread data; cleanup callbacks can execute Qore code
-    purge_thread_resources(&xsink);
+    end_thread_resources(&xsink);
     xsink.handleExceptions();
 
     // delete any thread data
@@ -25104,7 +25234,7 @@ int q_deregister_reserved_foreign_thread() {
     ExceptionSink xsink;
 
     // cleanup thread resources before deleting thread data; cleanup callbacks can execute Qore code
-    purge_thread_resources(&xsink);
+    end_thread_resources(&xsink);
     xsink.handleExceptions();
 
     // delete any thread data
@@ -25801,7 +25931,7 @@ namespace {
                 xsink.handleExceptions();
 
                 // cleanup thread resources
-                purge_thread_resources(&xsink);
+                end_thread_resources(&xsink);
                 xsink.handleExceptions();
 
                 // release the Program that compiled the thread's code, if it runs in another one, before the data, as
@@ -26080,7 +26210,7 @@ namespace {
                 report_exceptions();
 
                 // cleanup thread resources
-                purge_thread_resources(&xsink);
+                end_thread_resources(&xsink);
                 report_exceptions();
 
                 // the thread has run its code in the Program: the exit handler runs while the thread still holds the
@@ -27277,7 +27407,7 @@ void clear_all_program_thread_local_data() {
     // purge thread resources
     {
         ExceptionSink xsink;
-        purge_thread_resources(&xsink);
+        release_thread_resources(&xsink);
         xsink.handleExceptions();
     }
 
@@ -27337,7 +27467,7 @@ void delete_thread_local_data() {
 
     ExceptionSink xsink;
     // cleanup thread resources first, as their handlers run Qore code, which needs the thread data (qore#9699)
-    purge_thread_resources(&xsink);
+    end_thread_resources(&xsink);
     xsink.handleExceptions();
     // delete any thread data
     end_thread_data(td, xsink);

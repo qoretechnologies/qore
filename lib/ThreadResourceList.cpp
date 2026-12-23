@@ -87,6 +87,20 @@ bool ThreadResourceList::check(const ResolvedCallReferenceNode* rcr) const {
     return crmap.find(const_cast<ResolvedCallReferenceNode*>(rcr)) != crmap.end() || findSnapshot(rcr);
 }
 
+bool ThreadResourceList::hasResources(const QoreProgram* pgm) const {
+    for (AbstractThreadResource* atr : trset) {
+        if (atr->getProgram() == pgm) {
+            return true;
+        }
+    }
+    for (auto& i : crmap) {
+        if (i.second.pgm == pgm) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool ThreadResourceList::purge(ExceptionSink* xsink) {
     return purge(nullptr, xsink);
 }

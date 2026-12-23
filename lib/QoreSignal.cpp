@@ -723,7 +723,7 @@ void QoreSignalManager::signal_handler_thread() {
                 end_signal_thread(&xsink);
 
                 // cleanup thread resources
-                purge_thread_resources(&xsink);
+                release_thread_resources(&xsink);
 
                 // released before the lock is reacquired: when the handler was replaced by one of another Program,
                 // this can be the last reference, and the Program's destruction removes its signal handlers

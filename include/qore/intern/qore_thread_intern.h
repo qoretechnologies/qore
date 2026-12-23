@@ -488,6 +488,16 @@ DLLLOCAL unsigned q_active_exception_count();
 // returns 0 if the last mark has been cleared, -1 if there are more marks to check
 DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
 DLLLOCAL void purge_thread_resources(ExceptionSink* xsink);
+//! As purge_thread_resources(), with a limit for the rounds in which a cleanup can set other resources
+/** For the releases that the library makes itself in a thread that goes on after it, such as a pool worker between two
+    tasks.  All resources have been cleaned up on return (qore#9699, qore#9789)
+*/
+DLLLOCAL void release_thread_resources(ExceptionSink* xsink);
+//! Cleans up the resources of the calling thread, which is ending, and those that their cleanup sets
+/** At the limit of the rounds, this returns with resources left, and the thread takes no new ones: the caller must
+    release the thread's data and then the rest of the resources with end_thread_data() (qore#9699, qore#9789)
+*/
+DLLLOCAL void end_thread_resources(ExceptionSink* xsink);
 DLLLOCAL void purge_pgm_thread_resources(const QoreProgram* pgm, ExceptionSink* xsink);
 DLLLOCAL void mark_thread_resources();
 DLLLOCAL void beginParsing(const char* file, void* ps = NULL, const char* src = nullptr, int offset = 0);

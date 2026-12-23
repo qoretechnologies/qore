@@ -140,12 +140,12 @@ teardown steps that append to the same `ExceptionSink`:
 | `START_FAILED` | the entry handler failed |
 
 A cancellation request does not determine the outcome; only the exception that ended the thread does. Exceptions
-raised after the snapshot (object release, `purge_thread_resources()`, the exit handler, thread-local destructors)
+raised after the snapshot (object release, `end_thread_resources()`, the exit handler, thread-local destructors)
 are reported in `cleanup_error` and do not change the outcome.
 
 ### Finish
 
-`op_background_thread()` ends with: thread resource handlers (`purge_thread_resources()`), exit handler
+`op_background_thread()` ends with: thread resource handlers (`end_thread_resources()`), exit handler
 (`entry_frame.exit()`), sandbox slot release, Program deregistration (`btp->del()`), release of the Program that
 compiled the thread's code, if it is another one (`releaseProgram()`, see below), thread-local data destruction
 (`end_thread_data()`), thread cleanup functions, and TID release (`thread_list.deleteDataRelease()`).
@@ -157,15 +157,27 @@ thread-local data. `end_thread_data()` therefore releases the thread's data, rep
 releases the thread resources, until a round finds nothing. The thread keeps its (empty) Program data until
 `ThreadData` is deleted, the main thread until its last release (`delete_thread_local_data()`) (qore#9699).
 
-The rounds are bounded, as code can leave something new in each one, such as a thread resource handler that sets itself
-again: from round `QORE_THREAD_END_LAST_ROUND` on, `save_thread_data()` saves nothing, and the resources whose cleanup
-can run Qore code are refused with an exception before they are taken (`qore_check_set_thread_resource()`): in the Qore
-function `set_thread_resource()`, in `ConnectionPool::acquire()` (`resetResource()`), and where an action that uses a
-connection takes the transaction lock of a `Datasource` or a connection of a `DatasourcePool` that the thread does not
-hold already (the rollback runs the mutation observer); an action that needs none, such as the close of a statement, is
-not refused. The C++ function `set_thread_resource()` never refuses: a lock that is taken but not tracked would stay
-held with a pointer to the deleted `ThreadData`. A class of the library whose cleanup can run Qore code must therefore
-call the check first; the check is not exported to modules.
+The rounds are bounded, as code can leave something new in each one, such as a thread resource handler that sets
+itself again. There is one count for all of them (`ThreadData::release_rounds`, `count_release_round()`): the rounds
+of `end_thread_data()`, each repetition of the release of the thread's data (`ThreadProgramData::del()`), and each
+purge of the thread's resources after which their cleanup has left new ones (qore#9789), also when a cleanup routine
+calls a cleanup function. After `QORE_THREAD_RELEASE_ROUNDS` rounds, `save_thread_data()` saves nothing, and the
+resources whose cleanup can run Qore code are refused with an exception before they are taken
+(`qore_check_set_thread_resource()`): in the Qore function `set_thread_resource()`, in `ConnectionPool::acquire()`
+(`resetResource()`), and where an action that uses a connection takes the transaction lock of a `Datasource` or a
+connection of a `DatasourcePool` that the thread does not hold already (the rollback runs the mutation observer); an
+action that needs none, such as the close of a statement, is not refused. The C++ function `set_thread_resource()`
+never refuses: a lock that is taken but not tracked would stay held with a pointer to the deleted `ThreadData`. A
+class of the library whose cleanup can run Qore code must therefore call the check first; the check is not exported
+to modules. The resources that the thread has at the limit are all cleaned up, after a last release of the thread's
+data, which can use a connection that the thread still holds (`end_thread_resources()` returns at the limit for
+that).
+
+The releases of resources in a thread that goes on have the same limit, and the count and the refusal are reset after
+them (`ReleaseRoundsHelper`): `release_thread_resources()` (a pool worker between two tasks, the signal thread after a
+handler, the main thread before the modules are deleted) and the deletion of a Program
+(`purge_pgm_thread_resources()`). Only a cleanup function that a program calls itself, `purge_thread_resources()`, has
+no limit.
 
 The data is released after `btp->del()`, so the thread does not count in its Program any more when the destructors of
 the data run. The values of the exceptions of the thread's code, its resource handlers and the exit handler are

@@ -30,13 +30,19 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
         const DeletedProgram = "PROGRAM-ERROR: the Program accessed has already been deleted and therefore cannot be "
             "accessed at runtime";
 
-        #! the exception for a thread resource that an ending thread refuses
-        const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource: the thread is ending, and its "
-            "code set thread resources or saved thread-local data again each time that they were released";
+        #! the exception for a thread resource that is refused after a number of rounds of the release of resources
+        const ResourceRefused = "THREAD-RESOURCE-ERROR: cannot set a thread resource: the resources of the thread "
+            "are being released, and its code set thread resources or saved thread-local data again each time";
 
         #! the exception for a lock that the thread held at its end
         const LockReleased = "LOCK-ERROR: TID <n> terminated while holding a Mutex lock; the lock will be "
             "automatically released";
+
+        #! the number of times that a cleanup can set a resource at the end of a thread
+        const Rounds = 100;
+
+        #! the environment of the cases: a report has all exceptions of the cleanups, not only the first ones
+        const Env = ExecModeHarness::TraceEnv + " QORE_EXCEPTION_REPORT_LIMIT=1000";
 
         #! the cases that start their threads with builtin functions that only a debug build has
         const DebugCases = ("foreign-thread", "deleted-code-program");
@@ -117,11 +123,44 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
             "pool-renews": (
                 "+refused THREAD-RESOURCE-ERROR",
             ),
+            # the main thread at the end of the process: its Program is deleted
+            "main-renews": (
+                ResourceRefused,
+            ),
+            # each cleanup sets a mark too
+            "marked-renews": (
+                ResourceRefused,
+            ),
+            # the thread can set resources again after the deletion of a Program and in the next task of a thread pool
+            "program-renews": (
+                ResourceRefused,
+                "+deleted",
+                "RESOURCE: after",
+                "~after",
+            ),
+            "pool-task-renews": (
+                ResourceRefused,
+                "+second task",
+                "RESOURCE: second",
+                "~second",
+            ),
+            # a cleanup routine that calls the cleanup function, which cleans up the resource that sets itself again
+            # data that saves itself again when it is released
+            "saved-data-renews": (
+                "+refused",
+            ),
+            "nested-renews": (
+                ResourceRefused,
+            ),
+            # resources that are set in turn: the thread's data is there until the last one has been cleaned up
+            "resource-chain": (map "+chain " + $1 + " data", xrange(20)) + (
+                "~chain data",
+            ),
             "lock-taken": (
                 LockReleased,
             ),
             # the handler takes the lock, which is released, until it is refused; the last lock is released too
-            "lock-renews": (map LockReleased, xrange(16)) + (ResourceRefused, LockReleased),
+            "lock-renews": (map LockReleased, xrange(Rounds)) + (ResourceRefused, LockReleased),
             "data-renews": (
                 "CODE: data-renews",
                 "+refused",
@@ -234,10 +273,10 @@ class ExceptionValueDestructionTest inherits QUnit::Test {
             if (inlist(i.key, DebugCases) && !Option::HAVE_LIBRARY_DEBUGGING) {
                 continue;
             }
-            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command + " " + i.key);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command + " " + i.key, NOTHING, Env);
             string name = sprintf("%s: %s", label, i.key);
             # the exceptions of the main thread at its end give the exit status 3
-            assertEq(i.key == "main-thread" ? 3 : 0, r.rc, name + ": exit status: " + r.stderr);
+            assertEq(i.key =~ /^main-/ ? 3 : 0, r.rc, name + ": exit status: " + r.stderr);
             assertEq("end\n", r.stdout, name + ": the main thread ended");
             # the report of a thread that a debug builtin started names its caller Program
             string output = regex_subst(r.stderr, "^\\[caller Program [0-9]+\\] ", "", RE_Global | RE_MultiLine);

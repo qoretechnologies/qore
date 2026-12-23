@@ -40,7 +40,9 @@ sub renew(SQLStatement stmt) {
         stderr.printf("+closed\n");
         return;
     }
-    save_thread_data("k", new HeldUser());
+    if (!get_thread_data("k")) {
+        save_thread_data("k", new HeldUser());
+    }
     set_thread_resource(\renew(), stmt);
 }
 
