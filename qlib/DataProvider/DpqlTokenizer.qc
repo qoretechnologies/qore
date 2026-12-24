@@ -138,6 +138,26 @@ const DpqlKeywordIdentifiers = {
     "null": True,
 };
 
+#! The tokens that end a value, after which an operator can come
+/** @since %DataProvider 3.37
+*/
+const DpqlValueEndTokens = {
+    DPQL_TOK_FIELD: True,
+    DPQL_TOK_STRING: True,
+    DPQL_TOK_NUMBER: True,
+    DPQL_TOK_BOOLEAN: True,
+    DPQL_TOK_NULL: True,
+    DPQL_TOK_DATE: True,
+    DPQL_TOK_BINARY: True,
+    DPQL_TOK_LIST: True,
+    DPQL_TOK_HASH: True,
+    DPQL_TOK_REGEX: True,
+    DPQL_TOK_TEMPLATE: True,
+    DPQL_TOK_RPAREN: True,
+    DPQL_TOK_RBRACKET: True,
+    DPQL_TOK_RBRACE: True,
+};
+
 #! Maps token type codes to human-readable names
 public const hash<string, string> DpqlTokenTypeNames = {
     DPQL_TOK_FIELD: "field",
@@ -295,6 +315,15 @@ public class DpqlTokenizer {
             missing \c ':' covers
         */
         int named_char_pos = -1;
+
+        #! The operators that are words, in lower case, as keys, with \c True for an infix and \c False for a prefix one
+        *hash<string, bool> operator_words;
+        #! True if the last token that is not whitespace ends a value, so that an operator can come next
+        bool after_value = False;
+        #! True if the last token that is not whitespace is the \c '.' before the name of a member
+        bool after_dot = False;
+        #! True if the last token that is not whitespace is an infix operator word, so that its operand comes next
+        bool after_infix_word = False;
         #! True after a quoted field name that was not closed before the end of its line
         /** The field name's closing quote, written on a later line, pairs the quotes that follow it differently, so
             text in double quotes that is not closed at the end of the input is not reported again
@@ -309,8 +338,17 @@ public class DpqlTokenizer {
         themselves and never as part of a multi-byte sequence.  Source in
         UTF-16 / UTF-32 / other non-ASCII-compatible encodings would produce
         garbage tokens under byte-wise scanning, so we convert once up front.
+        @param operator_words the operators that are words, in lower case, as keys, with \c True for an infix and
+        \c False for a prefix operator (@ref DpqlParser::getOperatorWords()).  A \c '(' after a word is read as that of
+        a function call or a group; after the word of an infix operator that follows a value, it starts a list literal
+        if it would after an operator symbol:
+        <tt>\@name containsAny ("a", "b")</tt> has a list as <tt>\@tags == ("a", "b")</tt> has, and
+        <tt>\@name contains ("a")</tt> a group
+
+        @since %DataProvider 3.37 added the \a operator_words parameter
     */
-    constructor(string text) {
+    constructor(string text, *hash<string, bool> operator_words) {
+        self.operator_words = operator_words;
         input = text.encoding() == "UTF-8" ? text : convert_encoding(text, "UTF-8");
         input_bytes = binary(input);
         len = input.size();
@@ -624,8 +662,35 @@ public class DpqlTokenizer {
         };
     }
 
-    #! Scans and returns the next token
+    #! Scans the next token and records what it is for the tokens after it
     private:internal hash<DpqlTokenInfo> scanToken() {
+        hash<DpqlTokenInfo> tok = readToken();
+        if (tok.type == DPQL_TOK_WHITESPACE || tok.type == DPQL_TOK_NEWLINE) {
+            return tok;
+        }
+        if (tok.type == DPQL_TOK_IDENTIFIER && !after_dot) {
+            string word = tok.value.lwr();
+            if (after_value) {
+                after_infix_word = operator_words{word} ?? False;
+                # the value before "not between" is the first argument of the operator
+                after_value = word == "not";
+            } else {
+                # any other word in the place of a value is one, or the name of a function
+                after_infix_word = False;
+                after_value = operator_words{word} ?? True;
+            }
+        } else {
+            after_infix_word = False;
+            # an error is in the place of a value unless it is an operator that is not complete
+            after_value = after_dot || DpqlValueEndTokens{tok.type}
+                || (tok.type == DPQL_TOK_ERROR && tok.value !~ /^[=&|]$/);
+        }
+        after_dot = tok.type == DPQL_TOK_DOT;
+        return tok;
+    }
+
+    #! Reads the next token of the text
+    private:internal hash<DpqlTokenInfo> readToken() {
         if (pos >= len) {
             return makeToken(DPQL_TOK_EOF, "", line, column);
         }
@@ -868,9 +933,10 @@ public class DpqlTokenizer {
             in_field_ref_context = False;
             string prev = prevNonWhitespaceChar();
             # a byte of a multi-byte character can only end a name (an identifier may hold any letter), so a group after
-            # one is a call's, as after an ASCII letter
+            # one is a call's, as after an ASCII letter; the word before the operand of an infix operator is the
+            # operator, not the name of a function
             if (looksLikeListLiteral()
-                && (!prev || !(asc(prev) =~ /[a-zA-Z0-9_]/ || prev == "@" || prev == "."
+                && (after_infix_word || prev == "" || !(asc(prev) =~ /[a-zA-Z0-9_]/ || prev == "@" || prev == "."
                     || prev == "'" || prev == '"' || prev == ")" || !prev.isDataAscii()))) {
                 return scanListLiteral();
             }

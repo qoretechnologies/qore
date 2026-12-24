@@ -2336,6 +2336,8 @@ hash<auto> json = DataProvider::serializeExpressionToJson(exp);
 
     #! Gets all tokens from a DPQL expression for syntax highlighting
     /** @param text the DPQL expression to tokenize
+        @param expressions optional map of expression names to their info, which gives the operators that are words:
+        a list can follow one (@ref dpql_word_operators); the generic expressions are used if it is not given
 
         @return a list of tokens with type and position information
 
@@ -2348,9 +2350,11 @@ foreach hash<DpqlTokenInfo> tok in (tokens) {
         @endcode
 
         @since DataProvider 3.3
+        @since DataProvider 3.37 added the \a expressions parameter
     */
-    static list<hash<DpqlTokenInfo>> getDpqlTokens(string text) {
-        DpqlTokenizer tokenizer(text);
+    static list<hash<DpqlTokenInfo>> getDpqlTokens(string text,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        DpqlTokenizer tokenizer(text, DpqlParser::getOperatorWords(expressions ?? DataProviderGenericExpressions));
         return tokenizer.getAllTokens();
     }
 
