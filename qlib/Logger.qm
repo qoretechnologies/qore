@@ -349,6 +349,9 @@ if (laq.isFull()) {
       code that masks an exception or a value that it handles fails closed when the masking fails, and the constants
       @ref Logger::MaskFailedDesc "MaskFailedDesc" and @ref Logger::MaskFailedErr "MaskFailedErr"
       (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
+    - @ref Logger::MaskingLoggerWrapper::maskException() "MaskingLoggerWrapper::maskException()" also applies the masks
+      to an error code that is not a string
+      (<a href="https://github.com/qoretechnologies/qore/issues/9668">issue 9668</a>)
     - added @ref Logger::LoggerWrapper::shareLoggerGraph() "LoggerWrapper::shareLoggerGraph()" to share a logger and
       its reachable parent loggers, appenders, layouts, filters, queues and thread pools (also behind one or more
       @ref Logger::LoggerWrapper "LoggerWrapper" instances) when published as a process-wide logger
@@ -5429,8 +5432,9 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
 
         An error code can be a value of any type, such as a hash or a list that a server returned as the error code: the
         result then has the code that \a masker returned, and @ref MaskFailedErr if the masking failed, as the code can
-        hold text that must be masked.  \a masker masks such a code itself where it is needed.  An exception without an
-        error code gives @ref MaskFailedErr and @ref MaskFailedDesc.
+        hold text that must be masked.  \a masker masks such a code itself, as @ref maskException() does; a string code
+        is not masked by either method.  An exception without an error code gives @ref MaskFailedErr and
+        @ref MaskFailedDesc.
 
         If the argument of the result is equal to that of \a ex (nothing was masked in it), the result has the
         argument of \a ex itself, so that code that recognizes an exception by its argument, such as
@@ -5535,17 +5539,23 @@ on_error {
     }
 
     #! Applies masks to the description and argument of an exception and of the exceptions chained to it
-    /** @param ex the exception
+    /** An error code that is not a string, such as a hash that a server returned as the error code, is masked too; a
+        string is given as it is, as code compares it.
+
+        @param ex the exception
         @param masks the masks to apply, in order
 
-        @return the exception with the strings in its description, argument and chained exceptions masked; the call
-        stack is unchanged
+        @return the exception with the strings in its description, argument and chained exceptions masked, and those in
+        an error code that is not a string; the call stack is unchanged
     */
     static hash<ExceptionInfo> maskException(hash<ExceptionInfo> ex, *list<code<string(string)>> masks) {
         if (!masks) {
             return ex;
         }
-        # the description can be any value
+        # the error code and the description can be any value; a string code is compared by code, and is no text
+        if (log_type_code(ex.err) != NT_STRING) {
+            ex.err = MaskingLoggerWrapper::maskValue(ex.err, masks);
+        }
         ex.desc = MaskingLoggerWrapper::maskValue(ex.desc, masks);
         ex.arg = MaskingLoggerWrapper::maskValue(ex.arg, masks);
         if (ex.next) {

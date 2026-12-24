@@ -34,6 +34,7 @@ class LoggerMaskHandledExceptionTest inherits QUnit::Test {
         addTestCase("a hash without an error code gives the error code with a fixed description", \noErrTest());
         addTestCase("an error code that is not a string is given as the masking returned it", \errTypeTest());
         addTestCase("an error code that is not a string is not given when the masking fails", \errTypeFailedTest());
+        addTestCase("maskException() masks an error code that is not a string", \maskExceptionErrTest());
         addTestCase("an exception without an error code gives the fixed error code", \noCodeTest());
         addTestCase("an on_error block raises an error code that is not a string as the masking returned it",
             \onErrorErrTypeTest());
@@ -201,6 +202,30 @@ class LoggerMaskHandledExceptionTest inherits QUnit::Test {
         });
         assertEq("TEST-ERR", rv.err);
         assertEq(MaskFailedDesc, rv.desc);
+    }
+
+    maskExceptionErrTest() {
+        list<code<string(string)>> masks = (string sub (string text) { return replace(text, "SECRET", "<m>"); },);
+        list<hash<auto>> codes = getErrCodes() + (
+            {"err": {"a": ({"b": "SECRET"},)}, "masked": {"a": ({"b": "<m>"},)}},
+            # code compares a string code, which is given as it is
+            {"err": "SECRET-ERR", "masked": "SECRET-ERR"},
+        );
+        foreach hash<auto> h in (codes) {
+            string label = sprintf("%y", h.err);
+            hash<ExceptionInfo> ex = makeCodeException("OUTER-ERR");
+            ex.next = makeCodeException(h.err);
+            # directly, in the chain, and as the masking of an exception that a block handles
+            assertEq(h.masked, MaskingLoggerWrapper::maskException(ex.next, masks).err, label);
+            hash<ExceptionInfo> rv = MaskingLoggerWrapper::maskException(ex, masks);
+            assertEq(("OUTER-ERR", h.masked), (rv.err, rv.next.err), label + ": chained");
+            *hash<auto> mex = MaskingLoggerWrapper::maskHandledException(ex.next, auto sub (hash<ExceptionInfo> e) {
+                return MaskingLoggerWrapper::maskException(e, masks);
+            });
+            assertEq((h.masked, "desc <m>", "arg <m>"), (mex.err, mex.desc, mex.arg), label + ": handled");
+        }
+        # no code
+        assertNothing(MaskingLoggerWrapper::maskException(makeCodeException(NOTHING), masks).err);
     }
 
     noCodeTest() {
