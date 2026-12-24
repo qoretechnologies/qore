@@ -634,9 +634,10 @@ public class ConnectHelper {
         if (obj.metadata) {
             result.metadata = obj.metadata;
         }
-        if (obj.error) {
+        # an error without a code is still an error (qore#10016)
+        if (exists obj.error) {
             result.error = <ConnectErrorInfo>{
-                "code": obj.error.code,
+                "code": obj.error.code ?? CONNECT_ERROR_UNKNOWN,
                 "message": obj.error.message,
             };
         }

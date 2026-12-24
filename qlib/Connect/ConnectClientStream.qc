@@ -183,6 +183,16 @@ public class ConnectClientStream {
                     if (exists remaining) {
                         m_last_body = remaining;
                     }
+                    # only an end record tells that the server sent all messages: without one, the stream broke off
+                    # (qore#10016)
+                    if (!m_error && !m_cancelled) {
+                        m_error = <ConnectErrorInfo>{
+                            "code": CONNECT_ERROR_INTERNAL,
+                            "message": m_read_buf
+                                ? "the stream ended within a message"
+                                : "the stream ended without an end-of-stream record",
+                        };
+                    }
                     return remaining;
                 }
                 if (data.error) {

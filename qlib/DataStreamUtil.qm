@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.5";
+    version = "1.6";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -329,6 +329,15 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+
+    @section datastreamutil_v1_6 DataStreamUtil v1.6
+    - @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" reports the error
+      @ref DataStreamUtil::ConnectTruncatedError "ConnectTruncatedError" for a Connect stream that ends within a
+      message, and an error for an end-of-stream record that cannot be read
+      (@ref DataStreamUtil::ConnectEndRecordError "ConnectEndRecordError") or whose error has no code and no message;
+      they no longer look like an end without an error; added
+      @ref DataStreamUtil::connect_get_end_error() "connect_get_end_error()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
 
     @section datastreamutil_v1_5 DataStreamUtil v1.5
     - @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" reports the end of a Connect stream once: an error in
@@ -1485,6 +1494,46 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         };
     }
 
+    #! The error of a Connect stream that ends within a message
+    /** @since DataStreamUtil 1.6
+    */
+    public const ConnectTruncatedError = "the stream ended within a message";
+
+    #! The start of the error of a Connect stream whose end-of-stream record cannot be read
+    /** @since DataStreamUtil 1.6
+    */
+    public const ConnectEndRecordError = "the end-of-stream record cannot be read";
+
+    #! Returns the error in the end-of-stream record of a Connect stream, or @ref nothing if it has none
+    /** @param record the data of the record: a JSON object, or nothing at all
+
+        @return the code and the message of the error; \c "unknown" is given for a missing code.  A record that cannot be
+        read can have an error, so it gives one as well, which starts with @ref ConnectEndRecordError
+
+        @since DataStreamUtil 1.6
+    */
+    public *string sub connect_get_end_error(binary record) {
+        try {
+            string json_str = record.toString("utf-8");
+            if (!json_str.val()) {
+                return;
+            }
+%ifdef NoJson
+            hash<auto> obj = connect_simple_json_decode(json_str);
+%else
+            hash<auto> obj = parse_json(json_str);
+%endif
+            # an error without a code or a message is still an error (qore#10016)
+            if (!exists obj.error) {
+                return;
+            }
+            string code = obj.error.code ?* "unknown";
+            return obj.error.message.val() ? sprintf("%s: %s", code, obj.error.message) : code;
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s: %s", ConnectEndRecordError, ex.err, ex.desc);
+        }
+    }
+
     #! Returns a receive callback for Connect-framed chunked data
     /** @param recv_cb the data callback; called once for each deserialized message
         @param eod_cb the "end of data" callback; called with an optional string error argument
@@ -1495,7 +1544,8 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         defaults to @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE
 
         The end of the data is reported once: at the last record of the stream (flag \c CONNECT_FLAG_END_STREAM) with any
-        error that it gives, or, without such a record, at the end of the body
+        error that it gives, or, without such a record, at the end of the body, with the error
+        @ref ConnectTruncatedError if the body ends within a message
 
         @return a closure suitable for use with HTTP receive callback methods; accumulates binary
         data, parses 5-byte Connect frames, deserializes YAML payloads, and dispatches to the
@@ -1524,8 +1574,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             # Header delivery
             if (h.hasKey("hdr")) {
                 if (hp) {
-                    # Second header delivery = trailer (end of data)
-                    eod_cb();
+                    # Second header delivery = trailer (end of data); a stream that ends within a message is not
+                    # complete (qore#10016)
+                    eod_cb(buf ? ConnectTruncatedError : NOTHING);
                     done = True;
                     return;
                 }
@@ -1596,27 +1647,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
                     # Check for EndStreamResponse
                     if (frame.flags & CONNECT_FLAG_END_STREAM) {
-                        # Parse JSON EndStreamResponse for error
-                        *string err_msg;
-                        try {
-                            string json_str = frame.data.toString("utf-8");
-                            if (json_str.val()) {
-%ifdef NoJson
-                                hash<auto> obj = connect_simple_json_decode(json_str);
-%else
-                                hash<auto> obj = parse_json(json_str);
-%endif
-                                if (obj.error.message.val()) {
-                                    err_msg = sprintf("%s: %s", obj.error.code ?? "unknown",
-                                        obj.error.message);
-                                } else if (obj.error.code.val()) {
-                                    err_msg = obj.error.code;
-                                }
-                            }
-                        } catch () {
-                            # Ignore JSON parse errors
-                        }
-                        eod_cb(err_msg);
+                        eod_cb(connect_get_end_error(frame.data));
                         # not after an exception: the end of the body then lets the callback finalize its work
                         done = True;
                         return;

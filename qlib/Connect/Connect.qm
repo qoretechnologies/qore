@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -472,6 +472,11 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_10 Connect Module Version 1.10
+    - @ref Connect::ConnectClientStream::finish() "ConnectClientStream::finish()" returns an error when the response ends
+      within a message or without an end-of-stream record, or when the error of that record has no code; before, such a
+      response looked complete (<a href="https://github.com/qoretechnologies/qore/issues/10016">issue 10016</a>)
 
     @section connect_v1_9 Connect Module Version 1.9
     - a response whose HTTP/2 stream or connection has been closed ends like one whose stream the client reset, as on
