@@ -437,11 +437,10 @@ public:
         Failures are ignored on purpose: PCRE2 falls back to the interpreter when a pattern has no
         JIT code attached, so an unsupported platform or pattern construct only costs performance.
 
-        For explicitly anchored patterns (@ref PCRE2_ANCHORED), PCRE2 JIT can retry past the required
-        start offset after \c (*SKIP) or \c (*SKIP:NAME) (qore#9259, qore#9534).  When @a pattern is
-        unavailable (\c nullptr) or contains the literal prefix \c (*SKIP within its @a len compiled
-        bytes (length-aware to cover embedded NULs), JIT compilation is skipped so the interpreter runs
-        the pattern; ordinary anchored patterns keep using PCRE2 JIT.
+        PCRE2's JIT is wrong or slow with backtracking control verbs such as \c (*SKIP) or \c (*PRUNE)
+        (qore#9259, qore#9534, qore#9660).  When @a pattern is unavailable (\c nullptr) or contains such
+        a verb within its @a len compiled bytes (length-aware to cover embedded NULs), JIT compilation
+        is skipped so the interpreter runs the pattern (see canJitCompile()).
 
         PCRE2's interpreter switches off its required-code-unit start-of-match optimization once the
         remaining subject reaches REQ_CU_MAX * 1000 (5,000,000) code units for unanchored patterns
@@ -460,7 +459,7 @@ public:
     DLLLOCAL bool canJitCompile(const char* pattern, size_t len) const;
 
     //! Returns true if a short one-shot splitRegex() pattern must compile JIT upfront rather than deferring to the
-    //! interpreter (e.g. patterns containing PCRE2 (*...) backtracking control or limit verbs, qore#9534)
+    //! interpreter (e.g. patterns containing PCRE2 (*...) limit verbs, qore#9534)
     DLLLOCAL static bool patternRequiresUpfrontJit(const char* pattern, size_t len);
 
     //! Compiles deferred PCRE2 JIT code on demand for a single-threaded one-shot regex (qore#9534)

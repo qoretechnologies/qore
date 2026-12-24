@@ -136,40 +136,13 @@ pcre2_match_context* qore_pcre2_thread_match_context() {
 }
 }
 
-//! Returns true if the runtime PCRE2 library is older than 10.50 (affected by PCRE2 #1039/#1050 JIT
-//! single-character optimization bug with backtracking control verbs; qore#9660)
-//! Keep in sync with modules/tokenizer/src/pretokenizers/SplitPreTokenizer.cpp.
-static bool pcre2_version_before_10_50() {
-    static constinit QoreLazyValue<bool> before_10_50([]() -> bool {
-        char buf[64] = {};
-        if (pcre2_config(PCRE2_CONFIG_VERSION, buf) < 0) {
-            return true;
-        }
-        const char* p = buf;
-        unsigned major = 0;
-        if (*p < '0' || *p > '9') {
-            return true;
-        }
-        while (*p >= '0' && *p <= '9') {
-            major = major * 10 + static_cast<unsigned>(*p++ - '0');
-        }
-        if (*p++ != '.' || *p < '0' || *p > '9') {
-            return true;
-        }
-        unsigned minor = 0;
-        while (*p >= '0' && *p <= '9') {
-            minor = minor * 10 + static_cast<unsigned>(*p++ - '0');
-        }
-        return major < 10 || (major == 10 && minor < 50);
-    });
-    return before_10_50.get();
-}
-
 //! Returns true if \a pattern contains any PCRE2 backtracking control verb
 /** Covers (*SKIP), (*PRUNE), (*COMMIT), (*THEN), (*ACCEPT), (*FAIL), (*F), (*MARK), and (*:NAME)
     (including named (*VERB:NAME) forms).  Patterns without "(*" return false in a single scan; non-backtracking
     (*...) options/assertions such as (*UTF), (*CRLF), (*LIMIT_DEPTH=...), and (*atomic:...) return false and keep
     JIT (qore#9660).
+
+    Keep in sync with modules/tokenizer/src/pretokenizers/SplitPreTokenizer.cpp.
 */
 static bool pattern_has_backtracking_control_verb(const char* pattern, size_t len) {
     if (!pattern) {
@@ -196,19 +169,6 @@ static bool pattern_has_backtracking_control_verb(const char* pattern, size_t le
     return false;
 }
 
-static bool anchored_pattern_needs_interpreter(const char* pattern, size_t len) {
-    // Fall back conservatively to the interpreter when the compiled source is unavailable.
-    if (!pattern) {
-        return true;
-    }
-    // PCRE2 JIT can retry past the required start offset after (*SKIP) or (*SKIP:NAME) even with
-    // PCRE2_ANCHORED, e.g. a(*SKIP)(*FAIL)| on "ab" (qore#9259, qore#9534).  Other backtracking
-    // verbs ((*PRUNE), (*COMMIT), (*THEN), (*ACCEPT), (*FAIL), (*MARK)) do not share this bug.
-    // Use a length-aware search so patterns with embedded NULs (QoreRegexSubst::parseRT) are
-    // scanned whole; quoted or commented occurrences safely fall back to the interpreter.
-    return std::string_view(pattern, len).find("(*SKIP") != std::string_view::npos;
-}
-
 #ifdef DEBUG
 //! the number of subject bytes that the matches of the current thread had PCRE2 check for valid UTF-8
 static thread_local int64 regex_utf_check_bytes = 0;
@@ -229,10 +189,13 @@ bool QoreRegexBase::canJitCompile(const char* pattern, size_t len) const {
     if (!qore_pcre2_jit_enabled()) {
         return false;
     }
-    if ((options & PCRE2_ANCHORED) && anchored_pattern_needs_interpreter(pattern, len)) {
-        return false;
-    }
-    if (pcre2_version_before_10_50() && pattern_has_backtracking_control_verb(pattern, len)) {
+    // The JIT is wrong or slow with such a pattern in every version of PCRE2 (qore#9660): before 10.50, its
+    // single-character optimizations can give another result than the interpreter (PCRE2 #1039/#1050); 10.50 leaves
+    // them out for such a pattern, which then takes quadratic time on a subject over 500,000 bytes that does not
+    // contain the pattern's required code unit, while the interpreter stays linear. The JIT can also retry past the
+    // required start offset of an anchored pattern after (*SKIP), e.g. a(*SKIP)(*FAIL)| on "ab" (qore#9259,
+    // qore#9534).
+    if (pattern_has_backtracking_control_verb(pattern, len)) {
         return false;
     }
     return true;
@@ -243,10 +206,9 @@ bool QoreRegexBase::patternRequiresUpfrontJit(const char* pattern, size_t len) {
     if (!pattern) {
         return true;
     }
-    // PCRE2 backtracking control verbs ((*SKIP), (*PRUNE), (*COMMIT), (*THEN), (*ACCEPT), (*FAIL), (*F), (*MARK),
-    // (*:NAME)), embedded limit verbs ((*LIMIT_MATCH=...), (*LIMIT_DEPTH=...), (*LIMIT_HEAP=...)), and PCRE2 (*...)
-    // special constructs can produce different match results or limits between PCRE2's interpreter and JIT
-    // (qore#9534). Compile JIT upfront (still respecting canJitCompile(), so anchored (*SKIP stays on the
+    // Embedded limit verbs ((*LIMIT_MATCH=...), (*LIMIT_DEPTH=...), (*LIMIT_HEAP=...)) and other PCRE2 (*...) special
+    // constructs can produce different match results or limits between PCRE2's interpreter and JIT (qore#9534).
+    // Compile JIT upfront (still respecting canJitCompile(), so patterns with backtracking control verbs stay on the
     // interpreter) so short one-shot splitRegex() matches develop, regex(), StringRegexSplitIterator, and >= 256-byte
     // subjects identically.
     return std::string_view(pattern, len).find("(*") != std::string_view::npos;

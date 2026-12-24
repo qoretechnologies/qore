@@ -5170,9 +5170,8 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - regular expressions with PCRE2 backtracking control verbs (such as <tt>(*SKIP)</tt>, <tt>(*PRUNE)</tt>,
-      <tt>(*COMMIT)</tt>, or <tt>(*THEN)</tt>) now use PCRE2's interpreter on PCRE2 older than 10.50 so matches,
-      substitutions, splits, and tokenizer pre-tokenization avoid the PCRE2 JIT single-character optimization bug
+    - regular expressions with PCRE2 backtracking control verbs, such as <tt>(*SKIP)</tt> or <tt>(*PRUNE)</tt>, always
+      use PCRE2's interpreter, as its JIT gives wrong results before 10.50 and is slow on large strings from 10.50 on
       (<a href="https://github.com/qoretechnologies/qore/issues/9660">issue 9660</a>)
 
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")

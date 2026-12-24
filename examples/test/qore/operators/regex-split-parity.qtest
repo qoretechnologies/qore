@@ -164,13 +164,10 @@ class RegexSplitParityTest inherits QUnit::Test {
                 "limit == 1 splitRegex skips upfront JIT");
             assertEq(0, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False, 1); }),
                 "limit == 1 splitRegex with (*SKIP skips upfront JIT");
-            # On PCRE2 < 10.50, backtracking control verbs stay on the interpreter (qore#9660); on PCRE2 >= 10.50
-            # unanchored (*SKIP compiles JIT upfront. Non-control-verb (*...) options like (*LIMIT_DEPTH=1) always
-            # compile JIT upfront when JIT is enabled.
-            string verb_engine = regexEngine("(?:a(*PRUNE)(*FAIL)|a)", RE_Anchored);
-            int expect_verb_jit = verb_engine == "jit" ? 1 : 0;
-            assertEq(expect_verb_jit, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False); }),
-                "short unanchored (*SKIP splitRegex JIT matches engine policy (B1, #9660)");
+            # Backtracking control verbs stay on the interpreter with every PCRE2 version (qore#9660).
+            # Non-control-verb (*...) options like (*LIMIT_DEPTH=1) always compile JIT upfront when JIT is enabled.
+            assertEq(0, jit_delta(sub () { "abc".splitRegex("a*(*SKIP)(*FAIL)|b", False); }),
+                "short unanchored (*SKIP splitRegex compiles no JIT (B1, #9660)");
             assertEq(expect_jit, jit_delta(sub () { strmul("a", 256).splitRegex("a", RE_Anchored, False); }),
                 "long anchored splitRegex (256 bytes) compiles JIT upfront");
             assertEq(expect_jit, jit_delta(sub () { strmul("abc12345", 128).splitRegex("[a-z]+[0-9]+", RE_Anchored, False); }),
@@ -204,12 +201,8 @@ class RegexSplitParityTest inherits QUnit::Test {
             assertEq(want_jit, iter_engine, "ordinary anchored StringRegexSplitIterator");
         }
 
-        # On PCRE2 < 10.50, backtracking control verbs stay on the interpreter to avoid the PCRE2 #1039/#1050 JIT
-        # single-character optimization bug (qore#9660); on PCRE2 >= 10.50, other backtracking verbs without (*SKIP
-        # and unanchored (*SKIP keep JIT.
-        string verb_engine = regexEngine("(?:a(*PRUNE)(*FAIL)|a)", RE_Anchored);
-        assertTrue(verb_engine == want_jit || verb_engine == "interpreter",
-            "control-verb engine is either interpreter (PCRE2 < 10.50) or want_jit (PCRE2 >= 10.50)");
+        # Backtracking control verbs stay on the interpreter with every PCRE2 version (qore#9660): the JIT gives wrong
+        # results before PCRE2 10.50 (PCRE2 #1039/#1050) and takes quadratic time on large subjects from 10.50 on.
         foreach hash<auto> row in ((
             {"name": "PRUNE", "pat": "(?:a(*PRUNE)(*FAIL)|a)"},
             {"name": "PRUNE:A", "pat": "(?:a(*PRUNE:A)(*FAIL)|a)"},
@@ -219,13 +212,13 @@ class RegexSplitParityTest inherits QUnit::Test {
             {"name": "MARK", "pat": "(?:(*MARK:M)a)"},
             {"name": "F", "pat": "(?:a(*F)|a)"},
         )) {
-            assertEq(verb_engine, regexEngine(row.pat, RE_Anchored), "anchored Regex " + row.name);
-            assertEq(verb_engine, substEngine(row.pat, RE_Anchored), "anchored RegexSubst " + row.name);
+            assertEq("interpreter", regexEngine(row.pat, RE_Anchored), "anchored Regex " + row.name);
+            assertEq("interpreter", substEngine(row.pat, RE_Anchored), "anchored RegexSubst " + row.name);
         }
 
-        # Unanchored (*SKIP patterns follow the same PCRE2 version policy as other control verbs.
-        assertEq(verb_engine, regexEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP Regex");
-        assertEq(verb_engine, substEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP RegexSubst");
+        # Unanchored (*SKIP patterns use the interpreter as those with the other control verbs.
+        assertEq("interpreter", regexEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP Regex");
+        assertEq("interpreter", substEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP RegexSubst");
 
         # Non-backtracking (*...) constructs keep JIT on every PCRE2 version when JIT is enabled (qore#9660).
         foreach hash<auto> row in ((
@@ -367,7 +360,7 @@ class RegexSplitParityTest inherits QUnit::Test {
     #! subjects for backtracking control verbs (B1) and recursion-loop error codes (L1) (qore#9534).
     backtrackingVerbAndRecursionParity() {
         # Exact #9660 / B1 reproducer: "abc".splitRegex("a*(*SKIP)(*FAIL)|b") must ALWAYS give the correct
-        # (interpreter / PCRE2 >= 10.50) result ("abc",), never ("a", "c"), across all regex APIs on every PCRE2
+        # (interpreter) result ("abc",), never ("a", "c"), across all regex APIs on every PCRE2
         # version (qore#9660).
         {
             string pat = "a*(*SKIP)(*FAIL)|b";
@@ -405,11 +398,9 @@ class RegexSplitParityTest inherits QUnit::Test {
         assertTrue(regex("abc", "a*(*THEN)(*FAIL)|b"), "#9660 regex() (*THEN) advances to |b");
         assertEq(("a", "c"), "abc".splitRegex("a*(*THEN)(*FAIL)|b", False), "#9660 splitRegex() (*THEN)");
 
-        # Documented behaviour change (#9660): on PCRE2 < 10.50, control-verb patterns run on PCRE2's interpreter,
-        # which enforces (*LIMIT_DEPTH=1) (raising REGEX-ERROR), whereas JIT ignores depth limits.
-        if (regexEngine("(?:a(*PRUNE)(*FAIL)|a)", RE_Anchored) == "interpreter") {
-            assertThrows("REGEX-ERROR", sub () { regex("a", "(*LIMIT_DEPTH=1)(?:a(*PRUNE)(*FAIL)|a)"); });
-        }
+        # Documented behaviour change (#9660): control-verb patterns run on PCRE2's interpreter, which enforces
+        # (*LIMIT_DEPTH=1) (raising REGEX-ERROR), whereas JIT ignores depth limits.
+        assertThrows("REGEX-ERROR", sub () { regex("a", "(*LIMIT_DEPTH=1)(?:a(*PRUNE)(*FAIL)|a)"); });
 
         # Backtracking control verb family across short and >= 256-byte subjects.
         string pad260 = strmul("x", 260);
@@ -514,8 +505,10 @@ class RegexSplitParityTest inherits QUnit::Test {
         assertTrue((new Regex("", RE_Anchored)).match(""));
     }
 
-    #! Verifies that backtracking-control-verb patterns compiled for the interpreter on PCRE2 < 10.50 carry
-    #! PCRE2_USE_OFFSET_LIMIT so subjects >= 5,000,000 bytes stay linear instead of quadratic (qore#8508, qore#9660).
+    #! Verifies that patterns with backtracking control verbs take linear time on large subjects
+    /** They are compiled for the interpreter with PCRE2_USE_OFFSET_LIMIT for subjects >= 5,000,000 bytes (qore#8508);
+        the JIT of PCRE2 10.50 takes quadratic time from 500,000 bytes on (qore#9660).
+    */
     largeSubjectControlVerbLinearScan() {
         string subject = "@" + strmul("a", 5100000);
         int max_us = 10000000;
