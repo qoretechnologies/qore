@@ -178,10 +178,9 @@ void ProgramThreadHub::makeEventError(ExceptionSink& xsink, int64 index, Program
         // no allocation: the capacity is reserved
         rv.by_view.emplace_back(std::move(v), h);
     }
-    // a subscription made from now on sees no location of any code (fails closed)
-    QoreReceiverLocationView none;
-    none.restricted = true;
-    rv.fallback = pth_event_error_hash(*e, none);
+    // a subscription made from now on sees no location of any code, and no host path in the text of trusted code
+    // (fails closed)
+    rv.fallback = pth_event_error_hash(*e, QoreReceiverLocationView::unknownReceiver());
 }
 
 ProgramThreadHub::ProgramThreadHub(qore_program_id_t pgm_id) : pgm_id(pgm_id) {

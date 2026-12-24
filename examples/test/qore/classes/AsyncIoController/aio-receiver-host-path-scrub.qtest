@@ -1,0 +1,880 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the error of a UNIX socket connect raised by a C++ step on the async I/O thread
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/aio-receiver-host-path-scrub"
+%requires QUnit
+%requires ../../../TestSocketDir.qm
+%requires AioScrubLib
+
+%exec-class AioReceiverHostPathScrubTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! An operation of the host without onComplete(): its step raises an error naming the path that it holds, in the
+#! host's code; its result goes to the result queue of its submitter
+class HostQueueOp inherits AbstractPollOperation<auto> {
+    private {
+        string path;
+        EventNotifier notifier;
+    }
+
+    constructor(string path, EventNotifier notifier) {
+        self.path = path;
+        self.notifier = notifier;
+    }
+
+    string getGoal() {
+        return "fail";
+    }
+
+    string getState() {
+        return "failing";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        throw "HOST-AIO-ERROR", "cannot open " + path, path;
+    }
+}
+
+#! An operation of the host whose step waits on its notifier, and whose getState(), which the controller calls after
+#! the step for the state queue of the submission, raises an error naming the path that it holds
+class HostStateOp inherits HostQueueOp {
+    private {
+        #! True once the step has run
+        bool stepped;
+    }
+
+    constructor(string path, EventNotifier notifier) : HostQueueOp(path, notifier) {
+    }
+
+    string getState() {
+        if (stepped) {
+            throw "HOST-AIO-ERROR", "cannot open " + path, path;
+        }
+        return "waiting";
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        stepped = True;
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier};
+    }
+}
+
+#! An operation of the host with onComplete(), which pushes the exception of its result on the queue that it is given
+class HostCompleteOp inherits HostQueueOp {
+    public {
+        #! the location that a catch block of onComplete() gets for an exception raised there
+        *string catch_file;
+    }
+
+    private {
+        Queue q;
+    }
+
+    constructor(string path, EventNotifier notifier, Queue q) : HostQueueOp(path, notifier) {
+        self.q = q;
+    }
+
+    onComplete(hash<SocketPollResultInfo> result) {
+        try {
+            throw "HOST-CATCH-ERROR";
+        } catch (hash<ExceptionInfo> ex) {
+            catch_file = ex.file;
+        }
+        q.push(result.ex);
+    }
+}
+
+#! An operation of the host that waits on its notifier until it is canceled
+class HostWaitingOp inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+    }
+
+    constructor(EventNotifier notifier) {
+        self.notifier = notifier;
+    }
+
+    string getGoal() {
+        return "ready";
+    }
+
+    string getState() {
+        return "waiting";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        return <SocketPollInfo>{"events": SOCK_POLLIN, "socket": notifier};
+    }
+}
+
+#! An operation of the host with abort() and onComplete(), which pushes the exception of its result on the queue
+#! that it is given
+class HostAbortCompleteOp inherits HostWaitingOp {
+    public {
+        bool aborted;
+    }
+
+    private {
+        Queue q;
+    }
+
+    constructor(EventNotifier notifier, Queue q) : HostWaitingOp(notifier) {
+        self.q = q;
+    }
+
+    abort() {
+        aborted = True;
+    }
+
+    onComplete(hash<SocketPollResultInfo> result) {
+        q.push(result.ex);
+    }
+}
+
+#! A socket connection of the host with onComplete(), whose steps are C++ steps on the async I/O thread; onComplete()
+#! pushes the exception of its result on the queue that it is given
+class HostSocketCompleteOp inherits SocketPollOperation {
+    private {
+        Queue q;
+    }
+
+    constructor(Socket sock, string url, Queue q) : SocketPollOperation(sock, "connect", {"url": url}) {
+        self.q = q;
+    }
+
+    onComplete(hash<SocketPollResultInfo> result) {
+        q.push(result.ex);
+    }
+}
+
+#! The argument of an exception of a step: its destructor records the thread data of its Program that it sees
+class DtorArg {
+    private {
+        Queue q;
+    }
+
+    constructor(Queue q) {
+        self.q = q;
+    }
+
+    destructor() {
+        q.push(get_thread_data("aio-9181-dtor"));
+    }
+}
+
+#! An operation of the host whose step raises an exception with an object argument; its onComplete() sets thread data
+#! and drops the exception of its result
+class HostDtorArgOp inherits AbstractPollOperation<auto> {
+    private {
+        EventNotifier notifier;
+        Queue done;
+        Queue dtor;
+    }
+
+    constructor(EventNotifier notifier, Queue done, Queue dtor) {
+        self.notifier = notifier;
+        self.done = done;
+        self.dtor = dtor;
+    }
+
+    string getGoal() {
+        return "fail";
+    }
+
+    string getState() {
+        return "failing";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        throw "HOST-AIO-ERROR", "an object argument", new DtorArg(dtor);
+    }
+
+    onComplete(hash<SocketPollResultInfo> result) {
+        save_thread_data("aio-9181-dtor", "set by onComplete()");
+        done.push(result.ex.err);
+    }
+}
+
+#! Each receiver of the exception of an AsyncIoController operation gets it as that receiver sees it (qore#9181,
+#! qore#9255)
+/** The step of an operation runs on a callback worker of the controller, in the Program of the operation's object,
+    and its exception goes to two kinds of receivers: those of the code that submitted the operation (the result
+    queue, which a synchronous call waits on too), which get it as the submitter would receive it itself (its view of
+    the locations, its restriction from external information, whether it is library code), and the onComplete() of
+    the operation's object, which gets it as the code of that object sees it.  Code restricted from external
+    information gets the host paths in the text of trusted code by their file names and no location of the host's
+    code; library code gets the text unscrubbed; code without restrictions gets everything.
+*/
+class AioReceiverHostPathScrubTest inherits QUnit::Test {
+    public {
+        #! the code of the restricted Programs
+        const RestrictedSource = "%new-style
+%require-types
+%strict-args
+
+# an operation of the restricted Program: its step calls the code that it is given; its onComplete() pushes the
+# exception of its result on the queue that it is given
+class OwnOp inherits AbstractPollOperation<auto> {
+    private {
+        code thrower;
+        Queue q;
+        EventNotifier notifier;
+    }
+    constructor(code thrower, Queue q, EventNotifier notifier) {
+        self.thrower = thrower;
+        self.q = q;
+        self.notifier = notifier;
+    }
+    string getGoal() { return \"fail\"; }
+    string getState() { return \"failing\"; }
+    bool goalReached() { return False; }
+    *hash<SocketPollInfo> continuePoll() {
+        thrower();
+    }
+    onComplete(hash<SocketPollResultInfo> result) {
+        q.push(result.ex);
+    }
+}
+
+object sub make_own_op(code thrower, Queue q, EventNotifier n) {
+    return new OwnOp(thrower, q, n);
+}
+
+# submits the operation with a result queue of its own, and returns the exception of the result received there
+*hash<auto> sub submit_queue(object op, EventNotifier n, string key) {
+    Queue<hash<SocketPollResultInfo>> rq();
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": n, \"spop\": op, \"key\": key, \"owner\": key,
+        \"resultQueue\": rq});
+    hash<auto> result = rq.get(60s);
+    return result.ex;
+}
+
+# submits the operation of a socket with a result queue of its own, and returns the exception of its result
+*hash<auto> sub submit_socket_queue(object op, object sock, string key) {
+    Queue<hash<SocketPollResultInfo>> rq();
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": sock, \"spop\": op, \"key\": key,
+        \"owner\": key, \"resultQueue\": rq});
+    hash<auto> result = rq.get(60s);
+    return result.ex;
+}
+
+# submits the operation without a result queue: its onComplete() gets its result
+nothing sub submit_plain(object op, object sock, string key) {
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": sock, \"spop\": op, \"key\": key,
+        \"owner\": key});
+}
+
+# submits the operation, also in place of the same one, with the given result queue, and does not wait for its result
+nothing sub submit_to(object op, EventNotifier n, string key, Queue<hash<SocketPollResultInfo>> rq) {
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": n, \"spop\": op, \"key\": key, \"owner\": key,
+        \"resultQueue\": rq});
+}
+
+# submits the operation with a result queue and a state queue of its own, and returns the exception of the result
+*hash<auto> sub submit_state_queue(object op, EventNotifier n, string key) {
+    Queue<hash<SocketPollResultInfo>> rq();
+    Queue<hash<SocketPollStateInfo>> sq();
+    AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": n, \"spop\": op, \"key\": key, \"owner\": key,
+        \"resultQueue\": rq, \"stateQueue\": sq});
+    hash<auto> result = rq.get(60s);
+    return result.ex;
+}
+
+# runs the operation synchronously, and returns the exception of its result
+*hash<auto> sub exec_op(object op, EventNotifier n, string key) {
+    hash<auto> result = AsyncIoController::exec(<SocketPollOperationInfo>{\"sock\": n, \"spop\": op,
+        \"key\": key, \"owner\": key});
+    return result.ex;
+}
+";
+
+        #! the code of the restricted Programs that use the library
+        const LibrarySource = "
+# the library submits the operation
+nothing sub lib_submit(object op, EventNotifier n, string key) {
+    AioScrubLib::submit(op, n, key);
+}
+
+# returns an operation that the library's own code creates
+object sub make_lib_op(string path, EventNotifier n) {
+    return AioScrubLib::make_op(path, n);
+}
+
+# the library submits the operation and receives its result itself
+*hash<auto> sub lib_submit_wait(object op, EventNotifier n, string key) {
+    return AioScrubLib::submit_wait(op, n, key, 60s);
+}
+";
+
+        #! the label of the restricted code
+        const RestrictedLabel = "/aio-9181/src/aio-restricted.q";
+    }
+
+    private {
+        #! the file name of this script as the locations of its code give it (as it was run, which
+        #! get_script_path() can give in another form, ex: with a leading "./"): the location of the host's code
+        string script_file = AioReceiverHostPathScrubTest::locationFile();
+        #! the name of the directory of the host path, which no file name contains
+        string host_name;
+        #! a path of the host, which the errors name; it does not exist and is in no directory of the receivers
+        string host_file;
+        #! makes the keys of the operations unique
+        int key_seq = 0;
+    }
+
+    constructor() : QUnit::Test("AioReceiverHostPathScrubTest", "1.0") {
+        host_name = sprintf("aio-host-9181-%d-%d", getpid(), now_us().getEpochSeconds());
+        host_file = "/" + host_name + "/conf/secret.dat";
+
+        addTestCase("a worker that cannot enter the Program of the operation", \failedEntryTest());
+        addTestCase("the onComplete() of a restricted operation", \restrictedOnCompleteTest());
+        addTestCase("the result queue of a restricted submitter", \restrictedQueueTest());
+        addTestCase("the result queue of a tenant submitter", \tenantQueueTest());
+        addTestCase("receivers without restrictions", \unrestrictedTest());
+        addTestCase("a library receiver acting for restricted code", \libraryReceiverTest());
+        addTestCase("a synchronous exec() of a restricted submitter", \restrictedExecTest());
+        addTestCase("a C++ step on the async I/O thread", \ioThreadStepTest());
+        addTestCase("the release of the exception kept for onComplete()", \heldExceptionReleaseTest());
+        addTestCase("the onComplete() of a C++ step on the async I/O thread", \ioThreadStepOnCompleteTest());
+        addTestCase("the onComplete() of a refused submission", \refusedOnCompleteTest());
+        addTestCase("an operation submitted again by other code during its step", \resubmittedTest());
+        addTestCase("the onComplete() of a host operation of a restricted submitter", \hostOnCompleteTest());
+        addTestCase("the error of getState() for a state queue", \stateErrorTest());
+        addTestCase("the release of a kept exception whose result is dropped", \droppedStepResultTest());
+        set_return_value(main());
+    }
+
+    #! the operation of a Program restricted from external information calls the host's code, which raises an error
+    #! naming a host path: its onComplete() gets the exception as that Program's code sees it, whoever submitted it
+    restrictedOnCompleteTest() {
+        code thrower = sub () {
+            throw "HOST-AIO-ERROR", "cannot open " + host_file, host_file;
+        };
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        # submitted by library code acting for the restricted Program
+        {
+            Queue q();
+            EventNotifier n();
+            object op = p.callFunction("make_own_op", thrower, q, n);
+            p.callFunction("lib_submit", op, n, nextKey("own-lib"));
+            checkRestricted(q.get(HangGuard), "HOST-AIO-ERROR", "onComplete(), library submitter");
+        }
+        # submitted by the host
+        {
+            Queue q();
+            EventNotifier n();
+            object op = p.callFunction("make_own_op", thrower, q, n);
+            string key = nextKey("own-host");
+            AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": op, "key": key, "owner": key});
+            checkRestricted(q.get(HangGuard), "HOST-AIO-ERROR", "onComplete(), host submitter");
+        }
+        # submitted by the host with a result queue of its own: the host gets the exception as it sees it, with every
+        # location and the full text, while onComplete() gets it as the restricted code sees it
+        {
+            Queue q();
+            Queue<hash<SocketPollResultInfo>> rq();
+            EventNotifier n();
+            object op = p.callFunction("make_own_op", thrower, q, n);
+            string key = nextKey("own-host-queue");
+            AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": op, "key": key, "owner": key,
+                "resultQueue": rq});
+            hash<auto> result = rq.get(HangGuard);
+            checkFull(result.ex, "host result queue, restricted operation");
+            checkRestricted(q.get(HangGuard), "HOST-AIO-ERROR", "onComplete(), host submitter with a result queue");
+        }
+    }
+
+    #! code restricted from external information runs an operation of the host synchronously
+    #! (AsyncIoController::exec()): the result that it gets is converted for it
+    restrictedExecTest() {
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        EventNotifier n();
+        HostQueueOp op(host_file, n);
+        *hash<auto> ex = p.callFunction("exec_op", op, n, nextKey("exec"));
+        checkRestricted(ex, "HOST-AIO-ERROR", "exec()");
+    }
+
+    #! code restricted from external information submits a socket connection to a UNIX socket that does not exist:
+    #! the C++ step on the async I/O thread raises the error, whose text, which names the socket's path, is the
+    #! submitter's own and is kept, while no location has a directory
+    ioThreadStepTest() {
+        TestSocketDir tmp();
+        string path = tmp.path + "/aio-9181.sock";
+        Socket sock();
+        SocketPollOperation op(sock, "connect", {"url": path});
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        *hash<auto> ex = p.callFunction("submit_socket_queue", op, sock, nextKey("socket"));
+        assertEq("SOCKET-CONNECT-ERROR", ex.err, "I/O thread step: the exception");
+        assertNeq(-1, ex.desc.find(path), "I/O thread step: the path of the socket in the description is kept");
+        checkNoAbsolutePaths(ex, "I/O thread step");
+    }
+
+    #! code restricted from external information submits a socket connection of the host with onComplete() to a UNIX
+    #! socket that does not exist: the error of the C++ step on the async I/O thread, kept for onComplete(), reaches it
+    #! with its text, which is the submitter's own, and no location with a directory
+    ioThreadStepOnCompleteTest() {
+        TestSocketDir tmp();
+        string path = tmp.path + "/aio-9181-oc.sock";
+        Socket sock();
+        Queue q();
+        HostSocketCompleteOp op(sock, path, q);
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.callFunction("submit_plain", op, sock, nextKey("socket-oc"));
+        *hash<auto> ex = q.get(HangGuard);
+        assertEq("SOCKET-CONNECT-ERROR", ex.err, "I/O thread step, onComplete(): the exception");
+        assertNeq(-1, ex.desc.find(path),
+            "I/O thread step, onComplete(): the path of the socket in the description is kept");
+        checkNoAbsolutePaths(ex, "I/O thread step, onComplete()");
+    }
+
+    #! an operation is submitted again by other code while its step runs: the result of the step is that of the new
+    #! submission, and its result queue gets the exception as the new submitter sees it, and not as the first one does
+    resubmittedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the step results can be held only in a debug build of the library");
+        }
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        # the host's operation is submitted again by the restricted code
+        checkRestricted(resubmit(p, False), "HOST-AIO-ERROR", "submitted again by restricted code");
+        # the operation submitted by the restricted code is submitted again by the host
+        checkFull(resubmit(p, True), "submitted again by the host");
+    }
+
+    #! returns the exception of the result of the second submission of an operation, made while the result of its
+    #! failed step is held; one of the submitters is the host, the other \a p
+    private *hash<auto> resubmit(Program p, bool restricted_first) {
+        EventNotifier n();
+        HostQueueOp op(host_file, n);
+        string key = nextKey("again");
+        Queue<hash<SocketPollResultInfo>> rq1();
+        Queue<hash<SocketPollResultInfo>> rq2();
+        code host_submit = sub (Queue<hash<SocketPollResultInfo>> rq) {
+            AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": op, "key": key, "owner": key,
+                "resultQueue": rq});
+        };
+        code p_submit = sub (Queue<hash<SocketPollResultInfo>> rq) {
+            p.callFunction("submit_to", op, n, key, rq);
+        };
+        call_function("dbg_async_io_hold_step_results", True);
+        {
+            on_exit {
+                call_function("dbg_async_io_hold_step_results", False);
+                call_function("dbg_async_io_release_held_step_results");
+            }
+            (restricted_first ? p_submit : host_submit)(rq1);
+            assertTrue(call_function("dbg_async_io_wait_held_step_results", 1, HangGuard),
+                "the result of the failed step is held");
+            # queued to the async I/O thread before the result of the step is
+            (restricted_first ? host_submit : p_submit)(rq2);
+        }
+        *hash<auto> ex = rq2.get(HangGuard).ex;
+        # the first submission is replaced: its queue gets a canceled result, and never the exception
+        hash<SocketPollResultInfo> first = rq1.get(HangGuard);
+        assertTrue(first.canceled, "the first submission is canceled");
+        assertNothing(first.ex, "the first submission does not get the exception");
+        assertEq(0, rq1.size(), "the first submission has one result");
+        return ex;
+    }
+
+    #! code restricted from external information submits an operation of the host with abort() and onComplete() under
+    #! the key of a pending operation: the submission is refused on the async I/O thread, the operation's abort() runs
+    #! on a callback worker, and its onComplete() then gets the refusal
+    refusedOnCompleteTest() {
+        string key = nextKey("refused");
+        string owner = key + "-owner";
+        on_exit AsyncIoController::cancelByOwner(owner);
+        EventNotifier n();
+        HostWaitingOp op1(n);
+        Queue rq1 = AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": op1, "key": key,
+            "owner": owner});
+        Queue q();
+        HostAbortCompleteOp op2(n, q);
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.callFunction("submit_plain", op2, n, key);
+        *hash<auto> ex = q.get(HangGuard);
+        assertEq("ASYNC-IO-ERROR", ex.err, "refused submission, onComplete(): the exception");
+        assertNeq(-1, ex.desc.find(key), "refused submission, onComplete(): the key in the description is kept");
+        checkNoAbsolutePaths(ex, "refused submission, onComplete()");
+        assertTrue(op2.aborted, "refused submission: abort() ran");
+        AsyncIoController::cancelByOwner(owner);
+        hash<auto> r1 = rq1.get(HangGuard);
+        assertTrue(r1.canceled, "the pending operation is canceled by the cancellation");
+    }
+
+    #! code restricted from external information submits an operation of the host with onComplete(): onComplete() is
+    #! the host's code, which runs in the host's Program and decides on its own options, as in the operation's steps:
+    #! it gets the exception with its full text, and the location as the host's own catch blocks there get it: in full,
+    #! or redacted if the submitter's sandbox governs the thread; the submitter's result queue gets the exception as
+    #! the submitter sees it
+    hostOnCompleteTest() {
+        # a submitter without a sandbox: the host's code gets every location
+        {
+            Program up = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, NOTHING, False);
+            Queue q();
+            EventNotifier n();
+            HostCompleteOp op(host_file, n, q);
+            up.callFunction("submit_plain", op, n, nextKey("host-oc-no-sandbox"));
+            checkFull(q.get(HangGuard), "host onComplete(), restricted submitter without a sandbox");
+            assertEq(script_file, op.catch_file, "host onComplete(), no sandbox: the location in its own catch block");
+        }
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        {
+            Queue q();
+            EventNotifier n();
+            HostCompleteOp op(host_file, n, q);
+            p.callFunction("submit_plain", op, n, nextKey("host-oc"));
+            checkHostText(q.get(HangGuard), op, "host onComplete(), restricted submitter");
+        }
+        # with a result queue of the submitter: each receiver gets the exception as it sees it
+        {
+            Queue q();
+            EventNotifier n();
+            HostCompleteOp op(host_file, n, q);
+            *hash<auto> ex = p.callFunction("submit_queue", op, n, nextKey("host-oc-queue"));
+            checkRestricted(ex, "HOST-AIO-ERROR", "result queue of the restricted submitter, host onComplete()");
+            checkHostText(q.get(HangGuard), op, "host onComplete(), restricted submitter with a result queue");
+            # onComplete() converted a copy: the result that the submitter received is unchanged after it ran
+            checkRestricted(ex, "HOST-AIO-ERROR", "result queue of the restricted submitter after onComplete()");
+        }
+
+        # submitted by the code of a tenant: onComplete() runs with the tenant's sandbox applied, and gets no location
+        # of the host's code
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-9181-aio-on-complete");
+        Program tp = newRestricted(PO_NEW_STYLE, sm);
+        Queue tq();
+        EventNotifier tn();
+        HostCompleteOp top(host_file, tn, tq);
+        tp.callFunction("submit_plain", top, tn, nextKey("host-oc-tenant"));
+        *hash<auto> tex = tq.get(HangGuard);
+        assertEq("HOST-AIO-ERROR", tex.err, "host onComplete(), tenant submitter: the exception");
+        checkRedacted(tex, "host onComplete(), tenant submitter");
+    }
+
+    #! the step of an operation raises an exception whose argument is an object, and its onComplete() drops the
+    #! exception: the object's destructor runs in its Program on the callback worker, before the worker clears the
+    #! thread's data, as it does when the result's exception is released with the result
+    heldExceptionReleaseTest() {
+        Queue done();
+        Queue dtor();
+        EventNotifier n();
+        HostDtorArgOp op(n, done, dtor);
+        string key = nextKey("dtor-arg");
+        AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": op, "key": key, "owner": key});
+        assertEq("HOST-AIO-ERROR", done.get(HangGuard), "onComplete() got the exception");
+        assertEq("set by onComplete()", dtor.get(HangGuard),
+            "the destructor of the exception's argument ran before the thread data of onComplete() was cleared");
+    }
+
+    #! the entry handler that the host set for a restricted Program fails when the callback worker enters the Program
+    #! for onComplete(), and succeeds when the call of onComplete() enters it again: onComplete() gets the exception
+    #! without anything of the host
+    /** The worker that releases the operation's references enters the Program as well, normally before the worker that
+        runs onComplete().  A debug build holds those releases until onComplete() has run; a release build cannot, and
+        does it in several rounds, as the entry of onComplete() is the one that fails only in some of them.
+    */
+    failedEntryTest() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_async_io_hold_releases", True);
+            on_exit call_function("dbg_async_io_hold_releases", False);
+            failedEntry(1);
+            return;
+        }
+        for (int i = 1; i <= 30; ++i) {
+            failedEntry(i);
+        }
+    }
+
+    #! one round of failedEntryTest()
+    private failedEntry(int round) {
+        # the number of the entries that failed
+        int failed = 0;
+        bool fail_next = False;
+        # two threads can enter the Program at the same time, and only one of their entries is to fail
+        Mutex lock();
+        code thrower = sub () {
+            # the next entry into the restricted Program is to be that of the worker that runs onComplete()
+            {
+                AutoLock al(lock);
+                fail_next = True;
+            }
+            throw "HOST-AIO-ERROR", "cannot open " + host_file, host_file;
+        };
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        Queue q();
+        EventNotifier n();
+        object op = p.callFunction("make_own_op", thrower, q, n);
+        p.setThreadEntryHandler(
+            auto sub () {
+                AutoLock al(lock);
+                if (fail_next) {
+                    fail_next = False;
+                    ++failed;
+                    throw "HOST-ENTRY-ERROR";
+                }
+                return NOTHING;
+            },
+            sub (auto v) {}
+        );
+        string key = nextKey("failed-entry");
+        # submitted by the host, which has no restriction that would apply on the worker
+        AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": op, "key": key, "owner": key});
+        checkRestricted(q.get(HangGuard), "HOST-AIO-ERROR", "onComplete(), failed entry " + round);
+        assertEq(1, failed, "one entry into the Program failed " + round);
+    }
+
+    #! code restricted from external information submits an operation of the host with a state queue: the error of the
+    #! operation's getState() is given to it as that of a step is
+    stateErrorTest() {
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        EventNotifier n();
+        HostStateOp op(host_file, n);
+        checkRestricted(p.callFunction("submit_state_queue", op, n, nextKey("state")), "HOST-AIO-ERROR",
+            "result queue, error of getState()");
+    }
+
+    #! an operation is canceled while the result of its failed step is held: the exception kept with the result is
+    #! released with it, and its object argument destroyed
+    droppedStepResultTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the step results can be held only in a debug build of the library");
+        }
+        # exceptions are kept once a Program has a restriction
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        assertTrue((p.getParseOptions() & PO_NO_EXTERNAL_INFO).toBool(), "a Program is restricted");
+        Queue done();
+        Queue dtor();
+        EventNotifier n();
+        HostDtorArgOp op(n, done, dtor);
+        string key = nextKey("dropped");
+        call_function("dbg_async_io_hold_step_results", True);
+        {
+            on_exit {
+                call_function("dbg_async_io_hold_step_results", False);
+                call_function("dbg_async_io_release_held_step_results");
+            }
+            AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": op, "key": key, "owner": key});
+            assertTrue(call_function("dbg_async_io_wait_held_step_results", 1, HangGuard),
+                "the result of the failed step is held");
+            AsyncIoController::cancelByOwner(key);
+            assertEq(0, dtor.size(), "the argument of the exception is not destroyed while the result is held");
+        }
+        assertNothing(done.get(HangGuard), "onComplete() gets the cancellation without the exception");
+        # raises QUEUE-TIMEOUT if the kept exception is never released
+        dtor.get(HangGuard);
+        assertEq(0, dtor.size(), "the argument of the exception was destroyed once");
+    }
+
+    #! code restricted from external information submits an operation of the host or of a library and reads its
+    #! result from its own result queue
+    restrictedQueueTest() {
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        # an operation of the host
+        {
+            EventNotifier n();
+            HostQueueOp op(host_file, n);
+            *hash<auto> ex = p.callFunction("submit_queue", op, n, nextKey("queue-host"));
+            checkRestricted(ex, "HOST-AIO-ERROR", "result queue, host operation");
+        }
+        # an operation that the library's own code created, whose step runs in the library's Program
+        {
+            EventNotifier n();
+            object op = p.callFunction("make_lib_op", host_file, n);
+            *hash<auto> ex = p.callFunction("submit_queue", op, n, nextKey("queue-lib"));
+            checkRestricted(ex, "LIB-AIO-ERROR", "result queue, library operation");
+        }
+    }
+
+    #! code of a tenant submits an operation of the host and reads its result from its own result queue: it gets no
+    #! location of the host's code, and the text, as it is not restricted from external information
+    tenantQueueTest() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-9181-aio-receiver");
+        Program p = newRestricted(PO_NEW_STYLE, sm);
+        EventNotifier n();
+        HostQueueOp op(host_file, n);
+        *hash<auto> ex = p.callFunction("submit_queue", op, n, nextKey("tenant"));
+        assertEq("HOST-AIO-ERROR", ex.err, "tenant: the exception");
+        assertEq("cannot open " + host_file, ex.desc, "tenant: the text is not scrubbed");
+        assertEq(host_file, ex.arg, "tenant: the argument is not scrubbed");
+        checkRedacted(ex, "tenant");
+    }
+
+    #! receivers without restrictions get every location and the text as it was raised
+    unrestrictedTest() {
+        # the host's own operation, submitted by the host, read in its onComplete()
+        {
+            Queue q();
+            EventNotifier n();
+            HostCompleteOp op(host_file, n, q);
+            string key = nextKey("host-complete");
+            AsyncIoController::submit(<SocketPollOperationInfo>{"sock": n, "spop": op, "key": key, "owner": key});
+            checkFull(q.get(HangGuard), "host onComplete()");
+        }
+        # the host's operation, submitted by a Program without restrictions, read from its result queue
+        {
+            Program p = newRestricted(PO_NEW_STYLE);
+            EventNotifier n();
+            HostQueueOp op(host_file, n);
+            checkFull(p.callFunction("submit_queue", op, n, nextKey("unrestricted-queue")),
+                "unrestricted result queue");
+        }
+    }
+
+    #! library code acting for code restricted from external information submits an operation of the host and
+    #! receives its result itself: it gets the text unscrubbed, as in its own catch blocks
+    libraryReceiverTest() {
+        Program p = newRestricted(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        EventNotifier n();
+        HostQueueOp op(host_file, n);
+        *hash<auto> ex = p.callFunction("lib_submit_wait", op, n, nextKey("lib-receiver"));
+        assertEq("HOST-AIO-ERROR", ex.err, "library receiver: the exception");
+        assertEq("cannot open " + host_file, ex.desc, "library receiver: the description is not scrubbed");
+        assertEq(host_file, ex.arg, "library receiver: the argument is not scrubbed");
+    }
+
+    #! returns a unique key for an operation
+    private string nextKey(string label) {
+        return sprintf("aio-scrub-9181-%s-%d-%d", label, gettid(), ++key_seq);
+    }
+
+    #! returns a restricted Program with the code of the test; with the code that uses the library unless it is given a
+    #! sandbox; one restricted from external information is governed by a sandbox unless \a sandboxed is False
+    private Program newRestricted(int po, *SandboxManager sm, bool sandboxed = True) {
+        Program p(po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(sm ? RestrictedSource : "%requires AioScrubLib\n" + RestrictedSource + LibrarySource, RestrictedLabel);
+        if (!sm && sandboxed && (po & PO_NO_EXTERNAL_INFO)) {
+            SandboxManager rsm();
+            p.setSandboxManager(rsm);
+        }
+        return p;
+    }
+
+    #! the receiver is restricted from external information: the host path in the text is given by its file name, and
+    #! no location of the host's or the library's code is given, nor any directory
+    private checkRestricted(*hash<auto> ex, string err, string label) {
+        assertEq(err, ex.err, label + ": the exception");
+        assertEq("cannot open secret.dat", ex.desc, label + ": the host path in the description is its file name");
+        assertEq("secret.dat", ex.arg, label + ": the host path in the argument is its file name");
+        checkNoHostName(ex, label);
+        checkRedacted(ex, label);
+        checkNoAbsolutePaths(ex, label);
+    }
+
+    #! the location of the exception and of every frame of its call stack is not in the host's or the library's code
+    private checkRedacted(*hash<auto> ex, string label) {
+        assertEq("<builtin>", ex.file, label + ": the location of the exception is redacted");
+        assertEq(-1, ex.line, label + ": the line of the exception is redacted");
+        list<string> files = map $1.file, ex.callstack, $1.typecode != CT_Builtin;
+        assertEq((), (select files, $1 != "<builtin>" && $1 != RestrictedLabel && $1 != basename(RestrictedLabel)),
+            label + ": no frame has a location of code that the receiver does not see");
+    }
+
+    #! no location of the exception, of its frames or of its chained exceptions has a directory
+    private checkNoAbsolutePaths(*hash<auto> ex, string label) {
+        list<string> found = ();
+        *hash<auto> e = ex;
+        while (e) {
+            foreach auto f in (e.file, e.source) {
+                if (f.typeCode() == NT_STRING && f =~ /[\/\\]/) {
+                    found += sprintf("%s: %y", label, f);
+                }
+            }
+            foreach hash<auto> frame in (e.callstack) {
+                foreach auto f in (frame.file, frame.source) {
+                    if (f.typeCode() == NT_STRING && f =~ /[\/\\]/) {
+                        found += sprintf("%s: frame: %y", label, f);
+                    }
+                }
+            }
+            e = e.next;
+        }
+        assertEq((), found, label + ": no location has a directory");
+    }
+
+    #! no string of the exception names the directory of the host path
+    private checkNoHostName(*hash<auto> ex, string label) {
+        list<string> found = ();
+        findStrings(ex, label, \found);
+        assertEq((), found, label + ": the host directory is not named");
+    }
+
+    #! adds each string in the value that names the directory of the host path to \a found
+    private findStrings(auto v, string label, reference<list<string>> found) {
+        switch (v.typeCode()) {
+            case NT_STRING: {
+                if (v.find(host_name) >= 0) {
+                    found += sprintf("%s: %y", label, v);
+                }
+                break;
+            }
+            case NT_HASH: {
+                foreach hash<auto> i in (v.pairIterator()) {
+                    findStrings(i.key, label, \found);
+                    findStrings(i.value, label, \found);
+                }
+                break;
+            }
+            case NT_LIST: {
+                foreach auto i in (v) {
+                    findStrings(i, label, \found);
+                }
+                break;
+            }
+        }
+    }
+
+    #! returns the file name of the location of code in this script
+    private static string locationFile() {
+        try {
+            throw "LOCATION";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.file;
+        }
+    }
+
+    #! the receiver sees everything: the text as raised and the location in the host's code
+    private checkFull(*hash<auto> ex, string label) {
+        assertEq("HOST-AIO-ERROR", ex.err, label + ": the exception");
+        assertEq("cannot open " + host_file, ex.desc, label + ": the description is not scrubbed");
+        assertEq(host_file, ex.arg, label + ": the argument is not scrubbed");
+        assertEq(script_file, ex.file, label + ": the location of the exception is in the host's code");
+        assertGt(0, ex.line, label + ": the line of the exception");
+    }
+
+    #! the host's onComplete() under the submitter's sandbox: the text is given in full, and the location as a catch
+    #! block of onComplete() gets it, which is redacted there
+    private checkHostText(*hash<auto> ex, HostCompleteOp op, string label) {
+        assertEq("HOST-AIO-ERROR", ex.err, label + ": the exception");
+        assertEq("cannot open " + host_file, ex.desc, label + ": the description is not scrubbed");
+        assertEq(host_file, ex.arg, label + ": the argument is not scrubbed");
+        assertEq("<builtin>", op.catch_file, label + ": the location in its own catch block");
+        assertEq(op.catch_file, ex.file, label + ": the location is the one that its own catch blocks get");
+        checkRedacted(ex, label);
+    }
+}

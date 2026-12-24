@@ -200,15 +200,74 @@ An exception that is handed to code later, on another thread or while other code
 the code that registered to receive it, captured when it registered (`QoreReceiverLocationView`,
 `QoreException::makeExceptionObjectForReceiver()`): the driver exception of an SQL mutation observer event (captured by
 `setMutationObserver()`; the observer runs while the code that runs the SQL does) and the `error` and `cleanup_error` of
-a Program's thread events (captured by `subscribeThreadEvents()`; the event is made by the ending thread).  As a
-thread's events go to every subscription, `ProgramThreadHub::makeEventError()` converts the exception once for each
-view of the subscriptions while the thread still has it; a subscription made after that gets it with no location of
-any code (fails closed).  The error callback of a `ThreadPool` and the steps of an `AsyncIoController` operation
-already run in the Program of the code that receives the exception (the pool's owner, the operation's submitter), so
-their conversions use its view; `exception-receiver-location-view.qtest` covers all four.
+a Program's thread events (captured by `subscribeThreadEvents()`; the event is made by the ending thread), and the
+`ex` of the result of an `AsyncIoController` operation for the submitter's receivers: the result queue (also the one
+that a synchronous `exec()` waits on, whose caller raises the error again in the submitting thread) and the C++
+completion of a C++ operation (captured by `AsyncIoControllerPriv::submit()` as `AsyncIoReceiverView`, kept in the
+submission, the cached operation (`PollInfo::receiver_view`) and the worker item of each step, and applied by
+`async_io_exception_hash()` to the exceptions of the steps on a callback worker or the I/O thread, of the state checks
+and of the refusals of a submission: a step runs in the Program of the operation's object, which can be the host's or
+a module's, not the submitter's; qore#9181).  The `onComplete()` of the operation's object is not the submitter's
+receiver: the exception is kept with the result (`AsyncIoHeldException`, a copy of the exception and its chain, shared
+by `AsyncIoExceptionRef` through `PollResult`, the `ContinuePollResult` command, `DeferredDelivery` and the
+`DT_ON_COMPLETE` work item) and converted by `async_io_result_for_op()` on the callback worker that runs
+`onComplete()`, in the Program of the object's code with the submitter's sandbox and caller restrictions applied, as
+for the steps (the caller restrictions decide only for module code, see below); the result queue keeps the submitter's
+conversion.  The caller restrictions count only for module code there: the code of a Program that is not a module's
+decides on its own options (`qore_get_caller_domain_restrictions()`, `runtime_no_external_info()`), so the
+`onComplete()` of an operation of the host that code restricted from external information submitted (without a sandbox)
+gets the exception with its full text and every location, as the host's own catch blocks in its steps and in
+`onComplete()` do, while a sandbox of the submitter applies to it.  The copy can hold the last references to the values
+of the exception (an object argument with a destructor), so it is released explicitly
+(`AsyncIoHeldException::release()`; the destructor asserts that it was) where the operation's other references are:
+by the callback worker in the cleanup of its item, in the Program and before the thread's local data is cleared, and
+off the I/O thread (`AsyncIoDeferredRelease::op_ex`, `AsyncIoControllerPriv::releaseHeldException()`, with the
+submitter's sandbox context kept with the copy) when the I/O thread drops it (a deleted operation, a step result for an
+operation that is gone, an abandoned command).  One case differs: a work item that the dispatcher discards because it
+is stopping, because the item's Program is being torn down, or because it is module cleanup work that no worker can
+start: `QoreCallDispatcher::enqueue()` releases it on the
+calling thread (`releaseWorkItem()`), which can be the I/O thread, with the item's other references.  A copy that
+cannot be made gives `onComplete()` an allocation error (fails closed).  No copy is made while no Program has had a
+restriction and no sandbox exists, as every receiver then gets the same.  The same operation can be submitted again
+while its step runs on a worker, and the result of the step is then the new submission's: the worker keeps the copy for
+an operation without `onComplete()` too, with the view that it converted the exception for, and the I/O thread converts
+it again if the view of the operation's submitter is another one now (`async_io_step_exception_for()`).  If the step
+failed before the first restriction of the process appeared, there is no copy, and a restricted new submitter and the
+operation's `onComplete()` get an `ASYNC-IO-ERROR` without the step's text.  A worker that cannot enter the Program of
+the operation's object (its thread entry handler raised an exception) converts the exception for a receiver that sees
+nothing, as the call of `onComplete()` enters the Program again and can succeed.
+A submitter that sees every location and is not restricted from external information keeps no view, and its exceptions
+are converted with every location (`makeExceptionObjectFor(false)`); while no Program has had a restriction and no
+sandbox exists, the capture makes no lookup.  As a thread's events go to every subscription,
+`ProgramThreadHub::makeEventError()` converts the exception once for each view of the subscriptions while the thread
+still has it; a subscription made
+after that gets it with no location of any code and the host's paths scrubbed from the text of trusted code (fails
+closed).  The error callback of a `ThreadPool` already runs in the Program of the code that receives the exception
+(the pool's owner), so its conversion uses its view; `exception-receiver-location-view.qtest` covers all four routes,
+and `classes/AsyncIoController/aio-receiver-host-path-scrub.qtest` each receiver of an operation's exception.
 An entry count that does not match the call stack fails closed (every entry redacted).  The location of an exception
 raised in builtin code is that of the builtin frame's call site, as `qore_get_runtime_location_pids()` gives it.  The
 debugger (`makeExceptionObjectFor()`) sees everything.
+
+The receiver's view also records whether the receiver is library code (`QoreReceiverLocationView::library`,
+`qore_running_code_is_library()` when it registered): for a receiver restricted from external information, the text of
+the exceptions of trusted code is scrubbed of the host's paths (qore#9181) unless the receiver is library code, which
+is decided for the receiver and not for the thread that converts the exception (`makeExceptionObjectImpl()`'s
+`rv`).  The paths that are the receiver's own, which are kept, are decided for the receiver too: its temporary
+directory (`QoreReceiverLocationView::own_tmp`) and the file-system policy that governs it
+(`QoreReceiverLocationView::policy`, a reference to its policy manager) are captured when it registers, not looked up
+on the converting thread, which runs the host's code (qore#9181); a later `Program::setTempDir()` therefore does not
+change the own paths of a registration that was made before it.  Views that differ in them are converted apart
+(`operator==`); `classes/AsyncIoController/aio-receiver-own-paths.qtest` covers each route.
+Whether a text is the host's is decided for each exception of a chain when it is raised
+(`QoreException::host_origin`): the async I/O thread runs no Program, and while `QoreAsyncIoLibraryTextScope` is active
+there (the whole of `AsyncIoControllerPriv::ioThread()`), `qore_running_code_is_trusted()` is false without a current
+Program, so the exceptions that the C++ code of the library raises for an operation (a C++ step, a refusal) are not
+the host's, as the errors that it gives to a `Promise` are not; an error that a store gives again (a `Queue` that
+trusted code errored) keeps the origin that the store recorded.  A C++ operation whose steps run on a callback worker
+(`SocketPollOperationBase::needsWorkerDispatch()`) raises its errors there, in the Program of the operation's object,
+where they are the host's for a host object and are scrubbed for a receiver restricted from external information: an
+over-scrubbing of the library's own text, not a leak.
 
 `get_caller_program_id()` is not changed: it gives the Program IDs that its callers check for ownership, and no
 location.

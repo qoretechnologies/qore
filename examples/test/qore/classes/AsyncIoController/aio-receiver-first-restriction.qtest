@@ -1,0 +1,47 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class AioReceiverFirstRestrictionTest
+
+#! Tests the error of an operation whose step failed before any code of the process was restricted (qore#9181)
+/** The step's exception is converted for its receivers when it is raised, and kept only if a receiver can see it
+    otherwise than another, which needs a Program with a restriction or a sandbox.  If the first restricted code of the
+    process submits the same operation again while the step's result is under way, the result is that of its
+    submission, and it must not get the text of the host's error: it gets an error without it.
+*/
+class AioReceiverFirstRestrictionTest inherits QUnit::Test {
+    public {
+        const ErrorText = "\"ASYNC-IO-ERROR\" \"a step of the operation that was made for an earlier submission of it "
+            "failed\" null";
+        const Expected = "held: True\n"
+            "result queue: " + ErrorText + " \"<builtin>\"\n"
+            "onComplete(): " + ErrorText + " \"<builtin>\"\n";
+    }
+
+    constructor() : QUnit::Test("AioReceiverFirstRestrictionTest", "1.0") {
+        addTestCase("the first restricted code submits the operation again", \firstRestrictionTest());
+        set_return_value(main());
+    }
+
+    firstRestrictionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the step results can be held only in a debug build of the library");
+        }
+        string script = get_script_dir() + "/aio-receiver-first-restriction/first-restriction.q";
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            # the script calls no function often enough for native code
+            assertEq(Expected, ExecModeHarness::run(sprintf("%s -b --exec-mode=%s --enable-debug %s",
+                TestInterpreter::qore_interpreter(), mode, script), NativeCheck::None), mode);
+        }
+    }
+}

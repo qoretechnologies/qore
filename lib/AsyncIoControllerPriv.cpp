@@ -53,6 +53,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -1240,6 +1241,11 @@ QoreProgram* AsyncIoDeferredRelease::getProgram() const {
     if (spop_base && *spop_base->self) {
         return (*spop_base->self)->getProgram();
     }
+    // the exception of an operation kept for its onComplete() is released in the Program of the operation's object
+    // (qore#9181)
+    if (op_ex) {
+        return op_ex->getProgram();
+    }
     return nullptr;
 }
 
@@ -1318,6 +1324,8 @@ void AsyncIoDeferredRelease::release(ExceptionSink* xsink) {
     }
     udata.discard(xsink);
     udata = QoreValue();
+    // the values of the exception kept for onComplete() can have destructors (see AsyncIoHeldException)
+    async_io_release_exception(op_ex, xsink);
 #ifdef DEBUG
     // the references that a synchronous caller refused have been released: the controller is done with them
     dbg_sync_pending.reset();
@@ -1644,6 +1652,7 @@ struct AsyncIoDebugHeldStepResults {
         bool has_state;
         std::string state;
         bool module_cleanup_delegate;
+        AsyncIoExceptionRef op_ex;
     };
     std::vector<Held> held;
 
@@ -1689,7 +1698,7 @@ size_t AsyncIoControllerPriv::dbgReleaseHeldStepResults(ExceptionSink* xsink) {
         // a failure to queue it or to release the controller ends the process
         [&]() noexcept {
             h.ctrl->enqueueContinuePollResultIntern(h.key, h.op_id, h.thread_idx, h.new_poll_info, h.ex_hash,
-                h.completed, h.has_state ? &h.state : nullptr, h.module_cleanup_delegate);
+                h.completed, h.has_state ? &h.state : nullptr, h.module_cleanup_delegate, std::move(h.op_ex));
             h.new_poll_info = nullptr;
             h.ex_hash = nullptr;
             AsyncIoControllerPriv* ctrl = h.ctrl;
@@ -1910,7 +1919,8 @@ void qore_dbg_release_held_module_cleanup_work(const char* by, bool end_hold) {
 }
 
 bool AsyncIoControllerPriv::dbgHoldStepResult(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state) {
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+        const AsyncIoExceptionRef& op_ex) {
     AsyncIoDebugHeldStepResults& hstate = AsyncIoDebugHeldStepResults::get();
     if (!hstate.hold.load(std::memory_order_acquire)) {
         return false;
@@ -1924,7 +1934,7 @@ bool AsyncIoControllerPriv::dbgHoldStepResult(const std::string& key, uint64_t o
     // a result that cannot be held is sent as usual
     try {
         hstate.held.push_back({this, key, op_id, thread_idx, new_poll_info, ex_hash, completed, state != nullptr,
-            state ? *state : std::string(), delegate});
+            state ? *state : std::string(), delegate, op_ex});
     } catch (std::bad_alloc&) {
         return false;
     }
@@ -2505,6 +2515,32 @@ void AsyncIoControllerPriv::releaseOpPollInfo(PollInfo& pinfo, ExceptionSink* xs
     releaseOffIoThread(refs, xsink, pinfo.sync_release.get());
 }
 
+void AsyncIoControllerPriv::releaseHeldException(AsyncIoExceptionRef& op_ex, const AsyncIoSandboxContext& ctx,
+        ExceptionSink* xsink, bool module_cleanup_delegate) {
+    if (!op_ex) {
+        return;
+    }
+    // the context of the submitter kept with the exception where the caller has none (an operation that is gone, an
+    // abandoned command)
+    const AsyncIoSandboxContext& rel_ctx = ctx ? ctx : op_ex->getSandboxContext();
+    AsyncIoDeferredRelease refs;
+    refs.op_ex = std::move(op_ex);
+    refs.module_cleanup_delegate = module_cleanup_delegate || async_io_module_cleanup_delegate(rel_ctx);
+    refs.module_cleanup_canceled = async_io_module_cleanup_canceled(rel_ctx);
+    refs.caller_restrictions = async_io_caller_restrictions(rel_ctx);
+    refs.lent_to_restrictions = async_io_lent_to_restrictions(rel_ctx);
+    try {
+        releaseOffIoThread(refs, xsink);
+    } catch (const std::bad_alloc&) {
+        // it cannot be handed to another thread, and must not be released on the I/O thread: its values are left
+        // unreleased (qore#9181)
+        if (refs.op_ex) {
+            refs.op_ex->abandon();
+            refs.op_ex.reset();
+        }
+    }
+}
+
 void AsyncIoControllerPriv::dispatchNativeTask(AsyncIoNativeTask* task) {
     ensureCallDispatcher();
     call_dispatcher.load(std::memory_order_acquire)->dispatchNativeTaskAsync(task);
@@ -2918,6 +2954,9 @@ void AsyncIoControllerPriv::cleanupAbandonedCommand(Command& cmd, ExceptionSink*
                 cmd.continue_poll_ex->deref(xsink);
                 cmd.continue_poll_ex = nullptr;
             }
+            // its values can have destructors (see AsyncIoHeldException; qore#9181); with the submitter's context kept
+            // with it and the command's module cleanup delegation
+            releaseHeldException(cmd.continue_poll_op_ex, AsyncIoSandboxContext(), xsink, cmd.module_cleanup_delegate);
             break;
         }
         case IoCommand::Cancel: {
@@ -3074,6 +3113,255 @@ AsyncIoSandboxContext capture_async_io_sandbox_context() {
     return AsyncIoSandboxContext();
 }
 
+AsyncIoReceiverView capture_async_io_receiver_view() {
+    // no restricted view or restriction from external information can exist before a Program has had a restriction or
+    // a sandbox exists (a tenant, a cancel scope and a restricted caller all need one of them): an unrestricted
+    // submitter then pays for no lookup (runtime_no_external_info() tests its own flag first)
+    if (!qore_sandbox_seen() && !qore_program_restrictions_seen.load(std::memory_order_relaxed)
+            && !runtime_no_external_info()) {
+        return AsyncIoReceiverView();
+    }
+    QoreReceiverLocationView view;
+    view.capture();
+    // code that sees every location and is not restricted from external information gets the exceptions as they are:
+    // no view is kept for it (see async_io_exception_hash())
+    if (!view.restricted && !view.no_external_info) {
+        return AsyncIoReceiverView();
+    }
+    return std::make_shared<const QoreReceiverLocationView>(std::move(view));
+}
+
+QoreHashNode* async_io_exception_hash(const QoreException& e, const AsyncIoReceiverView& rv) {
+    // converted for the submitter, not for the async I/O thread or the callback worker that converts it, whose view
+    // and restrictions are not the submitter's (qore#9181, qore#9255); the text of each exception of the chain is
+    // scrubbed according to its own origin (QoreException::host_origin): the exceptions that the C++ code of the
+    // library raises on the async I/O thread are not the host's (see QoreAsyncIoLibraryTextScope)
+    return rv ? e.makeExceptionObjectForReceiver(*rv) : e.makeExceptionObjectFor(false);
+}
+
+AsyncIoHeldException::AsyncIoHeldException(const QoreException& e, QoreProgram* op_pgm, AsyncIoSandboxContext op_ctx,
+        AsyncIoReceiverView rv) : ex(new QoreException(e)), pgm(op_pgm), ctx(std::move(op_ctx)),
+        receiver_view(std::move(rv)), fork_generation(qore_fork_get_generation()) {
+    if (pgm) {
+        pgm->depRef();
+    }
+}
+
+AsyncIoHeldException::~AsyncIoHeldException() {
+    if (!ex && !pgm) {
+        return;
+    }
+    // a forked child leaves the references of the parent's work unreleased, as it leaves the other references of the
+    // work items and commands that it abandons
+    if (fork_generation != qore_fork_get_generation()) {
+        return;
+    }
+    // every holder releases the copy where the operation's other references are released (see release()): a copy
+    // released here could run the destructors of its values outside the Program, after the thread's local data was
+    // cleared, or on the async I/O thread
+    assert(false);
+    // fails safe in a release build: the values are left unreleased
+}
+
+void AsyncIoHeldException::release(ExceptionSink* xsink) {
+    if (ex) {
+        QoreException* e = ex;
+        ex = nullptr;
+        // the values of the exception are shared with the hashes made of it; the last reference to a value can be
+        // this one, whose release runs its destructor here
+        e->del(xsink);
+    }
+    if (pgm) {
+        QoreProgram* p = pgm;
+        pgm = nullptr;
+        p->depDeref();
+    }
+}
+
+bool AsyncIoHeldException::convertedFor(const AsyncIoReceiverView& rv) const {
+    // the view of an exception that could not be copied is not known: only a receiver that sees every location can
+    // have its hash (fails closed)
+    if (!ex) {
+        return !rv;
+    }
+    return rv == receiver_view || (rv && receiver_view && *rv == *receiver_view);
+}
+
+QoreHashNode* AsyncIoHeldException::makeExceptionObjectFor(const AsyncIoReceiverView& rv) const {
+    return ex ? async_io_exception_hash(*ex, rv) : makeExceptionObject();
+}
+
+void AsyncIoHeldException::abandon() {
+    // the shared exception that could not be copied holds nothing and is not written (see async_io_hold_exception())
+    if (!ex && !pgm) {
+        return;
+    }
+    // the values and the dependency reference to the Program are left unreleased (a leak of the memory that could
+    // not be allocated anyway)
+    ex = nullptr;
+    pgm = nullptr;
+}
+
+QoreHashNode* AsyncIoHeldException::makeExceptionObject() const {
+    if (ex) {
+        // a worker that could not enter the Program of the operation's object (its thread entry handler raised an
+        // exception, ex) runs outside of it, with none of its restrictions, while the call of onComplete() enters it
+        // again and can succeed: the exception is then converted for a receiver that sees nothing (fails closed)
+        if (pgm && ::getProgram() != pgm) {
+            return ex->makeExceptionObjectForReceiver(QoreReceiverLocationView::unknownReceiver());
+        }
+        return ex->makeExceptionObject();
+    }
+    // the exception could not be copied: onComplete() gets an allocation error, not the exception as the submitter
+    // sees it (fails closed)
+    ExceptionSink failure;
+    qore_raise_allocation_failure(&failure, "the exception of a poll operation for onComplete()");
+    QoreException* e = qore_exception_sink_ops(failure).getException();
+    QoreHashNode* h = e ? e->makeExceptionObject() : nullptr;
+    failure.clear();
+    return h;
+}
+
+namespace {
+//! The exception that could not be copied, made when the library is loaded so that it needs no memory when an
+//! exception cannot be copied (see async_io_hold_exception()); never released, as it holds nothing, and never
+//! destroyed, as an exception that cannot be copied at exit still needs it (qore#8450)
+QoreNeverDestroyed<const AsyncIoExceptionRef> async_io_uncopied_exception_storage(
+    std::make_shared<AsyncIoHeldException>());
+const AsyncIoExceptionRef& async_io_uncopied_exception = async_io_uncopied_exception_storage.value;
+}
+
+AsyncIoExceptionRef async_io_hold_exception(const QoreException& e, QoreProgram* pgm,
+        const AsyncIoSandboxContext& ctx, const AsyncIoReceiverView& rv) noexcept {
+    try {
+        return std::make_shared<AsyncIoHeldException>(e, pgm, ctx, rv);
+    } catch (const std::bad_alloc&) {
+        // a failed copy leaves nothing allocated (see QoreException's copy constructor), and no dependency reference
+        // was taken; the copy of the shared pointer allocates no memory
+        return async_io_uncopied_exception;
+    }
+}
+
+void async_io_release_exception(AsyncIoExceptionRef& op_ex, ExceptionSink* xsink) {
+    if (op_ex) {
+        AsyncIoExceptionRef e = std::move(op_ex);
+        e->release(xsink);
+    }
+}
+
+//! Returns false while no receiver of an exception can see it otherwise than any other receiver: no Program has had a
+//! restriction and no sandbox exists (as in capture_async_io_receiver_view())
+static bool async_io_receivers_can_differ() {
+    return qore_sandbox_seen() || qore_program_restrictions_seen.load(std::memory_order_relaxed)
+        || qore_no_external_info_used.load(std::memory_order_relaxed);
+}
+
+//! Converts the exception of a step of an operation for the receivers of its submitter, and keeps it for the
+//! onComplete() of its object if \a hold
+/** Nothing is kept while the receivers cannot differ (async_io_receivers_can_differ()): onComplete() then gets the
+    exception of the result, which is the same
+
+    @param op_ex set to the exception kept for onComplete() if \a hold (see AsyncIoHeldException); left unchanged if
+    the conversion fails
+
+    @throw std::bad_alloc if memory cannot be allocated for the conversion; the copy kept for onComplete() is then
+    abandoned (its values are left unreleased) on whatever thread converts it: on an async I/O thread it could not be
+    released, and memory to hand it to another thread is lacking; on a callback worker, the step's result is lost with
+    the exception anyway, so the leak of the values under memory exhaustion is accepted there too
+*/
+static QoreHashNode* async_io_step_exception(const QoreException& e, const AsyncIoReceiverView& rv, bool hold,
+        QoreProgram* pgm, const AsyncIoSandboxContext& ctx, AsyncIoExceptionRef& op_ex) {
+    AsyncIoExceptionRef held = hold && async_io_receivers_can_differ()
+        ? async_io_hold_exception(e, pgm, ctx, rv) : AsyncIoExceptionRef();
+    QoreHashNode* h;
+    try {
+        h = async_io_exception_hash(e, rv);
+    } catch (const std::bad_alloc&) {
+        if (held) {
+            held->abandon();
+        }
+        throw;
+    }
+    op_ex = std::move(held);
+    return h;
+}
+
+//! Returns the exception of a step made on a callback worker as the submitter of the operation receives it
+/** The same operation can be submitted again while its step runs (AsyncIoControllerPriv::submit()): the step's result
+    is then the new submission's, whose submitter can be other code than the one that the worker converted the
+    exception for (qore#9181)
+
+    @param h the exception as the worker converted it (referenced; ownership transferred)
+    @param op_ex the exception that the worker kept, or empty if it was made while no receivers could differ
+    @param rv the view of the operation's submitter now
+
+    @throw std::bad_alloc if memory cannot be allocated; \a h is then not released, and the exception that the worker
+    kept is abandoned, as in async_io_step_exception()
+*/
+static QoreHashNode* async_io_step_exception_for(QoreHashNode* h, const AsyncIoExceptionRef& op_ex,
+        const AsyncIoReceiverView& rv, ExceptionSink* xsink) {
+    if (op_ex ? op_ex->convertedFor(rv) : !rv) {
+        return h;
+    }
+    QoreHashNode* rv_h;
+    if (op_ex) {
+        try {
+            rv_h = op_ex->makeExceptionObjectFor(rv);
+        } catch (const std::bad_alloc&) {
+            op_ex->abandon();
+            throw;
+        }
+        if (!rv_h) {
+            op_ex->abandon();
+        }
+    } else {
+        // the first restricted code of the process submitted the operation after the step failed: the exception is
+        // not known anymore, and its text can name what this submitter does not see (fails closed)
+        ExceptionSink failure;
+        failure.raiseException("ASYNC-IO-ERROR", "a step of the operation that was made for an earlier submission of "
+            "it failed");
+        QoreException* e = qore_exception_sink_ops(failure).getException();
+        rv_h = e ? async_io_exception_hash(*e, rv) : nullptr;
+        failure.clear();
+    }
+    if (!rv_h) {
+        throw std::bad_alloc();
+    }
+    h->deref(xsink);
+    return rv_h;
+}
+
+QoreHashNode* async_io_result_for_op(QoreHashNode* result, const AsyncIoExceptionRef& op_ex, ExceptionSink* xsink) {
+    if (!result || !op_ex) {
+        return result;
+    }
+    // the result can be shared with the result queue, whose receiver is the submitter: onComplete() gets a copy with
+    // the exception as the code running here, the code of the operation's object, sees it (qore#9181); the errors of
+    // the copy are its own, not those already in the caller's sink (a failed push to the result queue)
+    ExceptionSink copy_xsink;
+    ReferenceHolder<QoreHashNode> orig(result, &copy_xsink);
+    ReferenceHolder<QoreHashNode> h(nullptr, &copy_xsink);
+    try {
+        h = orig->copy();
+        // no hash (the allocation error of an exception that could not be copied could not be made either) is a
+        // failure of the copy, not a result without an exception
+        if (QoreHashNode* ex_hash = op_ex->makeExceptionObject()) {
+            h->setKeyValue("ex", ex_hash, &copy_xsink);
+        } else {
+            qore_raise_allocation_failure(&copy_xsink, "the result of a poll operation for onComplete()");
+        }
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(&copy_xsink, "the result of a poll operation for onComplete()");
+    }
+    if (copy_xsink) {
+        h = nullptr;
+        orig = nullptr;
+        xsink->assimilate(copy_xsink);
+        return nullptr;
+    }
+    return h.release();
+}
+
 //! A context that carries only the module cleanup flags of work that the cleanup handed over, for the timer callback of
 //! the host (see QoreSandboxContext::ModuleCleanupFlagsOnly, qore#7010), and its shared pointer, which has a no-op
 //! deleter
@@ -3147,7 +3435,8 @@ void QoreCallDispatcher::dispatchAbortAsync(QoreObject* spop_obj, const std::str
 }
 
 void QoreCallDispatcher::dispatchOnCompleteAsync(QoreObject* spop_obj, QoreHashNode* result,
-        const std::string& owner, AsyncIoSandboxContext sandbox_ctx, qore_program_id_t app_pgm_id) {
+        const std::string& owner, AsyncIoSandboxContext sandbox_ctx, qore_program_id_t app_pgm_id,
+        AsyncIoExceptionRef op_ex) {
 #ifdef DEBUG
     dbg_on_complete_dispatched.fetch_add(1, std::memory_order_acq_rel);
 #endif
@@ -3155,6 +3444,7 @@ void QoreCallDispatcher::dispatchOnCompleteAsync(QoreObject* spop_obj, QoreHashN
     item.app_pgm_id = app_pgm_id;
     item.owner = owner;
     item.sandbox_ctx = std::move(sandbox_ctx);
+    item.op_ex = std::move(op_ex);
     enqueue(std::move(item));
 #ifdef DEBUG
     // counted once queued: a flush made after dbgWaitOnCompleteQueued() covers the item
@@ -3197,13 +3487,14 @@ void QoreCallDispatcher::dispatchAsync(ResolvedCallReferenceNode* callback, Qore
 void QoreCallDispatcher::dispatchContinuePollAsync(QoreObject* spop_obj,
         AsyncIoControllerPriv* controller, const std::string& key, uint64_t op_id, int thread_idx,
         const std::string& owner, AsyncIoSandboxContext sandbox_ctx, bool read_state, qore_program_id_t app_pgm_id,
-        bool data_ready_streams) {
+        bool data_ready_streams, AsyncIoReceiverView receiver_view) {
     AsyncWorkItem item{spop_obj, nullptr, nullptr, nullptr, DT_CONTINUE_POLL, controller, key};
     item.app_pgm_id = app_pgm_id;
     item.op_id = op_id;
     item.thread_idx = thread_idx;
     item.owner = owner;
     item.sandbox_ctx = std::move(sandbox_ctx);
+    item.receiver_view = std::move(receiver_view);
     item.read_state = read_state;
     item.data_ready_streams = data_ready_streams;
     enqueue(std::move(item));
@@ -3315,6 +3606,8 @@ void QoreCallDispatcher::releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsi
         item.result->deref(xsink);
         item.result = nullptr;
     }
+    // released where the item's other references are (qore#9181)
+    async_io_release_exception(item.op_ex, xsink);
     if (item.callback) {
         item.callback->deref(xsink);
         item.callback = nullptr;
@@ -3871,6 +4164,8 @@ void QoreCallDispatcher::stop(ExceptionSink* xsink) {
         if (item.result) {
             item.result->deref(xsink);
         }
+        // as in releaseWorkItem() (qore#9181)
+        async_io_release_exception(item.op_ex, xsink);
         if (item.callback) {
             item.callback->deref(xsink);
         }
@@ -4971,12 +5266,29 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         }
 #endif
                         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+                        // false if the result could not be copied for onComplete()
+                        bool have_result = true;
                         if (async_item.result) {
-                            args->push(async_item.result, xsink);
-                            async_item.result = nullptr;  // ownership transferred to args
+                            // the exception of the result as the code of the operation's object sees it, converted
+                            // here, in the Program of that code with the submitter's sandbox applied, as for the
+                            // operation's steps (qore#9181): the code of a Program that is not a module's decides on
+                            // its own options, so the host's code gets it as in its own catch blocks also for a
+                            // submitter restricted from external information (see
+                            // qore_get_caller_domain_restrictions()); not the submitter's view of the result queue; the
+                            // exception kept for it is released in the cleanup below
+                            QoreHashNode* op_result = async_io_result_for_op(async_item.result, async_item.op_ex,
+                                &work_xsink);
+                            async_item.result = nullptr;  // ownership transferred
+                            if (op_result) {
+                                args->push(op_result, xsink);
+                            } else {
+                                have_result = false;
+                            }
                         }
-                        ValueHolder rv(async_item.spop_obj->evalMethod("onComplete", *args, &work_xsink),
-                            &work_xsink);
+                        if (have_result) {
+                            ValueHolder rv(async_item.spop_obj->evalMethod("onComplete", *args, &work_xsink),
+                                &work_xsink);
+                        }
                     }
                     break;
                 }
@@ -5010,6 +5322,9 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                     method_name = "continuePoll";
                     QoreHashNode* new_poll_info = nullptr;
                     QoreHashNode* ex_hash = nullptr;
+                    // the exception for the code of the operation's object, whose onComplete() converts it where it
+                    // runs; ex_hash is the exception for the submitter's receivers (qore#9181)
+                    AsyncIoExceptionRef op_ex;
                     bool completed = false;
                     // the operation's state after the step, for its state events
                     std::string state;
@@ -5059,7 +5374,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         if (work_xsink) {
                             QoreException* ex_obj = qore_exception_sink_ops(work_xsink).getException();
                             if (ex_obj) {
-                                ex_hash = ex_obj->makeExceptionObject();
+                                // also kept for the receivers that see it otherwise (qore#9181)
+                                ex_hash = async_io_step_exception(*ex_obj, async_item.receiver_view,
+                                    true, async_item.pgm,
+                                    async_item.sandbox_ctx, op_ex);
                             }
                             work_xsink.clear();
                         } else if (rv->getType() == NT_HASH) {
@@ -5072,7 +5390,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                                     || AsyncIoControllerPriv::checkPollInfoServerSockets(new_poll_info, &work_xsink)) {
                                 QoreException* ex_obj = qore_exception_sink_ops(work_xsink).getException();
                                 if (ex_obj) {
-                                    ex_hash = ex_obj->makeExceptionObject();
+                                    // also kept for the receivers that see it otherwise (qore#9181)
+                                    ex_hash = async_io_step_exception(*ex_obj, async_item.receiver_view,
+                                        true, async_item.pgm,
+                                        async_item.sandbox_ctx, op_ex);
                                 }
                                 work_xsink.clear();
                                 new_poll_info->deref(&work_xsink);
@@ -5103,7 +5424,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                                                 "async stream data dispatch")) {
                                             QoreException* ex_obj = qore_exception_sink_ops(work_xsink).getException();
                                             if (ex_obj) {
-                                                ex_hash = ex_obj->makeExceptionObject();
+                                                // also kept for the receivers that see it otherwise (qore#9181)
+                                                ex_hash = async_io_step_exception(*ex_obj, async_item.receiver_view,
+                                                    true, async_item.pgm,
+                                                    async_item.sandbox_ctx, op_ex);
                                             }
                                             work_xsink.clear();
                                             break;
@@ -5145,7 +5469,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                                 if (!ex_hash) {
                                     QoreException* ex_obj = qore_exception_sink_ops(state_xsink).getException();
                                     if (ex_obj) {
-                                        ex_hash = ex_obj->makeExceptionObject();
+                                        // also kept for the receivers that see it otherwise (qore#9181)
+                                        ex_hash = async_io_step_exception(*ex_obj, async_item.receiver_view,
+                                            true, async_item.pgm,
+                                            async_item.sandbox_ctx, op_ex);
                                     }
                                     if (new_poll_info) {
                                         new_poll_info->deref(&work_xsink);
@@ -5169,7 +5496,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                         if (qore_extra_poll_entries_check(new_poll_info, &check_xsink)) {
                             QoreException* ex_obj = qore_exception_sink_ops(check_xsink).getException();
                             if (ex_obj) {
-                                ex_hash = ex_obj->makeExceptionObject();
+                                // also kept for the receivers that see it otherwise (qore#9181)
+                                ex_hash = async_io_step_exception(*ex_obj, async_item.receiver_view,
+                                    true, async_item.pgm,
+                                    async_item.sandbox_ctx, op_ex);
                             }
                             check_xsink.clear();
                             new_poll_info->deref(&work_xsink);
@@ -5205,7 +5535,7 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                     // Send result back to the I/O thread
                     async_item.controller->enqueueContinuePollResult(
                         async_item.key, async_item.op_id, async_item.thread_idx, new_poll_info, ex_hash, completed,
-                        has_state ? &state : nullptr);
+                        has_state ? &state : nullptr, std::move(op_ex));
 #ifdef DEBUG
                     if (dbg_pause) {
                         AsyncIoControllerPriv::dbgWaitAfterDelivery(AsyncIoControllerPriv::DBG_PAUSE_STEP_RESULT);
@@ -5399,6 +5729,9 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         if (async_item.result) {
             async_item.result->deref(xsink);
         }
+        // the exception kept for onComplete() (or for a discarded item's), whose values can have destructors, is
+        // released here, in the Program and before the thread's local data is cleared (qore#9181)
+        async_io_release_exception(async_item.op_ex, xsink);
         if (async_item.callback) {
             async_item.callback->deref(xsink);
         }
@@ -6177,6 +6510,15 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
     // the sandbox of the code that submits the operation governs its steps on callback workers (see
     // AsyncIoSandboxContext)
     AsyncIoSandboxContext sandbox_ctx = capture_async_io_sandbox_context();
+    // and the view of that code, which receives the exceptions of the operation (see AsyncIoReceiverView): it is
+    // submitted only with it (fails closed)
+    AsyncIoReceiverView receiver_view;
+    try {
+        receiver_view = capture_async_io_receiver_view();
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "AsyncIoController::submit()");
+        return nullptr;
+    }
 
     // Detect Qore-language method overrides — if present, dispatch to worker thread
     const QoreClass* spop_cls = spop_obj->getClass();
@@ -6608,6 +6950,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         socket_async_io_guard.release();
         pinfo.controller = this;
         pinfo.sandbox_ctx = std::move(sandbox_ctx);
+        pinfo.receiver_view = std::move(receiver_view);
         pinfo.sync_release = std::move(sync_release);
 
         // the operation of another I/O thread that the submission replaces is canceled (qore#7624)
@@ -6709,6 +7052,7 @@ QoreObject* AsyncIoControllerPriv::submit(QoreObject* self, QoreHashNode* info, 
         cmd.submit_has_qore_on_complete = has_qore_on_complete;
         cmd.submit_socket_async_io = socket_async_io_guard.active;
         cmd.submit_sandbox_ctx = std::move(sandbox_ctx);
+        cmd.submit_receiver_view = std::move(receiver_view);
         cmd.submit_module_cleanup_handed_over = module_cleanup_handed_over;
         cmd.submit_sync_release = std::move(sync_release);
 
@@ -10369,7 +10713,12 @@ void AsyncIoControllerPriv::ioThreadEntry(ExceptionSink* xsink, void* arg) {
     current_io_controller = self;
     IoThreadContext& t = *self->io_threads[start_info->thread_idx];
     delete start_info;
-    self->ioThread(t, xsink);
+    {
+        // the exceptions that the C++ code of the library raises here are raised for the code that submitted the
+        // operations, with its text: they are not the host's (qore#9181)
+        QoreAsyncIoLibraryTextScope library_text;
+        self->ioThread(t, xsink);
+    }
     if (*xsink) {
         // Log exception
         self->log(QORE_LOG_LEVEL_ERROR, "I/O thread exception");
@@ -10962,6 +11311,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             //! the controller's step was refused (the operation ended, or another caller runs its step): the result
             //! reports the refusal without ending the operation or releasing its claim (qore#8298)
             bool step_rejected;
+            //! the exception for the code of the operation's object, which its onComplete() converts where it runs;
+            //! ex_hash is the exception for the submitter's receivers (qore#9181)
+            AsyncIoExceptionRef op_ex;
         };
         std::vector<PollResult> poll_results;
 
@@ -11069,7 +11421,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     call_dispatcher.load(std::memory_order_acquire)->dispatchContinuePollAsync(
                         op.spop_obj, this, node->first, op.op_id, t.thread_idx, node->second.owner,
                         node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id,
-                        node->second.hasDataReadyStreams());
+                        node->second.hasDataReadyStreams(), node->second.receiver_view);
                     continue;  // do NOT add to poll_results
                 }
 
@@ -11151,7 +11503,11 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 if (poll_xsink) {
                     QoreException* ex_obj = qore_exception_sink_ops(poll_xsink).getException();
                     if (ex_obj) {
-                        result.ex_hash = ex_obj->makeExceptionObject();
+                        // also kept for onComplete(), if the operation has one (qore#9181)
+                        result.ex_hash = async_io_step_exception(*ex_obj, node->second.receiver_view,
+                            node->second.has_qore_on_complete,
+                            node->second.spop_obj ? node->second.spop_obj->getProgram() : nullptr,
+                            node->second.sandbox_ctx, result.op_ex);
                     }
                     poll_xsink.clear();
                     if (new_info) {
@@ -11166,7 +11522,11 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                     // last reference to the object, is released off the I/O thread
                     QoreException* ex_obj = qore_exception_sink_ops(poll_xsink).getException();
                     if (ex_obj) {
-                        result.ex_hash = ex_obj->makeExceptionObject();
+                        // also kept for onComplete(), if the operation has one (qore#9181)
+                        result.ex_hash = async_io_step_exception(*ex_obj, node->second.receiver_view,
+                            node->second.has_qore_on_complete,
+                            node->second.spop_obj ? node->second.spop_obj->getProgram() : nullptr,
+                            node->second.sandbox_ctx, result.op_ex);
                     }
                     poll_xsink.clear();
                     release_step_info(new_info);
@@ -11238,7 +11598,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 call_dispatcher.load(std::memory_order_acquire)->dispatchContinuePollAsync(
                     op.spop_obj, this, node->first, op.op_id, t.thread_idx, node->second.owner,
                     node->second.sandbox_ctx, node->second.state_queue != nullptr, node->second.app_pgm_id,
-                    node->second.hasDataReadyStreams());
+                    node->second.hasDataReadyStreams(), node->second.receiver_view);
                 continue;  // do NOT add to poll_results
             }
 
@@ -11272,6 +11632,8 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         result.ex_hash->deref(xsink);
                         result.ex_hash = nullptr;
                     }
+                    // its values can have destructors (see AsyncIoHeldException; qore#9181)
+                    releaseHeldException(result.op_ex, AsyncIoSandboxContext(), xsink);
                     continue;
                 }
 
@@ -11350,18 +11712,28 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                         result.ex_hash = nullptr;
                     }
 
+                    // the exception for onComplete(), which converts it for the code of the operation's object
+                    // (qore#9181)
+                    AsyncIoExceptionRef op_ex;
+                    if (pinfo.has_qore_on_complete && deliver_result) {
+                        op_ex = std::move(result.op_ex);
+                    }
+                    // one that is not delivered is released off this thread (see AsyncIoHeldException)
+                    releaseHeldException(result.op_ex, pinfo.sandbox_ctx, xsink);
                     if (async_abort) {
                         // dispatched with the deliveries below, so that the result follows the operation's last state
                         // event and the update of the cache, as the results delivered there do
                         pinfo.spop_obj->ref();
                         deferred_aborts.push_back(DeferredAbort{pinfo.spop_obj, pinfo.owner, pinfo.sandbox_ctx,
                             deliver_result
-                                ? new AbortThenDeliverTask(this, makeDeferredDelivery(key, pinfo, result_hash))
+                                ? new AbortThenDeliverTask(this, makeDeferredDelivery(key, pinfo, result_hash,
+                                    std::move(op_ex)))
                                 : nullptr,
                             deliver_result && pinfo.has_qore_on_complete && result_hash, pinfo.app_pgm_id});
                     } else if (deliver_result) {
                         // Prepare deferred delivery
-                        deferred_deliveries.push_back(makeDeferredDelivery(key, pinfo, result_hash));
+                        deferred_deliveries.push_back(makeDeferredDelivery(key, pinfo, result_hash,
+                            std::move(op_ex)));
                     }
 
                     // Terminal completion (error/timeout/completed) committed
@@ -12359,9 +12731,16 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 if (pending_cmd.cmd == IoCommand::ContinuePollResult) {
                     if (pending_cmd.continue_poll_result) {
                         pending_cmd.continue_poll_result->deref(xsink);
+                        pending_cmd.continue_poll_result = nullptr;
                     }
                     if (pending_cmd.continue_poll_ex) {
                         pending_cmd.continue_poll_ex->deref(xsink);
+                        pending_cmd.continue_poll_ex = nullptr;
+                    }
+                    // the exception kept for onComplete() is released off this thread and outside the lock, with
+                    // the abandoned commands below (see cleanupAbandonedCommand(); qore#9181)
+                    if (pending_cmd.continue_poll_op_ex) {
+                        abandoned_cmds.push_back(std::move(pending_cmd));
                     }
                 }
             }
@@ -13388,12 +13767,18 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             refuse_xsink.raiseException("ASYNC-IO-KEY-ERROR", "the key '%s' is in use by an "
                                 "operation of other code", cmd.key.c_str());
                         }
+                        // for the submitter's receivers, and for the onComplete() of the operation's
+                        // object, which converts it where it runs (qore#9181)
                         ReferenceHolder<QoreHashNode> refuse_ex(nullptr, xsink);
+                        AsyncIoExceptionRef refuse_op_ex;
                         if (QoreException* ex_obj = qore_exception_sink_ops(refuse_xsink).getException()) {
-                            refuse_ex = ex_obj->makeExceptionObject();
+                            refuse_ex = async_io_step_exception(*ex_obj, cmd.submit_receiver_view,
+                                cmd.submit_has_qore_on_complete, cmd.submit_spop_obj
+                                    ? cmd.submit_spop_obj->getProgram() : nullptr,
+                                cmd.submit_sandbox_ctx, refuse_op_ex);
                         }
                         refuse_xsink.clear();
-                        refuseSubmit(cmd, *refuse_ex, xsink);
+                        refuseSubmit(cmd, *refuse_ex, xsink, std::move(refuse_op_ex));
                         break;
                     }
                     // Worker thread submitted an operation — insert into cache
@@ -13423,12 +13808,18 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             ExceptionSink refuse_xsink;
                             refuse_xsink.raiseException("ASYNC-IO-KEY-ERROR", "the key '%s' is in use by an operation "
                                 "of other code", cmd.key.c_str());
+                            // for the submitter's receivers, and for the onComplete() of the operation's
+                            // object, which converts it where it runs (qore#9181)
                             ReferenceHolder<QoreHashNode> refuse_ex(nullptr, xsink);
+                            AsyncIoExceptionRef refuse_op_ex;
                             if (QoreException* ex_obj = qore_exception_sink_ops(refuse_xsink).getException()) {
-                                refuse_ex = ex_obj->makeExceptionObject();
+                                refuse_ex = async_io_step_exception(*ex_obj, cmd.submit_receiver_view,
+                                    cmd.submit_has_qore_on_complete, cmd.submit_spop_obj
+                                        ? cmd.submit_spop_obj->getProgram() : nullptr,
+                                    cmd.submit_sandbox_ctx, refuse_op_ex);
                             }
                             refuse_xsink.clear();
-                            refuseSubmit(cmd, *refuse_ex, xsink);
+                            refuseSubmit(cmd, *refuse_ex, xsink, std::move(refuse_op_ex));
                             break;
                         }
                         if (it != t.cache.end()) {
@@ -13456,12 +13847,18 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                 ExceptionSink refuse_xsink;
                                 refuse_xsink.raiseException("ASYNC-IO-ERROR", "operation with key '%s' already exists; "
                                     "use replace=True to replace", cmd.key.c_str());
+                                // for the submitter's receivers, and for the onComplete() of the operation's
+                                // object, which converts it where it runs (qore#9181)
                                 ReferenceHolder<QoreHashNode> refuse_ex(nullptr, xsink);
+                                AsyncIoExceptionRef refuse_op_ex;
                                 if (QoreException* ex_obj = qore_exception_sink_ops(refuse_xsink).getException()) {
-                                    refuse_ex = ex_obj->makeExceptionObject();
+                                    refuse_ex = async_io_step_exception(*ex_obj, cmd.submit_receiver_view,
+                                        cmd.submit_has_qore_on_complete, cmd.submit_spop_obj
+                                            ? cmd.submit_spop_obj->getProgram() : nullptr,
+                                        cmd.submit_sandbox_ctx, refuse_op_ex);
                                 }
                                 refuse_xsink.clear();
-                                refuseSubmit(cmd, *refuse_ex, xsink);
+                                refuseSubmit(cmd, *refuse_ex, xsink, std::move(refuse_op_ex));
                                 break;
                             } else {
                                 // Different spop on same key and the caller asked to replace it: cancel the old
@@ -13525,6 +13922,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                     pinfo.submit_route_thread_idx = cmd.submit_route_thread_idx;
                     pinfo.controller = this;
                     pinfo.sandbox_ctx = std::move(cmd.submit_sandbox_ctx);
+                    pinfo.receiver_view = std::move(cmd.submit_receiver_view);
                     pinfo.sync_release = std::move(cmd.submit_sync_release);
 
                     // Set controller back-reference so wakeIoThread() works; an operation whose object was deleted
@@ -13603,6 +14001,10 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
 #endif
                                 PollInfo deferred = std::move(pit->second);
                                 t.pending_aborts.erase(pit);
+                                // the values of the held exception can have destructors (see AsyncIoHeldException;
+                                // qore#9181): released with the context of the deferred cancellation, which a module
+                                // cleanup gives its delegation
+                                releaseHeldException(cmd.continue_poll_op_ex, deferred.sandbox_ctx, xsink);
                                 // the step that was in flight is reported before the cancellation ends the
                                 // operation
                                 if (cmd.continue_poll_has_state && deferred.state_queue) {
@@ -13616,6 +14018,11 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                     deferred.cleanup(xsink);
                                 }
                                 completePendingSocketCancel(t, cmd.continue_poll_op_id, xsink);
+                            } else {
+                                // its values can have destructors (see AsyncIoHeldException; qore#9181); with the
+                                // submitter's context kept with it and the command's module cleanup delegation
+                                releaseHeldException(cmd.continue_poll_op_ex, AsyncIoSandboxContext(), xsink,
+                                    cmd.module_cleanup_delegate);
                             }
                             break;
                         }
@@ -13627,6 +14034,12 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         // this command can deliver below
                         if (cmd.continue_poll_has_state && pinfo.state_queue) {
                             noteOperationState(pinfo, cmd.continue_poll_state.c_str());
+                        }
+
+                        // the operation can have been submitted again by other code while the step ran (qore#9181)
+                        if (cmd.continue_poll_ex) {
+                            cmd.continue_poll_ex = async_io_step_exception_for(cmd.continue_poll_ex,
+                                cmd.continue_poll_op_ex, pinfo.receiver_view, xsink);
                         }
 
                         if (cmd.continue_poll_ex || cmd.continue_poll_completed) {
@@ -13666,7 +14079,14 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                 dd.owner = pinfo.owner;
                                 dd.sandbox_ctx = pinfo.sandbox_ctx;
                                 dd.sync_release = pinfo.sync_release;
+                                // the exception for onComplete(), which converts it for the code of the operation's
+                                // object (qore#9181)
+                                if (pinfo.has_qore_on_complete) {
+                                    dd.op_ex = std::move(cmd.continue_poll_op_ex);
+                                }
                             }
+                            // one that is not delivered is released off this thread (see AsyncIoHeldException)
+                            releaseHeldException(cmd.continue_poll_op_ex, pinfo.sandbox_ctx, xsink);
 
                             // Terminal completion committed (or consumed by
                             // C++ handleCompletion when deliver_result is
@@ -13792,7 +14212,7 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         const bool dd_canceled = async_io_module_cleanup_canceled(dd.sandbox_ctx);
                         deliverResult(dd.queue, dd.queue_obj, dd.spop_obj, dd.has_on_complete,
                             dd.result, xsink, dd.owner, std::move(dd.sandbox_ctx), dd.sync_release.get(),
-                            dd.app_pgm_id);
+                            dd.app_pgm_id, std::move(dd.op_ex));
                         dd.spop_obj = nullptr;
                         dd.result = nullptr;
                         if (dd.queue) {
@@ -13809,6 +14229,9 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                         }
                         dd.sync_release.reset();
                     }
+                    // nothing else holds the exception kept for onComplete() (see AsyncIoHeldException)
+                    assert(!dd.op_ex);
+                    releaseHeldException(cmd.continue_poll_op_ex, AsyncIoSandboxContext(), xsink);
                     break;
                 }
             }
@@ -13923,10 +14346,11 @@ void AsyncIoControllerPriv::cancelAdmittedAfterModuleCleanupDeadline(IoThreadCon
     qore_module_cleanup_report_canceled(QMCRC_SUBMITTED_AFTER_DEADLINE, names);
 }
 
-void AsyncIoControllerPriv::refuseSubmit(Command& cmd, QoreHashNode* cancel_ex, ExceptionSink* xsink) {
+void AsyncIoControllerPriv::refuseSubmit(Command& cmd, QoreHashNode* cancel_ex, ExceptionSink* xsink,
+        AsyncIoExceptionRef op_ex) {
     PollInfo pinfo;
     takeSubmitPollInfo(cmd, pinfo);
-    doCancelIntern(pinfo, xsink, cancel_ex);
+    doCancelIntern(pinfo, xsink, cancel_ex, false, std::move(op_ex));
     pinfo.cleanup(xsink);
 }
 
@@ -14034,6 +14458,7 @@ void AsyncIoControllerPriv::takeSubmitPollInfo(Command& cmd, PollInfo& pinfo, bo
     pinfo.submit_route_thread_idx = cmd.submit_route_thread_idx;
     pinfo.controller = this;
     pinfo.sandbox_ctx = std::move(cmd.submit_sandbox_ctx);
+    pinfo.receiver_view = std::move(cmd.submit_receiver_view);
     // and for the application of the submitter (qore#7010)
     pinfo.app_pgm_id = cmd.submit_app_id;
     pinfo.sync_release = std::move(cmd.submit_sync_release);
@@ -14284,7 +14709,12 @@ void AsyncIoControllerPriv::reportInlineOnCompleteException(const PollInfo& pinf
 }
 
 void AsyncIoControllerPriv::doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink, QoreHashNode* cancel_ex,
-        bool inline_on_complete) {
+        bool inline_on_complete, AsyncIoExceptionRef op_ex) {
+    // the exception of the result for onComplete() goes only to an operation that has one (qore#9181); its values
+    // can have destructors (see AsyncIoHeldException)
+    if (!pinfo.has_qore_on_complete) {
+        releaseHeldException(op_ex, pinfo.sandbox_ctx, xsink);
+    }
     // the abort(), the completion and the result of the canceled operation are raised for its submitter (qore#7286)
     const QoreSandboxContext* origin_ctx = pinfo.sandbox_ctx.get();
     QoreExceptionOriginScope origin(origin_ctx && origin_ctx->origin_sandboxed,
@@ -14336,7 +14766,7 @@ void AsyncIoControllerPriv::doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink
         ensureCallDispatcher();
         // the result is delivered by the worker after abort() has returned; see AbortThenDeliverTask
         AsyncIoNativeTask* after_abort = deliver_result
-            ? new AbortThenDeliverTask(this, makeDeferredDelivery(std::string(), pinfo, result))
+            ? new AbortThenDeliverTask(this, makeDeferredDelivery(std::string(), pinfo, result, std::move(op_ex)))
             : nullptr;
         pinfo.spop_obj->ref();
         call_dispatcher.load(std::memory_order_acquire)->dispatchAbortAsync(pinfo.spop_obj,
@@ -14347,10 +14777,13 @@ void AsyncIoControllerPriv::doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink
         }
         if (pinfo.spop_obj->isCurrent()) {
             ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-            args->push(result, xsink);
             // the exception of the callback is reported, as a worker reports it; it does not end the cancellation
             ExceptionSink on_complete_xsink;
-            {
+            // an inline completion is a cancellation without an exception of the operation's own (qore#9181)
+            assert(!op_ex);
+            QoreHashNode* op_result = async_io_result_for_op(result, op_ex, &on_complete_xsink);
+            if (op_result) {
+                args->push(op_result, xsink);
                 ValueHolder rv(pinfo.spop_obj->evalMethod("onComplete", *args, &on_complete_xsink),
                     &on_complete_xsink);
             }
@@ -14371,15 +14804,17 @@ void AsyncIoControllerPriv::doCancelIntern(PollInfo& pinfo, ExceptionSink* xsink
             pinfo.spop_obj->ref();
         }
         deliverResult(pinfo.queue, pinfo.queue_obj, pinfo.spop_obj, pinfo.has_qore_on_complete, result, xsink,
-            pinfo.owner, pinfo.sandbox_ctx, pinfo.sync_release.get(), pinfo.app_pgm_id);
+            pinfo.owner, pinfo.sandbox_ctx, pinfo.sync_release.get(), pinfo.app_pgm_id, std::move(op_ex));
     }
+    // one that was not handed to a delivery above (see AsyncIoHeldException)
+    releaseHeldException(op_ex, pinfo.sandbox_ctx, xsink);
     // A terminal completion has now been committed for this op; the
     // cleanup() backstop must not synthesize a duplicate.
     pinfo.completion_delivered = true;
 }
 
 AsyncIoControllerPriv::DeferredDelivery AsyncIoControllerPriv::makeDeferredDelivery(const std::string& key,
-        PollInfo& pinfo, QoreHashNode* result) {
+        PollInfo& pinfo, QoreHashNode* result, AsyncIoExceptionRef op_ex) {
     DeferredDelivery dd;
     dd.key = key;
     dd.app_pgm_id = pinfo.app_pgm_id;
@@ -14400,6 +14835,7 @@ AsyncIoControllerPriv::DeferredDelivery AsyncIoControllerPriv::makeDeferredDeliv
     dd.owner = pinfo.owner;
     dd.sandbox_ctx = pinfo.sandbox_ctx;
     dd.sync_release = pinfo.sync_release;
+    dd.op_ex = std::move(op_ex);
     return dd;
 }
 
@@ -14410,7 +14846,7 @@ void AsyncIoControllerPriv::deliverDeferred(DeferredDelivery& dd, ExceptionSink*
     const bool dd_delegate = async_io_module_cleanup_delegate(dd.sandbox_ctx);
     const bool dd_canceled = async_io_module_cleanup_canceled(dd.sandbox_ctx);
     deliverResult(dd.queue, dd.queue_obj, dd.spop_obj, dd.has_on_complete, dd.result, xsink, dd.owner,
-        std::move(dd.sandbox_ctx), dd.sync_release.get(), dd.app_pgm_id);
+        std::move(dd.sandbox_ctx), dd.sync_release.get(), dd.app_pgm_id, std::move(dd.op_ex));
     dd.spop_obj = nullptr;
     dd.result = nullptr;
     if (dd.queue) {
@@ -14472,9 +14908,14 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
         }
 #endif
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-        args->push(dd.result, xsink);
+        // the exception of the result as the code of the operation's object sees it, converted here, on the worker
+        // that runs that code (qore#9181)
+        // (a result that cannot be copied for it is not passed to onComplete(): the error is the delivery's, and the
+        // remaining references are released below)
+        QoreHashNode* op_result = async_io_result_for_op(dd.result, dd.op_ex, xsink);
         dd.result = nullptr;
-        {
+        if (op_result) {
+            args->push(op_result, xsink);
             ValueHolder rv(dd.spop_obj->evalMethod("onComplete", *args, xsink), xsink);
         }
         // a child that onComplete() forked does not release the parent's operation (qore#7579)
@@ -14489,6 +14930,8 @@ void AsyncIoControllerPriv::AbortThenDeliverTask::deliver(bool call_on_complete,
     refs.other = dd.result;
     refs.queue = dd.queue;
     refs.queue_obj = dd.queue_obj;
+    // the exception kept for onComplete(), used or not (qore#9181)
+    refs.op_ex = std::move(dd.op_ex);
     refs.setModuleCleanup(dd.sandbox_ctx);
     refs.caller_restrictions = async_io_caller_restrictions(dd.sandbox_ctx);
     refs.lent_to_restrictions = async_io_lent_to_restrictions(dd.sandbox_ctx);
@@ -14881,9 +15324,15 @@ bool AsyncIoControllerPriv::finishWaitRegistration(IoThreadContext& t, OpCache::
     PollInfo pinfo = retireOp(t, t.cache.find(key), xsink);
     ExceptionSink failure;
     failure.raiseException("OUT-OF-MEMORY", "could not register a socket close notification for the pending operation");
-    ReferenceHolder<QoreHashNode> ex(qore_exception_sink_ops(failure).getException()->makeExceptionObject(), xsink);
+    // delivered to the receivers of the operation's submitter, for which it is converted (see AsyncIoReceiverView),
+    // and to the onComplete() of its object, which converts it where it runs (qore#9181)
+    QoreException* failure_ex = qore_exception_sink_ops(failure).getException();
+    AsyncIoExceptionRef op_ex;
+    ReferenceHolder<QoreHashNode> ex(async_io_step_exception(*failure_ex, pinfo.receiver_view,
+        pinfo.has_qore_on_complete, pinfo.spop_obj ? pinfo.spop_obj->getProgram() : nullptr, pinfo.sandbox_ctx, op_ex),
+        xsink);
     failure.clear();
-    doCancelIntern(pinfo, xsink, *ex);
+    doCancelIntern(pinfo, xsink, *ex, false, std::move(op_ex));
     pinfo.cleanup(xsink);
     AutoLocker al(m);
     signalCancelLocked(key);
@@ -16002,20 +16451,21 @@ QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info
 }
 
 void AsyncIoControllerPriv::enqueueContinuePollResult(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state) {
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+        AsyncIoExceptionRef op_ex) {
 #ifdef DEBUG
     // a test can hold the result and send it later (see dbgHoldStepResults())
-    if (dbgHoldStepResult(key, op_id, thread_idx, new_poll_info, ex_hash, completed, state)) {
+    if (dbgHoldStepResult(key, op_id, thread_idx, new_poll_info, ex_hash, completed, state, op_ex)) {
         return;
     }
 #endif
     enqueueContinuePollResultIntern(key, op_id, thread_idx, new_poll_info, ex_hash, completed, state,
-        commandModuleCleanupDelegation());
+        commandModuleCleanupDelegation(), std::move(op_ex));
 }
 
 void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& key, uint64_t op_id, int thread_idx,
         QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
-        bool module_cleanup_delegate) {
+        bool module_cleanup_delegate, AsyncIoExceptionRef op_ex) {
     // Route to the I/O thread that dispatched the continuePoll() and holds the operation; the operation key does not
     // identify it, since operations are routed by their socket
     bool do_signal = false;
@@ -16035,6 +16485,8 @@ void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& k
             c.continue_poll_op_id = op_id;
             c.continue_poll_result = new_poll_info;
             c.continue_poll_ex = ex_hash;
+            // shared until the command is queued, so that it is released here if it is not
+            c.continue_poll_op_ex = op_ex;
             c.continue_poll_completed = completed;
             if (state) {
                 c.continue_poll_has_state = true;
@@ -16042,6 +16494,8 @@ void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& k
             }
             target->cmdq.push(std::move(c));
             do_signal = true;
+            // the I/O thread holds it now
+            op_ex.reset();
             // notify() does not block; notifying under m keeps the context alive until it returns
             target->notifier->notify();
         }
@@ -16056,6 +16510,9 @@ void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& k
             if (ex_hash) {
                 ex_hash->deref(&xsink);
             }
+            // on the thread that made the step (a callback worker in the Program of the operation's object), or
+            // the thread that ends a debug hold (qore#9181)
+            async_io_release_exception(op_ex, &xsink);
         }
         throw;
     }
@@ -16067,6 +16524,7 @@ void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& k
         if (ex_hash) {
             ex_hash->deref(&xsink);
         }
+        async_io_release_exception(op_ex, &xsink);
     }
 }
 
@@ -16095,7 +16553,7 @@ void AsyncIoControllerPriv::callAbort(QoreObject* spop_obj, ExceptionSink* xsink
 void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, QoreObject* spop_obj,
         bool has_on_complete, QoreHashNode* result, ExceptionSink* xsink,
         const std::string& owner, AsyncIoSandboxContext sandbox_ctx, AsyncIoSyncRelease* sync_release,
-        qore_program_id_t app_pgm_id) {
+        qore_program_id_t app_pgm_id, AsyncIoExceptionRef op_ex) {
     ASYNC_IO_TRACE("deliverResult: has_on_complete=%d spop_obj=%p queue=%p class=%s\n",
         (int)has_on_complete, (void*)spop_obj, (void*)queue,
         spop_obj ? spop_obj->getClassName() : "null");
@@ -16105,6 +16563,11 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
     // taken before the context is moved to a dispatched onComplete()
     const bool delegate = async_io_module_cleanup_delegate(sandbox_ctx);
     const bool canceled = async_io_module_cleanup_canceled(sandbox_ctx);
+    // the exception kept for onComplete() goes with a dispatched onComplete(); otherwise it is released off the I/O
+    // thread, as its values can have destructors (see AsyncIoHeldException; qore#9181)
+    if (!call_on_complete || !result) {
+        releaseHeldException(op_ex, sandbox_ctx, xsink);
+    }
     // the references dropped here can be the last ones; see releaseOffIoThread()
     auto release_refs = [&](QoreObject* obj, QoreHashNode* hash) {
         AsyncIoDeferredRelease refs;
@@ -16167,8 +16630,10 @@ void AsyncIoControllerPriv::deliverResult(Queue* queue, QoreObject* queue_obj, Q
         // Dispatch onComplete() to worker pool — no Qore code on the I/O thread.
         // The closure's captured program context ensures proper execution.
         ensureCallDispatcher();
+        // with the exception of the result for the code of the operation's object, which the worker converts there
+        // (qore#9181); the result queue got the submitter's
         call_dispatcher.load(std::memory_order_acquire)->dispatchOnCompleteAsync(spop_obj, result,
-            owner, std::move(sandbox_ctx), app_pgm_id);
+            owner, std::move(sandbox_ctx), app_pgm_id, std::move(op_ex));
     } else if (dispatch_on_complete) {
         // The poll operation's object was already deleted and there is no result queue; drop quietly (qore#9112)
         release_refs(spop_obj, result);
