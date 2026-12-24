@@ -5193,6 +5193,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - When %Qore handles @ref Qore::SQL::Datasource::setAutoCommit() "autocommit", failed direct calls now
+      roll back their own work and direct calls made during a pending transaction leave it open (#10023).
+
     - With @ref Qore::SQL::DBI_CAP_SERVER_AUTOCOMMIT, a prepared statement in autocommit mode leaves
       @ref Qore::SQL::Datasource::inTransaction() "Datasource::inTransaction()" false, sends mutation observers
       one outcome per execution without a transaction start and raises no rollback warning on close (#9797).

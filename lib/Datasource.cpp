@@ -2522,7 +2522,7 @@ static int ds_mutation_read_pre(qore_ds_private* priv, ExceptionSink* xsink) {
 }
 
 //! mutation observer result boundary for a read operation
-static void ds_mutation_read_post(qore_ds_private* priv, ExceptionSink* xsink) {
+static void ds_mutation_read_post(qore_ds_private* priv, bool pending, ExceptionSink* xsink) {
     if (!priv->getMutationCtx()) {
         return;
     }
@@ -2541,12 +2541,21 @@ static void ds_mutation_read_post(qore_ds_private* priv, ExceptionSink* xsink) {
     // a connection lost during a read still ends any open transaction
     priv->flushMutationConnectionLost(xsink);
 
-    // in autocommit mode the read is its own implicit transaction, which Datasource::autoCommit()
+    // in autocommit mode a standalone read is its own implicit transaction, which ds_finish_read()
     // is about to close; no commit outcome is reported for a read, but the transaction identity
     // must not leak into the next operation
-    if (priv->getAutoCommit()) {
+    if (!pending && priv->getAutoCommit()) {
         priv->tx_id.clear();
         priv->tx_seq = 0;
+    }
+}
+
+//! Capture the driver result before the observer runs, and leave the caller's transaction alone.
+static void ds_finish_read(qore_ds_private* priv, bool pending, ExceptionSink* xsink) {
+    const bool failed = *xsink;
+    ds_mutation_read_post(priv, pending, xsink);
+    if (!pending && priv->getAutoCommit() && !priv->connection_aborted) {
+        priv->autoCommit(xsink, failed);
     }
 }
 
@@ -2560,12 +2569,12 @@ QoreValue Datasource::select(const QoreString* query_str, const QoreListNode* ar
     if (priv->forkCheck(xsink)) {
         return QoreValue();
     }
+    const bool pending = priv->joinsPendingTransaction();
     if (ds_mutation_read_pre(priv, xsink)) {
         return QoreValue();
     }
     QoreValue rv = qore_dbi_private::get(*priv->dsl)->select(this, query_str, args, xsink);
-    ds_mutation_read_post(priv, xsink);
-    autoCommit(xsink);
+    ds_finish_read(priv, pending, xsink);
 
     // set active_transaction flag if in a transaction and the active_transaction flag
     // has not yet been set and no exception was raised
@@ -2585,12 +2594,12 @@ QoreValue Datasource::selectTyped(const QoreString* query_str, const QoreListNod
     if (priv->forkCheck(xsink)) {
         return QoreValue();
     }
+    const bool pending = priv->joinsPendingTransaction();
     if (ds_mutation_read_pre(priv, xsink)) {
         return QoreValue();
     }
     QoreValue rv = qore_dbi_private::get(*priv->dsl)->selectTyped(this, query_str, args, xsink);
-    ds_mutation_read_post(priv, xsink);
-    autoCommit(xsink);
+    ds_finish_read(priv, pending, xsink);
 
     // set active_transaction flag if in a transaction and the active_transaction flag
     // has not yet been set and no exception was raised
@@ -2611,12 +2620,12 @@ QoreColumnarResult* Datasource::selectColumnar(const QoreString* query_str, cons
     if (priv->forkCheck(xsink)) {
         return nullptr;
     }
+    const bool pending = priv->joinsPendingTransaction();
     if (ds_mutation_read_pre(priv, xsink)) {
         return nullptr;
     }
     QoreColumnarResult* rv = qore_dbi_private::get(*priv->dsl)->selectColumnar(this, query_str, args, xsink);
-    ds_mutation_read_post(priv, xsink);
-    autoCommit(xsink);
+    ds_finish_read(priv, pending, xsink);
 
     // set active_transaction flag if in a transaction and the active_transaction flag
     // has not yet been set and no exception was raised
@@ -2636,12 +2645,12 @@ QoreValue Datasource::selectRows(const QoreString* query_str, const QoreListNode
     if (priv->forkCheck(xsink)) {
         return QoreValue();
     }
+    const bool pending = priv->joinsPendingTransaction();
     if (ds_mutation_read_pre(priv, xsink)) {
         return QoreValue();
     }
     QoreValue rv = qore_dbi_private::get(*priv->dsl)->selectRows(this, query_str, args, xsink);
-    ds_mutation_read_post(priv, xsink);
-    autoCommit(xsink);
+    ds_finish_read(priv, pending, xsink);
 
     // set active_transaction flag if in a transaction and the active_transaction flag
     // has not yet been set and no exception was raised
@@ -2661,12 +2670,12 @@ QoreValue Datasource::selectRowsTyped(const QoreString* query_str, const QoreLis
     if (priv->forkCheck(xsink)) {
         return QoreValue();
     }
+    const bool pending = priv->joinsPendingTransaction();
     if (ds_mutation_read_pre(priv, xsink)) {
         return QoreValue();
     }
     QoreValue rv = qore_dbi_private::get(*priv->dsl)->selectRowsTyped(this, query_str, args, xsink);
-    ds_mutation_read_post(priv, xsink);
-    autoCommit(xsink);
+    ds_finish_read(priv, pending, xsink);
 
     // set active_transaction flag if in a transaction and the active_transaction flag
     // has not yet been set and no exception was raised
@@ -2686,12 +2695,12 @@ QoreHashNode* Datasource::selectRow(const QoreString* query_str, const QoreListN
     if (priv->forkCheck(xsink)) {
         return nullptr;
     }
+    const bool pending = priv->joinsPendingTransaction();
     if (ds_mutation_read_pre(priv, xsink)) {
         return nullptr;
     }
     QoreHashNode* rv = qore_dbi_private::get(*priv->dsl)->selectRow(this, query_str, args, xsink);
-    ds_mutation_read_post(priv, xsink);
-    autoCommit(xsink);
+    ds_finish_read(priv, pending, xsink);
 
     // set active_transaction flag if in a transaction and the active_transaction flag
     // has not yet been set and no exception was raised
@@ -2712,6 +2721,7 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
         return QoreValue();
     }
 
+    const bool pending = b->priv->joinsPendingTransaction();
     // mutation observer admission point; delivered before any implicit transaction is started so
     // that a rejected operation can never leave an open transaction behind
     if (b->priv->observes(SQL_MUTATION_MASK_EXEC)) {
@@ -2777,18 +2787,23 @@ QoreValue qore_datasource_ops::exec_internalImpl(Datasource* b, bool doBind, con
         b->priv->dispatchMutationEvent(ev, xsink);
     }
 
+    if (pending) {
+        // The prepared statement's owner ends this transaction and reports its outcome.
+        return rv;
+    }
     if (b->priv->getAutoCommit()) {
+        const bool failed = !stmt_ok && !completed;
         if (b->priv->getMutationCtx()) {
-            b->priv->commit_in_progress = true;
+            b->priv->commit_in_progress = !(failed && b->priv->libraryAutoCommit());
         }
         if (!b->priv->isInterrupted()) {
-            b->priv->autoCommit(xsink);
+            b->priv->autoCommit(xsink, failed);
         }
         if (b->priv->getMutationCtx()) {
             b->priv->commit_in_progress = false;
             int outcome;
             int replay_safe;
-            if (!stmt_ok && !completed) {
+            if (failed) {
                 // the statement itself failed, so in autocommit mode nothing can have been
                 // committed; this is structural, not derived from the error
                 outcome = SQL_MUTATION_OUTCOME_ROLLBACK;
@@ -2889,7 +2904,7 @@ int Datasource::bulkLoadBegin(const QoreString* table, const QoreListNode* colum
     // that finds the connection lost does not go on without them.
     if (tx_begin || (!rc && !priv->getAutoCommit())) {
         priv->statementExecuted(rc < 0 ? -1 : 0);
-    } else if (rc < 0 && priv->getAutoCommit()) {
+    } else if (rc < 0 && priv->getAutoCommit() && !priv->joinsPendingTransaction()) {
         // the driver can have started a transaction before it failed
         priv->discardBulkLoad(xsink);
     }
@@ -2938,7 +2953,7 @@ int Datasource::bulkLoadEnd(bool success, ExceptionSink* xsink) {
             getDriverName());
         rc = -1;
     }
-    if (priv->getAutoCommit()) {
+    if (priv->getAutoCommit() && !priv->joinsPendingTransaction()) {
         if (success && !rc && !*xsink) {
             autoCommit(xsink);
         } else {
@@ -2958,12 +2973,12 @@ QoreHashNode* Datasource::describe(const QoreString* query_str, const QoreListNo
     if (priv->forkCheck(xsink)) {
         return nullptr;
     }
+    const bool pending = priv->joinsPendingTransaction();
     if (ds_mutation_read_pre(priv, xsink)) {
         return nullptr;
     }
     QoreHashNode* rv = qore_dbi_private::get(*priv->dsl)->describe(this, query_str, args, xsink);
-    ds_mutation_read_post(priv, xsink);
-    autoCommit(xsink);
+    ds_finish_read(priv, pending, xsink);
 
     // set active_transaction flag if in a transaction and the active_transaction flag
     // has not yet been set and no exception was raised
