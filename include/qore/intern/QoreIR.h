@@ -1113,7 +1113,8 @@ enum class QoreIROpcode : uint16_t {
     //! operands[2] and operands[3] = the start and the end of a slice, or the list of indices and NOTHING.  The
     //! iterator is the one that the AST interpreter's ForEachStatement gets from the operator, and it keeps what the
     //! AST's keeps: the hash, or a list or binary sequence, for the whole loop, while the other temporaries of the
-    //! list expression are released before the body runs (qore#5770).
+    //! list expression are released before the body runs (qore#5770).  The kind QoreIRIteratorSourceKind::Value is the
+    //! source of map or select, which gives a buffer as one value; only operands[0] is used.
     IteratorCreateSource = 430,
 
     /** Checks the target of a call before its arguments are evaluated, as the AST interpreter does (issue #5784)
@@ -1407,7 +1408,7 @@ enum class QoreIRListSelectorFlag : int64_t {
     Elements = 1 << 6,
 };
 
-//! The operator of QoreIROpcode::IteratorCreateSource (operands[0])
+//! The operator, or the kind of source, of QoreIROpcode::IteratorCreateSource (operands[0])
 enum class QoreIRIteratorSourceKind : int64_t {
     //! keys: QoreKeysOperatorNode::getKeysIterator()
     Keys = 0,
@@ -1415,6 +1416,9 @@ enum class QoreIRIteratorSourceKind : int64_t {
     Slice = 1,
     //! a list of indices without a range (seq[i, j]): QoreSquareBracketsOperatorNode::getIndexesIterator()
     Indexes = 2,
+    //! the source of map or select, iterated as by QoreIROpcode::IteratorCreate but for a buffer, which is one value
+    //! for these operators, as in the AST interpreter
+    Value = 3,
 };
 
 //! The largest number of selectors of one QoreIROpcode::ListSelectorStep (QoreIRListSelectorFlag::RangeShift)

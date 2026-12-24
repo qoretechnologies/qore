@@ -38,6 +38,7 @@
 #include "qore/intern/FunctionalOperator.h"
 #include "qore/intern/FunctionalOperatorInterface.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreSquareBracketsRangeOperatorNode.h"
 
 #include <memory>
 
@@ -154,7 +155,11 @@ int QoreSelectOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pars
                 parse_context.typeInfo = listType;
             } else if ((QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_LIST) == QTI_NOT_EQUAL)
                 && (QoreTypeInfo::parseReturns(iteratorTypeInfo, QC_ABSTRACTITERATOR) == QTI_NOT_EQUAL)) {
-                parse_context.typeInfo = iteratorTypeInfo;
+                // the elements of a slice of a buffer are iterated, so the result can be a list, while the slice itself
+                // is a buffer: it has no declared type
+                parse_context.typeInfo = QoreSquareBracketsRangeOperatorNode::isSlice(left)
+                    && QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_BUFFER) != QTI_NOT_EQUAL
+                    ? nullptr : iteratorTypeInfo;
             } else {
                 parse_context.typeInfo = nullptr;
             }

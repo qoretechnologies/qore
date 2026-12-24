@@ -42,6 +42,8 @@ function(qore_parse_decision_sources out source_dir)
         ${source_dir}/include/qore/intern/QoreArithmeticParseType.h
         # the declared type of a fold and of $1 in its expression
         ${source_dir}/lib/QoreFoldlOperatorNode.cpp
+        # the declared type of a select
+        ${source_dir}/lib/QoreSelectOperatorNode.cpp
     )
     list(SORT _sources)
     set(${out} ${_sources} PARENT_SCOPE)

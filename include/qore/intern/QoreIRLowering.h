@@ -380,8 +380,18 @@ public:
     */
     QoreIRValue lowerForeachSourceIterator(const ForeachSourceOperator& src, const QoreProgramLocation* loc,
         std::string& error);
+    //! Creates the iterator of a loop of map or select over \a source, whose expression is \a expr
+    /** A buffer is one value for these operators, as in the AST interpreter, while a fold and a foreach statement
+        iterate its elements
+
+        @param slice_is_value true for the hash variants of map, which take a slice as one value too; the other
+        operators iterate the elements of a slice
+    */
+    QoreIRIteratorCreateInstruction* createValueIterator(const QoreValue& expr, QoreIRValue source,
+        const QoreProgramLocation* loc, bool slice_is_value = false);
     QoreIRValue lowerSourceIterator(const QoreValue& expr, const LazySelectorSource& src, bool iterate,
-        bool in_temp_scope, const QoreProgramLocation* loc, QoreIRValue& source, std::string& error);
+        bool in_temp_scope, const QoreProgramLocation* loc, QoreIRValue& source, std::string& error,
+        bool takes_value = false);
     //! Emits the iteration of a lazy list of selectors in place of IteratorNext
     /** Emits IteratorNextSelectors in the current block, which gives the next value to \a body_block; when the iterator
         has no value, a block asks it which selector it needs (SelectorIteratorPending), evaluates it in a temp scope of
@@ -637,6 +647,8 @@ private:
         bool set_common_type = false;
     };
 
+    //! Returns true if the first stage of a pipeline takes a source that is no list and no iterator as one value
+    DLLLOCAL static bool firstStageTakesValue(const std::vector<LazyPipelineStage>& stages);
     //! Collects a supported lazy source chain into ordered stages and an innermost source expression.
     bool collectLazyPipelineStages(const QoreValue& source, QoreValue& base_source,
         std::vector<LazyPipelineStage>& source_stages, std::string& error);

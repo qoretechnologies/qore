@@ -28041,6 +28041,15 @@ extern "C" DLLEXPORT void* qore_rt_iterator_create_source(uint64_t operand_bits,
                 xsink);
             break;
         }
+        case QoreIRIteratorSourceKind::Value:
+            if (operand.getType() == NT_BUFFER) {
+                value_type = FunctionalOperator::single;
+                iter = new QoreFunctionalSingleValueOperator(operand.refSelf(), xsink);
+            } else {
+                iter = FunctionalOperatorInterface::getFunctionalIteratorForValue(value_type, operand, true,
+                    "foreach statement", xsink);
+            }
+            break;
     }
     // a streaming operator processes the elements of a selected value (qore#9904)
     if (value_type == FunctionalOperator::single && !(xsink && *xsink)

@@ -3835,6 +3835,8 @@ set(_qcc_format_sources
     ${CMAKE_SOURCE_DIR}/lib/QoreParseListNode.cpp
     # The declared type of a fold and of $1 in its expression decides which calls and conversions are compiled.
     ${CMAKE_SOURCE_DIR}/lib/QoreFoldlOperatorNode.cpp
+    # The declared type of a select decides the same.
+    ${CMAKE_SOURCE_DIR}/lib/QoreSelectOperatorNode.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRBuilder.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRAnalysis.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreIRIntrinsic.cpp
