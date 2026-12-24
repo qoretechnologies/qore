@@ -48,6 +48,9 @@ class EnumCompoundAssignmentTest inherits QUnit::Test {
             "enonv": "nothing null",
         };
 
+        #! operations that assign to a hash element with no value: the error names the key and not the operator
+        const KeyErrors = ("einv-hash-in-te", "eionv-hash-in-te");
+
         #! the kinds of string enum lvalues with no value, which only need the same result in every mode: they are
         #! changed as string lvalues are (qore#6195)
         const StringEnumKinds = ("essnv", "eslnv");
@@ -155,6 +158,11 @@ class EnumCompoundAssignmentTest inherits QUnit::Test {
         }
         *string unchanged = Unchanged{kind};
         assertTrue(exists unchanged, "ast: kind of " + name);
+        if (inlist(name, KeyErrors)) {
+            assertEq("RUNTIME-TYPE-ERROR|key 'k' expects type 'enum<EI>', but got type 'integer' instead|"
+                + unchanged, result, "ast: " + name);
+            return;
+        }
         assertRegex("^RUNTIME-TYPE-ERROR\\|<.+> expects type '\\*?enum<E[IFN]>', but got type '[a-z]+' instead",
             result, "ast: " + name);
         # the error raised in a function with no try block leaves a local in it, which is not read

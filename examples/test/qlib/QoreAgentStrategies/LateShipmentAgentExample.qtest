@@ -1,0 +1,299 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - loopback HTTP, child processes and the SQLite3 driver
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires HttpServer
+%requires Mime
+%requires ../../TestInterpreter.qm
+%try-module json
+%define NoJson
+%endtry
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%exec-class LateShipmentAgentExampleTest
+
+%ifndef NoJson
+#! Stands in for the model's service: asks for the given tool calls one after the other, then answers "done"
+class ScriptedModel inherits AbstractHttpRequestHandler {
+    public {
+        #! The conversations and tools that were sent
+        list<hash<auto>> requests();
+    }
+
+    private {
+        list<auto> calls;
+        Mutex m();
+    }
+
+    constructor(list<auto> calls) {
+        self.calls = calls;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        AutoLock al(m);
+        int n = requests.size();
+        push requests, parse_json(body);
+        hash<auto> msg = {"role": "assistant", "content": "done"};
+        if (n < calls.size()) {
+            msg = {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": (
+                    {
+                        "id": "call_" + n,
+                        "type": "function",
+                        "function": {"name": calls[n][0], "arguments": make_json(calls[n][1])},
+                    },
+                ),
+            };
+        }
+        return <HttpHandlerResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({
+                "id": "chat_" + n,
+                "object": "chat.completion",
+                "model": "scripted",
+                "choices": (
+                    {"index": 0, "message": msg, "finish_reason": msg.tool_calls ? "tool_calls" : "stop"},
+                ),
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            }),
+        };
+    }
+}
+%endif
+
+#! Runs the example program examples/late-shipment-agent.qr against a service that stands in for the model
+class LateShipmentAgentExampleTest inherits QUnit::Test {
+    public {
+        #! Credits with the terms of the customers' contracts
+        const Alpenrad = {"order_id": 1042, "free_days": 0, "percent_per_day": 2, "max_percent": 10};
+        const Nordwind = {"order_id": 1043, "free_days": 2, "percent_per_day": 3, "max_percent": 15};
+    }
+
+    constructor() : QUnit::Test("LateShipmentAgentExampleTest", "1.0", \ARGV) {
+        addTestCase("the late shipment", \testShipment());
+        addTestCase("the limit", \testLimit());
+        addTestCase("searches", \testSearches());
+        addTestCase("searches that are refused", \testRefusedSearches());
+        addTestCase("other calls that are refused", \testCalls());
+        addTestCase("nothing is owed", \testNothingOwed());
+        set_return_value(main());
+    }
+
+    #! Runs the example with the given tool calls of the model
+    /** @return
+        - \c results: the decoded result of each tool call, as the model gets it
+        - \c output: the lines that the program prints
+        - \c first: the first request of the program
+    */
+    private hash<auto> run(list<auto> calls, *softlist<string> args) {
+%ifndef NoJson
+%ifndef NoSqlite
+        string root = realpath(get_script_dir() + "/../../../..");
+        ScriptedModel model(calls);
+        HttpServer server(<HttpServerOptionInfo>{"idle_threads": 1});
+        on_exit server.stop();
+        server.setDefaultHandler("model", model);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        # the example uses the modules of this source tree, and the binary modules that the test run was given
+        string module_dir = root + "/qlib";
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        code quote = string sub (string s) { return "'" + replace(s, "'", "'\\''") + "'"; };
+        list<string> cmd = (
+            realpath(TestInterpreter::qore_interpreter()), root + "/examples/late-shipment-agent.qr",
+            "--url", sprintf("http://127.0.0.1:%d", port), "--model", "scripted",
+        ) + (args ?? ());
+        TmpDir tmp();
+        int rc = system(sprintf("QORE_MODULE_DIR=%s %s > %s 2> %s", quote(module_dir),
+            (foldl $1 + " " + $2, (map quote($1), cmd)), quote(tmp.path + "/out"), quote(tmp.path + "/err")));
+        string err = File::readTextFile(tmp.path + "/err");
+        assertEq(0, rc, "exit code; stderr: " + err);
+
+        hash<auto> rv = {
+            "output": File::readTextFile(tmp.path + "/out").split("\n"),
+            "first": model.requests[0],
+            "results": (),
+        };
+        # the last request has the whole conversation
+        foreach hash<auto> msg in (model.requests.last().messages) {
+            if (msg.role == "tool") {
+                push rv.results, parse_json(msg.content);
+            }
+        }
+        assertEq(calls.size(), rv.results.size());
+        return rv;
+%endif
+%endif
+    }
+
+    private checkModules() {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%endif
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+    }
+
+    testShipment() {
+        checkModules();
+        hash<auto> h = run((
+            ("search_shipments", {"filter": '@id == "S-204"'}),
+            ("search_orders", {"filter": '@shipment == "S-204"'}),
+            ("read_contract", {"customer": "Alpenrad"}),
+            ("read_contract", {"customer": "Nordwind"}),
+            ("read_contract", {"customer": "Lumen"}),
+            ("issue_credit", Alpenrad),
+            ("issue_credit", Nordwind),
+        ));
+        # the model is told what to do and which tools it has
+        assertEq(("system", "user"), (map $1.role, h.first.messages));
+        assertRegex("S-204", h.first.messages[1].content);
+        assertEq(("search_orders", "search_shipments", "read_contract", "issue_credit"),
+            (map $1.function.name, h.first.tools));
+        assertEq(("order_id", "free_days", "percent_per_day", "max_percent"),
+            h.first.tools[3].function.parameters.required);
+        assertRegex("days of delay", h.first.tools[3].function.parameters.properties.free_days.description);
+
+        assertEq(1, h.results[0].records.size());
+        assertRegex("^2026-12-14", h.results[0].records[0].due);
+        assertRegex("^2026-12-18", h.results[0].records[0].arrived);
+        assertEq((1042, 1043, 1044), (map $1.id, h.results[1].records));
+        assertEq(("Alpenrad", "Nordwind", "Lumen"), (map $1.customer, h.results[1].records));
+        assertRegex("2% of the order value", h.results[2].terms);
+        assertRegex("first 2 days of delay are free", h.results[3].terms);
+        assertRegex("less than 5 days", h.results[4].terms);
+        assertEq({"days_late": 4, "amount_eur": 96, "status": "issued"}, h.results[5]);
+        assertEq({"days_late": 4, "amount_eur": 720, "status": "waits for approval"}, h.results[6]);
+
+        # the question, each call with its result, the answer, and the credits in the database
+        assertRegex("^> Shipment S-204", h.output[0]);
+        assertTrue(inlist("read_contract: Alpenrad", h.output));
+        assertTrue(inlist("    -> 3 records", h.output));
+        assertTrue(inlist("done", h.output));
+        assertEq((
+            "Alpenrad   order 1042       96.00 EUR  issued",
+            "Nordwind   order 1043      720.00 EUR  waits for approval",
+        ), (select h.output, $1 =~ /EUR  /));
+    }
+
+    testLimit() {
+        checkModules();
+        list<auto> calls = (
+            ("issue_credit", Alpenrad),
+            # not more than the contract's highest percentage
+            ("issue_credit", Nordwind + {"percent_per_day": 10}),
+        );
+        assertEq(("issued", "waits for approval"), (map $1.status, run(calls, ("--limit", "96")).results));
+        assertEq(("waits for approval", "waits for approval"),
+            (map $1.status, run(calls, ("--limit", "95.99")).results));
+        list<auto> l = run(calls, ("--limit", "1800")).results;
+        assertEq(("issued", "issued"), (map $1.status, l));
+        assertEq((96, 1800), (map $1.amount_eur, l));
+        # a question of one's own is sent in place of the default one
+        assertEq("Which orders are late?",
+            run((), ("Which", "orders are late?")).first.messages.last().content);
+    }
+
+    testSearches() {
+        checkModules();
+        # the same filters for the database and for the CSV data
+        hash<auto> h = run((
+            ("search_orders", {"filter": '@value_eur > 1000 && @customer =~ /^n/i'}),
+            ("search_orders", {"filter": '@id in (1041, 1045)'}),
+            ("search_orders", {"filter": '@customer == "nobody"'}),
+            ("search_shipments", {"filter": '@arrived > 2026-12-14'}),
+            ("search_shipments", {"filter": '@id =~ /^S-20[35]/'}),
+        ));
+        assertEq(((1043,), (1041, 1045)), (map (map $1.id, $1.records), h.results[0..1]));
+        assertEq((), h.results[2].records);
+        assertEq((("S-204",), ("S-203", "S-205")), (map (map $1.id, $1.records), h.results[3..4]));
+    }
+
+    testRefusedSearches() {
+        checkModules();
+        list<string> refused = (
+            "",
+            "delete from orders",
+            '@customer == "Alpenrad"; drop table orders',
+            '@customer = "Lumen"',
+            "@unknown == 1",
+            "1 == 1) or (1 == 1",
+        );
+        foreach string tool in ("search_orders", "search_shipments") {
+            hash<auto> h = run((map (tool, {"filter": $1}), refused) + (
+                (tool, {}),
+                ("search_orders", {"filter": "@id > 0"}),
+                # a value cannot change the query
+                ("search_orders", {"filter": "@customer == \"x' or '1' = '1\""}),
+            ));
+            for (int i = 0; i <= refused.size(); ++i) {
+                assertTrue(h.results[i].error.val(), tool + ": " + refused[i]);
+            }
+            # nothing was changed
+            assertEq((1041, 1042, 1043, 1044, 1045), (map $1.id, h.results[7].records));
+            assertEq((), h.results[8].records);
+        }
+    }
+
+    testCalls() {
+        checkModules();
+        hash<auto> h = run((
+            ("issue_credit", Alpenrad),
+            ("issue_credit", Alpenrad),
+            ("issue_credit", Alpenrad + {"order_id": 9}),
+            ("issue_credit", Nordwind + {"free_days": -1}),
+            ("issue_credit", Nordwind + {"percent_per_day": -3}),
+            ("issue_credit", Nordwind + {"max_percent": 101}),
+            # fractions instead of percentages
+            ("issue_credit", Nordwind + {"percent_per_day": 0.03, "max_percent": 0.15}),
+            ("issue_credit", {}),
+            ("read_contract", {"customer": "Nobody"}),
+            ("read_contract", {}),
+            ("drop_database", {}),
+        ));
+        assertEq("issued", h.results[0].status);
+        list<string> errors = (
+            "already has a credit", "there is no order 9", "free_days must be", "free_days must be",
+            "free_days must be", "3% is given as 3, not as 0.03", "there is no order 0",
+            "no contract with \"Nobody\"", "no contract", "no tool \"drop_database\"",
+        );
+        for (int i = 0; i < errors.size(); ++i) {
+            assertRegex(errors[i], h.results[i + 1].error);
+        }
+        assertEq(1, (select h.output, $1 =~ /EUR  /).size());
+    }
+
+    testNothingOwed() {
+        checkModules();
+        hash<auto> h = run((
+            # 4 days late
+            ("issue_credit", Nordwind + {"free_days": 4}),
+            ("issue_credit", {"order_id": 1044, "free_days": 5, "percent_per_day": 1, "max_percent": 1}),
+            ("issue_credit", {"order_id": 1044, "free_days": 0, "percent_per_day": 0, "max_percent": 0}),
+            # on time, and not arrived yet
+            ("issue_credit", Alpenrad + {"order_id": 1041}),
+            ("issue_credit", Alpenrad + {"order_id": 1045}),
+            # one day less is owed
+            ("issue_credit", Nordwind + {"free_days": 3}),
+        ));
+        list<auto> none = h.results[0..4];
+        assertEq((4, 4, 4, 0, 0), (map $1.days_late, none));
+        assertEq((0, 0, 0, 0, 0), (map $1.amount_eur, none));
+        assertEq(5, (select none, $1.status == "nothing is owed").size());
+        assertEq(360, h.results[5].amount_eur);
+        # only the last one is recorded
+        assertEq(("Nordwind   order 1043      360.00 EUR  waits for approval",), (select h.output, $1 =~ /EUR  /));
+    }
+}

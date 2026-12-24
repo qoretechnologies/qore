@@ -1013,7 +1013,10 @@ while (i.next) {}  # parse exception: the call is i.next()
 
     @subsection transient Transient Members
     Members declared with the <b><tt>transient</tt></b> keyword will not be processed with @ref Qore::Serializable "object serialization"
-    and will get their default value (if any) when deserialized.
+    and will get their default value (if any) when deserialized.  The @ref expressions "initialization expression" of
+    a transient member is evaluated after the serialized members of its class and of the parent classes have been
+    restored, so it can use their values; it is not evaluated for a class that has its own
+    @ref Qore::Serializable::deserializeMembers() "deserializeMembers()" method.
 
     @subsection referencing_members Class Member References
     When defining a class when using the old style syntax, members of instantiated objects are referred to with a special syntax as follows:\n

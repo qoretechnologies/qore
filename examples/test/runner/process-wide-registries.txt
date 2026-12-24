@@ -137,6 +137,7 @@ gate - lib/thread.cpp qore_creation_records_provenance
 gate - lib/thread.cpp qore_dbg_caller_code_mark_state
 gate - lib/thread.cpp qore_get_sandbox_visibility_intern
 gate - lib/thread.cpp qore_granted_caller_is_sandboxed
+gate - lib/thread.cpp qore_host_registry_refused  # a call that a Program lends for a sandboxed caller answers as that caller
 gate - lib/thread.cpp qore_lent_new_record_sandboxed
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
 gate - lib/thread.cpp qore_receiver_caller_is_sandboxed

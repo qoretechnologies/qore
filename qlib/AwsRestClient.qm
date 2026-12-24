@@ -42,7 +42,7 @@
 %requires Logger >= 1.8
 
 module AwsRestClient {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -157,6 +157,11 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_11 AwsRestClient v1.11
+    - requests and presigned URLs with a tilde in a query parameter are signed as AWS expects, and a query parameter
+      with a list value is signed as one entry for each element
+      (<a href="https://github.com/qoretechnologies/qore/issues/9964">issue 9964</a>)
 
     @subsection awsrestclientv1_10 AwsRestClient v1.10
     - apply per-call request options carried via @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
@@ -466,23 +471,53 @@ public class AwsRestClientBase {
             sig);
     }
 
+    #! Percent-encodes a query parameter name or value per AWS Signature V4 / RFC 3986
+    /** Leaves RFC 3986 unreserved characters (\c A-Z, \c a-z, \c 0-9, \c -, \c ., \c _, \c ~) unencoded;
+        @ref Qore::encode_url() with \c encode_all = @ref True encodes \c ~ as \c %%7E, whereas every literal
+        \c %% in the input is encoded as \c %%25, so restoring \c %%7E to \c ~ is exact.
+    */
+    static private string uriEncodeQueryComponent(string str) {
+        return replace(encode_url(str, True), "%7E", "~");
+    }
+
     #! Returns the canonical query string for AWS Signature V4
-    /** Parameters are sorted by name and each name and value URI-encoded; AWS rebuilds the same string when it
-        verifies the signature, so any difference in order or encoding is a signature mismatch rather than a
+    /** Parameters are URI-encoded per RFC 3986 (leaving unreserved characters \c A-Z, \c a-z, \c 0-9, \c -, \c .,
+        \c _, and \c ~ unencoded) and sorted by encoded name and then encoded value; AWS rebuilds the same string
+        when it verifies the signature, so any difference in order or encoding is a signature mismatch rather than a
         readable error.
 
-        @param params the query parameters
+        @param params the query parameters (a list value emits one entry per element, sorted by encoded value)
 
         @return the canonical query string
 
         @since AwsRestClient 1.4
     */
     static string getCanonicalQueryString(hash<auto> params) {
-        return (foldl $1 + "&" + $2, (
-            map sprintf("%s=%s", encode_url($1, True),
-                params{$1} === True ? "" : encode_url(params{$1}.toString(), True)),
-            sort(keys params)
-        )) ?? "";
+        list<hash<auto>> pairs = ();
+        foreach hash<auto> i in (params.pairIterator()) {
+            string enc_key = uriEncodeQueryComponent(i.key);
+            if (i.value.typeCode() == NT_LIST) {
+                foreach auto v in (i.value) {
+                    push pairs, {
+                        "key": enc_key,
+                        "val": v === True ? "" : uriEncodeQueryComponent(v.toString()),
+                    };
+                }
+            } else {
+                push pairs, {
+                    "key": enc_key,
+                    "val": i.value === True ? "" : uriEncodeQueryComponent(i.value.toString()),
+                };
+            }
+        }
+        if (!pairs) {
+            return "";
+        }
+        pairs = sort(pairs, int sub (hash<auto> l, hash<auto> r) {
+            int c = l.key <=> r.key;
+            return c ? c : (l.val <=> r.val);
+        });
+        return foldl $1 + "&" + $2, (map sprintf("%s=%s", $1.key, $1.val), pairs);
     }
 
     #! Returns the canonical URI used by AWS Signature Version 4
@@ -1532,15 +1567,7 @@ AwsRestClient rest({
 
         # 3: canonical query string
         if (uri_info.params) {
-            # process sorted query parameters in order
-            cstr += (
-                foldl $1 + "&" + $2, (
-                    map
-                        sprintf("%s=%s", encode_url($1, True),
-                            uri_info.params{$1} === True ? "" : encode_url(uri_info.params{$1}, True)),
-                        sort(keys uri_info.params)
-                )
-            );
+            cstr += AwsRestClientBase::getCanonicalQueryString(uri_info.params);
         }
         cstr += "\n";
 
@@ -2426,14 +2453,7 @@ hash<RestClient::RestResponseInfo> response = future.get();
         cstr += uri + "\n";
 
         if (uri_info.params) {
-            cstr += (
-                foldl $1 + "&" + $2, (
-                    map
-                        sprintf("%s=%s", encode_url($1, True),
-                            uri_info.params{$1} === True ? "" : encode_url(uri_info.params{$1}, True)),
-                        sort(keys uri_info.params)
-                )
-            );
+            cstr += AwsRestClientBase::getCanonicalQueryString(uri_info.params);
         }
         cstr += "\n";
 

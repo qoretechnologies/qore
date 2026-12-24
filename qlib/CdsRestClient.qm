@@ -41,7 +41,7 @@
 %requires(reexport) ConnectionProvider >= 3.19
 
 module CdsRestClient {
-    version = "2.4";
+    version = "2.5";
     desc = "user module for calling Microsoft Dynamics 365 Common Data Service REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -146,6 +146,11 @@ printf("%Y\n", ans.body);
     does to any URL that the user gives.
 
     @section cdsrestclientrelnotes Release Notes
+
+    @subsection cdsrestclientv2_5 CdsRestClient v2.5
+    - @ref CdsRestClient::CdsRestClient::constructor() "CdsRestClient::constructor()" no longer fails with
+      \c RUNTIME-TYPE-ERROR for OAuth2 grant types such as \c client_credentials and \c password that do not set
+      \c oauth2_auth_url (<a href="https://github.com/qoretechnologies/qore/issues/9883">issue 9883</a>)
 
     @subsection cdsrestclientv2_4 CdsRestClient v2.4
     - the host of a URL, also the one that is compared with the host of the Global Discovery Service, is the host of the
@@ -930,8 +935,12 @@ CdsRestClient rest({
         instance_type = settings.instance_type;
         uri_path_pfx = settings.uri_path_pfx;
 
-        oauth2_token_url = CdsRestClientBase::resolveOAuth2Url(oauth2_token_url, tenant, OAuth2TokenUriPathSuffix);
-        oauth2_auth_url = CdsRestClientBase::resolveOAuth2Url(oauth2_auth_url, tenant, OAuth2AuthUriPathSuffix);
+        if (*string url = CdsRestClientBase::resolveOAuth2Url(oauth2_token_url, tenant, OAuth2TokenUriPathSuffix)) {
+            oauth2_token_url = url;
+        }
+        if (*string url = CdsRestClientBase::resolveOAuth2Url(oauth2_auth_url, tenant, OAuth2AuthUriPathSuffix)) {
+            oauth2_auth_url = url;
+        }
 
         if (uri_path_pfx) {
             setConnectionPath(uri_path_pfx + api);

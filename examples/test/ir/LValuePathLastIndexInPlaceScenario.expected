@@ -34,7 +34,7 @@ hash-string-index: {1: 6, x: 1}
 hash-int-index: {1: 7, x: 1}
 hash-new-key: {1: 7, x: 1, new: 3}
 hash-typed: {a: 5}
-hash-typed-string: EXCEPTION RUNTIME-TYPE-ERROR: <lvalue> expects type 'int', but got type 'string' instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned
+hash-typed-string: EXCEPTION RUNTIME-TYPE-ERROR: key 'a' expects type 'int', but got type 'string' instead; this type is the declared value type of the hash holding the target; review the container declaration and the value being assigned
 number-index: [1, 12, 3]
 enum-index: [1, 12, 9]
 big-negative-index: EXCEPTION NEGATIVE-LIST-INDEX: list index -4503599627370496 is invalid (index must evaluate to a non-negative integer)

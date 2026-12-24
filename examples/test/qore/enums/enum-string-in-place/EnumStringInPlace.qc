@@ -63,6 +63,9 @@ class EnumStringInPlaceBase inherits QUnit::Test {
         #! the operations that only read the lvalue: they raise no error and leave it unchanged
         const ReadOnlyOps = ("rm", "del", "rm-rv");
 
+        #! operations that assign a new string to the lvalue: the error for a hash element names its key
+        const AssigningOps = ("rs", "rsg", "tl", "rs-rv", "tl-rv");
+
         #! the character that "rm-rv" removes from the members (an operation that only reads it)
         const RemovedChar = {
             "ess": "string \"a\"",
@@ -303,8 +306,18 @@ class EnumStringInPlaceBase inherits QUnit::Test {
         return ast_results;
     }
 
-    #! returns the error that an operation on an lvalue of the enum with the given prefix raises
-    private string getError(string op, string prefix) {
+    #! returns the error that an operation on an lvalue of the given kind and of the enum with the given prefix raises
+    private string getError(string op, string prefix, string kind) {
+        if (inlist(op, AssigningOps)) {
+            if (kind =~ /^hash-/) {
+                return sprintf("RUNTIME-TYPE-ERROR|key 'k' expects type 'enum<%s>', but got type 'string' instead",
+                    prefix.upr());
+            }
+            if (kind =~ /^hashdecl-/) {
+                return sprintf("RUNTIME-TYPE-ERROR|key '%s' expects type 'enum<%s>', but got type 'string' instead "
+                    "(while assigning to hashdecl 'HolderHash')", prefix, prefix.upr());
+            }
+        }
         return sprintf("RUNTIME-TYPE-ERROR|%s expects type 'enum<%s>', but got type 'string' instead",
             op_desc{op}, prefix.upr());
     }
@@ -356,7 +369,7 @@ class EnumStringInPlaceBase inherits QUnit::Test {
             }
             return;
         }
-        string error = getError(op, prefix);
+        string error = getError(op, prefix, kind);
         if (kind == "local-out") {
             assertEq(error, result, "ast: " + name);
         } else if (kind == "local-loop") {

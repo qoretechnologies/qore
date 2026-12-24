@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.17";
+    version = "1.18";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +334,11 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_18 Version 1.18
+    - @ref HttpClientIo::CookieJar::copy() "CookieJar::copy()" no longer raises \c RUNTIME-TYPE-ERROR when copying a
+      cookie jar that has never stored a cookie
+      (<a href="https://github.com/qoretechnologies/qore/issues/9884">issue 9884</a>)
 
     @subsection httpclientio_v1_17 Version 1.17
     - added per-request \c redirect_passthru to @ref HttpClientIo::HttpClientRequestOptions

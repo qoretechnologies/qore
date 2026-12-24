@@ -5783,7 +5783,15 @@ hash<auto> h = get_global_vars();
     @since %Qore 0.8.13
  */
 hash<auto> get_global_vars() [flags=CONSTANT] {
-   return q_get_runtime_call_program(runtime_cfg)->getGlobalVars();
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    ReferenceHolder<QoreHashNode> rv(pgm->getGlobalVars(), xsink);
+    // the closures, call references and objects of the Program's own code are not given to code restricted from
+    // external information that the Program was called for: the value is what Program::getGlobalVars() refuses
+    // (qore#8690)
+    if (qore_program_check_fetched_code_value(pgm, QoreValue(*rv), "get_global_vars()", xsink)) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! set the value of a global variable
@@ -5847,7 +5855,7 @@ auto val = get_module_option(mod, opt);
 auto get_module_option(string module, string option) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] {
     // module options are process-wide and configured by the host: not handed to restricted code (qore#6749,
     // qore#7737)
-    if (qore_calling_code_is_restricted()) {
+    if (qore_host_registry_refused()) {
         return QoreValue();
     }
     TempEncodingHelper mod_str(module, QCS_DEFAULT, xsink);
@@ -5956,7 +5964,7 @@ auto get_app_registry(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=PROCESS] 
     // the registry is process-wide and holds the host's data and callbacks: not handed to the code of a sandboxed
     // Program, while the library modules that read it to serve such code still get it (qore#6749); the code of a
     // Program that a trusted (governed) sandbox governs gets it (qore#7737)
-    if (qore_calling_code_is_restricted()) {
+    if (qore_host_registry_refused()) {
         return QoreValue();
     }
     TempEncodingHelper key_str(key, QCS_DEFAULT, xsink);

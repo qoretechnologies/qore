@@ -116,12 +116,15 @@ class AccessSub inherits AccessMid {
     }
     public {
         transient int sub_t = mid_t + int_t;
+        # reads serialized members of the parent classes directly; only set by a deserialization
+        transient int from_parents = priv_base * 100 + mid_val;
     }
 
     constructor(int pb = 7, int iv = 11, int mv = 20, int siv = 99) : AccessMid(pb, iv, mv) {
         int_val = siv;
         int_t = int_val + 1000;
         sub_t = mid_t + int_t;
+        from_parents = 0;
     }
 
     int getSubInternal() {
@@ -370,6 +373,7 @@ class TransientMemberInitTest inherits QUnit::Test {
         assertEq(88, rest.getSubInternal());
         assertEq(1088, rest.getSubInternalT());
         assertEq(1125, rest.sub_t);
+        assertEq(425, rest.from_parents);
     }
 
     private customDeserTest() {

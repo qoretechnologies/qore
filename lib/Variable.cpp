@@ -1987,12 +1987,12 @@ LValueHelper::~LValueHelper() {
         }
     }
 
-    if (buffer_lvalue) {
+    if (cold_flags & ColdBufferElement) {
         if (!*vl.xsink) {
-            buffer_lvalue->setEntry(buffer_lvalue_index, buffer_lvalue_value, vl.xsink);
+            buffer_target.buffer->setEntry(buffer_target.index, buffer_lvalue_value, vl.xsink);
         }
         buffer_lvalue_value.discard(vl.xsink);
-        buffer_lvalue = nullptr;
+        cold_flags &= ~ColdBufferElement;
         qv = nullptr;
         val = nullptr;
     }
@@ -4363,8 +4363,8 @@ int LValueHelper::setBufferElementLValue(QoreBufferNode* b, size_t index) {
         return -1;
     }
 
-    buffer_lvalue = b;
-    buffer_lvalue_index = index;
+    buffer_target = {b, index};
+    cold_flags |= ColdBufferElement;
     buffer_lvalue_value = b->getReferencedEntry(index, vl.xsink);
     if (*vl.xsink) {
         clearPtr();
@@ -6565,11 +6565,11 @@ void LValueHelper::weakSourceReadPathStep(const LVPathStep& step, const QoreValu
     weakSourceReadStep(*key, true);
 }
 
-//! Returns the container kind an lvalue's type came from; QLVTS_None without a helper
+//! Returns the source of the type and sets the diagnostic name for a hash key
 /** Declared in QoreTypeInfo.h, defined here because LValueHelper is only complete in this file.
 */
-q_lvalue_vts_e QoreTypeInfo::lvalueValueTypeSource(LValueHelper* lvhelper) {
-    return lvhelper ? lvhelper->getValueTypeSource() : QLVTS_None;
+q_lvalue_vts_e QoreTypeInfo::lvalueValueTypeSource(LValueHelper* lvhelper, const char*& name) {
+    return lvhelper ? lvhelper->getValueTypeSource(name) : QLVTS_None;
 }
 
 void LValueHelper::trackVivifiedKey(qore_hash_private* h, const char* key) {
@@ -7369,6 +7369,9 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                     QoreTypeInfo::acceptAssignment(typeInfo, desc, n, vl.xsink, this);
                 }
                 if (*vl.xsink) {
+                    if (value_type_source == QLVTS_HashDecl) {
+                        typed_hash_decl_private::get(*hash_target.decl)->appendAssignmentContext(vl.xsink);
+                    }
                     //printd(5, "LValueHelper::assign() this: %p saving type-rejected value: %p '%s'\n", this, n,
                     //    get_type_name(n));
                     if constexpr (WeakOrOpaque) {
@@ -7596,6 +7599,9 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int LValueHelper::checkTypesMayBind(QoreVa
         }
     }
     if (*vl.xsink) {
+        if (value_type_source == QLVTS_HashDecl) {
+            typed_hash_decl_private::get(*hash_target.decl)->appendAssignmentContext(vl.xsink);
+        }
         saveTempRef(n);
         // the containers navigated to reach the target must not keep the entries created for this assignment
         rollbackVivification();

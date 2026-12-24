@@ -49,6 +49,11 @@ static QoreReflectionFunction* get_function(ExceptionSink* xsink, const Reflecti
         xsink->raiseException("UNKNOWN-FUNCTION", "cannot find function '%s'", npath->c_str());
         return nullptr;
     }
+    // a handle to the code of a Program that is called for code restricted from external information cannot carry
+    // the record of the call (qore#8690)
+    if (!f->isBuiltin() && qore_lent_call_check_function_by_name(pgm, npath->c_str(), xsink)) {
+        return nullptr;
+    }
 
     return new QoreReflectionFunction(pgm, f, ns);
 }
@@ -86,6 +91,9 @@ static QoreValue find_all_funcs(const ReflectionLookupCaller& caller, const Qore
         // a function that a module does not export is not found by a caller its export boundary applies to
         if (!caller.canSeeDeclaration(pgm, i.second, reflection_exported(i.first))) {
             continue;
+        }
+        if (!i.first->isBuiltin() && qore_lent_call_check_function_by_name(pgm, i.first->getName(), xsink)) {
+            return QoreValue();
         }
         l->push(new QoreObject(QC_FUNCTION, pgm, new QoreReflectionFunction(pgm, i.first, i.second)), xsink);
     }

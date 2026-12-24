@@ -912,12 +912,9 @@ int qore_hash_private::getLValue(const char* key, LValueHelper& lvh, bool for_re
     //    complexTypeInfo, key, QoreTypeInfo::getName(memTypeInfo));
 
     lvh.resetValue(m->val, memTypeInfo);
-    if (!hashdecl && complexTypeInfo) {
-        // the member type is this hash's declared value type, so a rejected assignment here can
-        // be explained by that value type; a hashdecl member type cannot
-        lvh.setValueTypeSource(QLVTS_Hash);
+    if (memTypeInfo) {
+        lvh.setHashKey(m->key.c_str(), hashdecl);
     }
-    //lvh.resetPtr(&m->node, memTypeInfo);
     return 0;
 }
 
@@ -1608,7 +1605,7 @@ int qore_hash_private::setKeyValueCanonicalBorrowed(QoreHashNode& hash, const ch
     // (qore#7466)
     hash_assignment_priv ha(*hp, key);
     QoreValue old;
-    int rc = ha.assignTakeOld(value.refSelf(), old, xsink);
+    int rc = ha.assignTakeOld(value.refSelf(), old, xsink, QLVTS_Hash);
     if (!rc && res) {
         *res = (*ha).refSelf();
     }
@@ -2425,7 +2422,7 @@ void hash_assignment_priv::removeMemberCreatedForAssignment() {
 
 template <bool Native>
 QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignTakeOldImpl(QoreValue v, QoreValue& old,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, q_lvalue_vts_e source) {
     ValueHolder val(v, xsink);
     if (h.hashdecl) {
         auto* hd = typed_hash_decl_private::get(*h.hashdecl);
@@ -2451,7 +2448,8 @@ QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignTakeOldImpl(QoreValue 
                 QoreTypeInfo::acceptInputKey(value_type, om->key.c_str(), *val, *ts);
             }
         } else {
-            QoreTypeInfo::acceptInputKey(value_type, om->key.c_str(), *val, *ts);
+            // HashKeyStore assigns to an element. A literal initialized through the same helper is not an lvalue.
+            QoreTypeInfo::acceptInputKey(value_type, om->key.c_str(), *val, *ts, source);
         }
         if (ts.raised()) {
             removeMemberCreatedForAssignment();
@@ -2477,8 +2475,9 @@ QORE_INTERN_ALWAYS_INLINE int hash_assignment_priv::assignNativeImpl(QoreValue v
     return rc;
 }
 
-int hash_assignment_priv::assignTakeOld(QoreValue v, QoreValue& old, ExceptionSink* xsink) {
-    return assignTakeOldImpl<false>(v, old, xsink);
+int hash_assignment_priv::assignTakeOld(QoreValue v, QoreValue& old, ExceptionSink* xsink,
+        q_lvalue_vts_e source) {
+    return assignTakeOldImpl<false>(v, old, xsink, source);
 }
 
 int hash_assignment_priv::assign(QoreValue v, ExceptionSink* xsink) {

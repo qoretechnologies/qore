@@ -98,6 +98,20 @@ call that AOT code runs inline (a summary of the callee's body) pushes the frame
 image, the runtime location until the pop; a summary proven not to raise an exception has no frame, as nothing can
 see it.
 
+The temporary arguments that the caller gives to the call (their cleanup slots) are released before the frame is
+popped, as the AST interpreter releases the parameters that took them over in the callee's frame (qore#5882), also
+when the call raised an exception: then a boxed value of the call is released first, as the AST interpreter releases
+the value of a return that an exception follows before the parameters (qore#6039), and the call's value is NOTHING
+(`qore_rt_clear_given_arg_cleanups_value()`, qore#9689).  So a destructor of an argument sees the callee's frame in
+the AST interpreter and in IR, JIT and tiered code.  AOT code has three exceptions, older than qore#9689:
+- a fast call into another module: the cleanup is withheld from `endAotInlineCallFrame()` and made after
+  `emitLeaveCrossModuleCall()`, when the frame has been popped (lib/QoreIRToLLVM.cpp), also without an exception
+  (with `QORE_DISABLE_AOT_CROSS_MODULE_FAST_CALLS=1` it is made in the frame)
+- a function that calls itself: `qore_rt_call_self_recursive_aot_impl()` (lib/JITRuntime.cpp) ends the block of the
+  frame before it uninstantiates the parameters, which hold the arguments
+- a call inlined without a frame because its summary only returns an argument: the destructor of another argument
+  runs without the callee's frame
+
 AOT code keeps its runtime location as JIT code does: it stores the address of a constant `QoreProgramLocation` of its
 image when the line changes (and at the start of every block), so every thread's stack, its own current line
 included, can be read at any time; an exception takes its location and its call stack from them as they are.
@@ -274,6 +288,9 @@ deletes a lock that host code holds gets the error without it.
   stacks read while threads call functions and while threads are created and exit, and stacks read while a calling
   thread is parked in a frame that it has just published (`dbg_read_stacks_at_frame()`).
 - `examples/test/qore/stack/get-call-stack.qtest` - a thread's own stack.
+- `examples/test/ir/throw-arg-release-frame/throw-arg-release-frame.qtest` - the stack that the destructor of a
+  temporary argument of a call that raised an exception sees, and the release of the value of the call before the
+  arguments, in every execution mode and in AOT executables, apart from the three AOT exceptions above (qore#9689).
 - `examples/test/qore/security/thread-call-stack-redaction-sandbox.qtest` - what sandboxed, tenant and
   `PO_NO_EXTERNAL_INFO` code sees of its own stack and of the exceptions that it catches, in every execution mode.
 - `examples/test/qore/security/get-all-thread-call-stacks-sandbox.qtest` - `get_all_thread_call_stacks()` for

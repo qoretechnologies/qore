@@ -781,11 +781,21 @@ void qore_rt_reload_chain_flush(uint64_t* frame, const uint32_t* table, int32_t 
 //! Clear caller-owned argument cleanup slots after callee ownership has been established.
 void qore_rt_clear_arg_cleanups(uint64_t** arg_cleanups, int32_t count, ExceptionSink* xsink);
 
-//! Releases the references that native code gave to a call, in the frame of the call (issue #5882)
-/** With an exception pending, the slots are left to the caller, which releases them after the value of the call, as
-    the AST interpreter releases the value of a return that an exception follows before the arguments (#6039)
+//! Releases the references that native code gave to a call in the frame of the call (issue #5882), also with an
+//! exception pending
+/** With an exception pending, \a value, the value of the call, is released first, as the AST interpreter releases the
+    value of a return that an exception follows before the parameters (#6039), and both are released in the frame of
+    the call, as the AST interpreter releases them in the callee's frame (#9689)
+
+    @param arg_cleanups the cleanup slots of the arguments given to the call
+    @param count the number of slots
+    @param value the value of the call (NaN-boxed), or 0 (NOTHING) for a call with a native result or none
+    @param xsink the exception sink of the call
+
+    @return \a value, or 0 (NOTHING) if it was released because an exception is pending
 */
-void qore_rt_clear_given_arg_cleanups(uint64_t** arg_cleanups, int32_t count, ExceptionSink* xsink);
+uint64_t qore_rt_clear_given_arg_cleanups_value(uint64_t** arg_cleanups, int32_t count, uint64_t value,
+        ExceptionSink* xsink);
 
 //! Refresh a compiled local cache from the Qore runtime stack if its valid
 //! epoch is stale.  Used by LLVM lowering to keep cache invalidation compact.

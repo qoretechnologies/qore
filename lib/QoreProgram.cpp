@@ -8881,6 +8881,23 @@ int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsi
     return 0;
 }
 
+int qore_lent_call_check_function_by_name(const QoreProgram* fpgm, const char* name, ExceptionSink* xsink) {
+    if (!fpgm) {
+        return 0;
+    }
+    const QoreProgram* borrower = nullptr;
+    if (!qore_lent_program_call_borrower(borrower)) {
+        return 0;
+    }
+    if (qore_program_is_module_inline(fpgm) || !qore_fetched_code_program_answers_for_host(fpgm, borrower)) {
+        return 0;
+    }
+    xsink->raiseException("REFLECTION-ACCESS-ERROR", "a handle to function '%s' cannot be made by name in a call of a "
+        "Program for code restricted from external information (see Program::callFunction()): the function would run "
+        "as the code of that Program outside of the call", name);
+    return -1;
+}
+
 //! returns true if the value holds code that would answer for the host: a closure or a call reference, or an object
 //! (whose methods are code, see qore_fetched_object_kind()), also in a hash, a list, the members of an object or a
 //! Queue, or through a weak reference (qore#7693)

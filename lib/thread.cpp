@@ -13945,6 +13945,24 @@ bool qore_calling_code_is_restricted() {
         || (td->current_pgm && qore_program_is_restricted(td->current_pgm)) || qore_calling_class_is_restricted();
 }
 
+bool qore_host_registry_refused() {
+    if (qore_calling_code_is_restricted()) {
+        return true;
+    }
+    // the code of a host Program called for a borrower restricted from external information answers as the borrower
+    // would: the process-wide state that the host configured is not handed to the borrower by the host's own code
+    // (qore#8690); module code that the host's code calls answers as it does when the borrower calls it directly;
+    // only a sandboxed borrower is protected (a borrower restricted by parse options only reads what it reads
+    // directly); a borrower that is not known is refused (fails closed).  This is not part of
+    // qore_calling_code_is_restricted(): the host's own code stays the host's code for everything else that asks, such
+    // as defer_thread_cancel(), which protects the host's cleanup also in a call for a borrower
+    if (!qore_lent_program_refuses_external_info_builtin()) {
+        return false;
+    }
+    const QoreProgram* borrower = nullptr;
+    return !qore_lent_program_call_borrower(borrower) || !borrower || qore_program_is_sandboxed(borrower);
+}
+
 bool qore_caller_has_restricted_code() {
     // the full restricted classification (qore#7737): restricted Programs on the stack and a restricted caller that a
     // parse or module load hid, and also a restricting sandbox that governs the code, the contexts of a thread, task or

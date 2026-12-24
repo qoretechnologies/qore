@@ -1,0 +1,311 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file late-shipment-agent.qr example of an AI agent that works with data, documents, and limits
+
+/*  late-shipment-agent.qr Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    A shipment arrived late: the agent finds the customers with orders on it, reads what their contracts say about
+    delays, and issues the credits that they are owed.  The model decides what to do next and reads the terms out of the
+    contracts' text; the program calculates, and decides what the model may do:
+    - it searches with DPQL, the query language of data providers: a filter can only find records, and it is written the
+      same way for the orders, which are in a database, and for the shipments, which are CSV data
+    - it passes on the terms that it read, and the program calculates the days and the amount from its own data
+    - a credit above the limit is only recorded, and waits for a person's approval
+
+    The sample data is created in memory each time, so the example changes nothing else.
+
+    It runs with an open model on your own computer, without an API key, with Ollama (https://ollama.com):
+
+    ollama pull gpt-oss:20b
+    late-shipment-agent.qr
+
+    # with a higher limit and a question of your own; small models are less reliable at this than the default one
+    late-shipment-agent.qr -l 1000 "Which orders are on shipment S-205?"
+
+    # with a commercial model; the API key is read from the LLM_API_KEY environment variable
+    late-shipment-agent.qr -p anthropic -u https://api.anthropic.com -m claude-sonnet-5-6
+*/
+
+%requires CsvUtil
+%requires DbDataProvider
+%requires QoreAgentStrategies
+%requires QoreLlmUtils
+%requires Util
+%requires json
+
+%exec-class LateShipmentAgent
+
+class LateShipmentAgent {
+    public {
+        #! The command-line options
+        const Opts = {
+            "provider": "p,provider=s",
+            "url": "u,url=s",
+            "model": "m,model=s",
+            "limit": "l,limit=f",
+            "help": "h,help",
+        };
+
+        #! The question used when none is given
+        const Question = "Shipment S-204 arrived late. Issue the credits that we owe to the affected customers.";
+
+        #! What the model is told about its task
+        const Instructions = "You settle late shipments for a wholesaler. Use the tools; never guess. Read the "
+            "contract of each affected customer: the terms differ. Then call issue_credit once for every affected "
+            "order, also when you think that nothing is owed: it calculates what is owed from the contract's terms, "
+            "and nothing is issued without it. If a credit needs approval, do not try again. Answer only after that, "
+            "in at most two short sentences of plain text: which credits issue_credit reported as issued, and which "
+            "wait for approval.";
+
+        #! What the model is told about filters
+        const FilterHelp = "a DPQL expression: fields are written with @, strings in double quotes, dates as "
+            "2026-01-31; for example @id == \"A\" && @due >= 2026-01-31, or @value > 100 || @name =~ /^A/";
+
+        #! The sample database: the orders, and the credits that are issued
+        const Tables = (
+            "create table orders (id integer primary key, customer text, shipment text, value_eur real)",
+            "create table credits (order_id integer primary key, customer text, amount_eur real, status text)",
+        );
+        const Orders = (
+            {"id": 1041, "customer": "Nordwind", "shipment": "S-203", "value_eur": 800.0},
+            {"id": 1042, "customer": "Alpenrad", "shipment": "S-204", "value_eur": 1200.0},
+            {"id": 1043, "customer": "Nordwind", "shipment": "S-204", "value_eur": 12000.0},
+            {"id": 1044, "customer": "Lumen", "shipment": "S-204", "value_eur": 640.0},
+            {"id": 1045, "customer": "Alpenrad", "shipment": "S-205", "value_eur": 300.0},
+        );
+
+        #! The carrier's shipments, as CSV data
+        const Shipments = "id,due,arrived\n"
+            "S-203,2026-12-10,2026-12-10\n"
+            "S-204,2026-12-14,2026-12-18\n"
+            "S-205,2026-12-21,\n";
+
+        #! The documents: what each contract says about delays
+        const Contracts = {
+            "Alpenrad": "Late delivery: 2% of the order value for each day of delay, at most 10%.",
+            "Nordwind": "Late delivery: the first 2 days of delay are free; after that, 3% of the order value for "
+                "each further day, at most 15%.",
+            "Lumen": "Late delivery: no compensation for a delay of less than 5 days.",
+        };
+    }
+
+    private {
+        #! The data providers of the sample data
+        AbstractDataProvider orders;
+        AbstractDataProvider shipments;
+        AbstractDataProvider credits;
+        #! Credits above this amount need a person's approval
+        float limit;
+    }
+
+    constructor() {
+        GetOpt g(Opts);
+        hash<auto> opt = g.parse3(\ARGV);
+        if (opt.help) {
+            usage();
+        }
+        limit = opt.limit ?? 100.0;
+
+        createData();
+
+        LlmBackend llm(<LlmBackendConfig>{
+            "mode": opt.provider ?? "ollama",
+            "url": opt.url ?? (opt.provider ? NOTHING : "http://localhost:11434"),
+            "model": opt.model ?? "gpt-oss:20b",
+            "api_key": getenv("LLM_API_KEY"),
+            "timeout_ms": 300000,
+        });
+        # the strategy sends the conversation to the model, runs the tools that it asks for, sends the results back,
+        # and ends when the model answers or after 15 rounds
+        SimpleAgentStrategy agent(llm, {"max_iterations": 15});
+
+        string question = ARGV ? (foldl $1 + " " + $2, ARGV) : Question;
+        printf("> %s\n\n", question);
+        hash<AgentResult> result = agent.execute(<AgentContext>{
+            "message": question,
+            "system_prompt": Instructions,
+            "tools": getTools(),
+            "tool_dispatch": \callTool(),
+        });
+        printf("\n%s\n", trim(result.response));
+
+        # what was really done is read from the database, not from the model's answer
+        foreach hash<auto> row in (credits.searchRecords()) {
+            printf("\n%-10s order %d  %10.2f EUR  %s", row.customer, row.order_id, row.amount_eur, row.status);
+        }
+        print("\n");
+    }
+
+    #! Returns the tools that the model is offered
+    private list<hash<ToolDefinition>> getTools() {
+        return (
+            <ToolDefinition>{
+                "name": "search_orders",
+                "description": "Returns the orders that match a filter; fields: id (int), customer, shipment (the ID "
+                    "of the shipment), value_eur (number)",
+                "parameters": qoreParamsToJsonSchema({
+                    "filter": {"type": "string", "required": True, "description": FilterHelp},
+                }),
+            },
+            <ToolDefinition>{
+                "name": "search_shipments",
+                "description": "Returns the shipments that match a filter; fields: id (string), due (date), arrived "
+                    "(date)",
+                "parameters": qoreParamsToJsonSchema({
+                    "filter": {"type": "string", "required": True, "description": FilterHelp},
+                }),
+            },
+            <ToolDefinition>{
+                "name": "read_contract",
+                "description": "Returns what a customer's contract says about late deliveries",
+                "parameters": qoreParamsToJsonSchema({"customer": {"type": "string", "required": True}}),
+            },
+            <ToolDefinition>{
+                "name": "issue_credit",
+                "description":
+                    "Calculates and issues the credit for an order from the terms of the customer's contract",
+                "parameters": qoreParamsToJsonSchema({
+                    "order_id": {"type": "int", "required": True},
+                    "free_days": {"type": "int", "required": True,
+                        "description": "days of delay that the contract does not compensate, or 0"},
+                    "percent_per_day": {"type": "float", "required": True,
+                        "description": "percentage of the order value for each day after the free ones; 1.5 is 1.5%"},
+                    "max_percent": {"type": "float", "required": True,
+                        "description": "the highest percentage in total; 20 is 20%"},
+                }),
+            },
+        );
+    }
+
+    #! Runs a tool that the model asked for and prints what happened
+    /** An error is returned to the model, which can then correct its call.
+    */
+    private auto callTool(string name, hash<auto> args) {
+        hash<auto> result;
+        string text;
+        try {
+            switch (name) {
+                case "search_orders":
+                    result.records = search(orders, args.filter);
+                    text = describe(result.records);
+                    break;
+                case "search_shipments":
+                    result.records = search(shipments, args.filter);
+                    text = describe(result.records);
+                    break;
+                case "read_contract":
+                    text = result.terms = readContract(args.customer);
+                    break;
+                case "issue_credit":
+                    result = issueCredit(args.order_id.toInt(), args.free_days.toInt(),
+                        args.percent_per_day.toFloat(), args.max_percent.toFloat());
+                    text = sprintf("%d days late: %.2f EUR, %s", result.days_late, result.amount_eur, result.status);
+                    break;
+                default:
+                    throw "UNKNOWN-TOOL", sprintf("there is no tool %y", name);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            result = {"error": ex.desc};
+            text = "error: " + ex.desc;
+        }
+        string arg = args.size() == 1
+            ? args.firstValue().toString()
+            : join(", ", (map sprintf("%s %s", $1.key, $1.value.toString()), args.pairIterator()) ?? ());
+        printf("%s: %s\n    -> %s\n", name, regex_subst(arg, "\\s+", " ", RE_Global), text);
+        return result;
+    }
+
+    #! Searches a data provider with the model's filter
+    /** The same code searches the database and the CSV data: the filter is parsed into an expression, which each
+        provider evaluates in its own way, in a database as SQL with the values bound as parameters.
+    */
+    private list<hash<auto>> search(AbstractDataProvider provider, *string filter) {
+        if (!filter) {
+            throw "NO-FILTER", "a filter is required";
+        }
+        return cast<list<hash<auto>>>(map $1, provider.searchRecords(filter, {"limit": 100}));
+    }
+
+    #! Returns a short text for the records found
+    private static string describe(list<hash<auto>> records) {
+        return sprintf("%d record%s", records.size(), records.size() == 1 ? "" : "s");
+    }
+
+    #! Returns a contract's terms
+    private string readContract(*string customer) {
+        *string terms = customer ? Contracts{customer} : NOTHING;
+        if (!terms) {
+            throw "NO-CONTRACT", sprintf("there is no contract with %y", customer);
+        }
+        return terms;
+    }
+
+    #! Issues a credit up to the limit; a higher one is recorded for approval
+    private hash<auto> issueCredit(int order_id, int free_days, float percent_per_day, float max_percent) {
+        *hash<auto> order = orders.searchSingleRecord({"id": order_id});
+        if (!order) {
+            throw "NO-ORDER", sprintf("there is no order %d", order_id);
+        }
+        if (credits.searchSingleRecord({"order_id": order_id})) {
+            throw "DUPLICATE-CREDIT", sprintf("order %d already has a credit", order_id);
+        }
+        # there is no delay to compensate for a shipment that has not arrived yet
+        *hash<auto> shipment = shipments.searchSingleRecord({"id": order.shipment});
+        int days_late = shipment.arrived ? getDays(shipment.due, shipment.arrived) : 0;
+        if (days_late <= free_days || !percent_per_day || !max_percent) {
+            return {"days_late": days_late, "amount_eur": 0.0, "status": "nothing is owed"};
+        }
+        # a model may give 3% as 0.03: the highest percentage shows it
+        if (free_days < 0 || percent_per_day <= 0 || max_percent < 1 || max_percent > 100) {
+            throw "INVALID-TERMS", "free_days must be at least 0, percent_per_day more than 0, and max_percent from "
+                "1 to 100; 3% is given as 3, not as 0.03";
+        }
+        float percent = min((days_late - free_days) * percent_per_day, max_percent);
+        float amount = round(order.value_eur.toFloat() * percent / 100, 2);
+        string status = amount > limit ? "waits for approval" : "issued";
+        on_success credits.commit();
+        on_error credits.rollback();
+        credits.createRecord({
+            "order_id": order_id,
+            "customer": order.customer,
+            "amount_eur": amount,
+            "status": status,
+        });
+        return {"days_late": days_late, "amount_eur": amount, "status": status};
+    }
+
+    #! Returns the number of calendar days between two dates, also when the clocks change between them
+    private static int getDays(date from, date to) {
+        return (to.getEpochSecondsLocalTime() - from.getEpochSecondsLocalTime()) / 86400;
+    }
+
+    #! Creates the sample data and the data providers for it
+    private createData() {
+        Datasource ds("sqlite3:x@:memory:");
+        map ds.exec($1), Tables;
+        ds.commit();
+        DbDataProvider db(ds);
+        orders = db.getChildProviderEx("orders");
+        credits = db.getChildProviderEx("credits");
+        map orders.createRecord($1), Orders;
+        orders.commit();
+
+        # a file is given as "path" instead of "data"
+        shipments = DataProvider::getFactoryObject("csvread", {
+            "data": Shipments,
+            "header_names": True,
+            "fields": {"id": "string", "due": "*date", "arrived": "*date"},
+        });
+    }
+
+    #! Prints the usage and exits
+    static usage() {
+        printf("usage: %s [options] [question]\n"
+            " -p,--provider=ARG  the kind of the model's service (default: ollama)\n"
+            " -u,--url=ARG       its URL (default: http://localhost:11434)\n"
+            " -m,--model=ARG     the model (default: gpt-oss:20b)\n"
+            " -l,--limit=ARG     credits above this amount in EUR need approval (default: 100)\n"
+            " -h,--help          this help text\n", get_script_name());
+        exit(1);
+    }
+}

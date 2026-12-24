@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.15";
+    version = "1.16";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,13 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_16 Version 1.16
+    - @ref RestClientIo::RestClientIo::getNewToken() "RestClientIo::getNewToken()" no longer raises
+      \c RUNTIME-TYPE-ERROR when called before the first OAuth2 login, and
+      @ref RestClientIo::RestClientIo::canPingOAuth2Refresh() "canPingOAuth2Refresh()" and \c canRetryAuth() guard
+      against an unset token timestamp
+      (<a href="https://github.com/qoretechnologies/qore/issues/9886">issue 9886</a>)
 
     @subsection restclientio_v1_15 Version 1.15
     - the polling ping of a connection with a schema uses the \c swagger_base_path and \c swagger_lax_parsing options;
@@ -1525,7 +1532,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! Token expiry timestamp
             *date oauth2_token_expiry;
             #! Timestamp of last token acquisition
-            date token_timestamp;
+            *date token_timestamp;
             #! Username for password grant
             *string username;
             #! Password for password grant
@@ -2137,7 +2144,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 # this pre-existing token with 401
                 {
                     AutoWriteLock al(config_lock);
-                    token_timestamp = 1970-01-01Z;
+                    remove token_timestamp;
                 }
             }
 
@@ -5424,7 +5431,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 return False;
             }
             # rate-limit refreshes so repeated 401s cannot drive a tight refresh loop
-            return (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
+            return !token_timestamp.val()
+                || (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
         }
 
         #! Starts an async OAuth2 token refresh poll operation
@@ -7680,7 +7688,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
-            date ts;
+            *date ts;
             {
                 AutoReadLock al(config_lock);
                 if (!oauth2_grant_type || oauth2_grant_type == "none") {
@@ -7957,7 +7965,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (has_oauth2 && !oauth2_auto_refresh) {
                 return False;
             }
-            return (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
+            return !token_timestamp.val()
+                || (now_us() - token_timestamp) >= RestClient::RestClient::MinimumTokenRefresh;
         }
 
         #! Performs an OAuth2 token request

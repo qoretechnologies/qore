@@ -13,6 +13,7 @@
 %requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
+%requires Logger
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
@@ -21,6 +22,8 @@
 %requires ../../TestCpuTime.qm
 %requires ../../TestFifoGuard.qm
 %requires FsUtil
+
+%include SendBoundClose.qc
 
 %exec-class HttpServerPumpBoundTest
 
@@ -89,8 +92,8 @@ class HttpServerPumpBoundTest inherits QUnit::Test {
     }
 
     #! starts the server; @p min_rate is the listener's minimum send rate
-    private hash<auto> startServer(HeldBodyHandler h, int min_rate = 1048576) {
-        HttpServer hs(<HttpServerOptionInfo>{});
+    private hash<auto> startServer(HeldBodyHandler h, int min_rate = 1048576, *Logger logger = NOTHING) {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
         hs.setDefaultHandler("held", h);
         hs.waitForAsyncIo();
         int port = hs.addListener(<HttpListenerOptionInfo>{
@@ -278,21 +281,21 @@ class HttpServerPumpBoundTest inherits QUnit::Test {
         } else {
             h.body_data = binary(strmul("x", 256 * 1024 * 1024));
         }
-        hash<auto> setup = startServer(h);
+        SendBoundClose close_event();
+        hash<auto> setup = startServer(h, 1048576, close_event.getLogger());
         on_exit setup.server.stop();
         RawHttp2Client c(setup.port);
         on_exit c.close();
         int stream_id = c.get("/");
         assertEq(True, h.held.get(30s), "the request was received");
-        # far longer than the bound allows: the window and the largest step at the minimum rate
         hash<string, int> cpu_start = TestCpuTime::cpuSnapshot();
-        usleep(15s);
+        assertTrue(close_event.waitForClose(15s), "the send bound ended the stalled connection");
         float cpu_used = TestCpuTime::cpuTimeSince(cpu_start);
         # neither the wake-ups of the bound nor the reset make the server run continuously while the client does not
         # read (qoretechnologies/qore#7641)
         # the wake-ups of the bound cost a few hundredths of a second (under 0.4 s under valgrind); continuous runs cost
         # the whole wait
-        assertLt(1.5, cpu_used, sprintf("the server used %.2f s of CPU time while the client did not read for 15 s",
+        assertLt(1.5, cpu_used, sprintf("the server used %.2f s of CPU time while the client did not read",
             cpu_used));
         # the data that the socket took, then the reset
         hash<RawHttp2StreamResult> r = c.readStream(stream_id, 60s);

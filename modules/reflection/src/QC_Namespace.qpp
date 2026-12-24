@@ -699,6 +699,11 @@ Function Namespace::getFunction(string name) [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
+    // see Function::forName() (qore#8690)
+    if (reflection_check_function_handle(n->pgm, rv, xsink)) {
+        return QoreValue();
+    }
+
     return new QoreObject(QC_FUNCTION, n->pgm, new QoreReflectionFunction(n->pgm, rv, n->ns));
 }
 
@@ -736,6 +741,10 @@ list<Function> Namespace::getFunctions() [flags=RET_VALUE_ONLY] {
     while (i.next()) {
         if (!filter.visible(reflection_exported(&i.get()))) {
             continue;
+        }
+        // see Function::forName() (qore#8690)
+        if (reflection_check_function_handle(n->pgm, &i.get(), xsink)) {
+            return QoreValue();
         }
         l->push(new QoreObject(QC_FUNCTION, n->pgm, new QoreReflectionFunction(n->pgm, &i.get(), n->ns)), xsink);
     }
@@ -794,6 +803,11 @@ FunctionVariant Namespace::getVariant(string name, ...) [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
+    // see Function::forName() (qore#8690)
+    if (reflection_check_function_handle(n->pgm, func, xsink)) {
+        return QoreValue();
+    }
+
     return find_function_variant(n->pgm, func, args, 1, MT_None, xsink, &caller, n->ns);
 }
 
@@ -848,6 +862,11 @@ FunctionVariant Namespace::getVariantArgs(string name, softlist<Type> argv) [fla
         return QoreValue();
     }
 
+    // see Function::forName() (qore#8690)
+    if (reflection_check_function_handle(n->pgm, func, xsink)) {
+        return QoreValue();
+    }
+
     return find_function_variant(n->pgm, func, argv, 0, MT_None, xsink, &caller, n->ns);
 }
 
@@ -886,6 +905,10 @@ list<FunctionVariant> Namespace::getVariants() [flags=RET_VALUE_ONLY] {
         const QoreExternalFunction& f = i.get();
         if (!filter.visible(reflection_exported(&f))) {
             continue;
+        }
+        // see Function::forName() (qore#8690)
+        if (reflection_check_function_handle(n->pgm, &f, xsink)) {
+            return QoreValue();
         }
         append_variant_objects(**l, n->pgm, &f, MT_None, xsink, &caller, n->ns);
         if (*xsink) {

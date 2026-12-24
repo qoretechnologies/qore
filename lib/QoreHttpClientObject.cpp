@@ -8122,6 +8122,9 @@ bool QoreHttpClientObject::isProxySecure() const {
 
 int QoreHttpClientObject::connect(ExceptionSink* xsink) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "connect", xsink);
+    if (*xsink) {
+        return -1;
+    }
     qore_socket_private* close_priv = nullptr;
     // released after the lock, also if the copy below cannot be made (qore#9677)
     std::shared_ptr<HttpConnectionPin> old_pin;
@@ -8502,6 +8505,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         const ResolvedCallReferenceNode* trailer_callback, bool streaming,
         const HttpRequestTarget* request_target) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", mname, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
 
     // the client's URL: the origin of the client's credentials and of its TLS settings that are bound to an origin;
     // for a request that selected its own URL, the copy that the URL was resolved against (qore#9281)
@@ -11070,6 +11076,9 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
     assert(!(is && send_callback));
     assert(!info || info->is_unique());
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", mname, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
 
     // issue #4841: the connection path is not overridden when sending
 
@@ -13304,6 +13313,9 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         const void* data, size_t size, const QoreHashNode* headers,
         const QoreEncoding* body_enc, bool streaming_response) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollSendRecv", xsink);
+    if (*xsink) {
+        return nullptr;
+    }
 
     // one consistent copy of the client's URL for the whole request (qore#9291)
     ClientUrlSnapshot client_snapshot = snapshotClientUrl();
@@ -13832,6 +13844,9 @@ QoreObject* qore_httpclient_priv::deferredAcquireErrorPollOp(ExceptionSink& acqu
 QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, QoreObject* self,
         QoreHttpClientObject* client) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollConnect", xsink);
+    if (*xsink) {
+        return nullptr;
+    }
 
     // issue #9291: one consistent copy of the URL taken under the client's lock, with the proxy URL (qore#9509)
     ClientUrlSnapshot client_snapshot = snapshotClientUrl();

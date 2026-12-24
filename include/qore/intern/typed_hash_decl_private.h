@@ -500,6 +500,10 @@ public:
         return initHashChecked(h, nullptr, nullptr, true, values_prechecked, xsink);
     }
 
+    DLLLOCAL void appendAssignmentContext(ExceptionSink* xsink) const {
+        xsink->appendLastDescription(" (while assigning to hashdecl '%s')", name.c_str());
+    }
+
     DLLLOCAL int runtimeAssignKey(const char* key, ValueHolder& val, ExceptionSink* xsink) const {
         const HashDeclMemberInfo* mem = findMember(key);
         if (!mem) {
@@ -513,7 +517,7 @@ public:
         ScopedTypeCheckSink ts(xsink);
         QoreTypeInfo::acceptInputKey(mem->getTypeInfo(), key, *val, *ts);
         if (ts.raised()) {
-            (*ts)->appendLastDescription(" (while assigning to hashdecl '%s')", name.c_str());
+            appendAssignmentContext(*ts);
             return -1;
         }
         return 0;
@@ -531,7 +535,7 @@ public:
         ScopedTypeCheckSink ts(xsink);
         QoreTypeInfo::acceptInputKey(mem->getTypeInfo(), key, *val, *ts, policy);
         if (ts.raised()) {
-            (*ts)->appendLastDescription(" (while assigning to hashdecl '%s')", name.c_str());
+            appendAssignmentContext(*ts);
             return -1;
         }
         return 0;

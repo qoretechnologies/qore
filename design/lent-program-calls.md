@@ -375,6 +375,21 @@ debugger.
   (`qore_value_holds_host_code()`), except references that a Program object gave and references that carry the
   record of a lent call of the fetching borrower itself (`QoreCarriedLentCall::isForBorrower()`): the borrower of a
   carried record is fixed when the reference is made, so another borrower would get answers for the first one.
+- The builtins of the target that return values the target stored are fetches by name too: `get_global_vars()`,
+  `get_thread_data()`, `get_all_thread_data()`, `remove_thread_data()` (a refused removal removes nothing) and the
+  static `Program::getAllDefines()` (reached with `call_static_method()`) apply the same check
+  (`qore_program_check_fetched_code_value()` with the builtin's own Program), so that
+  `Program::callFunction("get_global_vars")` gives the borrower no more than `Program::getGlobalVars()`.  The
+  process-wide registries (`get_app_registry()`, `get_module_option()`) answer nothing there: their own rule
+  `qore_host_registry_refused()` honours the record of a lent call for a sandboxed borrower (or one that is not
+  known: fails closed), so that the code of the target answers as the borrower would; a borrower restricted by parse
+  options only reads the registries directly, so a lent call gives it no less.  The shared classification
+  `qore_calling_code_is_restricted()` does not honour the record: the target's code stays the host's code for its
+  other users, such as `defer_thread_cancel()`, which protects the host's cleanup in a lent call too.  A handle to a
+  function of the target that the reflection API makes by name or in a list (`Function::forName()`,
+  `Function::findAllRegex()`, and `getFunction()`, `getFunctions()`, `getVariant()`, `getVariantArgs()` and
+  `getVariants()` of `Namespace`) is refused (`qore_lent_call_check_function_by_name()`, `REFLECTION-ACCESS-ERROR`):
+  it cannot carry the record.
 
 ## Regression coverage
 

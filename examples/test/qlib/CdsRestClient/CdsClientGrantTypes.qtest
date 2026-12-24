@@ -1,0 +1,237 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The clients for Microsoft Dynamics can be created with the OAuth2 grant types "authorization_code",
+    "client_credentials" and "password", and log in by themselves with the last two.  The authorization URL is set only
+    with the first; URLs set to "auto", which is the default, are the ones of the tenant.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires Mime
+%requires HttpServer
+%requires CdsRestClient
+
+%exec-class CdsClientGrantTypesTest
+
+#! Answers token requests and API requests, and keeps what they sent
+class GrantHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        #! the token requests
+        list<hash<auto>> logins = ();
+        #! the authorization header and the path of the API requests
+        list<string> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        AutoLock al(m);
+        if (hdr.path =~ /^\/?token$/) {
+            logins += mime_parse_form_urlencoded_string(body.toString());
+            return makeResponse(200, make_json({"access_token": "new-token", "token_type": "Bearer",
+                "expires_in": 3599}), {"Content-Type": MimeTypeJson});
+        }
+        requests += sprintf("%s /%s", hdr.authorization, regex_subst(hdr.path, "^/", ""));
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+
+    reset() {
+        AutoLock al(m);
+        logins = ();
+        requests = ();
+    }
+
+    list<hash<auto>> getLogins() {
+        AutoLock al(m);
+        return logins;
+    }
+
+    list<string> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+}
+
+#! A synchronous client that gives its OAuth2 URLs
+class UrlCdsRestClient inherits CdsRestClient {
+    constructor(hash<auto> opts) : CdsRestClient(opts, True) {
+    }
+
+    hash<auto> getUrls() {
+        return {"token": oauth2_token_url, "auth": oauth2_auth_url};
+    }
+}
+
+class CdsClientGrantTypesTest inherits QUnit::Test {
+    private {
+        HttpServer server();
+        GrantHandler handler();
+        string url;
+
+        const Id = {
+            "oauth2_client_id": "test-id",
+            "oauth2_client_secret": "test-word",
+        };
+
+        const User = {
+            "username": "test-user",
+            "password": "test-pass",
+        };
+
+        const Instance = "https://my-instance.crm2.dynamics.com";
+        const Microsoft = "https://login.microsoftonline.com/";
+        const TokenPath = "/oauth2/v2.0/token";
+        const AuthPath = "/oauth2/v2.0/authorize";
+
+        #! the grant types with which a client logs in by itself, with the options that they need
+        const LoginGrants = {
+            "client_credentials": {},
+            "password": User,
+        };
+    }
+
+    constructor() : QUnit::Test("CDS client grant types", "1.0", \ARGV) {
+        addTestCase("the example of the documentation", \exampleTest());
+        addTestCase("the OAuth2 URLs of each grant type", \urlTest());
+        addTestCase("login", \loginTest());
+        addTestCase("connection", \connectionTest());
+        addTestCase("invalid options", \invalidTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server.setHandler("test", "/", NOTHING, handler);
+        server.setDefaultHandler("test", handler);
+        hash<auto> l = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        url = sprintf("http://127.0.0.1:%d", l.port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! CdsRestClient::constructor(), without the connection to the server
+    exampleTest() {
+        string oauth2_client_id = "test-id";
+        string oauth2_client_secret = "test-word";
+        CdsRestClient rest({
+            "url": "https://my-instance.crm2.dynamics.com",
+            "oauth2_client_id": oauth2_client_id,
+            "oauth2_client_secret": oauth2_client_secret,
+            "oauth2_grant_type": "client_credentials",
+        }, True);
+        assertEq("9.2", rest.getApi());
+        assertEq("common", rest.getTenant());
+    }
+
+    urlTest() {
+        hash<auto> opts = Id + User + {"url": Instance};
+        hash<string, hash<auto>> expected = {
+            "authorization_code": {"token": "%s" + TokenPath, "auth": "%s" + AuthPath},
+            "client_credentials": {"token": "%s" + TokenPath, "auth": NOTHING},
+            "password": {"token": "%s" + TokenPath, "auth": NOTHING},
+        };
+        foreach hash<auto> i in (expected.pairIterator()) {
+            hash<auto> o = opts + {"oauth2_grant_type": i.key};
+            foreach *string tenant in (NOTHING, "test-tenant") {
+                hash<auto> urls = map {$1.key: $1.value ? Microsoft + sprintf($1.value, tenant ?? "common") : NOTHING},
+                    i.value.pairIterator();
+                assertEq(urls, (new UrlCdsRestClient(o + (tenant ? {"tenant": tenant} : {}))).getUrls(),
+                    sprintf("%s, tenant %y", i.key, tenant));
+            }
+            # URLs that are given are kept; one that the grant type does not use is ignored
+            hash<auto> given = {"token": "https://login.example.com/token", "auth": "https://login.example.com/auth"};
+            hash<auto> urls = map {$1.key: i.value{$1.key} ? $1.value : NOTHING}, given.pairIterator();
+            assertEq(urls,
+                (new UrlCdsRestClient(o + {"oauth2_token_url": given.token, "oauth2_auth_url": given.auth})).getUrls(),
+                i.key + ", given URLs");
+        }
+    }
+
+    #! Checks the login and one request of a client
+    private check(string grant, string what, code call) {
+        handler.reset();
+        assertEq(True, call().body.ok, what);
+        list<hash<auto>> logins = handler.getLogins();
+        assertEq(1, logins.size(), what);
+        assertEq({"grant_type": grant, "client_id": "test-id", "client_secret": "test-word"} + LoginGrants{grant},
+            logins[0]{"grant_type", "client_id", "client_secret"} + logins[0]{keys LoginGrants{grant}}, what);
+        list<string> requests = handler.getRequests();
+        assertEq("Bearer new-token /api/data/v9.2/test", requests.last(), what);
+    }
+
+    loginTest() {
+        foreach hash<auto> i in (LoginGrants.pairIterator()) {
+            hash<auto> opts = Id + i.value + {
+                "url": url,
+                "oauth2_grant_type": i.key,
+                "oauth2_token_url": url + "/token",
+            };
+            foreach hash<auto> profile in ({}, {"api_profile": "dynamics"}) {
+                string what = sprintf("%s, %y", i.key, profile);
+                check(i.key, "sync: " + what, hash<auto> sub () {
+                    return (new CdsRestClient(opts + profile)).get("test");
+                });
+                check(i.key, "sync, not connected: " + what, hash<auto> sub () {
+                    return (new CdsRestClient(opts + profile, True)).get("test");
+                });
+                check(i.key, "async: " + what, hash<auto> sub () {
+                    CdsRestClientIo rest(opts + profile);
+                    on_exit rest.close();
+                    return rest.restDoRequest("GET", "test");
+                });
+            }
+        }
+    }
+
+    connectionTest() {
+        foreach hash<auto> i in (LoginGrants.pairIterator()) {
+            CdsRestConnection conn({
+                "name": "test",
+                "desc": "test",
+                "url": "cdsrest" + url,
+                "opts": Id + i.value + {"oauth2_grant_type": i.key, "oauth2_token_url": url + "/token"},
+            });
+            check(i.key, i.key, hash<auto> sub () {
+                return conn.get().get("test");
+            });
+        }
+    }
+
+    #! missing and wrong options are reported by name, by both clients
+    invalidTest() {
+        list<hash<auto>> rows = ();
+        foreach string grant in (keys LoginGrants) {
+            hash<auto> opts = Id + LoginGrants{grant} + {"url": Instance, "oauth2_grant_type": grant};
+            hash<auto> missing = {"sync": "OAUTH2-ERROR", "async": "CDSRESTCLIENT-ERROR"};
+            rows += ({"opts": opts - "oauth2_client_id", "desc": "oauth2_client_id"} + missing,);
+            rows += ({"opts": opts - "oauth2_client_secret", "desc": "oauth2_client_secret"} + missing,);
+            rows += ({"opts": opts + {"oauth2_client_secret": ""}, "desc": "oauth2_client_secret"} + missing,);
+            rows += ({"opts": opts + {"api_profile": "other"}, "desc": "other", "sync": "CDS-RESTCLIENT-ERROR",
+                "async": "CDS-RESTCLIENT-ERROR"},);
+        }
+        hash<auto> refused = {"sync": "OAUTH2-ERROR", "async": "OAUTH2-ERROR"};
+        rows += ({"opts": Id + {"url": Instance, "oauth2_grant_type": "password"}, "desc": "username"} + refused,);
+        rows += ({"opts": Id + {"url": Instance, "oauth2_grant_type": "other"}, "desc": "other"} + refused,);
+        foreach hash<auto> row in (rows) {
+            foreach bool io in (False, True) {
+                *hash<ExceptionInfo> ex;
+                try {
+                    object o = io ? new CdsRestClientIo(row.opts) : new CdsRestClient(row.opts, True);
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                string client = io ? "async" : "sync";
+                string what = sprintf("%s: %y, error for %y", client, row.opts.oauth2_grant_type, row.desc);
+                assertEq(row{client}, ex.err, what);
+                assertRegex(row.desc, ex.desc ?? "", what);
+            }
+        }
+    }
+}

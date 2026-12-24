@@ -1,0 +1,353 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTPClient async I/O thread guard and poll operations
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class RestClientPollIoThreadTest
+
+class MockRefreshServerHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        int token_calls = 0;
+        int data_calls = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "";
+        if (path =~ /token/) {
+            int n;
+            {
+                AutoLock al(m);
+                n = ++token_calls;
+            }
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "access_token": sprintf("FRESH-%d", n),
+                "token_type": "Bearer",
+                "refresh_token": sprintf("R-%d", n),
+                "expires_in": 3600,
+            }));
+        }
+        {
+            AutoLock al(m);
+            ++data_calls;
+        }
+        if ((hdr.authorization ?? "") =~ /FRESH-/) {
+            return makeResponse({"Content-Type": MimeTypeJson}, 200, make_json({
+                "ok": True,
+                "auth": hdr.authorization,
+            }));
+        }
+        return makeResponse({
+            "Content-Type": MimeTypeJson,
+            "WWW-Authenticate": "Bearer",
+        }, 401, make_json({"error": "expired_token"}));
+    }
+
+    reset() {
+        AutoLock al(m);
+        token_calls = 0;
+        data_calls = 0;
+    }
+}
+
+#! Helper poll operation that executes a callback inside continuePoll() on the AsyncIoController I/O path
+class IoThreadCallbackPollOp inherits AbstractPollOperation {
+    private {
+        code fn;
+        bool done = False;
+        auto out;
+    }
+
+    constructor(code fn) {
+        self.fn = fn;
+    }
+
+    string getGoal() {
+        return "io-thread-callback";
+    }
+
+    string getState() {
+        return done ? "done" : "pending";
+    }
+
+    bool goalReached() {
+        return done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        if (!done) {
+            done = True;
+            out = fn();
+        }
+        return NOTHING;
+    }
+
+    auto getOutput() {
+        return out;
+    }
+}
+
+public class RestClientPollIoThreadTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        MockRefreshServerHandler handler;
+        string base_url;
+    }
+
+    constructor() : Test("RestClientPollIoThreadTest", "1.0") {
+        addTestCase("HTTPClient sync/poll entry points return immediately on I/O thread",
+            \testHttpClientEntryPointsOnIoThread());
+        addTestCase("RestRequestPollOperation 401 refresh: ordinary thread vs I/O thread",
+            \testRestRequestPollRefresh());
+        addTestCase("RestPingPollOperation 401 refresh: ordinary thread vs I/O thread",
+            \testRestPingPollRefresh());
+        addTestCase("RestClientIoPingPollOperation 401 refresh succeeds on I/O thread",
+            \testRestClientIoPingRefreshOnIoThread());
+
+        Logger logger("test", LoggerLevel::getLevelError());
+        srv = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        handler = new MockRefreshServerHandler();
+        srv.setHandler("refresh-mock", "/", NOTHING, handler);
+        srv.setDefaultHandler("refresh-mock", handler);
+        int port = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+
+        set_return_value(main());
+
+        srv.stop();
+        AsyncSocketIo::getGlobalAsyncIoController().stopClear();
+    }
+
+    private hash<auto> runOnIoThread(code fn, string label) {
+        Socket dummy();
+        IoThreadCallbackPollOp op(fn);
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": dummy,
+            "spop": op,
+            "owner": label,
+        });
+        return q.get(60s);
+    }
+
+    private drivePollOpOnCurrentThread(AbstractPollOperation op) {
+        date deadline = now_us() + 60s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> sp = op.continuePoll();
+            if (!sp) {
+                break;
+            }
+            if (now_us() > deadline) {
+                throw "TEST-TIMEOUT", "poll operation timed out on ordinary thread";
+            }
+            Socket::poll((sp,), 50ms);
+        }
+    }
+
+    private hash<auto> makeRestOpts() {
+        return {
+            "url": base_url,
+            "token": "OLD",
+            "token_type": "Bearer",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "cid",
+            "oauth2_client_secret": "csec",
+            "oauth2_token_url": base_url + "/token",
+            "oauth2_refresh_token": "R0",
+            "oauth2_auto_refresh": True,
+        };
+    }
+
+    testHttpClientEntryPointsOnIoThread() {
+        # Exercise every guarded HTTPClient C++ entry point from the AsyncIoController I/O path,
+        # including duplicate case-insensitive headers that previously aborted in getHeaderString()
+        # in Debug builds when assertNotOnIoThread() did not return immediately.
+        hash<auto> dup_hdr = {
+            "Content-Type": "text/plain",
+            "content-type": "application/json",
+            "X-Custom": "1",
+            "x-custom": "2",
+        };
+        list<hash<auto>> cases = (
+            {
+                "name": "connect",
+                "fn": sub () {
+                    HTTPClient hc({"url": base_url});
+                    hc.connect();
+                },
+            },
+            {
+                "name": "get (send_internal)",
+                "fn": sub () {
+                    HTTPClient hc({"url": base_url});
+                    hc.get("/data", dup_hdr);
+                },
+            },
+            {
+                "name": "send (send_internal_conn_mgr)",
+                "fn": sub () {
+                    HTTPClient hc({"url": base_url});
+                    hc.send("body", "POST", "/data", dup_hdr);
+                },
+            },
+            {
+                "name": "startPollSendRecv",
+                "fn": sub () {
+                    HTTPClient hc({"url": base_url});
+                    hc.startPollSendRecv("POST", "/data", "body", dup_hdr);
+                },
+            },
+            {
+                "name": "startPollConnect",
+                "fn": sub () {
+                    HTTPClient hc({"url": base_url});
+                    hc.startPollConnect();
+                },
+            },
+        );
+
+        foreach hash<auto> tc in (cases) {
+            hash<auto> res = runOnIoThread(tc.fn, "hc-" + tc.name);
+            assertEq("SOCKET-SYNC-ON-IO-THREAD-ERROR", res.ex.err,
+                sprintf("HTTPClient %s raises SOCKET-SYNC-ON-IO-THREAD-ERROR on I/O thread without aborting",
+                    tc.name));
+        }
+    }
+
+    testRestRequestPollRefresh() {
+        # Row 1: Ordinary thread — 401 triggers refresh and succeeds as before
+        handler.reset();
+        {
+            RestClient rc(makeRestOpts(), True);
+            RestRequestPollOperation op = rc.startPollGet("/data");
+            drivePollOpOnCurrentThread(op);
+            assertTrue(op.goalReached(), "ordinary thread: RestRequestPollOperation completed");
+            hash<auto> out = op.getOutput();
+            assertEq(True, out.body.ok, "ordinary thread: retried request succeeded");
+            assertEq("Bearer FRESH-1", out.body.auth, "ordinary thread: refreshed token used");
+            assertEq(1, handler.token_calls, "ordinary thread: token endpoint called once");
+        }
+
+        # Row 2: Async I/O thread — 401 refresh fails cleanly with SOCKET-SYNC-ON-IO-THREAD-ERROR
+        #        and points caller to RestClientIo (no Debug assertion abort)
+        handler.reset();
+        {
+            RestClient rc(makeRestOpts(), True);
+            RestRequestPollOperation op = rc.startPollGet("/data");
+            Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": rc,
+                "spop": op,
+                "owner": "rest-req-io-thread",
+            });
+            hash<auto> res = q.get(60s);
+            assertEq("SOCKET-SYNC-ON-IO-THREAD-ERROR", res.ex.err,
+                "I/O thread: RestRequestPollOperation raises SOCKET-SYNC-ON-IO-THREAD-ERROR");
+            assertRegex("RestClientIo", res.ex.desc,
+                "I/O thread: error description points to RestClientIo");
+            assertEq(0, handler.token_calls,
+                "I/O thread: token endpoint was not contacted synchronously");
+        }
+    }
+
+    testRestPingPollRefresh() {
+        hash<auto> ping_opts = makeRestOpts() - "url" + {
+            "ping_method": "GET",
+            "ping_path": "/data",
+        };
+        hash<auto> conn_cfg = {
+            "name": "test-rest-ping",
+            "desc": "test connection for RestPingPollOperation",
+            "url": "rest" + base_url.substr(4),
+            "opts": ping_opts,
+        };
+
+        # Row 1: Ordinary thread — RestPingPollOperation refreshes token on 401 and succeeds
+        handler.reset();
+        {
+            RestConnection conn(conn_cfg);
+            RestClient rc(makeRestOpts(), True);
+            RestPingPollOperation op(conn, rc, ping_opts);
+            drivePollOpOnCurrentThread(op);
+            assertTrue(op.goalReached(), "ordinary thread: RestPingPollOperation completed");
+            assertEq(1, handler.token_calls, "ordinary thread: ping refreshed token once");
+        }
+
+        # Row 2: Async I/O thread — RestPingPollOperation fails cleanly with
+        #        SOCKET-SYNC-ON-IO-THREAD-ERROR pointing to RestClientIo
+        handler.reset();
+        {
+            RestConnection conn(conn_cfg);
+            RestClient rc(makeRestOpts(), True);
+            RestPingPollOperation op(conn, rc, ping_opts);
+            Socket dummy();
+            Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": dummy,
+                "spop": op,
+                "owner": "rest-ping-io-thread",
+            });
+            hash<auto> res = q.get(60s);
+            assertEq("SOCKET-SYNC-ON-IO-THREAD-ERROR", res.ex.err,
+                "I/O thread: RestPingPollOperation raises SOCKET-SYNC-ON-IO-THREAD-ERROR");
+            assertRegex("RestClientIo", res.ex.desc,
+                "I/O thread: RestPingPollOperation description points to RestClientIo");
+            assertEq(0, handler.token_calls,
+                "I/O thread: ping token endpoint was not contacted synchronously");
+        }
+    }
+
+    testRestClientIoPingRefreshOnIoThread() {
+        # Control row: RestClientIoPingPollOperation refreshes its token non-blockingly on an I/O thread
+        handler.reset();
+        hash<auto> conn_cfg = {
+            "name": "test-rcio-ping",
+            "desc": "test connection for RestClientIoPingPollOperation",
+            "url": "rest" + base_url.substr(4),
+            "opts": makeRestOpts() - "url" + {"ping_path": "/data"},
+        };
+        RestConnection conn(conn_cfg);
+        RestClientIo::RestClientIoPingPollOperation op(conn, {"ping_path": "/data", "oauth2_auto_refresh": True});
+        Socket dummy();
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": dummy,
+            "spop": op,
+            "owner": "rcio-ping-io-thread",
+        });
+        hash<auto> res = q.get(60s);
+        assertNothing(res.ex, sprintf("RestClientIoPingPollOperation succeeded on I/O thread (got: %y)", res.ex));
+        assertTrue(op.goalReached(), "RestClientIoPingPollOperation reached goal");
+        assertEq(1, handler.token_calls, "RestClientIoPingPollOperation refreshed token once on I/O thread");
+    }
+}

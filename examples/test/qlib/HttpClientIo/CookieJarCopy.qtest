@@ -1,0 +1,97 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class CookieJarCopyTest
+
+public class CookieJarCopyTest inherits QUnit::Test {
+    constructor() : Test("CookieJarCopyTest", "1.0") {
+        addTestCase("copy empty, populated, and cleared CookieJar", \testCopyStates());
+        addTestCase("copied CookieJar is isolated from original", \testCopyIsolation());
+        set_return_value(main());
+    }
+
+    testCopyStates() {
+        # 1. Jar that has never stored a cookie
+        HttpClientIo::CookieJar empty_jar();
+        assertEq(0, empty_jar.size(), "fresh jar has size 0");
+        HttpClientIo::CookieJar empty_copy = empty_jar.copy();
+        assertEq(0, empty_copy.size(), "copy of fresh jar has size 0");
+        assertNothing(empty_copy.getCookieHeader("example.invalid", "/", False),
+            "copy of fresh jar produces no Cookie header");
+
+        # 2. Jar with stored cookies
+        empty_jar.processResponseHeaders("example.invalid", "/", False, {
+            "set-cookie": "sid=abc; Path=/",
+        });
+        assertEq(1, empty_jar.size(), "jar after store has size 1");
+        HttpClientIo::CookieJar populated_copy = empty_jar.copy();
+        assertEq(1, populated_copy.size(), "copy of populated jar has size 1");
+        assertEq("sid=abc", populated_copy.getCookieHeader("example.invalid", "/", False),
+            "copy preserves stored cookie");
+
+        # 3. Cleared jar
+        empty_jar.clear();
+        assertEq(0, empty_jar.size(), "cleared jar has size 0");
+        HttpClientIo::CookieJar cleared_copy = empty_jar.copy();
+        assertEq(0, cleared_copy.size(), "copy of cleared jar has size 0");
+        assertNothing(cleared_copy.getCookieHeader("example.invalid", "/", False),
+            "copy of cleared jar produces no Cookie header");
+    }
+
+    testCopyIsolation() {
+        # Isolation when copying an empty jar
+        HttpClientIo::CookieJar orig();
+        HttpClientIo::CookieJar dup = orig.copy();
+
+        orig.processResponseHeaders("a.invalid", "/", False, {"set-cookie": "from_orig=1; Path=/"});
+        assertEq(1, orig.size());
+        assertEq(0, dup.size(), "storing in original does not affect copy of empty jar");
+        assertNothing(dup.getCookieHeader("a.invalid", "/", False));
+
+        dup.processResponseHeaders("b.invalid", "/", False, {"set-cookie": "from_dup=2; Path=/"});
+        assertEq(1, dup.size());
+        assertEq(1, orig.size(), "storing in copy does not affect original");
+        assertNothing(orig.getCookieHeader("b.invalid", "/", False));
+        assertEq("from_orig=1", orig.getCookieHeader("a.invalid", "/", False));
+        assertEq("from_dup=2", dup.getCookieHeader("b.invalid", "/", False));
+
+        # Isolation when copying a populated jar
+        HttpClientIo::CookieJar dup2 = orig.copy();
+        orig.processResponseHeaders("a.invalid", "/", False, {"set-cookie": "extra=3; Path=/"});
+        assertEq(2, orig.size());
+        assertEq(1, dup2.size(), "storing in populated original does not affect its copy");
+        assertEq("from_orig=1", dup2.getCookieHeader("a.invalid", "/", False));
+
+        dup2.clear();
+        assertEq(0, dup2.size());
+        assertEq(2, orig.size(), "clearing copy does not clear original");
+    }
+}
