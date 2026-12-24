@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - caLocations() verifies TLS with sealed-oauth2-localhost.pem, whose certificate is issued for localhost; the TLS listener binds both loopback addresses on the same port via add_loopback_listeners(), while other listeners bind 127.0.0.1
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /*  An object belongs to the code that makes it, and is unusable when that code is sandboxed and is stopped by force.
@@ -43,6 +44,7 @@
 %requires WeaviateRestClient
 %requires json
 %requires ml
+%requires ../../ServiceTlsTestPki.qm
 
 # library code of this test
 %append-module-path "${SCRIPT_DIR}/own-rest-clients"
@@ -595,9 +597,10 @@ public class OwnRestClientsTest inherits QUnit::Test {
     caLocations() {
         # a borrower opens the first connection of a client with CA certificate locations
         string pem = realpath(get_script_dir() + "/../RestClient/sealed-oauth2-localhost.pem");
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0,
+        int port = add_loopback_listeners(server, {
             "cert": new SSLCertificate(ReadOnlyFile::readTextFile(pem)),
-            "key": new SSLPrivateKey(ReadOnlyFile::readTextFile(pem))}).port;
+            "key": new SSLPrivateKey(ReadOnlyFile::readTextFile(pem)),
+        });
         string tls_url = "https://localhost:" + port;
         foreach bool own_code in ((False, True)) {
             RestClientIo::RestClientIo rest({"url": tls_url, "ssl_ca_file": pem, "data": "json"});
