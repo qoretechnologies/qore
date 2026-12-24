@@ -282,6 +282,9 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
 
         #! Serializes token acquisition
         Mutex login_lock();
+
+        #! The authorization header with the token that the current token replaced; protected by the config lock
+        *string replaced_auth;
     }
 
     #! Creates the object with the given options
@@ -386,8 +389,30 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         return canLogin();
     }
 
+    #! Sets a token for authentication
+    /** @param token_type the token type (e.g., "Bearer")
+        @param token the access token
+        @param new_refresh_token an optional refresh token
+        @param token_expiry an optional token expiry timestamp
+
+        @since %EmpathicBuildingDataProvider 1.12
+    */
+    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+        {
+            AutoWriteLock al(config_lock);
+            string header = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
+            if (headers{header}.val()) {
+                replaced_auth = headers{header};
+            }
+        }
+        RestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
+    }
+
     #! Reuses a newer token or acquires one after a request is rejected
-    /** @param hdr the prepared headers of the rejected request, with lowercase names
+    /** A header that the caller set for its request is not a token of the client: that it differs from the client's does
+        not tell that the client got a new token
+
+        @param hdr the prepared headers of the rejected request, with lowercase names
     */
     private refreshTokenForRequest(*hash<auto> hdr) {
         AutoLock al(login_lock);
@@ -396,7 +421,11 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             string header = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
             # Compare with the token actually sent, not the token current when the response arrived.
             # A late rejection of an old token must not invalidate another request's retry.
-            if (headers{header}.val() && headers{header} != hdr{header}) {
+            # A request with a header of its own does not tell anything about the client's token, which is replaced
+            # unless it was acquired just before.
+            if (headers{header}.val() && headers{header} != hdr{header}
+                    && (hdr{header} === replaced_auth
+                        || (now_us() - token_timestamp) < RestClient::RestClient::MinimumTokenRefresh)) {
                 return;
             }
         }

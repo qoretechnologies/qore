@@ -253,6 +253,7 @@ public class Main inherits QUnit::Test {
         addTestCase("refresh token tests", \refreshTokenTest());
         addTestCase("concurrent token tests", \concurrentTokenTest());
         addTestCase("delayed token rejection tests", \delayedTokenRejectionTest());
+        addTestCase("own authorization header tests", \ownHeaderTest());
         addTestCase("local connection tests", \localConnectionTest());
         addTestCase("sync client conversion tests", \syncClientConversionTest());
         addTestCase("login debug log redaction tests", \loginLogRedactionTest());
@@ -544,6 +545,35 @@ public class Main inherits QUnit::Test {
         foreach string mode in ("standard", "raw", "signed", "refresh") {
             runConcurrentTokenTest(True, mode);
         }
+    }
+
+    #! A request with an authorization header of its own is rejected
+    ownHeaderTest() {
+        HttpServer server;
+        int port;
+        FakeHaltianHandler handler = startServer(\server, \port);
+        on_exit server.stop();
+        const hash<auto> Own = {"Authorization": "Bearer caller"};
+        const list<auto> Orgs = ({"id": 239, "name": "Test Org"},);
+
+        # the token of the client is not accepted either
+        EmpathicBuildingRestClientIo rest({
+            "url": "http://127.0.0.1:" + port,
+            "username": "user@example.com",
+            "password": "pass",
+            "token": "old",
+            "skip_login": True,
+        });
+        assertEq("old", rest.getToken());
+        assertEq(Orgs, rest.restGet("v1/organizations", Own).body);
+        assertEq(1, handler.logins);
+        assertEq(("Bearer caller", "Bearer token-1"), (map $1.authorization, handler.getRequests("v1/organizations")));
+
+        # the token of the client was acquired just before: it is used without another login
+        assertEq(Orgs, rest.restGet("v1/organizations", Own).body);
+        assertEq(1, handler.logins);
+        assertEq(("Bearer caller", "Bearer token-1", "Bearer caller", "Bearer token-1"),
+            (map $1.authorization, handler.getRequests("v1/organizations")));
     }
 
     private runConcurrentTokenTest(bool delay_rejections, string mode = "standard") {

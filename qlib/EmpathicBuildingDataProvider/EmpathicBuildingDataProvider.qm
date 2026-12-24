@@ -197,6 +197,8 @@ module EmpathicBuildingDataProvider {
     - @ref EmpathicBuildingDataProvider::EmpathicBuildingRestClient "EmpathicBuildingRestClient" acquires a new token
       when a request is rejected with HTTP status code 401, and accepts a login response without a token type, as the
       asynchronous client does (<a href="https://github.com/qoretechnologies/qore/issues/9998">issue 9998</a>)
+    - @ref EmpathicBuildingDataProvider::EmpathicBuildingRestClientIo "EmpathicBuildingRestClientIo" also acquires a new
+      token when the rejected request had an authorization header of its own
 
     @subsection empathicbuildingdataprovider_v1_11 EmpathicBuildingDataProvider v1.11
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
