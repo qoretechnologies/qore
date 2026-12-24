@@ -16531,7 +16531,9 @@ dispatch_folded_step_host:
                     QoreValue value = getIRValue(values, operand);
                     QoreValue stored = value.needsRef() ? value.refSelf() : value;
                     const QoreTypeInfo* vt = stored.getTypeInfo();
-                    if (!vtype) {
+                    // only the first element starts the common type, as in QoreParseListNode::evalImpl(): an element
+                    // without a type (a reference to an untyped variable) ends it (qore#9951)
+                    if (!i) {
                         vtype = vt;
                         vcommon = true;
                     } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, vt)) {

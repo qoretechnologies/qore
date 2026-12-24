@@ -9028,7 +9028,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_list(uint64_t* vals, int count, const
             v.refSelf();
         }
         const QoreTypeInfo* vt = v.getTypeInfo();
-        if (!vtype) {
+        // only the first element starts the common type, as in QoreParseListNode::evalImpl(): an element without a
+        // type (a reference to an untyped variable) ends it (qore#9951)
+        if (!i) {
             vtype = vt;
             vcommon = true;
         } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, vt)) {
