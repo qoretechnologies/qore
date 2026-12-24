@@ -5229,6 +5229,8 @@ bool qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchiesIntern() {
         if (v->isUserPublic()) {
             tns->markMayHaveUserExports();
         }
+        // track the new variable name for rollback support
+        tns->pending_var_names.push_back(v->getName());
         varmap.update(v->getName(), tns, v);
     }
     pend_gvlist.clear();
