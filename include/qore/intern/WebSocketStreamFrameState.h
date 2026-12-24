@@ -61,6 +61,8 @@ class QueueItemConsumeHook;
       - pong  -> pushed to msg_queue as a "pong" notification.
       - close -> close notification pushed to msg_queue; the caller is
         responsible for initiating the close echo on the transport.
+        Data that follows the close frame is ignored (RFC 6455 section
+        5.5.1): it counts as consumed, and nothing is made of it.
     - All frame-size limits, protocol-violation checks and UTF-8 validation
       happen in pure C++.
     - No Qore interpreter reentry from feedData(): the msg_queue push is

@@ -550,7 +550,8 @@ private:
     //! as they arrive (issue #5861)
     size_t fragment_bytes = 0;
 
-    //! the bytes still to discard of a frame rejected on its header (issue #5878)
+    //! the bytes still to discard of a frame rejected on its header (issue #5878); the maximum value discards all that
+    //! arrives, after a protocol error or the client's close frame
     uint64_t skip_bytes = 0;
 
     //! set when the peer sent a frame that is a protocol error: once the close frame is written, the connection ends
@@ -607,7 +608,7 @@ private:
     //! Decodes what is left in the decoder before the operation ends, if it had stopped receiving
     DLLLOCAL void decodeRest();
 
-    //! Appends received data to the decoder, after discarding the rest of a frame rejected on its header
+    //! Appends received data to the decoder, after discarding what @ref skip_bytes asks for
     DLLLOCAL void feedDecoder(const void* data, size_t len);
 
     //! Rejects the next frame on its header (issue #5878)

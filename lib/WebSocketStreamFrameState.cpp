@@ -231,6 +231,17 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
             }
 
             case WSOP_CLOSE: {
+                // data that follows a close frame is ignored (RFC 6455 section 5.5.1), as is a message in progress:
+                // what was received is discarded here, and what arrives later in feedData().  The stream credit of
+                // the discarded data is granted with that of the item that its data is recorded with, or by
+                // creditUnusedData() without a queue
+                decoder.clear();
+                fragment_bytes = 0;
+                {
+                    ExceptionSink xs;
+                    reassembler.clear(&xs);
+                    xs.clear();
+                }
                 // the close code and reason, checked (qore#6755, qore#6604): a close frame that is not valid fails
                 // the connection (RFC 6455 section 7.1.7) with 1002 or 1007
                 uint16_t code;
@@ -239,8 +250,6 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
                 uint16_t fail = q_ws_parse_close_payload(frame.payload ? frame.payload->getPtr() : nullptr,
                     frame.payload ? frame.payload->size() : 0, code, reason, error);
                 if (fail) {
-                    decoder.clear();
-                    fragment_bytes = 0;
                     setError(error, fail);
                     break;
                 }

@@ -1,0 +1,624 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Data that follows a WebSocket close frame is ignored (RFC 6455 section 5.5.1), whether it arrives together with the
+# close frame or later: no message is delivered, no PING is answered, and the close code and reason stay those of the
+# close frame.  Each case runs for every reader of WebSocket frames:
+# - the frame state that decodes the streams of an HTTP/2 or HTTP/3 client; the server of the test writes the bytes to
+#   the stream itself, and the end of the stream shows that no more frames follow
+# - the frame state of an HTTP/2 or HTTP/3 server connection; the client sends the bytes as they are
+# - the operations of an HTTP/1.1 server and an HTTP/1.1 client, whose steps the test runs itself, without the I/O
+#   controller
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires ServerSentEventHandler
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketDataAfterCloseTest
+
+#! The bound on a wait for something that happens at once: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The close frame of each case
+const CloseCode = 1001;
+const CloseReason = "bye";
+
+#! The initial connection window of the HTTP/2 client and of the HTTP/3 client (the HTTP/2 client's is 16 windows of a
+#! stream, 1 MiB each)
+const ConnectionWindow = 16 * 1024 * 1024;
+
+#! The data sent after the close frame: more than the windows of the connection and of the stream
+const LateBytes = ConnectionWindow + 1024 * 1024;
+
+#! The size of each of the messages that it consists of
+const LateMessage = 32768;
+
+#! The number of empty messages that count more than the receive limit of the HTTP/1.1 server (1 MiB, 512 bytes each),
+#! and that one receive takes (64 KiB, 6 bytes each)
+const EmptyMessages = 5000;
+
+#! What the close frame counts while it waits
+const CloseFrameBytes = 512;
+
+#! The cases that every reader has: the bytes sent, in one or two pieces, and what is delivered
+/** The second piece is sent once the message in the first has been delivered
+*/
+const Cases = {
+    "a message in the same piece": {
+        "id": "message",
+    },
+    "a close frame in two pieces, and a message": {
+        "id": "split",
+        "before": True,
+    },
+    "a message before the close frame, and one after it": {
+        "id": "between",
+        "before": True,
+    },
+    "a PING and a PONG": {
+        "id": "ping",
+    },
+    "a frame with a reserved opcode": {
+        "id": "invalid",
+    },
+    "a frame over the maximum size": {
+        "id": "large",
+    },
+    "a second close frame": {
+        "id": "close",
+    },
+    "the rest of a fragmented message": {
+        "id": "fragments",
+    },
+};
+
+#! Returns a text frame
+binary sub text(string msg, bool masked) {
+    return ws_encode_message(msg, WSOP_Text, masked);
+}
+
+#! Returns the close frame
+binary sub close_frame(bool masked) {
+    return ws_encode_message(CloseCode.encodeMsb(2) + binary(CloseReason), WSOP_Close, masked);
+}
+
+#! Returns the bytes of the given case
+list<binary> sub get_pieces(string id, bool masked) {
+    binary close = close_frame(masked);
+    binary mask = masked ? <01020304> : binary();
+    switch (id) {
+        case "message":
+            return (close + text("after", masked),);
+        case "split":
+            return (text("before", masked) + close.substr(0, 3), close.substr(3) + text("after", masked));
+        case "between":
+            return (text("before", masked) + close + text("after", masked),);
+        case "ping":
+            return (close + ws_encode_message("p", WSOP_Ping, masked) + ws_encode_message("q", WSOP_Pong, masked),);
+        case "invalid":
+            # opcode 3 is reserved
+            return (close + <83> + (masked ? <81> : <01>) + mask + <00>,);
+        case "large":
+            # the header of a frame of 1 GiB, and the start of its data
+            return (close + <82> + (masked ? <ff> : <7f>) + (1024 * 1024 * 1024).encodeMsb(8) + mask + <0000>,);
+        case "close":
+            return (close + ws_encode_message(WSCC_ProtocolError.encodeMsb(2) + binary("second"), WSOP_Close, masked),);
+        case "fragments":
+            return (ws_encode_message("a", WSOP_Text, masked, False) + close
+                + ws_encode_message("b", WSOP_Continuation, masked, True),);
+    }
+    throw "TEST-ERROR", sprintf("no case %y", id);
+}
+
+#! Describes a frame that a reader delivered
+string sub describe_frame(hash<auto> frame) {
+    if (frame.type == "close") {
+        return sprintf("close:%d:%s", frame.code, frame.reason ?? "");
+    }
+    return sprintf("%s:%s", frame.type ?? "?", binary(frame.data ?? "").toString("UTF-8"));
+}
+
+#! Describes a frame of the connection
+string sub describe_message(hash<WsMsgInfo> msg) {
+    if (msg.op == WSOP_Close) {
+        return sprintf("close:%d:%s", msg.close, msg.msg ?? "");
+    }
+    return sprintf("%s:%s", WSOPMap{msg.op}.lwr(), binary(msg.msg ?? "").toString("UTF-8"));
+}
+
+#! What is delivered for a case
+list<string> sub get_expected(hash<auto> info) {
+    list<string> rv = info.before ? ("text:before",) : ();
+    push rv, sprintf("close:%d:%s", CloseCode, CloseReason);
+    return rv;
+}
+
+#! An HTTP/1.1 connection with a reader whose steps the test runs
+class Connection {
+    public {
+        #! the operation of the server or of the client
+        object op;
+        #! what the last step asked for; nothing once the operation has ended
+        *hash<SocketPollInfo> pi;
+        #! what the operation has delivered
+        list<string> frames = ();
+    }
+
+    private {
+        #! the socket of the operation
+        Socket sock;
+        #! the other end of the connection
+        Socket peer;
+        #! True if the operation is that of the server
+        bool server;
+    }
+
+    constructor(bool server) {
+        self.server = server;
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        peer = new Socket();
+        # the connection is made with the listener's backlog, before it is accepted
+        peer.connect(sprintf("127.0.0.1:%d", listener.getPort()), HangGuard);
+        sock = TestConnectionCount::acceptOwn(listener, HangGuard);
+        if (server) {
+            op = new HttpWebSocketPollOperationBase(sock);
+        } else {
+            op = new WebSocketClientPollOperationBase(sock);
+        }
+        op.setCloseTimeout(HangGuard);
+        step();
+    }
+
+    close() {
+        op.abort();
+        sock.close();
+        peer.close();
+    }
+
+    #! Sends bytes to the operation
+    send(binary data) {
+        peer.send(data);
+    }
+
+    #! Runs one step
+    step() {
+        pi = op.continuePoll();
+    }
+
+    #! Waits for an event that the operation waits for, and runs a step
+    waitAndStep() {
+        if (!pi.events) {
+            throw "TEST-ERROR", "the operation waits for no event of its socket";
+        }
+        if (!Socket::poll((<SocketPollInfo>{"socket": pi.socket, "events": pi.events},), HangGuard)) {
+            throw "TEST-ERROR", "no event of the operation's socket arrives";
+        }
+        step();
+    }
+
+    #! Takes the frames that wait; returns False if none does
+    bool take() {
+        bool rv = False;
+        while (*hash<auto> frame = op.getReceivedFrame()) {
+            push frames, describe_frame(frame);
+            rv = True;
+        }
+        return rv;
+    }
+
+    #! Runs the operation until it has delivered something
+    receive() {
+        while (!take()) {
+            waitAndStep();
+        }
+    }
+
+    #! Runs the operation to its end; the server's code answers the close frame, as WebSocketHandler does
+    runToEnd() {
+        # an operation that stopped receiving goes on now that its frames were taken
+        step();
+        while (True) {
+            bool taken = take();
+            if (!exists pi) {
+                break;
+            }
+            if (server && taken && frames.last() =~ /^close:/) {
+                op.sendClose(CloseCode);
+                step();
+            } else if (taken) {
+                step();
+            } else {
+                waitAndStep();
+            }
+        }
+    }
+
+    #! Returns the frames that the operation sent, after it has ended
+    list<string> getSent() {
+        sock.close();
+        list<string> rv = ();
+        while (True) {
+            try {
+                push rv, describe_message(ws_read_message(peer, HangGuard));
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-CLOSED") {
+                    break;
+                }
+                rethrow;
+            }
+        }
+        return rv;
+    }
+}
+
+#! Records what its connection receives, and its end
+class RecordingConnection inherits WebSocketConnection {
+    private {
+        Queue<string> events;
+    }
+
+    constructor(RecordingHandler handler) : WebSocketConnection(handler) {
+        events = handler.events;
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        events.push(describe_message(msg));
+        return WebSocketHandler::WSC_Process;
+    }
+
+    connectionClosed() {
+        events.push(sprintf("end:%d:%s", getCloseCode(), getCloseReason()));
+    }
+}
+
+class RecordingHandler inherits WebSocketHandler {
+    public {
+        Queue<string> events();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new RecordingConnection(self);
+    }
+}
+
+#! Hands the test each response stream that the server sets up, so that the test writes the bytes to it
+class PushHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue streams();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none", "heartbeat": 0}) {
+    }
+
+    HttpServerAsyncIo::Http2SseStream setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int stream_id, *code<nothing()> wake_callback) {
+        HttpServerAsyncIo::Http2SseStream rv = ServerSentEventHandler::setupAsyncSseConnectionHttp2(sock, cx, hdr,
+            cid, stream_id, wake_callback);
+        streams.push({"sock": sock, "stream_id": stream_id, "wake": wake_callback});
+        return rv;
+    }
+
+    HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid, int session_id, int stream_id, *code<nothing()> wake_callback) {
+        HttpServerAsyncIo::Http3SseStream rv = ServerSentEventHandler::setupAsyncSseConnectionHttp3(sock, cx, hdr,
+            cid, session_id, stream_id, wake_callback);
+        streams.push({"sock": sock, "session_id": session_id, "stream_id": stream_id, "wake": wake_callback});
+        return rv;
+    }
+}
+
+#! A stream of a client whose frame state decodes the bytes that the test writes on the server
+class ClientStream {
+    public {
+        HttpClientIo::HttpClientStreamHandle stream;
+        #! what the frame state delivers; nothing marks the end of the stream
+        Queue delivered();
+    }
+
+    private {
+        hash<auto> st;
+    }
+
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, string url, PushHandler handler) {
+        stream = mgr.acquireAndStartStreaming(url, "GET", "/", {"Accept": "text/event-stream"});
+        st = handler.streams.get(HangGuard);
+        stream.installFrameState(delivered);
+    }
+
+    #! Writes bytes; returns False if the stream's send buffer is full
+    private bool tryWrite(*binary data, bool end) {
+        if (exists st.session_id) {
+            if (st.sock.submitQuicStreamData(st.session_id, st.stream_id, data ?? "", end) == 1) {
+                return False;
+            }
+        } else {
+            try {
+                st.sock.sendHttp2StreamData(st.stream_id, data, end);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "HTTP2-FLOW-CONTROL") {
+                    return False;
+                }
+                rethrow;
+            }
+        }
+        wake();
+        return True;
+    }
+
+    private wake() {
+        if (st.wake) {
+            st.wake();
+        }
+    }
+
+    #! Writes bytes, and waits for the client to grant credit whenever the stream's send buffer is full
+    write(*binary data, bool end = False) {
+        while (!tryWrite(data, end)) {
+            wake();
+            int rc = exists st.session_id
+                ? st.sock.waitForQuicStreamDrain(st.session_id, st.stream_id, HangGuard)
+                : st.sock.waitForHttp2StreamDrain(st.stream_id, HangGuard);
+            if (rc) {
+                throw "TEST-ERROR", "the client takes no more data";
+            }
+        }
+    }
+
+    #! Ends the stream and returns what was delivered up to its end
+    list<string> end() {
+        write(NOTHING, True);
+        list<string> rv = ();
+        while (*hash<auto> frame = delivered.get(HangGuard)) {
+            push rv, describe_frame(frame);
+        }
+        return rv;
+    }
+}
+
+class WebSocketDataAfterCloseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler ws_handler();
+        PushHandler push_handler();
+        int port;
+    }
+
+    constructor() : Test("WebSocketDataAfterCloseTest", "1.0") {
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            foreach string proto in (("2", "3")) {
+                addTestCase(sprintf("HTTP/%s client: %s", proto, i.key), \testClientStream(), (proto, i.value));
+                addTestCase(sprintf("HTTP/%s server: %s", proto, i.key), \testServerStream(), (proto, i.value));
+            }
+            addTestCase(sprintf("HTTP/1.1 client: %s", i.key), \testOperation(), (False, i.value));
+            addTestCase(sprintf("HTTP/1.1 server: %s", i.key), \testOperation(), (True, i.value));
+        }
+        addTestCase("HTTP/2 client: the credit of the data after a close frame is granted", \testCredit(), "2");
+        addTestCase("HTTP/3 client: the credit of the data after a close frame is granted", \testCredit(), "3");
+        addTestCase("HTTP/1.1 client: a close that the client started", \testClientClose());
+        addTestCase("HTTP/1.1 server: a close that the server started", \testServerClose());
+        addTestCase("HTTP/1.1 server: the data does not count for the receive limit", \testNotCounted());
+        addTestCase("HTTP/1.1 server: a close frame behind the receive limit", \testBehindLimit());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelWarn())});
+        server.setHandler("ws", "/ws", NOTHING, ws_handler, NOTHING, False);
+        server.setDefaultHandler("push", push_handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! Returns a connection manager for the given version of HTTP
+    private static HttpClientIo::HttpClientConnectionManager getManager(string proto) {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h" + proto,
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+    }
+
+    private ClientStream openStream(HttpClientIo::HttpClientConnectionManager mgr) {
+        return new ClientStream(mgr, sprintf("https://127.0.0.1:%d/", port), push_handler);
+    }
+
+    testClientStream(string proto, hash<auto> info) {
+        HttpClientIo::HttpClientConnectionManager mgr = getManager(proto);
+        on_exit delete mgr;
+        ClientStream s = openStream(mgr);
+        on_exit s.stream.cancel();
+        # a server's frames are not masked
+        list<binary> pieces = get_pieces(info.id, False);
+        s.write(pieces[0]);
+        list<string> frames = ();
+        if (pieces.size() > 1) {
+            push frames, describe_frame(s.delivered.get(HangGuard));
+            s.write(pieces[1]);
+        }
+        frames += s.end();
+        assertEq(get_expected(info), frames);
+    }
+
+    testServerStream(string proto, hash<auto> info) {
+        ws_handler.events.clear();
+        # the control frames of the server
+        Queue<string> answers();
+        hash<auto> opts = {
+            "url": sprintf("wss://127.0.0.1:%d/ws", port),
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "raw_callback": int sub (hash<WsMsgInfo> msg) {
+                answers.push(describe_message(msg));
+                return 0;
+            },
+        };
+        opts += proto == "3" ? {"http3_mode": "required"} : {"http_version": "2.0"};
+        WebSocketClient client(sub (*data msg) {}, opts);
+        # the connection has ended already in a case that passes
+        on_exit try { client.disconnect(); } catch () {}
+        client.connect();
+        assertTrue(proto == "3" ? client.isHttp3() : client.isHttp2(), "the connection has the version of HTTP");
+        object op = client.getPollOperation();
+        list<binary> pieces = get_pieces(info.id, True);
+        op.sendRawFrame(pieces[0]);
+        list<string> frames = ();
+        if (pieces.size() > 1) {
+            push frames, ws_handler.events.get(HangGuard);
+            op.sendRawFrame(pieces[1]);
+        }
+        while (True) {
+            string event = ws_handler.events.get(HangGuard);
+            if (event =~ /^end:/) {
+                assertEq(sprintf("end:%d:%s", CloseCode, CloseReason), event, "the close code and reason");
+                break;
+            }
+            push frames, event;
+        }
+        assertEq(get_expected(info), frames, "what the connection gets");
+        assertEq(sprintf("close:%d:", CloseCode), answers.get(HangGuard),
+            "the server's first frame is the answer to the close frame");
+    }
+
+    testOperation(bool server, hash<auto> info) {
+        Connection c(server);
+        on_exit c.close();
+        # a client's frames are masked
+        list<binary> pieces = get_pieces(info.id, server);
+        c.send(pieces[0]);
+        if (pieces.size() > 1) {
+            c.receive();
+            c.send(pieces[1]);
+        }
+        c.runToEnd();
+        assertEq(get_expected(info), c.frames, "what is delivered");
+        assertEq("closed", c.op.getState(), "the connection ends without an error");
+        assertEq(CloseCode, c.op.getCloseCode());
+        assertEq(CloseReason, c.op.getCloseReason());
+        # the server's code answers without a reason, the client's operation with the one received
+        assertEq((sprintf("close:%d:%s", CloseCode, server ? "" : CloseReason),), c.getSent(), "what is sent");
+    }
+
+    testCredit(string proto) {
+        HttpClientIo::HttpClientConnectionManager mgr = getManager(proto);
+        on_exit delete mgr;
+        ClientStream s = openStream(mgr);
+        on_exit s.stream.cancel();
+        s.write(close_frame(False));
+        assertEq(get_expected({}), (describe_frame(s.delivered.get(HangGuard)),));
+        binary msg = ws_encode_message(binary(strmul("x", LateMessage)), WSOP_Binary, False);
+        for (int sent = 0; sent < LateBytes; sent += msg.size()) {
+            # raises an exception if the client grants no more credit
+            s.write(msg);
+        }
+        # another stream of the connection
+        ClientStream other = openStream(mgr);
+        on_exit other.stream.cancel();
+        assertTrue(other.stream.getConnection() === s.stream.getConnection(), "the streams share a connection");
+        other.write(text("other", False));
+        assertEq(("text:other",), other.end(), "the other stream gets its data");
+        assertEq((), s.end(), "no message after the close frame is delivered");
+    }
+
+    testClientClose() {
+        Connection c(False);
+        on_exit c.close();
+        c.op.sendClose(1000, "done");
+        c.step();
+        c.send(text("before", False) + close_frame(False) + text("after", False)
+            + ws_encode_message("p", WSOP_Ping, False));
+        c.runToEnd();
+        assertEq(get_expected({"before": True}), c.frames, "the server's messages before its close frame arrive");
+        assertEq("closed", c.op.getState());
+        assertEq(CloseCode, c.op.getCloseCode());
+        assertEq(("close:1000:done",), c.getSent(), "the client sends one close frame, and nothing after it");
+    }
+
+    testServerClose() {
+        Connection c(True);
+        on_exit c.close();
+        c.op.sendClose(1000, "done");
+        c.step();
+        # a message that follows the server's close frame is discarded, and the client's close frame ends the connection
+        c.send(text("before", True) + close_frame(True) + text("after", True)
+            + ws_encode_message("p", WSOP_Ping, True));
+        c.runToEnd();
+        assertEq(get_expected({}), c.frames);
+        assertEq("closed", c.op.getState());
+        assertEq(CloseCode, c.op.getCloseCode());
+        assertEq(CloseReason, c.op.getCloseReason());
+        assertEq(("close:1000:done",), c.getSent(), "the server sends one close frame, and nothing after it");
+    }
+
+    #! Returns more empty messages than the receive limit allows to wait
+    private static binary getEmptyMessages() {
+        binary msg = text("", True);
+        binary rv = binary();
+        for (int i = 0; i < EmptyMessages; ++i) {
+            rv += msg;
+        }
+        return rv;
+    }
+
+    testNotCounted() {
+        Connection c(True);
+        on_exit c.close();
+        c.send(close_frame(True) + getEmptyMessages());
+        while (!c.op.hasReceivedFrames()) {
+            c.waitAndStep();
+        }
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            hash<auto> state = call_function("dbg_http_ws_receive_state", c.op);
+            assertEq(CloseFrameBytes, state.bytes, "only the close frame counts");
+            assertEq(0, state.stops, "the operation did not stop receiving");
+        }
+        c.runToEnd();
+        assertEq(get_expected({}), c.frames);
+        assertEq(CloseCode, c.op.getCloseCode());
+    }
+
+    testBehindLimit() {
+        Connection c(True);
+        on_exit c.close();
+        c.send(getEmptyMessages() + close_frame(True) + text("after", True));
+        c.receive();
+        assertTrue(c.frames.size() < EmptyMessages, "the operation stopped receiving");
+        c.runToEnd();
+        assertEq(EmptyMessages + 1, c.frames.size(), "every message before the close frame arrives, and none after it");
+        assertEq(get_expected({})[0], c.frames.last(), "the close frame is the last one");
+        assertEq("closed", c.op.getState());
+        assertEq(CloseCode, c.op.getCloseCode());
+    }
+}

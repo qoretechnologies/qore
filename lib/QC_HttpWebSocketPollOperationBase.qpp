@@ -633,9 +633,9 @@ void HttpWebSocketPollOperationPriv::pushReceived(QoreHashNode* frame, Exception
 }
 
 bool HttpWebSocketPollOperationPriv::checkReceiveStop() {
-    // data received after the server's close frame was sent is discarded, and waits for nothing; when the connection
+    // data received after a close frame, sent or received, is discarded, and waits for nothing; when the connection
     // has ended, the rest of what was received is delivered whatever waits: it is no more than one receive
-    if (close_sent || recv_ended || !sock->isOpen()) {
+    if (close_sent || close_received || recv_ended || !sock->isOpen()) {
         recv_stopped.store(false);
         return false;
     }
@@ -826,10 +826,12 @@ void HttpWebSocketPollOperationPriv::handleFrame(const WsFrame& frame, Exception
             }
 
             case WSOP_CLOSE: {
-                // a second close frame is ignored
-                if (close_received) {
-                    break;
-                }
+                // data that follows a close frame is ignored (RFC 6455 section 5.5.1), as is a message in progress:
+                // what was received is discarded here, and what arrives later in feedDecoder()
+                decoder.clear();
+                skip_bytes = UINT64_MAX;
+                reassembler.clear(xsink);
+                fragment_bytes = 0;
                 // the close code and reason, checked (qore#6755, qore#6604)
                 uint16_t code;
                 std::string reason;
