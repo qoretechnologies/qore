@@ -8009,7 +8009,15 @@ void* endParsing(bool report_open_blocks) {
 
     if (pushed) {
         // if this fails, the parse state is consistent, and qore_program_private::ParseOverlayScope tries again
-        pp->keepLockedRestrictions();
+        try {
+            pp->keepLockedRestrictions();
+        } catch (...) {
+            // the input of a parse that ends early is ended whole, also while an exception unwinds the parser
+            // (qore#9202)
+            if (report_open_blocks) {
+                throw;
+            }
+        }
     }
 
     return rv;

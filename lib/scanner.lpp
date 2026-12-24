@@ -4353,6 +4353,26 @@ void qore_scanner_scan_bytes(const char* bytes, int len, yyscan_t yyscanner) {
     yy_scan_bytes(bytes, len, yyscanner);
 }
 
+QoreScannerScope::QoreScannerScope(QoreParseState& state) {
+    if (yylex_init_extra(&state, &scanner)) {
+        throw std::bad_alloc();
+    }
+}
+
+QoreScannerScope::~QoreScannerScope() {
+    if (begun) {
+        // does nothing if the parser has reached the end of the input
+        qore_scanner_end_input(scanner);
+    }
+    yylex_destroy(scanner);
+}
+
+void QoreScannerScope::begin(const char* file, const char* src, int offset) {
+    assert(!begun);
+    beginParsing(file, nullptr, src, offset);
+    begun = true;
+}
+
 void qore_scanner_end_input(yyscan_t yyscanner) {
     struct yyguts_t* yyg = (struct yyguts_t*)yyscanner;
     if (yyextra->ended) {

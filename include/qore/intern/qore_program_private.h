@@ -5751,15 +5751,15 @@ public:
         // the source location is stored twice, however
         QoreParseLocationHelper qplh(sname, src, offset);
 
-        // endParsing() is called by yyparse() below
-        beginParsing(sname, nullptr, src, offset);
-
         // no need to save buffer, because it's deleted automatically in lexer
         //printd(5, "qore_program_private::internParsePending() parsing tag: %s (%p): '%s'\n", label, label, code);
 
-        yyscan_t lexer;
         QoreParseState state(*xsink);
-        yylex_init_extra(&state, &lexer);
+        // releases the scanner and the parse location also if a C++ exception leaves the parser (qore#9202)
+        QoreScannerScope scanner(state);
+        yyscan_t lexer = scanner.get();
+        // endParsing() is called by yyparse() below
+        scanner.begin(sname, src, offset);
 
         // the rules of the parse directives end with a newline, which a directive on the last line of the code
         // without one would not match: such code gets one at its end; other code is not changed, so that an error
@@ -5807,9 +5807,6 @@ public:
             }
         }
 
-        printd(5, "qore_program_private::internParsePending() about to call yylex_destroy()\n");
-        yylex_destroy(lexer);
-        printd(5, "qore_program_private::internParsePending() returned from yylex_destroy()\n");
         return rc;
     }
 
@@ -6350,7 +6347,6 @@ public:
         // push back read character
         ungetc(c, fp);
 
-        yyscan_t lexer;
         QoreParseState state(*xsink);
         // the number of exceptions not shown, reported when the parse lock has been released
         int skipped = 0;
@@ -6399,8 +6395,11 @@ public:
             // the source location is stored twice, however
             QoreParseLocationHelper qplh(sname);
 
+            // releases the scanner and the parse location also if a C++ exception leaves the parser (qore#9202)
+            QoreScannerScope scanner(state);
+            yyscan_t lexer = scanner.get();
             // endParsing() is called by yyparse() below
-			beginParsing(sname);
+            scanner.begin(sname);
 
             // a Program without PO_ALLOW_REPARSE is marked here (see beginParse())
             if (!parsing_in_progress) {
@@ -6411,7 +6410,6 @@ public:
 
             psg.handOver();
             //printd(5, "QoreProgram::parse(): about to call yyparse()\n");
-            yylex_init_extra(&state, &lexer);
             yyset_in(fp, lexer);
             // yyparse() will call endParsing() and restore old pgm position
             {
@@ -6443,7 +6441,6 @@ public:
             // release program-level parse lock
         }
 
-        yylex_destroy(lexer);
         if (skipped)
             fprintf(stderr, "\n%d exception(s) skipped\n\n", skipped);
     }

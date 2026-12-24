@@ -10927,7 +10927,8 @@ static std::string aotDepLoadExceptionText(ExceptionSink& xsink) {
     a module that is not available: %try-module must not replace it with its fallback code (issue #6047)
 */
 struct AOTThreadStackError {
-    //! the error code: QORE_PARSE_STACK_ERR or STACK-LIMIT-EXCEEDED; nullptr if there is none
+    //! the error code: QORE_PARSE_STACK_ERR, QORE_ALLOCATION_FAILURE_ERR or STACK-LIMIT-EXCEEDED; nullptr if there is
+    //! none
     const char* err = nullptr;
     //! the description of the error
     std::string desc;
@@ -10939,7 +10940,9 @@ struct AOTThreadStackError {
             return false;
         }
         QoreStringDataHelper code(e->err);
-        err = !strcmp(code.c_str(), QORE_PARSE_STACK_ERR) ? QORE_PARSE_STACK_ERR : "STACK-LIMIT-EXCEEDED";
+        err = !strcmp(code.c_str(), QORE_PARSE_STACK_ERR) ? QORE_PARSE_STACK_ERR
+            : !strcmp(code.c_str(), QORE_ALLOCATION_FAILURE_ERR) ? QORE_ALLOCATION_FAILURE_ERR
+            : "STACK-LIMIT-EXCEEDED";
         QoreStringValueHelper d(e->desc);
         desc = d->c_str();
         xsink.clear();

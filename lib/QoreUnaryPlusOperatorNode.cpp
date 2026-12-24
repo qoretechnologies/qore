@@ -83,7 +83,7 @@ int QoreUnaryPlusOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
 
     // see if the argument is a constant value, then eval immediately and substitute this node with the result
     if (!err && exp.isValue()) {
-        SimpleRefHolder<QoreUnaryPlusOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         assert(!**xsink);

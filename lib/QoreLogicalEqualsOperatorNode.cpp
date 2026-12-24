@@ -273,7 +273,7 @@ int QoreLogicalEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContex
 
     // see if both arguments are constants, then eval immediately and substitute this node with the result
     if (!err && left.isValue() && right.isValue()) {
-        SimpleRefHolder<QoreLogicalEqualsOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         bool result = softEqualLexical(left, right, *xsink, getSemanticPolicy());
         val = invertFallbackResult() ? !result : result;

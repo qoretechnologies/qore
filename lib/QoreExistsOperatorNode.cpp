@@ -100,7 +100,7 @@ int QoreExistsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pars
 
     // see the argument is a constant value, then eval immediately and substitute this node with the result
     if (!err && (!exp.hasNode() || exp.getInternalNode()->is_value())) {
-        SimpleRefHolder<QoreExistsOperatorNode> del(this);
+        ParseNodeReplaceHolder del(this, val);
         ParseExceptionSink xsink;
         ValueEvalOptimizedRefHolder v(this, *xsink);
         assert(!**xsink);

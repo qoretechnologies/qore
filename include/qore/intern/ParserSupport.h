@@ -299,4 +299,34 @@ DLLLOCAL void yyset_in(FILE* in_str, yyscan_t yyscanner);
 DLLLOCAL int yylex_destroy(yyscan_t yyscanner);
 DLLLOCAL void yyset_lineno(int line_number, yyscan_t yyscanner);
 
+//! Owns the scanner of a parse and the parse location of its source (qore#9202)
+/** The scanner ends the parse location at the end of its input.  If a C++ exception (std::bad_alloc) leaves the parser
+    before, the input is ended here, with that of the files included, before the scanner is deleted.
+*/
+class QoreScannerScope {
+public:
+    //! Creates the scanner; throws std::bad_alloc if it cannot be allocated
+    /** @param state the state of the parse, which must outlive this object
+    */
+    DLLLOCAL explicit QoreScannerScope(QoreParseState& state);
+    //! Ends the input if the parse did not, and deletes the scanner
+    DLLLOCAL ~QoreScannerScope();
+
+    //! Sets the location of the source, which the scanner ends (see beginParsing())
+    DLLLOCAL void begin(const char* file, const char* src = nullptr, int offset = 0);
+
+    //! Returns the scanner
+    DLLLOCAL yyscan_t get() const {
+        return scanner;
+    }
+
+    QoreScannerScope(const QoreScannerScope&) = delete;
+    QoreScannerScope& operator=(const QoreScannerScope&) = delete;
+
+private:
+    yyscan_t scanner = nullptr;
+    //! true once the location has been set, which has to be ended then
+    bool begun = false;
+};
+
 #endif // _QORE_PARSER_SUPPORT_H

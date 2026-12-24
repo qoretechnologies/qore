@@ -7379,7 +7379,14 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
         QoreDirectiveLoadHelper dlh(loc ? pgm : nullptr);
         OptLocker ol(&mutex);
         // Load module; handle reexport flag separately to ensure correct module context
-        mod = loadModuleIntern(xsink, wsink, str.c_str(), pgm, false, mo, mo == MOD_OP_NONE ? nullptr : &iv);
+        try {
+            mod = loadModuleIntern(xsink, wsink, str.c_str(), pgm, false, mo, mo == MOD_OP_NONE ? nullptr : &iv);
+        } catch (const std::bad_alloc&) {
+            // an error of the load, which is handled below: a C++ exception would leave the parser of the source with
+            // the directive, which does not release the values on its stack then (qore#9202)
+            mod = nullptr;
+            qore_raise_allocation_failure(&xsink, "the load of a module");
+        }
         if (mod && !xsink) {
             // a directive parsed into the Program of the module that this thread is loading is a direct requirement
             // of that module (#7796); not one of another Program that the module's code parses while it is loaded,
@@ -7446,10 +7453,10 @@ int QoreModuleManager::parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsin
 
     if (loc && xsink && qore_has_thread_stack_error(xsink)) {
         // the module, or a module that it loads, could not be parsed or initialized within the stack of this thread
-        // (see qore_has_thread_stack_error()): this is not a module that is not available, so the error is a parse
-        // error of the parse that loads it, which the parse
-        // directive does not handle as the error of its load (as for %try-module, whose module would be replaced by
-        // its fallback code depending on the thread's stack)
+        // or with the memory that is left (see qore_has_thread_stack_error()): this is not a module that is not
+        // available, so the error is a parse error of the parse that loads it, which the parse directive does not
+        // handle as the error of its load (as for %try-module, whose module would be replaced by its fallback code
+        // depending on the thread's stack or the memory)
         qore_program_private::get(*pgm)->collectModuleLoadErrors(*loc, xsink);
         // the exceptions keep the locations where the parse ran short of stack
         qore_program_private::addParseException(pgm, xsink);

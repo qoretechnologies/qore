@@ -367,7 +367,7 @@ int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
     if (qore_type_contains_type_parameter(vtype)) {
         // the hash that a literal in a generic callable creates has the type argument of the call in place of the
         // type parameter, so it cannot be created here; other literals keep their code path (issue #5872)
-        ReferenceHolder<> holder(this, nullptr);
+        ParseNodeReplaceHolder holder(this, val);
         QoreParseHashNode* generic_hash = getSemanticPolicy().needsFilter()
             ? static_cast<QoreParseHashNode*>(new QoreGenericParseHashNode<true>(*this))
             : new QoreGenericParseHashNode<false>(*this);
@@ -381,7 +381,7 @@ int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
     }
 
     // evaluate immediately
-    SimpleRefHolder<QoreParseHashNode> holder(this);
+    ParseNodeReplaceHolder holder(this, val);
     ExceptionSink xsink;
     ValueEvalOptimizedRefHolder rv(this, &xsink);
     if (xsink) {

@@ -9666,8 +9666,8 @@ static const QoreTypeInfo* parse_and_resolve_type_string(const char* type_str, c
 
     // Parse the type string into a QoreParseTypeInfo with proper structure
     QoreParseTypeInfo* pti = qore_parse_type_string_to_pti(type_str);
-    if (!pti) return nullptr;
-
+    // it is still set if an exception leaves the resolution
+    ON_BLOCK_EXIT([&pti] { delete pti; });
     return QoreParseTypeInfo::resolveAndDelete(pti, loc, err);
 }
 
@@ -15398,11 +15398,6 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveAny(const QoreProgramLocation* loc
         ? getBuiltinUserOrNothingTypeInfo(cscope->ostr)
         : getBuiltinUserTypeInfo(cscope->ostr);
     return rv ? rv : resolveClass(loc, *cscope, or_nothing, err);
-}
-
-const QoreTypeInfo* QoreParseTypeInfo::resolveAndDelete(const QoreProgramLocation* loc, int& err) {
-    std::unique_ptr<QoreParseTypeInfo> holder(this);
-    return resolve(loc, err);
 }
 
 const QoreTypeInfo* QoreParseTypeInfo::resolveClass(const QoreProgramLocation* loc, const NamedScope& cscope,
