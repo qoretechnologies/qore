@@ -1,0 +1,193 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires AwsRestClient
+%requires AwsRestClientDataProvider
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires json
+
+%exec-class AwsRestClientQueryAndHeadTest
+
+class AwsQueryCaptureHandler inherits AbstractHttpRequestHandler {
+    public {
+        *string last_method;
+        *string last_path;
+        hash<auto> last_hdr;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        last_method = hdr.method;
+        last_path = hdr.path;
+        last_hdr = hdr;
+        if (hdr.method == "HEAD") {
+            return makeResponse(200, "", {"Content-Type": MimeTypeJson, "X-Seen-Path": hdr.path});
+        }
+        return makeResponse(200, make_json({
+            "method": hdr.method,
+            "path": hdr.path,
+            "authorization": hdr.authorization,
+            "x_amz_date": hdr."x-amz-date",
+        }), {"Content-Type": MimeTypeJson});
+    }
+}
+
+public class AwsRestClientQueryAndHeadTest inherits QUnit::Test {
+    private {
+        const TestKeyId = "AKIAIOSFODNN7EXAMPLE";
+        const TestSecret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+        const TestRegion = "us-east-1";
+        const TestService = "s3";
+
+        HttpServer srv;
+        AwsQueryCaptureHandler handler;
+        int port;
+    }
+
+    constructor() : Test("AwsRestClientQueryAndHead", "1.0", \ARGV) {
+        addTestCase("AwsRestClientHeadDataProvider publishes its request type", \headRequestTypeTest());
+        addTestCase("all eight AWS verb providers send query_args and merge with existing path query",
+            \allVerbsQueryArgsTest());
+        addTestCase("AWS Signature V4 covers query_args appended before signing", \signatureCoversQueryTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new AwsQueryCaptureHandler();
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        srv = new HttpServer(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        srv.setDefaultHandler("default", handler);
+        port = srv.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+    }
+
+    globalTearDown() {
+        if (srv) {
+            srv.stop();
+            delete srv;
+        }
+    }
+
+    private AwsRestClientIo makeClient() {
+        return new AwsRestClientIo({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "aws_keyid": TestKeyId,
+            "aws_secret": TestSecret,
+            "aws_region": TestRegion,
+            "aws_service": TestService,
+            "data": "json",
+        });
+    }
+
+    headRequestTypeTest() {
+        AwsRestClientIo aws = makeClient();
+        AwsRestClientHeadDataProvider head_dp(aws);
+        *AbstractDataProviderType req_type = head_dp.getRequestType();
+        assertTrue(exists req_type, "AwsRestClientHeadDataProvider::getRequestType() must return a type");
+        *hash<string, AbstractDataField> fields = req_type.getFields();
+        assertTrue(fields.hasKey("path"), "HEAD request type includes path");
+        assertTrue(fields.hasKey("query_args"), "HEAD request type includes query_args");
+        assertTrue(fields.hasKey("hdr"), "HEAD request type includes hdr");
+        assertFalse(fields.hasKey("body"), "HEAD request type does not include body");
+    }
+
+    allVerbsQueryArgsTest() {
+        AwsRestClientIo aws = makeClient();
+        AwsRestClientDataProvider root(aws);
+
+        list<hash<auto>> cases = (
+            {"child": "call", "req": {"method": "GET", "path": "/items", "query_args": {"k": "call"}}},
+            {"child": "get", "req": {"path": "/items", "query_args": {"k": "get"}}},
+            {"child": "head", "req": {"path": "/items", "query_args": {"k": "head"}}},
+            {"child": "options", "req": {"path": "/items", "query_args": {"k": "options"}}},
+            {"child": "post", "req": {"path": "/items", "query_args": {"k": "post"}, "body": {"a": 1}}},
+            {"child": "put", "req": {"path": "/items", "query_args": {"k": "put"}, "body": {"a": 1}}},
+            {"dp": new AwsRestClientPatchDataProvider(aws), "name": "patch",
+                "req": {"path": "/items", "query_args": {"k": "patch"}, "body": {"a": 1}}},
+            {"child": "delete", "req": {"path": "/items", "query_args": {"k": "delete"}}},
+        );
+        foreach hash<auto> c in (cases) {
+            AbstractDataProvider child = c.dp ?? root.getChildProviderEx(c.child);
+            string label = c.name ?? c.child;
+            hash<auto> resp = child.doRequest(c.req);
+            assertEq(200, resp."status-code", sprintf("%s verb succeeded", label));
+            assertEq(sprintf("items?k=%s", label), handler.last_path,
+                sprintf("%s verb forwarded query_args", label));
+        }
+
+        # Caller that already included a query string in path merges query_args with '&'
+        AbstractDataProvider get_dp = root.getChildProviderEx("get");
+        hash<auto> r_merge = get_dp.doRequest({
+            "path": "/items?existing=1",
+            "query_args": {"page": "2"},
+        });
+        assertEq(200, r_merge."status-code");
+        assertEq("items?existing=1&page=2", handler.last_path,
+            "existing query in path is merged with query_args using '&'");
+    }
+
+    private string computeExpectedSigV4(string method, string canonical_uri, string canonical_query,
+            hash<auto> received_hdr, list<string> signed_header_names) {
+        string amz_date = received_hdr."x-amz-date";
+        string date_stamp = amz_date.substr(0, 8);
+        string payload_hash = received_hdr."x-amz-content-sha256"
+            ?? digest("sha256", "").toHex();
+
+        list<string> canonical_hdr_lines = ();
+        foreach string hname in (signed_header_names) {
+            string val = trim(string(received_hdr{hname} ?? ""));
+            push canonical_hdr_lines, sprintf("%s:%s", hname, val);
+        }
+        string signed_headers = signed_header_names.join(";");
+        string canonical_req = sprintf("%s\n%s\n%s\n%s\n\n%s\n%s",
+            method, canonical_uri, canonical_query, canonical_hdr_lines.join("\n"),
+            signed_headers, payload_hash);
+
+        string scope = sprintf("%s/%s/%s/aws4_request", date_stamp, TestRegion, TestService);
+        string string_to_sign = sprintf("AWS4-HMAC-SHA256\n%s\n%s\n%s",
+            amz_date, scope, digest("sha256", canonical_req).toHex());
+
+        binary k_date = hmac("sha256", date_stamp, "AWS4" + TestSecret);
+        binary k_region = hmac("sha256", TestRegion, k_date);
+        binary k_service = hmac("sha256", TestService, k_region);
+        binary k_signing = hmac("sha256", "aws4_request", k_service);
+        return hmac("sha256", string_to_sign, k_signing).toHex();
+    }
+
+    signatureCoversQueryTest() {
+        AwsRestClientIo aws = makeClient();
+        AwsRestClientGetDataProvider get_dp(aws);
+        hash<auto> resp = get_dp.doRequest({
+            "path": "/bucket/obj",
+            "query_args": {"prefix": "logs", "max-keys": "10"},
+        });
+        assertEq(200, resp."status-code");
+        assertTrue(handler.last_path =~ /^bucket\/obj\?/, "request path contains query");
+
+        string auth = handler.last_hdr.authorization;
+        assertTrue(auth.val(), "Authorization header present");
+        *list<*string> m = (auth =~ x/SignedHeaders=([^,]+),\s*Signature=([0-9a-f]+)/);
+        assertEq(2, m.size(), "parsed SignedHeaders and Signature from Authorization header");
+        list<string> signed_hdrs = m[0].split(";");
+        string actual_sig = m[1];
+
+        # Canonical query parameters are sorted by name: max-keys=10&prefix=logs
+        string sig_with_query = computeExpectedSigV4("GET", "/bucket/obj", "max-keys=10&prefix=logs",
+            handler.last_hdr, signed_hdrs);
+        string sig_without_query = computeExpectedSigV4("GET", "/bucket/obj", "",
+            handler.last_hdr, signed_hdrs);
+
+        assertEq(sig_with_query, actual_sig,
+            "AWS Signature V4 matches canonical request including query_args");
+        assertNeq(sig_without_query, actual_sig,
+            "AWS Signature V4 differs from signature without query_args");
+    }
+}

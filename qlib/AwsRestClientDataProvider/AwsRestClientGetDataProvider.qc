@@ -70,7 +70,7 @@ public class AwsRestClientGetDataProvider inherits AwsRestClientDataProviderBase
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        return RestClientDataProvider::makeRequest(rest, "GET", NOTHING, req.path, req.hdr);
+        return RestClientDataProvider::makeRequest(rest, "GET", NOTHING, RestClientDataProviderBase::getRequestPath(req), req.hdr);
     }
 
     #! Makes a request and returnscallwithoutbody
