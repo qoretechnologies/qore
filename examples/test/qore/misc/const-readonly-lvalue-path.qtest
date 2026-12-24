@@ -1,0 +1,85 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ConstReadOnlyLValuePathTest
+
+#! The defining write of a typed local const whose initializer needs runtime construction works in every mode (qore#9952)
+/** A typed local const is a read-only local.  When its initializer needs runtime coercion (a softlist/list
+    construction), its defining (initial) write is lowered to an lvalue-path assignment rooted at the read-only local
+    rather than to a StoreLocal.  The IR verifier rejected that write ("readonly local used as write target by
+    LValuePath op"), and the IR/JIT/AOT runtime refused it with a RUNTIME-READONLY-VIOLATION, because neither carried
+    the \c initial_assignment (defining-write) flag that the runtime already honours for read-only locals
+    (LocalVar::tryGetLValue()).  Only a *typed* const reproduces: an untyped const folds to a literal and emits no such
+    write.  The probes (const-readonly-lvalue-path/probes.q) run in each execution mode in a child process, with tiered
+    execution at the IR tier and promoted to native code, and as qcc-compiled executables (-O0, -O3).
+*/
+class ConstReadOnlyLValuePathTest inherits QUnit::Test {
+    public {
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+
+        #! the coerced values of every probe, which every mode must produce (equal to the AST interpreter's result)
+        const Expected = "[\"a\", \"b\", \"c\"];[1];[\"solo\", \"tail\"];[\"a\", \"b\", \"c\"];"
+            "{a: 1, b: 2};!!binary AQIDBA==;\"xy\";\n";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("ConstReadOnlyLValuePath", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("a typed const defining write works in every mode", \testModes());
+        set_return_value(main());
+    }
+
+    testModes() {
+        TmpDir tmp("qore-const-readonly-lvalue-path-");
+        string file = tmp.path + DirSep + "prog.q";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "const-readonly-lvalue-path" + DirSep
+            + "probes.q") + "\nprintf(\"%s\\n\", probes());\n");
+        f.close();
+
+        string env = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=5 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s",
+            libqore_dir, libqore_dir);
+        foreach string mode in (ExecModes) {
+            assertEq(Expected, backquote(sprintf("%s %s --exec-mode=%s %s 2>&1", env, qore_bin, mode, file)), mode);
+        }
+        assertEq(Expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 "
+            "--jit-jit-threshold=1000000 %s 2>&1", env, qore_bin, file)), "tiered, IR tier");
+        assertEq(Expected, backquote(sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1 "
+            "%s 2>&1", env, qore_bin, file)), "tiered, promoted");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = file + opt;
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
+                file));
+            assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
+            # the executable runs with the default environment and with the JIT environment of its own: the
+            # environment of the harness only traces native compilation (the trace and the module loader's warnings
+            # are not output of the program)
+            foreach string jit in (("", "QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 ")) {
+                string lbl = "qcc " + opt + (jit ? ", JIT" : "");
+                hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%sLD_LIBRARY_PATH=%s "
+                    "DYLD_LIBRARY_PATH=%s %s", jit, libqore_dir, libqore_dir, exe), NOTHING, "QORE_JIT_TIMING=1");
+                assertEq(0, res.rc, sprintf("%s: exit status (output: %y)", lbl, res.out));
+                assertEq(Expected, res.stdout, lbl);
+                assertEq("", res.stderr, lbl + ": stderr");
+            }
+        }
+    }
+}

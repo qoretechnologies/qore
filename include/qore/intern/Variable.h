@@ -3082,9 +3082,12 @@ public:
     //! StaticClassVarRefNode::remove() do in the AST interpreter, instead of the referenced lvalue
     //! @param last_index if not null, the value of the last step, a dynamic list index, read in place of the
     //! step's own index and value: the shared path of an instruction is read in place (IRLVPath::navigate())
+    //! @param initial_assignment true for the defining (declaration-initializer) write of a local or closure variable
+    //! root: a read-only local (a typed local \c const) permits this one write, as LocalVar::tryGetLValue() does
+    //! (qore#9952); any later write to the root is rejected
     //! @return 0 on success, -1 on error (exception raised in vl.xsink)
     DLLLOCAL int navigatePath(const struct LVPathStep* steps, uint32_t num_steps, bool for_remove,
-            bool remove_root = false, const QoreValue* last_index = nullptr);
+            bool remove_root = false, const QoreValue* last_index = nullptr, bool initial_assignment = false);
 
     //! Resolves the lvalue of a reference held by a variable, and keeps its Program entered until the lvalue has been
     //! used (see keepReferenceProgram())

@@ -6142,7 +6142,7 @@ bool qore_try_read_unique_weak_path(const LVPathStep* steps, size_t size, QoreVa
 }
 
 int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool for_remove, bool remove_root,
-        const QoreValue* last_index) {
+        const QoreValue* last_index, bool initial_assignment) {
     assert(num_steps > 0);
     assert(!last_index || (num_steps > 1 && steps[num_steps - 1].kind == LVPathStepKind::ListIndex));
     // a path resolved without creating its entries (for delete or remove, or only to read it) sets up the reference
@@ -6163,7 +6163,7 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                     "cannot resolve local lvalue root '%s'", root.name.c_str());
                 return -1;
             }
-            if (lv->getLValue(*this, for_remove, false)) {
+            if (lv->getLValue(*this, for_remove, initial_assignment)) {
                 clearPtr();
                 return -1;
             }
@@ -6186,7 +6186,7 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                     "cannot find closure variable '%s'", root.name.c_str());
                 return -1;
             }
-            if (cvv->getLValue(*this, for_remove)) {
+            if (cvv->getLValue(*this, for_remove, initial_assignment)) {
                 clearPtr();
                 return -1;
             }

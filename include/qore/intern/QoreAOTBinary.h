@@ -877,6 +877,11 @@ constexpr uint16_t QORE_AOT_BATCH_AOT6_VERSION = 57;
 //!        (AOTExprNodeKind): the parser found a timeout on one side of the operator and a date on the other, so the
 //!        operator adds or subtracts the timeout as milliseconds (issue #3157); the readers refuse the bits that they
 //!        do not know (qore#9000)
+//!      - each LValuePath slot-identity record and each serialized IR LValuePath instruction carries an
+//!        initial_assignment byte after its ref_rv byte: the defining (declaration-initializer) write of a read-only
+//!        local (a typed local \c const whose initializer needs runtime construction, e.g. a softlist/list coercion),
+//!        which the runtime permits in LocalVar::tryGetLValue() and the IR verifier allows for this one write
+//!        (a v57 reader refuses a v58 image by its version) (qore#9952)
 //! The shared format version for the changes of the AOT7 batch (see v58 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT7_VERSION = 58;
 //! First format version whose header has the second word of required features (see v58 above, qore#8615)
@@ -933,6 +938,9 @@ DLLLOCAL inline void qore_aot_set_timeout_flags(T& op, uint8_t flags) {
 //! First format version whose CLASSES records record that a class is deprecated (QORE_AOT_CLASS_DEPRECATED, see v57
 //! above, qore#8172)
 constexpr uint16_t QORE_AOT_DEPRECATED_CLASS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! First format version whose LValuePath slot-identity and serialized IR records carry the initial_assignment byte of
+//! the defining write of a read-only local (see v58 above, qore#9952)
+constexpr uint16_t QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
 //! The shared format version for the changes in batch AL (see v48 above).
 constexpr uint16_t QORE_AOT_BATCH_AL_VERSION = 48;
 //! The shared format version for the changes in batch AM (see v49 above).
@@ -992,8 +1000,9 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! deprecated classes (QORE_AOT_CLASS_DEPRECATED, qore#8172)
 //! Old compiled artifacts must be rebuilt (see v58 above): the reader refuses v57 and older images the same way; the
 //! CLOSURE_CREATE records of a v58 image mark the closures that read the implicit arguments of their own call
-//! (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS, qore#8613), and its header has the second word of required features
-//! (qore#8615)
+//! (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS, qore#8613), its header has the second word of required features
+//! (qore#8615), and each LValuePath slot-identity record and serialized IR LValuePath instruction carries the
+//! initial_assignment byte of the defining write of a read-only local (qore#9952)
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
@@ -1226,6 +1235,7 @@ static_assert(QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION == QORE_AOT_BATCH_AOT6_VERS
 static_assert(QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_TIMEOUT_FLAGS_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_FEATURE_WORD2_VERSION == QORE_AOT_BATCH_AOT7_VERSION
+    && QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT7_VERSION
     && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT7_VERSION,
     "the format changes of the AOT7 batch share one format version (v58), which the reader requires");
@@ -3978,6 +3988,9 @@ struct AOTLVPathSlotId {
     uint8_t binary_mut_op;     //!< LVBinaryMutOp
     uint8_t ternary_op;        //!< QoreIRLValuePathInstruction::getTernaryByte()
     uint8_t ref_rv = 1;        //!< whether the return value of the operation is used
+    //! whether this op is the defining (declaration-initializer) write of a read-only local
+    //! (QoreIRLValuePathInstruction::initial_assignment; QORE_AOT_LVPATH_INITIAL_ASSIGNMENT_VERSION, qore#9952)
+    uint8_t initial_assignment = 0;
     //! For RegexSubst / Transliterate binary_mut ops — the pattern info needed to
     //! reconstruct the QoreRegexSubst / QoreTransliteration runtime object.  Empty
     //! (pattern_empty = true) for opcodes that don't use a pattern expression.
