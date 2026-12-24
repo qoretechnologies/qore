@@ -13,12 +13,18 @@
 %requires Mime
 %requires DataProvider
 %requires JsonRpcHandler
+%requires HttpClientIo
 %requires McpServerHandler
 %requires McpClient
 %exec-class McpClientLoopbackTest
 
-#! Gives access to the result cache of the client
-class CacheProbeClient inherits McpClient::McpClient {
+#! Gives access to the result cache, the connection manager and the close() of the client
+class ProbeClient inherits McpClient::McpClient {
+    public {
+        #! called once in the next close(), after it has taken the connection manager to close
+        *code in_close;
+    }
+
     constructor(string url) : McpClient(url) {
     }
 
@@ -28,6 +34,17 @@ class CacheProbeClient inherits McpClient::McpClient {
 
     *hash<auto> cached(string method, *hash<auto> params) {
         return getCachedResult(method, params);
+    }
+
+    HttpClientConnectionManager getManager() {
+        return mgr;
+    }
+
+    private cancelInflightRequests() {
+        if (*code c = remove in_close) {
+            c();
+        }
+        McpClient::cancelInflightRequests();
     }
 }
 
@@ -132,6 +149,9 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         addTestCase("request state test", \requestStateTest());
         addTestCase("modern loopback test", \modernLoopbackTest());
         addTestCase("legacy loopback test", \legacyLoopbackTest());
+        addTestCase("refused close test", \refusedCloseTest());
+        addTestCase("closed connections test", \closedConnectionsTest());
+        addTestCase("concurrent close test", \concurrentCloseTest());
         addTestCase("era detection test", \eraDetectionTest());
         addTestCase("version pinning test", \versionPinningTest());
         addTestCase("MRTR client test", \mrtrClientTest());
@@ -178,6 +198,79 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         McpClient::McpClient c(url, opts);
         c.initialize(<McpClientInfo>{"name": "LoopbackClient", "version": "1.0"});
         return c;
+    }
+
+    #! Calls close() on the given client in another Program
+    /** @param client the client to lend
+        @param sandboxed True if a sandbox governs the borrower, False if only parse options restrict it
+
+        @return the error code of the refusal, if any
+    */
+    private *string closeAsBorrower(object client, bool sandboxed) {
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.parse("nothing sub f(object o) { o.close(); }", "borrower");
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        try {
+            p.callFunction("f", client);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    # a close() that is refused changes nothing in the client of its owner (qore#9899)
+    refusedCloseTest() {
+        foreach hash<auto> i in ({"modern": dual_url, "legacy": legacy_url}.pairIterator()) {
+            McpClient::McpClient c = getClient(i.value);
+            on_exit c.close();
+            int tools = c.listTools().size();
+            assertGt(0, tools, i.key);
+
+            assertEq("PERMISSION-DENIED", closeAsBorrower(c, True), i.key);
+            assertTrue(c.isInitialized(), i.key + ": the owner's session is kept");
+            assertEq(tools, c.listTools().size(), i.key + ": the owner can use the session");
+
+            # code that only parse options restrict may use the client that it was given
+            assertNothing(closeAsBorrower(c, False), i.key);
+            assertFalse(c.isInitialized(), i.key);
+            c.initialize(<McpClientInfo>{"name": "LoopbackClient", "version": "1.0"});
+            assertEq(tools, c.listTools().size(), i.key + ": the client can be used again");
+        }
+    }
+
+    # close() closes the connections itself, also when other code still holds the client's connection manager
+    closedConnectionsTest() {
+        ProbeClient c(dual_url);
+        c.initialize(<McpClientInfo>{"name": "LoopbackClient", "version": "1.0"});
+        HttpClientConnectionManager mgr = c.getManager();
+        assertGt(0, mgr.getStats().total_connections, "the client is connected");
+        c.close();
+        assertEq(0, mgr.getStats().total_connections, "no connection is left");
+    }
+
+    # the close() of one thread replaces the connection manager that another thread is closing
+    concurrentCloseTest() {
+        ProbeClient c(dual_url);
+        hash<McpClientInfo> info = <McpClientInfo>{"name": "LoopbackClient", "version": "1.0"};
+        c.initialize(info);
+        Queue q();
+        c.in_close = sub () {
+            background sub () {
+                try {
+                    c.close();
+                    q.push("closed");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err + ": " + ex.desc);
+                }
+            }();
+            assertEq("closed", q.get(30s), "the other thread");
+        };
+        c.close();
+        assertNothing(c.in_close, "the other thread closed the client in between");
+        c.initialize(info);
+        assertGt(0, c.listTools().size(), "the client can be used again");
     }
 
     protocolHelperTest() {
@@ -638,7 +731,7 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         assertEq(first, second, "a cached list result matches the original");
 
         # each request is cached by its parameters as well as by its method
-        CacheProbeClient probe(dual_url);
+        ProbeClient probe(dual_url);
         on_exit probe.close();
         probe.cache("tools/list", {"cursor": "a"}, {"tools": ("a",), "ttlMs": 60000});
         assertEq(("a",), probe.cached("tools/list", {"cursor": "a"}).tools);
