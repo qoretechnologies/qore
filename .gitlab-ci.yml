@@ -337,12 +337,16 @@ build-alpine-arm64:
     - $QORE_QMOD_CACHE_RUNNER_TAG
     - arm64
   variables:
+    # Reserve six CPUs for the Release build and use up to eight when the node has spare capacity.
+    KUBERNETES_CPU_REQUEST: "6"
+    KUBERNETES_CPU_LIMIT: "8"
     # the AOT2 libqore single compilation unit alone is a ~15 GiB process (measured: the whole make -j6 peaks at 16.5 GiB,
     # the other compiles add ~1.4 GiB, so fewer jobs would not lower it): at the runner's default 16Gi limit the arm64
     # build jobs were OOM-killed (pipeline 71092); amd64 is unchanged.  The runner allows a request up to 16Gi and a
     # limit up to 24Gi (memory_*_overwrite_max_allowed).
     KUBERNETES_MEMORY_REQUEST: "16Gi"
     KUBERNETES_MEMORY_LIMIT: "24Gi"
+    MAKE_JOBS: "8"
     # the aarch64 stack check (qore#8725): a gcc Release build, whose frames of the per-call path of interpreted code
     # build.sh checks against tools/stack-usage-budgets-aarch64-alpine-linux-musl.txt (as build-perf checks the x86_64
     # budgets), failing the job when one is over its budget or the build differs from the one the budgets are
