@@ -1074,6 +1074,13 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! the registration of a frame state for a CONNECT stream of a QUIC session is about to end (the thread that runs
     //! the enqueue operation, which has found the session, with no lock held; qore#9742)
     QuicConnectFrameStateEnd,
+    //! an HTTP/1.1 WebSocket server poll operation found that enough received data waits to be processed and is about
+    //! to stop receiving; the flag that asks for a wake is not set yet (the I/O thread, with the operation's lock
+    //! held; armed for the operation's object)
+    WsReceiveStopping,
+    //! an HTTP/1.1 WebSocket server poll operation has stopped receiving (the I/O thread, with the operation's lock
+    //! held; armed for the operation's object; the point only reports it)
+    WsReceiveStopped,
     //! the number of hold points
     Count,
 };

@@ -372,7 +372,7 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
         assertNothing(conn.dropped_at);
     }
 
-    #! A PONG waits behind a large message that is being written: only the PONG is queued
+    #! A PING of the server waits behind a large message that is being written: only the PING is queued
     testControlFrame() {
         QueueWsHandler h(Limit);
         HttpServer server = startServer(h);
@@ -389,7 +389,10 @@ class WebSocketMaxQueueBytesTest inherits QUnit::Test {
             client.send(ws_encode_message("next", WSOP_Text, True));
             conn.ready.get(HangGuard);
         }
-        assertTrue(conn.getOutboundQueueSize() > 0, "an answer to a PING is queued");
+        # the automatic answers to the client's PINGs are not messages of the application
+        assertEq(0, conn.getOutboundQueueSize(), "the answers to the PINGs are not counted");
+        conn.op.sendRawFrame(ws_encode_message("own", WSOP_Ping));
+        assertEq(1, conn.getOutboundQueueSize(), "a control frame is queued");
         conn.send("after");
         assertNothing(conn.dropped_at, "the client is not dropped");
         assertTrue(readMessage(client) == msg, "the large message arrives whole");

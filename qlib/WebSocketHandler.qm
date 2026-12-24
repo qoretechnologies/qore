@@ -4126,6 +4126,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
             @ref WebSocketConnection::getCloseCode() "WebSocketConnection::getCloseCode()" returns in
             @ref WebSocketConnection::connectionClosed() "connectionClosed()"
 
+            On HTTP/1.1, while the code of a connection is busy, the server receives at most about one message of this
+            size and 3 MiB more from the client, whose sending then waits until messages are processed
+
             @since WebSocketHandler 2.5
         */
         int max_message_size = 0;
@@ -5996,8 +5999,8 @@ handler.setCloseTimeout(2s);
         that the server took from the queue for the current write is not included: the messages sent by the application
         to a client can use the memory of about twice the limit and two messages.
 
-        Only the messages that the application sends check the limit; the answers of a connection in echo mode are not
-        counted.
+        Only the messages that the application sends check the limit; the automatic answers to PINGs and those of a
+        connection in echo mode are not counted.
 
         On HTTP/2 and HTTP/3 this limit does not apply: each stream has a send buffer with a fixed limit, and a send
         waits while the buffer is full, for at most the send timeout (see the \c send_timeout and \c max_queue_size

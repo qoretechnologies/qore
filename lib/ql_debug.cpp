@@ -132,6 +132,7 @@
 #include "qore/intern/QC_HttpIdlePollOperationBase.h"
 #include "qore/intern/QC_HttpKeepAlivePollOperationBase.h"
 #include "qore/intern/QC_HttpAcceptPollOperationBase.h"
+#include "qore/intern/QC_HttpWebSocketPollOperationBase.h"
 #include "qore/intern/QC_WebSocketClientPollOperationBase.h"
 #include "qore/intern/NegotiatingConnectionPollOp.h"
 #include "qore/intern/RSection.h"
@@ -61503,6 +61504,40 @@ static QoreValue f_dbg_http_ws_simulate_send_progress(const QoreListNode* params
     return QoreValue();
 }
 
+extern qore_classid_t CID_HTTPWEBSOCKETPOLLOPERATIONBASE;
+
+//! returns the state of the receive limit of an HTTP/1.1 WebSocket server poll operation; takes no lock
+/** @param op the HttpWebSocketPollOperationBase object
+
+    @return a hash: \c bytes: what the received frames that wait count (their data and 512 bytes each); \c bytes_max:
+    its highest value; \c answers_max: the highest size of the echo answers that waited for a write; \c stopped: True
+    while the operation does not receive; \c stops and \c resumes: how often it stopped and went on; \c steps: the
+    number of its steps
+*/
+static QoreValue f_dbg_http_ws_receive_state(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    PrivateDataRefHolder<HttpWebSocketPollOperationPriv> op(get_param_value(params, 0).get<const QoreObject>(),
+        CID_HTTPWEBSOCKETPOLLOPERATIONBASE, xsink);
+    if (!op) {
+        return QoreValue();
+    }
+    return op->dbgGetReceiveState(xsink);
+}
+
+//! moves the time of the last receive activity of an HTTP/1.1 WebSocket server poll operation back
+/** So a test reaches the idle timeout and the heartbeat interval of the operation without waiting for them
+
+    @param op the HttpWebSocketPollOperationBase object
+    @param ms the time in milliseconds
+*/
+static QoreValue f_dbg_http_ws_age_activity(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    PrivateDataRefHolder<HttpWebSocketPollOperationPriv> op(get_param_value(params, 0).get<const QoreObject>(),
+        CID_HTTPWEBSOCKETPOLLOPERATIONBASE, xsink);
+    if (op) {
+        op->dbgAgeActivity(get_param_value(params, 1).getAsBigInt());
+    }
+    return QoreValue();
+}
+
 //! simulates a peer that takes the data of an HTTP/2 or HTTP/3 client stream a little at a time
 /** The next \a reads reads of the stream's progress count (Socket::getQuicClientStreamAckedBytes() or
     Socket::getHttp2StreamTakenBytes(), which a send waiting for a full send buffer to drain makes at the start and
@@ -61817,6 +61852,10 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     lock held; qore#9718); \c "stream-read-wait": a read of such a response is about to wait for its next part (the
     reading thread, with no lock held; qore#9828); \c "stream-given-up": such a response was given up, its channel is
     closed and the client still holds it (with the client's lock held; qore#9828);
+    \c "ws-receive-stopping": an HTTP/1.1 WebSocket server poll operation found that enough received data waits to be
+    processed and is about to stop receiving, before it asks for a wake (the I/O thread, with the operation's lock
+    held: getReceivedFrame() does not take it); \c "ws-receive-stopped": it has stopped receiving (to be armed only
+    with a release Counter of 0, so that it only reports it; both armed for the operation's object);
     \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
@@ -61912,8 +61951,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     the \c "channel-error-delivered" point (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
-    (\c "create-wait", \c "connection-closed", \c "idle-held", \c "h2-draining", \c "client-stream-closed" or
-    \c "quic-streaming-response-full") was given a release Counter that is not 0
+    (\c "create-wait", \c "connection-closed", \c "idle-held", \c "h2-draining", \c "client-stream-closed",
+    \c "ws-receive-stopped" or \c "quic-streaming-response-full") was given a release Counter that is not 0
 */
 static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringNodeValueHelper name(get_param_value(params, 0));
@@ -62120,6 +62159,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectFrameData);
     } else if (!strcmp(name->c_str(), "quic-connect-frame-state-end")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicConnectFrameStateEnd);
+    } else if (!strcmp(name->c_str(), "ws-receive-stopping")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopping);
+    } else if (!strcmp(name->c_str(), "ws-receive-stopped")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopped);
     } else if (!strcmp(name->c_str(), "idle-held")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld);
     } else {
@@ -62142,6 +62185,7 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
             || point == static_cast<int>(QoreDbgHttpHoldPoint::IdleHeld)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::Http2Draining)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::WsReceiveStopped)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull))
             && release->getCount()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
@@ -69732,6 +69776,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_ws_simulate_send_progress", f_dbg_http_ws_simulate_send_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "rate",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "step_ms");
+    qns.addBuiltinVariant("dbg_http_ws_receive_state", f_dbg_http_ws_receive_state, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        hashTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "op");
+    qns.addBuiltinVariant("dbg_http_ws_age_activity", f_dbg_http_ws_age_activity, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "op", bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_quic_simulate_stream_progress", f_dbg_quic_simulate_stream_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stream_id",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "reads");
