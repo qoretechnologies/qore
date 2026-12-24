@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class ConstantInitializerModuleLoadTest
+
+#! Tests initializers of constants that load a module while a Program's constants are initialized
+/** The initializers of constants that call functions run when the Program is committed.  An initializer can load a
+    module, whose public constants and namespaces are added to the lists that the commit goes through.  The constants
+    and namespaces of the Program after it must be initialized at the commit all the same, each once and in the order
+    of their declaration in a namespace, wherever the initializer is, and the error of an initializer must be reported.
+    A module that cannot be loaded leaves nothing in the lists.  With PO_ALLOW_REPARSE, an initializer can also parse
+    other code into its Program or roll back what another one has parsed.
+
+    The script runs in every execution mode and compiled with AOT.
+*/
+class ConstantInitializerModuleLoadTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string script;
+
+        TmpDir tmp("qore-const-init-load-");
+
+        const ExpectedOutput = "constants: 0 wrong
+namespaces: 0 wrong
+failed loads: 0 wrong
+computed: [7, [1, 2], 9, 8, 1, 2], object 5
+reparse [\"good\"]: 0 wrong, 0 twice
+reparse [\"bad\"]: 0 wrong, 0 twice
+reparse [\"bad\", \"good\"]: 0 wrong, 0 twice
+reparse [\"pending\"]: 0 wrong, 0 twice
+reparse [\"pending\", \"new\"]: 0 wrong, 0 twice
+reparse [\"pending\", \"same names\"]: 0 wrong, 0 twice
+reparse [\"pending\", \"pending\"]: 0 wrong, 0 twice
+count: [\"C\", \"Z\"]
+dropped: ++++++++++++------------
+deleted: ++++++++++++------------
+INIT-ERROR: text (while initializing constant 'B'); run: [\"A\", \"C\"]
+INIT-ERROR: text (while initializing constant 'A'); run: [\"B\"]
+";
+    }
+
+    constructor() : QUnit::Test("ConstantInitializerModuleLoad", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        script = get_script_dir() + "/constant-initializer-module-load/constant-initializer-module-load.q";
+
+        # a module with many public constants and namespaces: the lists of the Program that loads it grow
+        writeModule("ConstInitMany", "Many", "");
+        # modules whose initialization fails
+        writeModule("ConstInitFails", "Fails", "    init = sub () { throw \"MODULE-INIT\", \"text\"; };\n");
+        writeModule("ConstInitFails2", "FailsToo", "    init = sub () { throw \"MODULE-INIT\", \"text\"; };\n");
+
+        # a module whose constants are computed
+        File f();
+        f.open2(tmp.path + "/ConstInitComputed.qm", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write("%modern\nmodule ConstInitComputed {\n    version = \"1.0\";\n    desc = \"test module\";\n"
+            "    author = \"test\";\n    url = \"https://qore.org\";\n    license = \"MIT\";\n}\n"
+            "int sub calc(int i) {\n    return get_random_bytes(i).size();\n}\n"
+            "public class ComputedClass {\n    public {\n        int v;\n    }\n    constructor(int i) {\n"
+            "        v = calc(i);\n    }\n}\npublic const Computed = calc(7);\n"
+            "public const ComputedList = (calc(1), calc(2));\npublic const ComputedObject = new ComputedClass(5);\n"
+            "public const ComputedRef = Computed + 1;\npublic namespace ComputedNs {\n    public const V = calc(9);\n"
+            "}\n");
+        f.close();
+
+        addTestCase("initializers that load a module, in every mode", \testModes());
+        addTestCase("initializers that load a module, compiled with AOT", \testAot());
+
+        set_return_value(main());
+    }
+
+    private writeModule(string name, string prefix, string init) {
+        File f();
+        f.open2(sprintf("%s/%s.qm", tmp.path, name), O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.printf("%%modern\nmodule %s {\n    version = \"1.0\";\n    desc = \"test module\";\n    author = \"test\";\n"
+            "    url = \"https://qore.org\";\n    license = \"MIT\";\n%s}\n", name, init);
+        for (int i = 1; i <= 300; ++i) {
+            f.printf("public const %s%d = %d;\npublic namespace %sNs%d {\n    public const V = %d;\n}\n", prefix, i, i,
+                prefix, i, i);
+        }
+        f.close();
+    }
+
+    private string env() {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b --exec-mode=%s %s %s",
+                env(), qore_bin, mode, script, tmp.path));
+            assertEq(0, r.rc, sprintf("%s: exit code: %s", mode, r.out));
+            assertEq(ExpectedOutput, r.out, mode);
+        }
+    }
+
+    testAot() {
+        string bin = tmp.path + "/constant-initializer-module-load";
+        string out = backquote(sprintf("%s %s -b --compile --output %s %s 2>&1", env(), qore_bin, bin, script));
+        assertTrue(is_file(bin), sprintf("compiled: %s", out));
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s", env(), bin, tmp.path));
+        assertEq(0, r.rc, sprintf("AOT: exit code: %s", r.out));
+        assertEq(ExpectedOutput, r.out, "AOT");
+    }
+}
