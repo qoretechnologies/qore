@@ -100,6 +100,7 @@ class AwsTest inherits QUnit::Test {
         addTestCase("S3 requests carry x-amz-content-sha256", \s3ContentSha256Test());
         addTestCase("I/O client signs raw requests and URL copies", \ioRawCopyTest());
         addTestCase("canonical query encoding and signatures", \queryEncodingSignatureTest());
+        addTestCase("wire query matches SigV4 signature against stand-in server", \wireQuerySignatureTest());
         set_return_value(main());
     }
 
@@ -228,6 +229,22 @@ class AwsTest inherits QUnit::Test {
             }),
             "parameters sort by encoded name then encoded value, with duplicate keys and flags supported"
         );
+        assertEq(
+            "dup=&dup=b",
+            AwsRestClientBase::getCanonicalQueryString({"dup": (True, "b")}),
+            "flag inside a list value encodes as empty value"
+        );
+        # Additional mutant-killing rows (qore#9974 review): empty segment, empty key with value
+        assertEq(
+            "a=1&b=2",
+            AwsRestClientBase::getCanonicalQueryStringForPath("/items?a=1&&b=2"),
+            "empty query segment between && is skipped (not signed as '=')"
+        );
+        assertEq(
+            "=b",
+            AwsRestClientBase::getCanonicalQueryStringForPath("/items?=b"),
+            "query pair with empty key preserves its value ('=b')"
+        );
 
         # 2. Sync AwsRestClient offline signatures against independently computed known values
         AwsRestTestClient aws_client({"url": "https://iam.amazonaws.com"} + FakeAwsOptions, True);
@@ -243,7 +260,9 @@ class AwsTest inherits QUnit::Test {
             "sync signature with all RFC 3986 unreserved characters"
         );
 
-        # Tilde specifically (literal and percent-encoded in input URL)
+        # Tilde specifically: literal on raw sync client, and %7E normalized to ~ on pre_encoded_urls sync client
+        AwsRestTestClient aws_pre({"url": "https://iam.amazonaws.com", "pre_encoded_urls": True} + FakeAwsOptions,
+            True);
         assertEq(
             "4a8b90fc2d2107b6295d0c654cb9b5557da7b07e5b3c494a0b3ac5d011fec637",
             aws_client.getSignatureTest("GET", "/?a~b=c~d", hdr, NOTHING, fixed_date, fixed_scope),
@@ -251,16 +270,22 @@ class AwsTest inherits QUnit::Test {
         );
         assertEq(
             "4a8b90fc2d2107b6295d0c654cb9b5557da7b07e5b3c494a0b3ac5d011fec637",
-            aws_client.getSignatureTest("GET", "/?a%7Eb=c%7Ed", hdr, NOTHING, fixed_date, fixed_scope),
-            "sync signature with %7E in input query normalizes to unencoded tilde"
+            aws_pre.getSignatureTest("GET", "/?a%7Eb=c%7Ed", hdr, NOTHING, fixed_date, fixed_scope),
+            "sync pre_encoded_urls signature with %7E in input query normalizes to unencoded tilde"
         );
 
-        # Reserved characters ; / + space and literal %7E
+        # Reserved characters ; / + space and literal %7E (both raw sync client and pre_encoded_urls sync client)
+        assertEq(
+            "92c05dcee4fee09a28579a8c169b3c81d3f1d8c9e3cc2fc7b311a5f4e6009df1",
+            aws_client.getSignatureTest("GET", "/?semi=a;b&slash=a/b&plus=a+b&space=a b&pct7e=%7E", hdr, NOTHING,
+                fixed_date, fixed_scope),
+            "sync raw signature with unencoded reserved characters and literal %7E"
+        );
         string path_reserved = "/?semi=a%3Bb&slash=a/b&plus=a+b&space=a%20b&pct7e=%257E";
         assertEq(
             "92c05dcee4fee09a28579a8c169b3c81d3f1d8c9e3cc2fc7b311a5f4e6009df1",
-            aws_client.getSignatureTest("GET", path_reserved, hdr, NOTHING, fixed_date, fixed_scope),
-            "sync signature with reserved characters and literal %7E"
+            aws_pre.getSignatureTest("GET", path_reserved, hdr, NOTHING, fixed_date, fixed_scope),
+            "sync pre_encoded_urls signature with reserved characters and literal %7E"
         );
 
         # Sorting edge cases and duplicate parameter names
@@ -362,6 +387,254 @@ class AwsTest inherits QUnit::Test {
                 "UNSIGNED-PAYLOAD"
             );
             assertEq(expected_sig, actual_sig, entry.label + " presigned URL signature matches known value");
+        }
+    }
+
+    #! Rebuilds AWS SigV4 canonical query string independently from a wire request target (AWS rule: split at '&'
+    #! only, split each part at first '=', percent-decode, re-encode all except RFC 3986 unreserved, sort by encoded
+    #! name then encoded value)
+    private string rebuildCanonicalQueryFromWire(string raw_target, *string exclude_key) {
+        int qpos = raw_target.find("?");
+        if (qpos < 0) {
+            return "";
+        }
+        string raw_query = raw_target.substr(qpos + 1);
+        if (!raw_query.val()) {
+            return "";
+        }
+        list<hash<auto>> pairs = ();
+        foreach string part in (raw_query.split("&")) {
+            if (!part.val()) {
+                continue;
+            }
+            int eq = part.find("=");
+            string rk = eq >= 0 ? part.substr(0, eq) : part;
+            string rv = eq >= 0 ? part.substr(eq + 1) : "";
+            string dk = decode_url(rk);
+            if (exists exclude_key && dk == exclude_key) {
+                continue;
+            }
+            string dv = decode_url(rv);
+            push pairs, {
+                "key": replace(encode_url(dk, True), "%7E", "~"),
+                "val": replace(encode_url(dv, True), "%7E", "~"),
+            };
+        }
+        if (!pairs) {
+            return "";
+        }
+        pairs = sort(pairs, int sub (hash<auto> l, hash<auto> r) {
+            int c = l.key <=> r.key;
+            return c ? c : (l.val <=> r.val);
+        });
+        return foldl $1 + "&" + $2, (map sprintf("%s=%s", $1.key, $1.val), pairs);
+    }
+
+    #! Verifies that signed query equals sent query against a stand-in HTTP server that independently rebuilds the
+    #! AWS SigV4 canonical request from the wire target (qore#9974)
+    wireQuerySignatureTest() {
+        Queue captured();
+        HttpServer srv(<HttpServerOptionInfo>{"logger": new Logger("aws-wire", LoggerLevel::getLevelError())});
+        on_exit {
+            srv.stop();
+            delete srv;
+        }
+        srv.setDefaultHandler("capture", new WireCaptureHandler(captured));
+        int wport = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        srv.waitForAsyncIo();
+
+        string base_url = sprintf("http://localhost:%d", wport);
+        hash<auto> common_opts = {
+            "url": base_url,
+            "aws_keyid": FakeAwsOptions.aws_keyid,
+            "aws_secret": FakeAwsOptions.aws_secret,
+            "aws_region": FakeAwsOptions.aws_region,
+            "aws_service": FakeAwsOptions.aws_service,
+        };
+
+        code verify_wire_header_sig = sub (hash<auto> req, string label) {
+            string auth = req.hdr.authorization ?? "";
+            *list<*string> m = (auth =~ x/SignedHeaders=([^,]+),\s*Signature=([0-9a-f]+)/);
+            assertEq(2, m.size(), label + ": Authorization header parsed");
+            list<string> signed_hdrs = m[0].split(";");
+            string actual_sig = m[1];
+            string raw_target = req.raw_path;
+            if (raw_target !~ /^\//) {
+                raw_target = "/" + raw_target;
+            }
+            int qpos = raw_target.find("?");
+            string wire_uri = qpos >= 0 ? raw_target.substr(0, qpos) : raw_target;
+            # non-S3 services double-encode the canonical URI
+            string canon_uri = encode_url(encode_url(normalize_dir_unix(wire_uri, "/"), False), False);
+            string canon_query = rebuildCanonicalQueryFromWire(raw_target);
+            hash<string, string> sh = {};
+            foreach string hname in (signed_hdrs) {
+                sh{hname} = regex_subst(trim(string(req.hdr{hname} ?? "")), " +", " ", RE_Global);
+            }
+            string aws_date = req.hdr."x-amz-date";
+            string payload_hash = req.hdr."x-amz-content-sha256" ?? digest("sha256", req.body).toHex();
+            string expected_sig = computeExpectedSigV4(req.method, canon_uri, canon_query, sh, aws_date,
+                payload_hash);
+            assertEq(expected_sig, actual_sig,
+                sprintf("%s: wire signature matches (raw=%y, canon_query=%y)", label, raw_target, canon_query));
+        };
+
+        list<hash<auto>> cases = (
+            {"label": "semicolon in value", "path": "/items?a=b;c"},
+            {"label": "semicolon separator", "path": "/items?a=1;b=2"},
+            {"label": "repeated key then flag", "path": "/items?a=2&a"},
+            {"label": "flag then repeated key", "path": "/items?a&a=2"},
+            {"label": "percent sequences", "path": "/items?k=%20&m=%7E&n=x%2Fy"},
+            {"label": "tilde and plus", "path": "/items?p=a~b&q=a+b"},
+        );
+
+        # 1. Synchronous AwsRestClient without pre_encoded_urls
+        {
+            AwsRestClient sync_raw(common_opts, True);
+            foreach hash<auto> c in (cases) {
+                sync_raw.get(c.path);
+                verify_wire_header_sig(captured.get(10s), "sync(raw) " + c.label);
+            }
+        }
+
+        # 2. Synchronous AwsRestClient with pre_encoded_urls
+        {
+            AwsRestClient sync_pre(common_opts + {"pre_encoded_urls": True}, True);
+            foreach hash<auto> c in (cases) {
+                sync_pre.get(c.path);
+                verify_wire_header_sig(captured.get(10s), "sync(pre_encoded) " + c.label);
+            }
+        }
+
+        # 3. Asynchronous AwsRestClientIo
+        {
+            AwsRestClientIo io_client(common_opts);
+            on_exit io_client.close();
+            foreach hash<auto> c in (cases) {
+                io_client.restGet(c.path);
+                verify_wire_header_sig(captured.get(10s), "async " + c.label);
+            }
+        }
+
+        # 4. Presigned URLs (both sync and async clients) fetched against the stand-in server
+        {
+            AwsRestClient sync_client(common_opts, True);
+            AwsRestClientIo io_client(common_opts);
+            on_exit io_client.close();
+            HTTPClient hc({"url": base_url, "pre_encoded_urls": True});
+            foreach hash<auto> client_info in ((
+                {"name": "presign(sync)", "client": sync_client},
+                {"name": "presign(async)", "client": io_client},
+            )) {
+                foreach hash<auto> c in ((
+                    {"label": "semicolon in value", "path": "/items?a=b;c", "expect": "a=b%3Bc"},
+                    {"label": "semicolon separator", "path": "/items?a=1;b=2", "expect": "a=1%3Bb%3D2"},
+                    {"label": "repeated key then flag", "path": "/items?a=2&a", "expect": "a=&a=2"},
+                    {"label": "percent sequences", "path": "/items?k=%20&m=%7E&n=x%2Fy", "expect": "k=%20&m=~&n=x%2Fy"},
+                )) {
+                    string purl = client_info.client.getPresignedUrl("GET", c.path, 5m);
+                    int ppos = purl.find("/items");
+                    string req_target = purl.substr(ppos);
+                    hc.get(req_target);
+                    hash<auto> req = captured.get(10s);
+                    string raw_target = req.raw_path;
+                    if (raw_target !~ /^\//) {
+                        raw_target = "/" + raw_target;
+                    }
+                    string actual_sig;
+                    string aws_date;
+                    foreach string part in (raw_target.substr(raw_target.find("?") + 1).split("&")) {
+                        int eq = part.find("=");
+                        if (eq >= 0) {
+                            string k = decode_url(part.substr(0, eq));
+                            string v = decode_url(part.substr(eq + 1));
+                            if (k == "X-Amz-Signature") {
+                                actual_sig = v;
+                            } else if (k == "X-Amz-Date") {
+                                aws_date = v;
+                            }
+                        }
+                    }
+                    string canon_query = rebuildCanonicalQueryFromWire(raw_target, "X-Amz-Signature");
+                    assertTrue(canon_query.find(c.expect) >= 0,
+                        sprintf("%s %s: presigned canonical query contains %y (got %y)",
+                            client_info.name, c.label, c.expect, canon_query));
+                    string expected_sig = computeExpectedSigV4("GET", "/items", canon_query,
+                        {"host": req.hdr.host}, aws_date, "UNSIGNED-PAYLOAD");
+                    assertEq(expected_sig, actual_sig,
+                        sprintf("%s %s: wire presigned signature matches (canon_query=%y)",
+                            client_info.name, c.label, canon_query));
+                }
+
+                # Mutant row: query argument given to getPresignedUrl() replaces same-named param in path
+                {
+                    string purl = client_info.client.getPresignedUrl("GET", "/items?a=from_path&b=2", 5m,
+                        {"a": "from_arg"});
+                    int ppos = purl.find("/items");
+                    hc.get(purl.substr(ppos));
+                    hash<auto> req = captured.get(10s);
+                    string raw_target = req.raw_path;
+                    if (raw_target !~ /^\//) {
+                        raw_target = "/" + raw_target;
+                    }
+                    string actual_sig;
+                    string aws_date;
+                    foreach string part in (raw_target.substr(raw_target.find("?") + 1).split("&")) {
+                        int eq = part.find("=");
+                        if (eq >= 0) {
+                            string k = decode_url(part.substr(0, eq));
+                            string v = decode_url(part.substr(eq + 1));
+                            if (k == "X-Amz-Signature") {
+                                actual_sig = v;
+                            } else if (k == "X-Amz-Date") {
+                                aws_date = v;
+                            }
+                        }
+                    }
+                    string canon_query = rebuildCanonicalQueryFromWire(raw_target, "X-Amz-Signature");
+                    assertTrue(canon_query.find("a=from_arg") >= 0,
+                        client_info.name + ": query arg replaces same-named path param");
+                    assertTrue(canon_query.find("from_path") < 0,
+                        client_info.name + ": overridden path param is not duplicated");
+                    string expected_sig = computeExpectedSigV4("GET", "/items", canon_query,
+                        {"host": req.hdr.host}, aws_date, "UNSIGNED-PAYLOAD");
+                    assertEq(expected_sig, actual_sig,
+                        client_info.name + ": presigned signature with overridden query arg matches");
+                }
+
+                # Mutant row: presigned URL for an empty path "" includes leading '/'
+                {
+                    string purl = client_info.client.getPresignedUrl("GET", "", 5m);
+                    assertTrue(purl.find(base_url + "/?") == 0,
+                        sprintf("%s: presigned URL for empty path starts with '%s/?' (got %y)",
+                            client_info.name, base_url, purl));
+                    hc.get(purl.substr(base_url.size()));
+                    hash<auto> req = captured.get(10s);
+                    string raw_target = req.raw_path;
+                    if (raw_target !~ /^\//) {
+                        raw_target = "/" + raw_target;
+                    }
+                    string actual_sig;
+                    string aws_date;
+                    foreach string part in (raw_target.substr(raw_target.find("?") + 1).split("&")) {
+                        int eq = part.find("=");
+                        if (eq >= 0) {
+                            string k = decode_url(part.substr(0, eq));
+                            string v = decode_url(part.substr(eq + 1));
+                            if (k == "X-Amz-Signature") {
+                                actual_sig = v;
+                            } else if (k == "X-Amz-Date") {
+                                aws_date = v;
+                            }
+                        }
+                    }
+                    string canon_query = rebuildCanonicalQueryFromWire(raw_target, "X-Amz-Signature");
+                    string expected_sig = computeExpectedSigV4("GET", "/", canon_query,
+                        {"host": req.hdr.host}, aws_date, "UNSIGNED-PAYLOAD");
+                    assertEq(expected_sig, actual_sig,
+                        client_info.name + ": presigned signature for empty path matches canonical URI '/'");
+                }
+            }
         }
     }
 
@@ -981,6 +1254,21 @@ class FakeStsHandler inherits AbstractHttpRequestHandler {
             "<Expiration>2099-12-31T23:59:59Z</Expiration>"
             "</Credentials></AssumeRoleResult></AssumeRoleResponse>";
         return makeResponse({"Content-Type": "text/xml"}, 200, xml);
+    }
+}
+
+class WireCaptureHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue q;
+    }
+
+    constructor(Queue q) {
+        self.q = q;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        q.push({"raw_path": cx.raw_path, "method": hdr.method, "hdr": hdr, "body": body ?? ""});
+        return makeResponse(200, "{}", {"Content-Type": "application/json"});
     }
 }
 

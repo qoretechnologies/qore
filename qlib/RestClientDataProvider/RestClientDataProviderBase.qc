@@ -268,14 +268,21 @@ public class RestClientDataProviderBase inherits DataProvider::AbstractDataProvi
     #! Returns the request path for the given request
     static string getRequestPath(hash<auto> req) {
         if (req.query_args) {
-            if (req.path =~ /\?/) {
-                req.path += "&";
-            } else {
-                req.path += "?";
+            list<string> parts = ();
+            foreach hash<auto> i in (req.query_args.pairIterator()) {
+                if (i.value.typeCode() == NT_LIST && !i.value) {
+                    continue;
+                }
+                push parts, sprintf("%s=%s", i.key, RestClientDataProviderBase::getUriValue(i.value));
             }
-            req.path += foldl $1 + "&" + $2,
-                (map sprintf("%s=%s", $1.key, RestClientDataProviderBase::getUriValue($1.value)),
-                    req.query_args.pairIterator());
+            if (parts) {
+                if (req.path =~ /\?/) {
+                    req.path += "&";
+                } else {
+                    req.path += "?";
+                }
+                req.path += foldl $1 + "&" + $2, parts;
+            }
         }
         return req.path;
     }
@@ -286,7 +293,7 @@ public class RestClientDataProviderBase inherits DataProvider::AbstractDataProvi
             case NT_BOOLEAN:
                 return v ? "true" : "false";
             case NT_LIST:
-                return foldl $1 + "," + $2, (map RestClientDataProviderBase::getUriValue($1), v);
+                return (foldl $1 + "," + $2, (map RestClientDataProviderBase::getUriValue($1), v)) ?? "";
             case NT_STRING:
                 return v;
             default:
