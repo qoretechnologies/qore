@@ -65442,6 +65442,16 @@ static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+//! Makes the marking walks of the thread that run with a lock held find the first object that they read locked by
+//! another thread for the given number of milliseconds, or the private data of an object if the second argument is
+//! true; 0 ends it (qore#9346)
+static QoreValue f_dbg_registration_walk_busy_for(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_set_registration_walk_busy_for(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBool());
+    return QoreValue();
+}
+
 //! Makes the n-th try-lock of the next publication of the thread (SandboxManager::freezePublishedObjects() or the
 //! process-shared commit of a lazy value) report the lock as held by another thread; 0 for none (qore#6945); with
 //! skip, of the publication that follows the next skip top-level publication calls of the thread (publications or
@@ -67820,6 +67830,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_registration_walk_busy", f_dbg_registration_walk_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_registration_walk_busy_for", f_dbg_registration_walk_busy_for, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms", boolTypeInfo,
+        QoreValue(false), "private_data");
     qns.addBuiltinVariant("dbg_publication_busy_next", f_dbg_publication_busy_next, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo,
         QoreValue((int64)0), "skip");

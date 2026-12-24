@@ -3001,7 +3001,7 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
     try {
         // the walk is kept, with the values that it read, until releaseWeakRegistered() releases it after the locks
         assert(!w.walk);
-        w.walk = qore_registered_mark_walk_new(false, false, what, nullptr);
+        w.walk = qore_registered_mark_walk_new(false, false, what, nullptr, true);
         QoreRegisteredMarkWalk* walk = w.walk;
         for (const WeakRegisteredWrite::Entry& e : w.entries) {
             if (e.root) {
@@ -3012,6 +3012,7 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
         std::vector<uint16_t> commits;
         commits.reserve(w.entries.size());
         int rv = 0;
+        QoreRegisteredWaitBound bound;
         for (;;) {
             // the thread holds the lvalue's lock: the walk takes no lock that another thread holds
             int rc = walk->run(nullptr, true);
@@ -3031,6 +3032,15 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
             // that the thread runs), as do the originals and their copies (by the entries and the helper)
             // what the walk waits for, described before the wait, which forgets it
             std::string blocked = walk->blockedDesc();
+            // the waits are bounded (qore#9346)
+            if (!bound.mayWait(*walk)) {
+                QoreRegisteredMarkFailure fail;
+                fail.reason = QRMR_WAIT_TIMEOUT;
+                fail.class_name = blocked;
+                qore_registered_raise_mark_error(fail, what, nullptr, vl.xsink);
+                rv = -1;
+                break;
+            }
             commits.clear();
             for (const WeakRegisteredWrite::Entry& e : w.entries) {
                 commits.push_back(weak_registered_commits(e.orig));
@@ -5284,11 +5294,12 @@ void LValueHelper::finishRegisteredWrite() {
 int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
     std::string what = "change member '" + rw.member + "' of";
     if (!rw.walk) {
-        rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), rw.obj->theclass->getName());
+        rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), rw.obj->theclass->getName(), true);
         rw.walk->addValue(rw.temp);
         // a weak reference to a list or a hash that another member of the registered object holds (qore#6948)
         rw.walk->acceptWeakTargetsOfLockedObject(rw.member);
     }
+    QoreRegisteredWaitBound bound;
     for (;;) {
         // the thread holds the object's lock: the walk takes no lock that another thread holds
         int rc = rw.walk->run(rw.obj, true);
@@ -5318,6 +5329,13 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
             // push and += (AST, IR, JIT).  Fails closed in a release build
             assert(false);
             fail.reason = QRMR_BUSY;
+            qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
+            return -1;
+        }
+        // the waits are bounded, so that threads that keep locking the value cannot keep the write from ending
+        // (qore#9346)
+        if (!bound.mayWait(*rw.walk)) {
+            fail.reason = QRMR_WAIT_TIMEOUT;
             qore_registered_raise_mark_error(fail, what.c_str(), rw.obj->theclass->getName(), vl.xsink);
             return -1;
         }
@@ -5631,7 +5649,7 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
     std::string what = std::string("change the variable '") + rw.cell->id + "' that a closure registered "
         "process-wide captured";
     if (!rw.walk) {
-        rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), nullptr);
+        rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), nullptr, true);
         rw.walk->addValue(rw.temp);
         // the walk does not follow a weak reference to a list or hash: the containers that the write changed through
         // such references are walked as values of their own
@@ -5639,6 +5657,7 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
             rw.walk->addValue(t);
         }
     }
+    QoreRegisteredWaitBound bound;
     for (;;) {
         int rc;
         {
@@ -5665,6 +5684,12 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
         if (l != static_cast<QoreVarRWLock*>(&rw.cell->rml)) {
             // the lvalue holds another lock, which it cannot release here (busy); fails closed
             fail.reason = QRMR_BUSY;
+            qore_registered_raise_mark_error(fail, what.c_str(), nullptr, vl.xsink);
+            return -1;
+        }
+        // the waits are bounded (qore#9346)
+        if (!bound.mayWait(*rw.walk)) {
+            fail.reason = QRMR_WAIT_TIMEOUT;
             qore_registered_raise_mark_error(fail, what.c_str(), nullptr, vl.xsink);
             return -1;
         }

@@ -1,0 +1,486 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredHostStoreValuesTest
+
+#! A store of host code in a registered object refuses what a registration of host code refuses (qore#9346)
+/** Host code that registers an object for the process gets SANDBOX-REGISTRATION-ERROR if the object holds a closure or
+    an object of sandboxed code, also where the private data of a builtin class holds it (the global variable of a
+    Program, the value of a Future).  A store in an object that is registered already refuses the same values, and
+    changes nothing then.
+*/
+
+#! the value that the builder of a lazy value returns, and how often it ran: not captured, as a registration reads that
+class LazySource {
+    public {
+        static auto value;
+        static int builds = 0;
+    }
+
+    static auto build() {
+        ++builds;
+        return value;
+    }
+}
+
+#! a host object
+class HostBox {
+    public {
+        auto v;
+        list<auto> l = ();
+        hash<auto> h = {};
+    }
+
+    int call() {
+        return 1;
+    }
+}
+
+class SandboxRegisteredHostStoreValuesTest inherits QUnit::Test {
+    private {
+        int reg_id = 0;
+        #! the tenant's Program
+        Program tenant;
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredHostStoreValuesTest", "1.0", \ARGV) {
+        tenant = new Program(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.parse("class TenantBox { public { auto v; } }
+            code sub closure() { return int sub () { return 1; }; }
+            object sub obj() { return new TenantBox(); }
+            auto sub get(object o, *string key) { return key ? o.get(key) : o.get(); }", "tenant");
+
+        foreach hash<auto> i in (holders().pairIterator()) {
+            addTestCase(sprintf("%s that holds a value of the tenant", i.key), \holderTest(), (i.key, i.value));
+        }
+        addTestCase("a value of the tenant itself", \directTest());
+        addTestCase("objects of builtin and host classes that sandboxed code created", \createdTest());
+        addTestCase("the contents of a queue", \queueTest());
+        addTestCase("the contents of the event queue of a file or a socket", \eventQueueTest());
+        addTestCase("nested values", \nestedTest());
+        addTestCase("every kind of store", \storeKindsTest());
+        addTestCase("a captured variable", \capturedTest());
+        addTestCase("a lazy value that is built after the registration", \lazyTest());
+        addTestCase("the object of a host callback that a lazy value builds", \lazyCallbackTest());
+        addTestCase("a task for the threads of a registered pool", \poolTaskTest());
+        addTestCase("a store through a weak reference", \weakTest());
+        addTestCase("a store after another thread held a lock for a while", \waitTest());
+        addTestCase("a store ends if the locks of the value stay held", \timeoutTest());
+        set_return_value(main());
+    }
+
+    #! returns the makers of the host objects whose private data holds the value given
+    private static hash<string, code> holders() {
+        return {
+            "a Program": object sub (auto v) {
+                Program p(PO_NEW_STYLE);
+                p.parse("our auto g;", "host-program");
+                p.setGlobalVarValue("g", v);
+                return p;
+            },
+            "a Future": object sub (auto v) {
+                Future f = call_async(auto sub () { return v; });
+                f.get();
+                return f;
+            },
+            "a Promise": object sub (auto v) {
+                Promise p();
+                p.set(v);
+                return p;
+            },
+        };
+    }
+
+    #! returns the exception of the registration of \a o by host code, or "ok"
+    private string register(auto o) {
+        try {
+            SandboxManager::checkProcessWideRegistrationOf(sprintf("q9346-%d", ++reg_id), o);
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private HostBox registeredBox() {
+        HostBox b();
+        assertEq("ok", register(b));
+        return b;
+    }
+
+    holderTest(string name, code make) {
+        foreach string f in ("closure", "obj") {
+            auto tv = tenant.callFunction(f);
+            # the registration of the holder gives the rule
+            string rv = register(make(tv));
+            assertEq("SANDBOX-REGISTRATION-ERROR", rv, f + ": registration");
+            HostBox b = registeredBox();
+            object holder = make(tv);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { b.v = holder; }, NOTHING, f + ": store");
+            assertNothing(b.v, "the store is not made");
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { b.h.a.b = (holder,); });
+            assertEq({}, b.h);
+        }
+        # values of the host and plain data
+        foreach auto hv in (1, {"a": "s"}, new HostBox(), int sub () { return 1; }) {
+            assertEq("ok", register(make(hv)));
+            HostBox b = registeredBox();
+            object holder = make(hv);
+            b.v = holder;
+            assertTrue(b.v == holder);
+            assertTrue(SandboxManager::isRegisteredObject(holder));
+            if (hv.typeCode() == NT_OBJECT) {
+                assertTrue(SandboxManager::isRegisteredObject(hv), "the value that it holds is marked");
+            }
+        }
+    }
+
+    directTest() {
+        foreach string f in ("closure", "obj") {
+            string rv = register(tenant.callFunction(f));
+            HostBox b = registeredBox();
+            auto tv = tenant.callFunction(f);
+            string srv = "ok";
+            try {
+                b.v = tv;
+            } catch (hash<ExceptionInfo> ex) {
+                srv = ex.err;
+            }
+            assertEq(rv, srv, f + ": as the registration");
+            assertEq(rv == "ok", exists b.v);
+        }
+    }
+
+    #! host code outside an update scope: a task of the tenant is a value like any other
+    /** (the exemption of an update scope of the pool's own Program: sandbox-async-io-logger-publication.qtest)
+    */
+    poolTaskTest() {
+        ThreadPool tp(1);
+        on_exit tp.stopWait();
+        assertEq("ok", register(tp));
+        code task = tenant.callFunction("closure");
+        assertEq("SANDBOX-REGISTRATION-ERROR", register(task));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \tp.submit(), task);
+        # nor in the data of the cancel callback
+        code host_task = sub () {};
+        assertThrows("SANDBOX-REGISTRATION-ERROR", \tp.submit(), (host_task, sub (auto x) {}, {"a": (task,)}));
+        Counter c(1);
+        tp.submit(sub () { c.dec(); });
+        assertEq(0, c.waitForZero(20s));
+    }
+
+    #! what sandboxed code created of the classes of the host and of Qore: a store gives the result of a registration
+    createdTest() {
+        # the value: True if a registration of host code accepts it from code that may use uncontrolled APIs
+        hash<string, bool> sources = {
+            "new Mutex()": True,
+            "new Counter(1)": True,
+            "new HostBox()": True,
+            "new TimeZone('UTC')": True,
+            "bound()": False,
+            "new ListIterator((1, 2))": False,
+            "new HashPairIterator({'a': 1})": False,
+            "new Socket()": False,
+            "new HTTPClient()": False,
+            "new Program(PO_NEW_STYLE)": False,
+        };
+        foreach bool trusted in (True, False) {
+            foreach hash<auto> i in (sources.pairIterator()) {
+                Program p(PO_NEW_STYLE);
+                SandboxManager sm();
+                if (trusted) {
+                    sm.setUncontrolledApiPolicy(True);
+                }
+                p.setSandboxManager(sm);
+                p.importClass("HostBox");
+                p.parse("code sub bound() { Mutex m(); return \\m.lock(); } auto sub make() { return " + i.key + "; }",
+                    "creator");
+                foreach string how in ("itself", "in a Program", "in a host object") {
+                    code wrap = auto sub () {
+                        auto v = p.callFunction("make");
+                        switch (how) {
+                            case "in a Program":
+                                return holders()."a Program"(v);
+                            case "in a host object": {
+                                HostBox b();
+                                b.v = v;
+                                return b;
+                            }
+                        }
+                        return v;
+                    };
+                    string label = sprintf("%s, %s, trusted: %y", i.key, how, trusted);
+                    string rv = register(wrap());
+                    if (trusted) {
+                        assertEq(i.value ? "ok" : "SANDBOX-REGISTRATION-ERROR", rv, label + ": registration");
+                    }
+                    HostBox b = registeredBox();
+                    auto v = wrap();
+                    string srv = "ok";
+                    try {
+                        b.v = v;
+                    } catch (hash<ExceptionInfo> ex) {
+                        srv = ex.err;
+                    }
+                    assertEq(rv, srv, label + ": store");
+                    assertEq(rv == "ok", exists b.v, label);
+                }
+            }
+        }
+        # a Program that the host created and gave a sandbox
+        assertEq("ok", register(tenant));
+        HostBox b = registeredBox();
+        b.v = tenant;
+        assertTrue(b.v == tenant);
+    }
+
+    #! the values in a queue are channel data: a store neither checks nor marks them, and a registration checks them
+    queueTest() {
+        Queue tq();
+        tq.push(tenant.callFunction("closure"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", register(tq), "registration");
+        HostBox b = registeredBox();
+        b.v = tq;
+        assertTrue(b.v == tq, "stored");
+        assertEq(1, tq.size());
+
+        Queue q();
+        HostBox e();
+        q.push(e);
+        b.v = q;
+        assertTrue(SandboxManager::isRegisteredObject(q), "the queue is marked");
+        assertFalse(SandboxManager::isRegisteredObject(e), "an element is not marked");
+    }
+
+    #! an object that puts its events in a queue: a store checks the values in the queue, as a registration does
+    eventQueueTest() {
+        hash<string, code> makers = {
+            "a file": object sub (Queue q) {
+                File f();
+                f.setEventQueue(q);
+                return f;
+            },
+            "a socket": object sub (Queue q) {
+                Socket s();
+                s.setEventQueue(q);
+                return s;
+            },
+        };
+        foreach hash<auto> i in (makers.pairIterator()) {
+            code make = i.value;
+            Queue tq();
+            tq.push(tenant.callFunction("closure"));
+            assertEq("SANDBOX-REGISTRATION-ERROR", register(make(tq)), i.key + ": registration");
+            HostBox b = registeredBox();
+            object o = make(tq);
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { b.v = o; }, NOTHING, i.key + ": store");
+            assertNothing(b.v, i.key + ": the store is not made");
+            Queue q();
+            object o2 = make(q);
+            b.v = o2;
+            assertTrue(b.v == o2, i.key + ": without values");
+        }
+    }
+
+    nestedTest() {
+        hash<string, code> h = holders();
+        # a Program in the value of a Future in a host object
+        HostBox outer();
+        outer.v = {"l": (1, h."a Future"(h."a Program"(tenant.callFunction("closure"))))};
+        HostBox b = registeredBox();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { b.v = outer; });
+        assertNothing(b.v);
+        HostBox outer2();
+        outer2.v = {"l": (1, h."a Future"(h."a Program"(int sub () { return 1; })))};
+        b.v = outer2;
+        assertTrue(b.v == outer2);
+    }
+
+    storeKindsTest() {
+        object bad = holders()."a Program"(tenant.callFunction("closure"));
+        HostBox b = registeredBox();
+        b.l = (1, "s");
+        b.h = {"a": 1, "s": "s"};
+        hash<string, code> stores = {
+            "key": sub () { b.h.k = bad; },
+            "element": sub () { b.l[0] = bad; },
+            "push": sub () { push b.l, bad; },
+            "unshift": sub () { unshift b.l, bad; },
+            "splice": sub () { splice b.l, 0, 1, (bad,); },
+            "extract": sub () { extract b.l, 0, 1, (bad,); },
+            "list +=": sub () { b.l += (bad,); },
+            "hash +=": sub () { b.h += {"k": bad}; },
+            "member": sub () { b.v = bad; },
+        };
+        foreach hash<auto> i in (stores.pairIterator()) {
+            code c = i.value;
+            assertThrows("SANDBOX-REGISTRATION-ERROR", c, NOTHING, i.key);
+            assertEq((1, "s"), b.l, i.key + ": the list is unchanged");
+            assertEq({"a": 1, "s": "s"}, b.h, i.key + ": the hash is unchanged");
+            assertNothing(b.v);
+        }
+    }
+
+    capturedTest() {
+        object bad = holders()."a Program"(tenant.callFunction("closure"));
+        object good = holders()."a Program"(1);
+        auto cap = 1;
+        HostBox holder();
+        holder.v = {
+            "set": sub (auto x) { cap = x; },
+            "value": auto sub () { return cap; },
+        };
+        assertEq("ok", register(holder));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", holder.v.set, bad);
+        assertEq(1, holder.v."value"());
+        holder.v.set(good);
+        assertTrue(holder.v."value"() == good);
+    }
+
+    #! a registered LazySharedMap or LazySharedValue hands out only what a store in a registered object accepts
+    /** whichever code asks first: the value is built once and then handed out to every caller
+    */
+    lazyTest() {
+        hash<string, code> makers = holders() + {
+            "a host object": object sub (auto v) {
+                HostBox b();
+                b.v = v;
+                return b;
+            },
+        };
+        hash<string, code> values = {
+            "a closure of the tenant": auto sub () { return tenant.callFunction("closure"); },
+            "an object of the tenant": auto sub () { return tenant.callFunction("obj"); },
+            "a closure of the host": auto sub () { return int sub () { return 1; }; },
+            "an object of the host": auto sub () { return new HostBox(); },
+            "a string": auto sub () { return "s"; },
+        };
+        foreach hash<auto> m in (makers.pairIterator()) {
+            foreach hash<auto> v in (values.pairIterator()) {
+                # the registration of the value gives the rule
+                string rule = register(m.value(v.value()));
+                foreach string kind in ("map", "value") {
+                    foreach list<string> callers in (("host", "tenant", "host"), ("tenant", "host", "tenant")) {
+                        LazySource::value = m.value(v.value());
+                        LazySource::builds = 0;
+                        object lazy = kind == "map"
+                            ? new LazySharedMap(auto sub (string key) { return LazySource::build(); })
+                            : new LazySharedValue(auto sub () { return LazySource::build(); });
+                        assertEq("ok", register(lazy));
+                        *string key = kind == "map" ? "k" : NOTHING;
+                        foreach string caller in (callers) {
+                            string label = sprintf("%s that holds %s, %s, callers %y, now: %s", m.key, v.key, kind,
+                                callers, caller);
+                            string rv = "ok";
+                            try {
+                                auto got = caller == "tenant"
+                                    ? tenant.callFunction("get", lazy, key)
+                                    : (key ? lazy.get(key) : lazy.get());
+                                assertTrue(got == LazySource::value, label);
+                            } catch (hash<ExceptionInfo> ex) {
+                                rv = ex.err;
+                            }
+                            assertEq(rule, rv, label);
+                            # (a refused value can stay marked: a walk that stops takes no mark back)
+                            if (rule == "ok") {
+                                assertTrue(SandboxManager::isRegisteredObject(LazySource::value), label);
+                            }
+                        }
+                        assertEq(1, LazySource::builds);
+                    }
+                }
+            }
+        }
+        LazySource::value = NOTHING;
+    }
+
+    #! the object that a host callback is bound to is the host's own state, whatever code asks for the callback first
+    /** It is not marked, and what it holds does not refuse the callback, as in a store of the host
+    */
+    lazyCallbackTest() {
+        foreach auto held in ((1, tenant.callFunction("closure"))) {
+            foreach string kind in ("map", "value") {
+                foreach list<string> callers in (("host", "tenant"), ("tenant", "host")) {
+                    HostBox state();
+                    state.v = held;
+                    LazySource::value = \state.call();
+                    LazySource::builds = 0;
+                    object lazy = kind == "map"
+                        ? new LazySharedMap(auto sub (string key) { return LazySource::build(); })
+                        : new LazySharedValue(auto sub () { return LazySource::build(); });
+                    assertEq("ok", register(lazy));
+                    *string key = kind == "map" ? "k" : NOTHING;
+                    foreach string caller in (callers) {
+                        string label = sprintf("state %y, %s, callers %y, now: %s", held.type(), kind, callers, caller);
+                        auto got = caller == "tenant"
+                            ? tenant.callFunction("get", lazy, key)
+                            : (key ? lazy.get(key) : lazy.get());
+                        assertEq(1, got(), label);
+                        assertFalse(SandboxManager::isRegisteredObject(state), label);
+                    }
+                    assertEq(1, LazySource::builds);
+                }
+            }
+        }
+        LazySource::value = NOTHING;
+    }
+
+    weakTest() {
+        object bad = holders()."a Program"(tenant.callFunction("closure"));
+        object good = holders()."a Program"(1);
+        HostBox b();
+        b.h = {"a": 1, "s": "s"};
+        assertEq("ok", register(b));
+        hash<auto> w := b.h;
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { w.k = bad; });
+        assertEq({"a": 1, "s": "s"}, b.h);
+        w.k = good;
+        assertTrue(b.h.k == good);
+    }
+
+    waitTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        on_exit call_function("dbg_registration_walk_busy_for", 0);
+        foreach bool pd in (False, True) {
+            # a new object each time, as a store does not read one that is marked already
+            object good = holders()."a Program"(1);
+            HostBox b = registeredBox();
+            call_function("dbg_registration_walk_busy_for", 100, pd);
+            b.v = good;
+            assertTrue(b.v == good);
+        }
+    }
+
+    timeoutTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        on_exit call_function("dbg_registration_walk_busy_for", 0);
+        # the lock of the private data: 1 second, that of an object: 10 seconds
+        foreach hash<auto> i in ({"pd": True, "min": 900ms}, {"pd": False, "min": 9s}) {
+            object good = holders()."a Program"(1);
+            HostBox b = registeredBox();
+            b.v = 1;
+            call_function("dbg_registration_walk_busy_for", 300000, i.pd);
+            date start = now_us();
+            assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { b.v = good; });
+            assertGe(i.min.durationMilliseconds(), (now_us() - start).durationMilliseconds());
+            call_function("dbg_registration_walk_busy_for", 0);
+            assertEq(1, b.v);
+            b.v = good;
+            assertTrue(b.v == good, "the store is made once the lock is free");
+        }
+    }
+}
