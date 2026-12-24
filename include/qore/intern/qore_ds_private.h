@@ -1382,6 +1382,10 @@ struct qore_ds_private : public QoreDbiForkObject {
             case SQL_MUTATION_EVENT_STREAM_END:
                 return true;
             case SQL_MUTATION_EVENT_POST_EXEC:
+                // A failed operation may still have rows to discard. An observer must not commit them.
+                if (ev.outcome == SQL_MUTATION_OUTCOME_ERROR && libraryAutoCommit()) {
+                    return true;
+                }
                 return ev.outcome == SQL_MUTATION_OUTCOME_OK
                     && (ev.stmt_class != SQL_STMT_CLASS_READ || inTransaction())
                     && (!getAutoCommit() || qore_dbi_private::get(*dsl)->commitsInLibrary());
@@ -1905,17 +1909,32 @@ struct qore_ds_private : public QoreDbiForkObject {
         return -1;
     }
 
+    //! Direct calls share a transaction already held by a prepared statement (qore#10023).
+    DLLLOCAL bool libraryAutoCommit() const {
+        return getAutoCommit() && qore_dbi_private::get(*dsl)->commitsInLibrary()
+            && !(qore_dbi_private::get(*dsl)->getCaps() & DBI_CAP_SERVER_AUTOCOMMIT);
+    }
+
+    DLLLOCAL bool joinsPendingTransaction() const {
+        return inTransaction() && libraryAutoCommit();
+    }
+
     //! commits a statement in autocommit mode if the driver does not do that itself
     /** The statement does not stay uncommitted on the connection for its next user if that fails (qore#9799).
 
         @return 0 for OK, -1 if an exception was raised
     */
-    DLLLOCAL int autoCommit(ExceptionSink* xsink) {
+    DLLLOCAL int autoCommit(ExceptionSink* xsink, bool failed = false) {
         if (unrecorded_work && QoreDsObserverCall::isLive(this)) {
             // the call that the observer observes has work on the connection, such as the rows of a bulk load, which it
             // commits or discards when it ends, together with that of the observer; if the connection was lost in the
             // observer, that work is gone, and the call commits nothing
             return 0;
+        }
+        if (failed && libraryAutoCommit()) {
+            // An array execution may have applied a prefix. Preserve the statement exception even if rollback fails.
+            discardTransaction(xsink);
+            return -1;
         }
         // the caller's sink can already hold the exception of the statement; a driver can report an error with an
         // exception alone

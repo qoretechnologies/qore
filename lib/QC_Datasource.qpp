@@ -1377,8 +1377,16 @@ nothing Datasource::rollback() {
 }
 
 //! Turns autocommit on or off for this object
-/** @param auto_commit @ref True to turn on autocommit (a commit will be executed after every %SQL call to the server),
+/** @param auto_commit @ref True to turn on autocommit,
     @ref False to turn off autocommit (commits must be manually triggered)
+
+    @note For drivers where %Qore performs the commit (including Oracle, MySQL, Sybase and ODBC), a successful
+    standalone direct call commits its work. Since %Qore 3.0 a failed call rolls back its work, including any
+    rows already written by an array operation, and reports the original error. If @ref inTransaction() is
+    already true, for example after executing a @ref SQLStatement, direct calls join that transaction even
+    when they fail. End the transaction explicitly with @ref commit() or @ref rollback().
+
+
     @par Example:
     @code{.py}
 db.setAutoCommit(False);
