@@ -115,8 +115,8 @@ printf("%d contacts\n", result.body.Contacts.size());
     @subsection xerorestclientv1_2 XeroRestClient v1.2
     - the discovery of the organisation after an OAuth2 login uses the trust options of the client or connection
       (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store) and verifies its server whatever the process-wide TLS
-      verification mode (see @ref XeroRestClient::XeroRestClientBase::discoverTenantOptions()
-      "discoverTenantOptions()")
+      verification mode, and uses their \c proxy option (see
+      @ref XeroRestClient::XeroRestClientBase::discoverTenantOptions() "discoverTenantOptions()")
 
     @subsection xerorestclientv1_1 XeroRestClient v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -341,7 +341,7 @@ public class XeroRestClientBase {
         @param tls_opts the TLS options of the client or connection that discovers the organisation: the server is
         verified with its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the system's CA
         certificates without them), whatever the process-wide TLS verification mode; its verification opt-out, pin
-        and client certificate are not used (since %XeroRestClient 1.2)
+        and client certificate are not used; the \c proxy option among them is used too (since %XeroRestClient 1.2)
         @param url the URL of the API; the default is @ref DefaultUrl (since %XeroRestClient 1.2)
 
         @return \c tenant_id, or @ref NOTHING when the credential can reach no organisation
@@ -355,7 +355,7 @@ public class XeroRestClientBase {
             "data": DefaultData,
             "token": token,
             "token_type": DefaultTokenType,
-        } + RestClient::rest_service_tls_options({}, tls_opts, True));
+        } + RestClient::rest_service_tls_options({}, tls_opts, True) + tls_opts{("proxy",)});
         on_exit rest.close();
 
         hash<RestClient::RestResponseInfo> resp = rest.restDoRequest("GET", ConnectionsPath, NOTHING, {

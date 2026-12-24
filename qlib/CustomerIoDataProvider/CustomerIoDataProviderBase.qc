@@ -296,13 +296,14 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             string base_url = TrackApiUrls{region} ?? TrackApiUrls."us";
             # the TLS options of the App API client for the Track API, another server: its trust options, with which
             # the server is verified; a pin or a verification opt-out applies only to the App API's origin
-            # (rest_tls_options_for_url(); qore#9124)
+            # (rest_tls_options_for_url(); qore#9124); and its proxy
             track_rest = new RestClientIo::RestClientIo({
                 "url": base_url,
                 "username": site_id,
                 "password": tracking_api_key,
                 "data": "json",
-            } + rest.getTlsOptionsForUrl(base_url));
+                "url_path_mask_source": rest,
+            } + rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)});
             # the logger of the provider, else that of the App API client (qore#9623)
             *LoggerInterface l = getTrackLogger();
             if (l) {
@@ -370,13 +371,14 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
         string base_url = TrackApiV2Urls{region} ?? TrackApiV2Urls."us";
         # the TLS options of the App API client for the Track API, another server: its trust options, with which the
         # server is verified; a pin or a verification opt-out applies only to the App API's origin
-        # (rest_tls_options_for_url(); qore#9124)
+        # (rest_tls_options_for_url(); qore#9124); and its proxy
         RestClientIo::RestClientIo v2 = new RestClientIo::RestClientIo({
             "url": base_url,
             "username": site_id,
             "password": tracking_api_key,
             "data": "json",
-        } + rest.getTlsOptionsForUrl(base_url));
+            "url_path_mask_source": rest,
+        } + rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)});
         # the logger of the provider, else that of the App API client (qore#9623)
         *LoggerInterface l = getTrackLogger();
         if (l) {

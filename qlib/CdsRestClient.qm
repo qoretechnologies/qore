@@ -547,7 +547,8 @@ public class CdsRestClientBase {
         @param tls_opts the TLS options of the client or connection that discovers the environment: the discovery
         service is verified with its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the
         system's CA certificates without them), whatever the process-wide TLS verification mode; its verification
-        opt-out, pin and client certificate, which apply only to the origin of its URL, are not used (qore#9124)
+        opt-out, pin and client certificate, which apply only to the origin of its URL, are not used (qore#9124); the
+        \c proxy option among them is used too (since %CdsRestClient 2.3.1)
         @param url the URL of the discovery service; the default is the Global Discovery Service
         (<tt>https://</tt>@ref GlobalDiscoveryHost)
 
@@ -566,7 +567,7 @@ public class CdsRestClientBase {
             "data": "json",
             "token": token,
             "token_type": "Bearer",
-        } + RestClient::rest_service_tls_options({}, tls_opts, True));
+        } + RestClient::rest_service_tls_options({}, tls_opts, True) + tls_opts{("proxy",)});
         on_exit rest.close();
 
         hash<RestClient::RestResponseInfo> resp = rest.restDoRequest("GET", DiscoveryInstancesPath,

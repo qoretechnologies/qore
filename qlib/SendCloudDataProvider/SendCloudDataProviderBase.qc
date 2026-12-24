@@ -371,7 +371,8 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
     /** The client takes the TLS options of the provider's client for the URL (see
         @ref RestClientIo::RestClientIo::getTlsOptionsForUrl() "RestClientIo::getTlsOptionsForUrl()"): another
         origin gets its trust options and is verified; a pin or a verification opt-out applies only to the origin of
-        the provider's client
+        the provider's client.  It uses the \c proxy option and the URL path mask of the provider's client
+        too
 
         @param base_url the URL the client should treat as its base (origin or origin+prefix)
 
@@ -392,7 +393,10 @@ public class SendCloudDataProviderBase inherits DataProvider::AbstractDataProvid
         hash<auto!> copts = {
             "url": base_url,
             "data": "json",
-        } + (rest ? rest.getTlsOptionsForUrl(base_url) : {});
+        } + (rest
+            ? rest.getTlsOptionsForUrl(base_url) + rest.getConstructorOptions(){("proxy",)}
+                + {"url_path_mask_source": rest}
+            : {});
         if (sc_creds.oauth2) {
             # the client requests its own token with the client credentials of the connection
             copts += {
