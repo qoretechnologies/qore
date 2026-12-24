@@ -451,13 +451,15 @@ class HttpServerStoppedControllerStreamSubmitTest inherits QUnit::Test {
         Socket b();
         on_exit b.close();
         string key = get_random_string(16).toBase64();
-        stopWithQueued(s, h, a, b, sprintf("GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
-            "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", key));
+        HttpServer::HttpListenerInterface bl = stopWithQueued(s, h, a, b,
+            sprintf("GET /ws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", key));
 
         # the handler upgrades B's connection, then has it registered with the stopped controller, which refuses it
         hash<auto> resp = b.readHTTPHeader(HangTimeout);
         assertEq(101, resp.status_code, "request B is upgraded");
         assertEq("ready", ws.ready.get(HangTimeout), "the handler has set up the connection");
+        assertEq(0, bl.getDispatchCounter().waitForZero(HangTimeout), "the count of request B ends");
         PoolController ctl = s.ctl;
         assertEq(0, ctl.getStats().connections, "the stopped controller keeps no WebSocket connection");
         assertEq(0, AsyncIoController::getCacheSize(), "no I/O operation is left");
