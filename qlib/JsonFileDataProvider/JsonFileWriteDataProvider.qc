@@ -188,10 +188,10 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         transient UrlParseMode creator_url_mode = get_url_parse_mode();
 
         #! The number of records that the destructor does not report
-        /** They are in data that were generated for a call, were given up, or belong to another object.  It is set by
-            the constructor, so that a provider that was deserialized has no value until it gets a record
+        /** They are in data that were generated for a call, were given up, or belong to another object: when a provider
+            is deserialized, @ref records is restored before this is initialized
         */
-        transient *int known_records;
+        transient int known_records = records.size();
 
         #! The number of exceptions that were already active when the provider was created and are still active
         /** They do not lead to the destruction of the provider: it is created and destroyed while they unwind, for
@@ -223,7 +223,6 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         }
         encoding = copts.encoding ?? DefaultEncoding;
         pretty_print = copts.pretty_print ?? True;
-        known_records = 0;
     }
 
     #! Copies the provider
@@ -246,7 +245,7 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
         handled, a new exception cannot be told from the older one: the exception of the destructor is then added to it
     */
     destructor() {
-        int lost = exists known_records ? records.size() - known_records : 0;
+        int lost = records.size() - known_records;
         if (lost <= 0 || !(exists path || exists output_stream)) {
             return;
         }
@@ -285,10 +284,6 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         if (exception_count) {
             updateExceptionCount();
-        }
-        if (!exists known_records) {
-            # the records of a provider that was deserialized are those of the original
-            setKnown();
         }
         records += rec;
         return rec;
