@@ -3416,8 +3416,13 @@ private:
         }
 
         if (hasOption(h, "enctypes", v)) {
-            const QoreListNode* l = v.get<const QoreListNode>();
-            if (!l || l->empty()) {
+            QoreCheckedValueHolder holder(xsink);
+            const QoreListNode* l = holder.resolve<const QoreListNode>(v, "KRB5-INIT-CREDS-ERROR",
+                "option 'enctypes'");
+            if (!l) {
+                return;
+            }
+            if (l->empty()) {
                 xsink->raiseException("KRB5-INIT-CREDS-ERROR", "option 'enctypes' cannot be empty");
                 return;
             }

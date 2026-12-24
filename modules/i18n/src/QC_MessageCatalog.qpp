@@ -1273,13 +1273,13 @@ private:
 // QoreValue::get() does not check the type of the value (qore#9705)
 static int load_native_catalog(QoreMessageCatalog& catalog, const QoreListNode* native_catalogs, size_t i,
         ExceptionSink* xsink) {
-    ValueHolder value(native_catalogs->retrieveEntry(i).resolveIndirectRef(), xsink);
-    if (value->getType() != NT_HASH) {
-        xsink->raiseException("I18N-CATALOG-ERROR", "the catalog at index %zu must be a hash; got type '%s' instead", i,
-            value->getFullTypeName());
+    QoreCheckedValueHolder holder(xsink);
+    const QoreHashNode* h = holder.resolve<const QoreHashNode>(native_catalogs->retrieveEntry(i),
+        "I18N-CATALOG-ERROR", "the catalog at index %zu", i);
+    if (!h) {
         return -1;
     }
-    catalog.loadCatalog(value->get<const QoreHashNode>(), xsink);
+    catalog.loadCatalog(h, xsink);
     return *xsink ? -1 : 0;
 }
 

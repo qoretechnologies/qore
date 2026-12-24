@@ -977,6 +977,8 @@ void qore_socket_poll_op_object_deleted(SocketPollOperationBase* op) {
 // raises SOCKET-POLL-ERROR for an extra pollable object that the I/O thread cannot read; defined with the code that
 // reads the extra_fds of a poll info
 static int qore_extra_poll_entries_check(const QoreHashNode* poll_info, ExceptionSink* xsink);
+// replaces a poll info by a private copy with the targets of its weak references; defined there too
+static void qore_poll_info_take(QoreHashNode*& poll_info, ExceptionSink* xsink);
 
 static thread_local QoreHashNode* lent_poll_info = nullptr;
 
@@ -5062,15 +5064,19 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
                             work_xsink.clear();
                         } else if (rv->getType() == NT_HASH) {
                             new_poll_info = rv.releaseAs<QoreHashNode>();
+                            // before any check of the poll info, so that what is checked is what is polled (qore#9759)
+                            qore_poll_info_take(new_poll_info, &work_xsink);
                             // an operation of sandboxed code cannot have the controller poll the connection socket
                             // of a server (qore#7338); checked here, with the submitter's sandbox context applied
-                            if (AsyncIoControllerPriv::checkPollInfoServerSockets(new_poll_info, &work_xsink)) {
+                            if (work_xsink
+                                    || AsyncIoControllerPriv::checkPollInfoServerSockets(new_poll_info, &work_xsink)) {
                                 QoreException* ex_obj = qore_exception_sink_ops(work_xsink).getException();
                                 if (ex_obj) {
                                     ex_hash = ex_obj->makeExceptionObject();
                                 }
                                 work_xsink.clear();
-                                new_poll_info->deref(nullptr);
+                                new_poll_info->deref(&work_xsink);
+                                work_xsink.clear();
                                 new_poll_info = nullptr;
                             }
                         } else {
@@ -15359,6 +15365,63 @@ bool AsyncIoControllerPriv::extraFdsChanged(const IoThreadContext& t, uint64_t o
     return false;
 }
 
+//! Returns true if a value is neither an object itself nor missing, but can be a weak reference to an object
+static inline bool qore_is_indirect_object(const QoreValue v) {
+    return !v.isNullOrNothing() && (v.isOpaque() || v.getType() != NT_OBJECT);
+}
+
+//! Replaces a poll info by a copy that only the controller has, with the targets of its weak references (qore#9759)
+/** The poll info that an operation implemented in %Qore returns, its extra_fds list, and the entries of the list can be
+    referenced elsewhere: a program can keep a weak reference to each of them, through which they are changed in place
+    whatever their reference counts are, and the list, its entries and all pollable objects can be weak references
+    themselves.  The values are therefore copied once, on the thread that ran the step: the checks and the I/O thread
+    then read the same values, which no other code can reach.
+
+    @param poll_info the poll info; replaced by the copy
+    @param xsink for exceptions, and the release of the values that are replaced
+*/
+static void qore_poll_info_take(QoreHashNode*& poll_info, ExceptionSink* xsink) {
+    {
+        QoreHashNode* copy = poll_info->copy();
+        poll_info->deref(xsink);
+        poll_info = copy;
+    }
+    const QoreValue socket = poll_info->getKeyValue("socket");
+    if (qore_is_indirect_object(socket)) {
+        ValueHolder target(socket.resolveIndirectRef(), xsink);
+        if (target->getType() != NT_OBJECT) {
+            xsink->raiseException("SOCKET-POLL-ERROR", "the 'socket' value of the poll information is a weak reference "
+                "to an object that was deleted");
+            return;
+        }
+        qore_hash_private::setKeyValueAsStored(*poll_info, "socket", target.release(), xsink);
+    }
+    const QoreValue stored = poll_info->getKeyValue("extra_fds");
+    if (stored.isNullOrNothing()) {
+        return;
+    }
+    ValueHolder extra(stored.resolveIndirectRef(), xsink);
+    const QoreListNode* l = extra->getType() == NT_LIST ? extra->get<const QoreListNode>() : nullptr;
+    ReferenceHolder<QoreListNode> list(new QoreListNode(hashdeclExtraPollFdInfo->getTypeInfo()), xsink);
+    for (size_t i = 0, e = l ? l->size() : 0; i < e && !*xsink; ++i) {
+        ValueHolder entry(l->retrieveEntry(i).resolveIndirectRef(), xsink);
+        if (entry->getType() != NT_HASH) {
+            // nothing to wait for
+            continue;
+        }
+        ReferenceHolder<QoreHashNode> h(entry->get<const QoreHashNode>()->copy(), xsink);
+        // a value is stored as it is: a deleted object is no error here, and gives nothing to wait for.  It is not set
+        // if there is none: the entry can be a weak reference to a hash that was freed, whose copy is empty and
+        // cannot be changed
+        const QoreValue pollable = h->getKeyValue("pollable");
+        if (qore_is_indirect_object(pollable)) {
+            qore_hash_private::setKeyValueAsStored(**h, "pollable", pollable.resolveIndirectRef(), xsink);
+        }
+        list->push(h.release(), xsink);
+    }
+    qore_hash_private::setKeyValueAsStored(*poll_info, "extra_fds", list.release(), xsink);
+}
+
 //! Returns -1 and raises SOCKET-POLL-ERROR if an entry of the poll info's extra_fds gives an unsupported pollable object
 /** Called on the thread that ran the operation's step, where the exception ends the operation: the I/O thread, which
     reads the descriptors of the entries, cannot call the Qore code of a pollable object implemented in %Qore.
@@ -15414,7 +15477,12 @@ void AsyncIoControllerPriv::updateExtraFds(IoThreadContext& t, uint64_t op_id,
         QoreListNode* list = v.get<QoreListNode>();
         ConstListIterator li(list);
         while (li.next()) {
-            QoreHashNode* h = li.getValue().get<QoreHashNode>();
+            QoreValue entry = li.getValue();
+            if (entry.getType() != NT_HASH) {
+                // nothing to wait for
+                continue;
+            }
+            const QoreHashNode* h = entry.get<const QoreHashNode>();
             AbstractPollableIoObjectBase* pollable;
             int fd = qore_extra_poll_entry_fd(h, &pollable, xsink);
             if (fd == QEPE_CLOSED) {

@@ -143,7 +143,9 @@
     while a registration check reads it; qore_register_sandbox_class_descriptor() keeps its 2.4 signature, and the
     checks refuse the objects of a class registered with it (#6948);
     qore_call_reference_set_values_visitor() with its feature macro QORE_HAVE_CALL_REFERENCE_VALUE_CHECK, with which a
-    module names the values that its call references hold for the registration checks
+    module names the values that its call references hold for the registration checks;
+    QoreCheckedValueHolder, whose method check() is exported, with its feature macro _QORE_HAS_CHECKED_VALUE_HOLDER,
+    which reads an element of a list or a member of a hash with a check of its type (#9759)
 */
 #define QORE_MODULE_API_MINOR 4
 

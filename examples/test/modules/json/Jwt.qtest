@@ -2,6 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
 %modern
+%allow-weak-references
 
 %requires qore >= 2.0
 %requires json
@@ -58,6 +59,7 @@ class JwtTest inherits QUnit::Test {
 
         addTestCase("HS256 round trip", \testHs256RoundTrip());
         addTestCase("HS256 wrong key", \testHs256WrongKey());
+        addTestCase("extra by weak reference", \testWeakExtra());
         addTestCase("RS256 round trip", \testRs256RoundTrip());
         addTestCase("RS256 verify with private key", \testRs256VerifyWithPrivateKey());
         addTestCase("Invalid format", \testInvalidFormat());
@@ -294,5 +296,25 @@ class JwtTest inherits QUnit::Test {
         binary empty_sig = jws_sign("", "secret", "HS256");
         assertTrue(jws_verify("", empty_sig, "secret", "HS256"));
         assertFalse(jws_verify("x", empty_sig, "secret", "HS256"));
+    }
+
+    # qore#9759: "extra" can be a weak reference to a hash
+    testWeakExtra() {
+        hash<auto> x = {"role": "admin", "more": (1, 2)};
+        hash<JwtClaims> claims = <JwtClaims>{"iss": "a"};
+        claims.extra := x;
+        hash<JwtHeader> header = <JwtHeader>{"kid": "k1"};
+        header.extra := x;
+        hash<auto> h = jwt_decode(jwt_encode(claims, "secret", "HS256", header), "secret");
+        assertEq("a", h.claims.iss);
+        assertEq(x, h.claims.extra);
+        assertEq("k1", h.header.kid);
+        assertEq(x, h.header.extra);
+
+        # a weak reference to a hash that was freed gives an empty hash
+        remove x;
+        h = jwt_decode(jwt_encode(claims, "secret", "HS256", header), "secret");
+        assertEq("a", h.claims.iss);
+        assertEq(0, h.claims.extra.size());
     }
 }

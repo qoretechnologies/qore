@@ -1158,13 +1158,86 @@ static int qore_set_indexed_hash_type(QoreHashNode& h, const QoreHashNode& oh, E
     return 0;
 }
 
-QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode& h, int64 flags) {
+//! Gives the hash or list of the serialized data to iterate while code of the program can run
+/** Such code (deserializeMembers() methods, member initializers, destructors) can change the data that the program gave
+    in place through a weak reference, whatever its reference count is, so a copy is iterated then, whose elements are
+    referenced.  The data read from a stream cannot be reached, and is not copied (qore#9759)
+*/
+template <typename T>
+class DeserializeDataHelper {
+public:
+    //! Creates the object
+    /** @param data the data to iterate
+        @param context the deserialization context
+        @param xsink for exceptions raised when the copy is released
+        @param values_only if true, no code runs for an element itself, only for what an element contains: the data is
+        then copied only if an element can contain something for which code runs
+    */
+    DLLLOCAL DeserializeDataHelper(const T* data, const QoreInternalDeserializationContext& context,
+            ExceptionSink* xsink, bool values_only = false)
+            : copy(context.program_data && (!values_only || hasContainer(data)) ? data->copy() : nullptr, xsink),
+            data(copy ? *copy : data) {
+    }
+
+    DLLLOCAL const T* operator*() const {
+        return data;
+    }
+
+private:
+    ReferenceHolder<T> copy;
+    const T* data;
+
+    //! Returns true if code of the program can run when the element is deserialized
+    DLLLOCAL static bool isContainer(const QoreValue& v) {
+        switch (v.getType()) {
+            case NT_NOTHING:
+            case NT_NULL:
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_DATE:
+            case NT_STRING:
+            case NT_BINARY:
+                return false;
+            case NT_HASH: {
+                // a reference to an entry of the index is only looked up
+                const QoreHashNode* h = v.get<const QoreHashNode>();
+                return h->size() != 1 || h->getKeyValue("_index").getType() != NT_STRING;
+            }
+        }
+        return true;
+    }
+
+    DLLLOCAL static bool hasContainer(const QoreHashNode* h) {
+        ConstHashIterator i(h);
+        while (i.next()) {
+            if (isContainer(i.get())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    DLLLOCAL static bool hasContainer(const QoreListNode* l) {
+        ConstListIterator i(l);
+        while (i.next()) {
+            if (isContainer(i.getValue())) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode& h, int64 flags, bool program_data) {
     QoreInternalDeserializationContext context(xsink, flags);
+    context.program_data = program_data;
     return deserializeIntern(xsink, h, context);
 }
 
 QoreValue QoreSerializable::deserializeForProgram(ExceptionSink* xsink, QoreProgram* pgm, const QoreHashNode& h,
-        int64 flags) {
+        int64 flags, bool program_data) {
     // the data is deserialized for the trusted calling code in the context of the target Program; the names of the
     // data are checked against the classes of the calling code's Programs: the Program of the calling code's class (a
     // library module's, for the code of its class) and the Programs of the thread's stack (the application's that
@@ -1184,6 +1257,7 @@ QoreValue QoreSerializable::deserializeForProgram(ExceptionSink* xsink, QoreProg
         return QoreValue();
     }
     QoreInternalDeserializationContext context(xsink, flags, std::move(caller_pgms));
+    context.program_data = program_data;
     return deserializeIntern(xsink, h, context);
 }
 
@@ -1193,7 +1267,7 @@ QoreValue QoreSerializable::deserializeForProgram(ExceptionSink* xsink, QoreProg
     if (*xsink) {
         return QoreValue();
     }
-    return deserializeForProgram(xsink, pgm, **h, flags);
+    return deserializeForProgram(xsink, pgm, **h, flags, false);
 }
 
 int QoreSerializable::checkProgramDeserializeClass(QoreInternalDeserializationContext& context, const char* cname,
@@ -1411,10 +1485,16 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
             return QoreValue();
         }
 
-        ConstListIterator li(val.get<const QoreListNode>());
+        // loading a module runs its code
+        DeserializeDataHelper<QoreListNode> modules(val.get<const QoreListNode>(), context, xsink);
+        ConstListIterator li(*modules);
         while (li.next()) {
             val = li.getValue();
-            assert(val.getType() == NT_STRING);
+            if (val.getType() != NT_STRING) {
+                xsink->raiseException("DESERIALIZATION-ERROR", "invalid type '%s' of an element of '_modules'; "
+                    "expecting 'string'", val.getFullTypeName());
+                return QoreValue();
+            }
             QoreStringValueHelper str(val);
             if (qore_check_deserialized_name(**str, "module name", xsink)) {
                 return QoreValue();
@@ -1437,15 +1517,26 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 val.getFullTypeName());
             return QoreValue();
         }
-        const QoreHashNode* index = val.get<const QoreHashNode>();
+        DeserializeDataHelper<QoreHashNode> index(val.get<const QoreHashNode>(), context, xsink);
+        // an entry can be a weak reference to its hash
+        QoreCheckedValueHolder oh_holder(xsink);
         // first create the objects and their indices
-        ConstHashIterator hi(index);
+        ConstHashIterator hi(*index);
         while (hi.next()) {
             const char* key = hi.getKey();
-            const QoreHashNode* oh = hi.get().get<const QoreHashNode>();
+            const QoreHashNode* oh = oh_holder.resolve<const QoreHashNode>(hi.get(), "DESERIALIZATION-ERROR",
+                "the entry '%s' of '_index'", key);
+            if (!oh) {
+                return QoreValue();
+            }
             if (hashdeclObjectSerializationInfo->equal(oh->getHashDecl())) {
                 QoreValue v = oh->getKeyValue("_class");
-                assert(v.getType() == NT_STRING);
+                // the key can be missing in data that was changed
+                if (v.getType() != NT_STRING) {
+                    xsink->raiseException("DESERIALIZATION-ERROR", "'_class' key of the entry '%s' of '_index' has "
+                        "invalid type '%s'; expecting 'string'", key, v.getTypeName());
+                    return QoreValue();
+                }
                 QoreStringValueHelper cname_str(v);
                 if (qore_check_deserialized_name(**cname_str, "class name", xsink)) {
                     return QoreValue();
@@ -1558,7 +1649,11 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
         // find it with its contents
         while (hi.next()) {
             const char* key = hi.getKey();
-            const QoreHashNode* oh = hi.get().get<const QoreHashNode>();
+            const QoreHashNode* oh = oh_holder.resolve<const QoreHashNode>(hi.get(), "DESERIALIZATION-ERROR",
+                "the entry '%s' of '_index'", key);
+            if (!oh) {
+                return QoreValue();
+            }
 
             if (hashdeclHashSerializationInfo->equal(oh->getHashDecl())) {
                 QoreValue v = oh->getKeyValue("_hash");
@@ -1592,7 +1687,11 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
         // deserialize the objects
         while (hi.next()) {
             const char* key = hi.getKey();
-            const QoreHashNode* oh = hi.get().get<const QoreHashNode>();
+            const QoreHashNode* oh = oh_holder.resolve<const QoreHashNode>(hi.get(), "DESERIALIZATION-ERROR",
+                "the entry '%s' of '_index'", key);
+            if (!oh) {
+                return QoreValue();
+            }
 
             if (!hashdeclObjectSerializationInfo->equal(oh->getHashDecl())) {
                 // the containers were deserialized above
@@ -1604,8 +1703,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
 
             // deserialize each class in the hierarchy separately
             QoreValue v = oh->getKeyValue("_class_data");
-            assert(!v || v.getType() == NT_HASH);
-            const QoreHashNode* mh = v ? v.get<const QoreHashNode>() : nullptr;
+            QoreCheckedValueHolder mh_holder(xsink);
+            const QoreHashNode* mh = mh_holder.resolveOrNothing<const QoreHashNode>(v, "DESERIALIZATION-ERROR",
+                "'_class_data' of the entry '%s' of '_index'", key);
+            if (*xsink) {
+                return QoreValue();
+            }
             // make sure we use all the keys in the hash
             size_t found = 0;
 
@@ -1636,7 +1739,8 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
 
                 std::string class_path = mcls.getNamespacePath();
 
-                QoreHashNode* cmh = nullptr;
+                QoreCheckedValueHolder cmh_holder(xsink);
+                const QoreHashNode* cmh = nullptr;
 
                 QoreValue cv{};
                 if (mh) {
@@ -1644,14 +1748,10 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     cv = mh->getKeyValueExistence(class_path.c_str(), exists);
                     if (exists) {
                         ++found;
-                        if (cv) {
-                            if (cv.getType() != NT_HASH) {
-                                xsink->raiseException("DESERIALIZATION-ERROR", "serialized data for class '%s' has "
-                                    "type '%s'; expecting 'hash' or 'nothing'",
-                                    mcls.getName(), cv.getTypeName());
-                                return QoreValue();
-                            }
-                            cmh = cv.get<QoreHashNode>();
+                        cmh = cmh_holder.resolveOrNothing<const QoreHashNode>(cv, "DESERIALIZATION-ERROR",
+                            "serialized data for class '%s'", mcls.getName());
+                        if (*xsink) {
+                            return QoreValue();
                         }
                     }
                 }
@@ -1686,7 +1786,8 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
 
                     if (cmh) {
                         // deserialize members
-                        ConstHashIterator cmhi(cmh);
+                        DeserializeDataHelper<QoreHashNode> cmh_data(cmh, context, xsink);
+                        ConstHashIterator cmhi(*cmh_data);
                         while (cmhi.next()) {
                             // no member that a class declared by trusted code declares non-public, transient or not
                             // (qore#7146)
@@ -1793,7 +1894,8 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
 
 int QoreSerializable::deserializeStaticClassVars(ExceptionSink* xsink, const QoreHashNode& svars,
         QoreInternalDeserializationContext& context) {
-    ConstHashIterator i(svars);
+    DeserializeDataHelper<QoreHashNode> svars_data(&svars, context, xsink);
+    ConstHashIterator i(*svars_data);
     QoreProgram* pgm = getProgram();
     while (i.next()) {
         const char* cname = i.getKey();
@@ -1817,8 +1919,8 @@ int QoreSerializable::deserializeStaticClassVars(ExceptionSink* xsink, const Qor
                 "got type '%s' instead", cname, v.getFullTypeName());
             return -1;
         }
-        const QoreHashNode& mh = *v.get<const QoreHashNode>();
-        ConstHashIterator ci(mh);
+        DeserializeDataHelper<QoreHashNode> mh(v.get<const QoreHashNode>(), context, xsink);
+        ConstHashIterator ci(*mh);
         while (ci.next()) {
             const QoreExternalStaticMember* m = cls->findLocalStaticMember(ci.getKey());
             if (!m) {
@@ -2056,6 +2158,8 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
     if (qore_check_deserialized_name(type, "hash type name", xsink)) {
         return QoreValue();
     }
+    // code of the program that is run for the members can remove the type from the data
+    SimpleRefHolder<QoreStringNode> type_holder(type.stringRefSelf());
     // get members, if any
     const QoreValue members = h.getKeyValue("_members");
 
@@ -2076,7 +2180,8 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
     qore_hash_private* ph = qore_hash_private::get(**rv);
     if (members) {
         // deserialize hash members
-        ConstHashIterator mi(members.get<const QoreHashNode>());
+        DeserializeDataHelper<QoreHashNode> data(members.get<const QoreHashNode>(), context, xsink, true);
+        ConstHashIterator mi(*data);
         while (mi.next()) {
             ValueHolder val(deserializeData(mi.get(), context, xsink), xsink);
             if (*xsink) {
@@ -2169,7 +2274,8 @@ QoreValue QoreSerializable::deserializeListData(const QoreListNode& l, QoreInter
     // Borrow the index target; the returned value always owns a separate reference.
     ReferenceHolder<QoreListNode> rv(rval ? rval->listRefSelf() : new QoreListNode(autoTypeInfo), xsink);
 
-    ConstListIterator li(l);
+    DeserializeDataHelper<QoreListNode> data(&l, context, xsink, true);
+    ConstListIterator li(*data);
     while (li.next()) {
         ValueHolder val(deserializeData(li.getValue(), context, xsink), xsink);
         if (*xsink) {
@@ -2675,7 +2781,7 @@ QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, InputStream& strea
     if (*xsink) {
         return QoreValue();
     }
-    return deserialize(xsink, **h, flags);
+    return deserialize(xsink, **h, flags, false);
 }
 
 QoreValue QoreSerializable::deserializeValueFromStream(ExceptionSink* xsink, StreamReader& reader, int64 flags) {

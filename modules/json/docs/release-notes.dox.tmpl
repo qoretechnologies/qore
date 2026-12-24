@@ -15,7 +15,9 @@
       @ref Qore::Json::DefaultMaxReferenceBytes "DefaultMaxReferenceBytes" = 64 MiB), and \c max_depth (default
       @ref Qore::Json::DefaultMaxDepth "DefaultMaxDepth" = 256; deeper documents up to 1024 were accepted before);
       exceeding a limit raises \c CBOR-LIMIT-ERROR and a negative option raises \c CBOR-OPTION-ERROR
-
+    - @ref Qore::Json::jwt_encode() "jwt_encode()" accepts a weak reference to a hash in the \c extra key of the claims
+      and of the header; it crashed the process
+      (<a href="https://github.com/qoretechnologies/qore/issues/9759">issue 9759</a>)
     - @ref Qore::Json::make_json() "make_json()" escapes the control characters of a string in time linear in its
       length; it took time quadratic in their number, so a large string of them could exhaust the CPU
       (<a href="https://github.com/qoretechnologies/qore/issues/9240">issue 9240</a>)

@@ -26,6 +26,7 @@
 
 #! the code of the tenant: each function returns what it did, or the error
 const TenantCode = "%modern
+%allow-weak-references
 string sub why(hash<ExceptionInfo> ex) {
     return ex.err;
 }
@@ -114,6 +115,134 @@ string sub poll_other(Socket other, Socket own) {
     try {
         TenantOp op(other);
         Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": own, \"spop\": op, \"owner\": \"t\"});
+        hash<auto> res = q.get(15000);
+        return res.ex.err ?? \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return why(ex);
+    }
+}
+# an operation of the tenant's own socket that gives another socket as an extra one, as it is or by a weak reference
+class TenantExtraOp inherits TenantOp {
+    public {
+        Socket own;
+        string how;
+        hash<ExtraPollFdInfo> entry = <ExtraPollFdInfo>{\"events\": SOCK_POLLIN};
+        list<hash<ExtraPollFdInfo>> entries;
+    }
+    constructor(Socket other, Socket own, string how) : TenantOp(other) {
+        self.own = own;
+        self.how = how;
+        switch (how) {
+            case \"strong\":
+            case \"weak entry\":
+                entry.pollable = other;
+                break;
+            case \"changed\":
+                entry.pollable = own;
+                break;
+            default:
+                entry.pollable := other;
+                break;
+        }
+        entries = (entry,);
+        if (how == \"weak entry\") {
+            entries[0] := entry;
+        }
+    }
+    *hash<SocketPollInfo> continuePoll() {
+        if (++n >= 3) {
+            return;
+        }
+        hash<SocketPollInfo> rv = <SocketPollInfo>{\"events\": SOCK_POLLIN, \"socket\": own};
+        if (how == \"weak list\" || how == \"changed\") {
+            rv.extra_fds := entries;
+        } else {
+            rv.extra_fds = entries;
+        }
+        return rv;
+    }
+}
+# changes the list that its poll info refers to once the poll info has been checked: the controller calls this method
+# after the step
+class TenantChangeOp inherits TenantExtraOp {
+    constructor(Socket other, Socket own, string how) : TenantExtraOp(other, own, how) {
+    }
+    list<int> getAndClearDataReadyStreams() {
+        entries[0].pollable = other;
+        return ();
+    }
+}
+# keeps a weak reference to a container of its poll info, and changes it in place once the poll info has been checked
+class TenantKeepOp inherits TenantExtraOp {
+    public {
+        auto kept;
+        hash<SocketPollInfo> info;
+        # \"changed\" or the error of the change
+        string result;
+    }
+    constructor(Socket other, Socket own, string how) : TenantExtraOp(other, own, how) {
+        # the operation's own socket as the extra one
+        entry = <ExtraPollFdInfo>{\"events\": SOCK_POLLIN, \"pollable\": own};
+        entries = (entry,);
+    }
+    *hash<SocketPollInfo> continuePoll() {
+        if (++n >= 3) {
+            return;
+        }
+        hash<SocketPollInfo> rv = <SocketPollInfo>{\"events\": SOCK_POLLIN, \"socket\": own};
+        if (how =~ /weak list/) {
+            rv.extra_fds := entries;
+        } else {
+            rv.extra_fds = (entry,);
+        }
+        if (how =~ /member/) {
+            info = rv;
+            keep(\\info);
+            return info;
+        }
+        keep(\\rv);
+        return rv;
+    }
+    private keep(reference<hash<SocketPollInfo>> rv) {
+        if (how =~ /kept list/) {
+            kept := rv.extra_fds;
+        } else if (how =~ /kept entry/) {
+            kept := rv.extra_fds[0];
+        } else {
+            kept := rv;
+        }
+    }
+    list<int> getAndClearDataReadyStreams() {
+        try {
+            if (how =~ /kept list/) {
+                kept[0].pollable = other;
+            } else if (how =~ /kept entry/) {
+                kept.pollable = other;
+            } else if (how =~ /socket/) {
+                kept.socket = other;
+            } else {
+                kept.extra_fds = (<ExtraPollFdInfo>{\"events\": SOCK_POLLIN, \"pollable\": other},);
+            }
+            result = \"changed\";
+        } catch (hash<ExceptionInfo> ex) {
+            result = ex.err;
+        }
+        return ();
+    }
+}
+string sub poll_kept(Socket other, Socket own, string how) {
+    TenantKeepOp op(other, own, how);
+    Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": own, \"spop\": op, \"owner\": \"t\",
+        \"to\": 500ms});
+    hash<auto> res = q.get(15000);
+    return (res.ex.err ?? \"OK\") + \" \" + (op.result ?? \"-\");
+}
+string sub poll_extra(Socket other, Socket own, string how, timeout to) {
+    try {
+        TenantExtraOp op = how == \"changed\" ? new TenantChangeOp(other, own, how)
+            : new TenantExtraOp(other, own, how);
+        Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": own, \"spop\": op, \"owner\": \"t\",
+            \"to\": to});
         hash<auto> res = q.get(15000);
         return res.ex.err ?? \"OK\";
     } catch (hash<ExceptionInfo> ex) {
@@ -377,6 +506,7 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
             \otherClassesTest());
         addTestCase("a class that inherits another pollable class before Socket", \fileSocketTest());
         addTestCase("an operation of sandboxed code cannot have the connection socket polled", \pollOtherTest());
+        addTestCase("nor as an extra pollable object", \pollExtraTest());
         addTestCase("the alias of a connection socket", \aliasTest());
         addTestCase("the lifetime of a connection socket and its alias", \lifetimeTest());
         addTestCase("a trusted handler cannot pass the connection socket to sandboxed code", \handlerTest());
@@ -471,6 +601,48 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         assertEq("SOCKET-SERVER-OWNED-ERROR", p.callFunction("poll_other", conn.server, own.server),
             "the operation fails");
         assertEq("D", conn.server.recv(1, HangGuard), "the data is the server's");
+    }
+
+    #! the same with the connection socket as an extra pollable object of the operation, also if the object, its entry
+    #! or the list of the entries is given by a weak reference (qore#9759)
+    pollExtraTest() {
+        Program p = getTenantProgram();
+        foreach string how in ("strong", "weak", "weak entry", "weak list", "changed") {
+            hash<auto> conn = getConnection();
+            on_exit conn.client.close();
+            conn.server.setServerOwned();
+            hash<auto> own = getConnection();
+            on_exit own.client.close();
+            conn.client.send("D");
+            # a list that is changed after the check is not polled as changed: nothing happens on the first socket
+            assertEq(how == "changed" ? "SOCKET-TIMEOUT" : "SOCKET-SERVER-OWNED-ERROR",
+                p.callFunction("poll_extra", conn.server, own.server, how, how == "changed" ? 500ms : HangGuard), how);
+            assertEq("D", conn.server.recv(1, HangGuard), how + ": the data is the server's");
+        }
+        # nor is one that is given through a weak reference to the poll info, its list or an entry once it was checked
+        foreach string how in ("kept list", "kept entry", "kept hash", "kept hash, socket", "member, kept list",
+            "member, kept entry", "member, kept hash", "member, kept hash, socket", "weak list, kept hash",
+            "weak list, member, kept hash") {
+            hash<auto> conn = getConnection();
+            on_exit conn.client.close();
+            conn.server.setServerOwned();
+            hash<auto> own = getConnection();
+            on_exit own.client.close();
+            conn.client.send("D");
+            # the controller releases a poll info that only it holds once it has its copy
+            assertRegex("^SOCKET-TIMEOUT " + (how =~ /member/ ? "changed" : "(HASH|LIST)-ERROR") + "$",
+                p.callFunction("poll_kept", conn.server, own.server, how), how);
+            assertEq("D", conn.server.recv(1, HangGuard), how + ": the data is the server's");
+        }
+        # a socket that is not a server's is polled in each way
+        foreach string how in ("strong", "weak", "weak entry", "weak list") {
+            hash<auto> conn = getConnection();
+            on_exit conn.client.close();
+            hash<auto> own = getConnection();
+            on_exit own.client.close();
+            conn.client.send("D");
+            assertEq("OK", p.callFunction("poll_extra", conn.server, own.server, how, HangGuard), how);
+        }
     }
 
     #! close() and shutdown() are refused to code that a sandbox's policy governs; a policy barrier lifts it

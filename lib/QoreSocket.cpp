@@ -12983,14 +12983,19 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             return nullptr;
         }
 
-        const QoreValue v = li.getValue();
-        assert(QoreTypeInfo::getUniqueReturnHashDecl(v.getFullTypeInfo())->equal(hashdeclSocketPollInfo));
-        const QoreHashNode* h = v.get<const QoreHashNode>();
-        assert(h);
+        // an element, and its members, can be weak references (qore#9759)
+        QoreCheckedValueHolder info_holder(xsink);
+        const QoreHashNode* h = info_holder.resolve<const QoreHashNode>(li.getValue(), "SOCKET-POLL-ERROR",
+            "element %zu/%zu (starting from 1)", li.index() + 1, poll_list->size());
+        if (!h) {
+            return nullptr;
+        }
         bool found;
         int64 events = h->getKeyAsBigInt("events", found);
+        // the value is read only here: the code of the element's object that runs below can remove it from the element
         QoreValue poll_timeout_value = h->getKeyValue("poll_timeout_ms");
-        if (!poll_timeout_value.isNullOrNothing()) {
+        const bool has_poll_timeout = !poll_timeout_value.isNullOrNothing();
+        if (has_poll_timeout) {
             int64 poll_timeout_ms = poll_timeout_value.getAsBigInt();
             if (poll_timeout_hint_ms < 0 || poll_timeout_ms < poll_timeout_hint_ms) {
                 poll_timeout_hint_ms = poll_timeout_ms;
@@ -13000,14 +13005,19 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
         // get the socket
         QoreObject* obj;
         {
-            QoreValue v = h->getKeyValue("socket");
-            if (v.getType() != NT_OBJECT) {
-                assert(v.isNothing());
-                xsink->raiseException("SOCKET-POLL-ERROR", "element %zu/%zu (starting from 1) is missing "
-                    "the 'socket' value", li.index() + 1, poll_list->size());
+            QoreCheckedValueHolder sock_holder(xsink);
+            obj = sock_holder.resolveOrNothing<QoreObject>(h->getKeyValue("socket"), "SOCKET-POLL-ERROR",
+                "the 'socket' value of element %zu/%zu (starting from 1)", li.index() + 1, poll_list->size());
+            if (!obj) {
+                if (!*xsink) {
+                    xsink->raiseException("SOCKET-POLL-ERROR", "element %zu/%zu (starting from 1) is missing "
+                        "the 'socket' value", li.index() + 1, poll_list->size());
+                }
                 return nullptr;
             }
-            obj = v.get<QoreObject>();
+            // held until the end of the poll: the list does not hold the object of a weak reference
+            cleanup.objects.push_back(obj);
+            sock_holder.release();
         }
 
         QoreObject* poll_obj = nullptr;
@@ -13035,18 +13045,27 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             cleanup.objects.push_back(poll_obj);
         }
         std::vector<PollEntry::PollTarget> extra_targets;
-        QoreValue extra_value = h->getKeyValue("extra_fds");
-        if (extra_value.getType() == NT_LIST) {
-            const QoreListNode* extra_list = extra_value.get<const QoreListNode>();
+        QoreCheckedValueHolder extra_holder(xsink);
+        const QoreListNode* extra_list = extra_holder.resolveOrNothing<const QoreListNode>(
+            h->getKeyValue("extra_fds"), "SOCKET-POLL-ERROR", "the 'extra_fds' value of element %zu/%zu (starting "
+            "from 1)", li.index() + 1, poll_list->size());
+        if (*xsink) {
+            return nullptr;
+        }
+        if (extra_list) {
             ConstListIterator extra_li(extra_list);
             while (extra_li.next()) {
                 if (!(cancel_check++ % 100) && qore_check_cancel(xsink, "Socket::poll setup")) {
                     return nullptr;
                 }
 
-                QoreValue extra_entry = extra_li.getValue();
-                const QoreHashNode* extra_hash = extra_entry.get<const QoreHashNode>();
-                assert(extra_hash);
+                QoreCheckedValueHolder entry_holder(xsink);
+                const QoreHashNode* extra_hash = entry_holder.resolve<const QoreHashNode>(extra_li.getValue(),
+                    "SOCKET-POLL-ERROR", "extra_fds[%zu] of element %zu/%zu (starting from 1)", extra_li.index(),
+                    li.index() + 1, poll_list->size());
+                if (!extra_hash) {
+                    return nullptr;
+                }
 
                 bool extra_events_found;
                 int64 extra_events64 = extra_hash->getKeyAsBigInt("events", extra_events_found);
@@ -13064,16 +13083,21 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
 
                 // an entry that gives a builtin pollable object is polled as the object itself; one implemented in
                 // Qore is polled by the descriptor that its method returns, as for the main object above
-                QoreValue extra_pollable_value = extra_hash->getKeyValue("pollable");
-                if (extra_pollable_value.getType() == NT_OBJECT) {
-                    QoreObject* extra_pollable = const_cast<QoreObject*>(extra_pollable_value.get<const QoreObject>());
-                    if (extra_pollable->getClass()->getClass(CID_ABSTRACTPOLLABLEIOOBJECTBASE)) {
-                        extra_pollable->ref();
-                        cleanup.objects.push_back(extra_pollable);
-                        extra_targets.push_back({extra_pollable, extra_events});
+                QoreCheckedValueHolder pollable_holder(xsink);
+                QoreObject* extra_object = pollable_holder.resolveOrNothing<QoreObject>(
+                    extra_hash->getKeyValue("pollable"), "SOCKET-POLL-ERROR", "extra_fds[%zu].pollable of element "
+                    "%zu/%zu (starting from 1)", extra_li.index(), li.index() + 1, poll_list->size());
+                if (*xsink) {
+                    return nullptr;
+                }
+                if (extra_object) {
+                    if (extra_object->getClass()->getClass(CID_ABSTRACTPOLLABLEIOOBJECTBASE)) {
+                        extra_object->ref();
+                        cleanup.objects.push_back(extra_object);
+                        extra_targets.push_back({extra_object, extra_events});
                         continue;
                     }
-                    int64 pfd = extra_pollable->evalMethod("getPollableDescriptor", nullptr, xsink).getAsBigInt();
+                    int64 pfd = extra_object->evalMethod("getPollableDescriptor", nullptr, xsink).getAsBigInt();
                     if (*xsink) {
                         return nullptr;
                     }
@@ -13117,7 +13141,7 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             // has nothing to wait for itself: the element waits for its extra descriptors and its poll timeout, as
             // the I/O controller and the event loop wait for it, and no events are reported for the object; with
             // neither, the object is closed
-            if (extra_targets.empty() && poll_timeout_value.isNullOrNothing()) {
+            if (extra_targets.empty() && !has_poll_timeout) {
                 xsink->raiseException("SOCKET-NOT-OPEN", "element %zu/%zu (starting from 1) references a " \
                     "pollable object that is not open and has no extra descriptors or poll timeout", li.index() + 1,
                     poll_list->size());
@@ -13490,8 +13514,9 @@ QoreListNode* qore_socket_private::poll(const QoreListNode* poll_list, int timeo
             if (!events) {
                 continue;
             }
-            const QoreHashNode* orig = poll_list->retrieveEntry(idx).get<const QoreHashNode>();
-            QoreValue sock = orig->getKeyValue("socket");
+            // the object that was polled, which the poll holds (one entry for each element of the list)
+            assert(idx < entries.size() && entries[idx].index == idx);
+            QoreValue sock(entries[idx].original_obj);
             // a socket deleted while it is polled has no entry in the result: a deleted object is no value for the
             // type of the entry's socket member, which would refuse it (qore#7779); one that another thread is
             // deleting has none either, as it is closed for the poll (entry_closed())
