@@ -102,6 +102,10 @@
     removed connection-level options remain accepted and are ignored with a warning (see @ref restclientdataprovider_v2_9
     and @ref restclientio_v1_15; <a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>).
 
+    @par A \%try-module Block Ends in the File That Opens It
+    An included file's \c %%endtry no longer closes a block of the including file; it is an error (see @ref endtry,
+    <a href="https://github.com/qoretechnologies/qore/issues/9990">issue 9990</a>).
+
     @par FTP and SMTP Connections Drop Ignored HTTP-Only Options
     @ref ConnectionProvider::FtpConnection "FtpConnection" and @ref SmtpClient::SmtpConnection "SmtpConnection" now
     enforce \c timeout (and \c connect_timeout on SMTP) and drop ignored HTTP-only options with a warning on stored
@@ -5218,6 +5222,9 @@
     - deleting a @ref Qore::DebugProgram "DebugProgram" while a thread in a debugged @ref Qore::Program "Program" is
       about to enter a debugger callback (such as thread-exit detachment) no longer races with the callback and crashes
       the process (<a href="https://github.com/qoretechnologies/qore/issues/9831">issue 9831</a>)
+    - @ref include "%include" in a @ref try-module "%try-module" block no longer ends the block, which refused the
+      block's own @ref endtry "%endtry" when the module was not available
+      (<a href="https://github.com/qoretechnologies/qore/issues/9990">issue 9990</a>)
     - a @ref context "context statement" stops at the first exception in its \c where expression; the expression was
       still evaluated for the other rows, so its calls and assignments ran and its exceptions were added to the first
       (<a href="https://github.com/qoretechnologies/qore/issues/9905">issue 9905</a>)

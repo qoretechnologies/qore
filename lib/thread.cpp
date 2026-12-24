@@ -607,6 +607,8 @@ public:
     int offset;
     void* parseState;
     ParseConditionalStack* pcs;
+    //! the open %try-module blocks of the file that this context was saved for (issue #9990)
+    ParseCountHelper tm;
     ProgramParseContext* next;
     //! the scoped options of the file that this context was saved for, if it has %push-parse-options (issue #6207)
     /** Linked by %push-parse-options and unlinked when the file ends (endParsing()), or by
@@ -615,8 +617,8 @@ public:
     ParseOptionsOverlayFrame push_frame{ParseOptionsOverlayFrame::PUSHED_FILE};
 
     DLLLOCAL ProgramParseContext(const char* fname, const char* source, int offset, void* ps,
-            ParseConditionalStack* ppcs, ProgramParseContext* n) : file(fname), source(source), offset(offset),
-            parseState(ps), pcs(ppcs), next(n) {
+            ParseConditionalStack* ppcs, const ParseCountHelper& tm, ProgramParseContext* n) : file(fname),
+            source(source), offset(offset), parseState(ps), pcs(ppcs), tm(tm), next(n) {
     }
 };
 
@@ -6799,7 +6801,7 @@ void beginParsing(const char* file, void* ps, const char* src, int offset) {
 
     // store current position
     ProgramParseContext* pl = new ProgramParseContext(td->parse_file, td->parse_source, td->parse_offset,
-        td->parseState, td->pcs, td->plStack);
+        td->parseState, td->pcs, td->tm, td->plStack);
     td->plStack = pl;
 
     // set new position
@@ -6808,6 +6810,7 @@ void beginParsing(const char* file, void* ps, const char* src, int offset) {
     td->parse_offset = offset;
     td->parseState = ps;
     td->pcs = 0;
+    td->tm.count = 0;
 }
 
 void* endParsing(bool report_open_blocks) {
@@ -6821,7 +6824,7 @@ void* endParsing(bool report_open_blocks) {
 
     void* rv = td->parseState;
 
-    // ensure there are no conditional blocks left open at EOF
+    // ensure there are no conditional or %try-module blocks left open at EOF
     td->endFileParsing(report_open_blocks);
 
     assert(td->plStack);
@@ -6835,6 +6838,7 @@ void* endParsing(bool report_open_blocks) {
     td->parse_offset     = td->plStack->offset;
     td->parseState       = td->plStack->parseState;
     td->pcs              = td->plStack->pcs;
+    td->tm               = td->plStack->tm;
     delete td->plStack;
     td->plStack = pl;
 
