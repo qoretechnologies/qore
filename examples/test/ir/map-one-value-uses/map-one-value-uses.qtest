@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MapOneValueUsesTest
+
+#! The value of map over a single value is one of its own in every execution mode
+/** map $1, b gives the value of b as it is.  The compiled modes gave the value of the variable, or of the member of a
+    literal that it was read from, to what uses the map's value, which gave it up when it was done: a literal, the
+    variable or the member had no value then for a large int such as a time stamp in microseconds.
+*/
+class MapOneValueUsesTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! calls of each function: enough to change the tier with the default thresholds
+        const Rounds = 150;
+
+        #! the execution modes: with the default thresholds, on the IR tier and as native code from the first call, AOT
+        const Modes = ("ir", "jit", "tiered", ExecModeHarness::IRTierName, "jit (synchronous)", "qcc -O0", "qcc -O3");
+    }
+
+    private {
+        string script = get_script_dir() + "/rows.q";
+        string qore_bin;
+        string env;
+        TmpDir dir("map-one-value-uses-");
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("the uses of map over one value", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        expected = run("ast", script);
+
+        addTestCase("the AST interpreter", \astTest());
+        foreach string mode in (Modes) {
+            addTestCase(mode, \modeTest(), (mode,));
+        }
+        # an executable converts a float or a bool here
+        foreach string mode in ("ast" + (select Modes, $1 !~ /^qcc/)) {
+            addTestCase("another type: " + mode, \typeTest(), (mode,));
+        }
+        set_return_value(main());
+    }
+
+    astTest() {
+        list<string> out = expected.split("\n");
+        foreach string line in ((
+            "two members: map int variable: string \"integer 1766550000000000, integer 1766550000000000\"",
+            "returned: map large parameter: integer 9000000000000000007",
+            "one member: map float variable: string \"float 1.5, float 1.5\"",
+            "typed list: map bool parameter: string \"bool True, bool True\"",
+            "returned: map call int variable: integer 1766550000000000",
+            "in a hash: map $1 of a member int: string \"integer 1766550000000000, integer 1766550000000000, "
+                "integer 1766550000000000\"",
+            "in a list: computed sum: string \"integer 1766550000000001, integer 1766550000000001\"",
+        )) {
+            assertTrue(inlist(line, out), line);
+        }
+    }
+
+    typeTest(string mode) {
+        string types = get_script_dir() + "/rows-types.q";
+        string out = getOutput(mode, types);
+        assertEq((map $1 + ": RUNTIME-TYPE-ERROR", ("int_from_float", "int_from_bool", "bool_from_int")),
+            out.split("\n")[0..2], mode);
+        assertFalse(out =~ /: (?!RUNTIME-TYPE-ERROR)/, mode + ", every round");
+    }
+
+    modeTest(string mode) {
+        string out = getOutput(mode, script);
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, mode);
+    }
+
+    private string getOutput(string mode, string program) {
+        switch (mode) {
+            case ExecModeHarness::IRTierName:
+                return ExecModeHarness::run_ir_tier(command("tiered", program));
+            case "jit (synchronous)":
+                return ExecModeHarness::run(command("jit", program));
+            case =~ /^qcc/:
+                return runExecutable(mode);
+        }
+        return run(mode, program);
+    }
+
+    private string runExecutable(string mode) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string exe = dir.path + "/exe";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -%s -o %s %s", env,
+            qcc_bin, mode.substr(-2), exe, script));
+        assertTrue(is_file(exe), mode + " compiles the script: " + r.out);
+        on_exit unlink(exe);
+        return ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING, DefaultEnv).out;
+    }
+
+    private string command(string mode, string program) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, program, Rounds);
+    }
+
+    private string run(string mode, string program) {
+        return ExecModeHarness::run_command(command(mode, program), NOTHING, DefaultEnv).out;
+    }
+}

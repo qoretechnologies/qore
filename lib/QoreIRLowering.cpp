@@ -24575,6 +24575,22 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         // a single value is the map's only element: $# is 0, as for a list of one element
         // (QoreFunctionalMapSingleValueOperator, qore#5690)
         QoreIRValue single_index = builder.createConstInt(0, map->loc)->result;
+        // What uses the map's value releases it as a temporary of its own: the literal, the call or the operator that
+        // it is an element, an argument or an operand of (see qore_ir_expr_is_temporary()).  The value of the expression
+        // can be one that is read elsewhere too: the source ($1), a variable or a member, or what the optimizations put
+        // in place of such a read.  So the map gives a value with a reference of its own, without the facts of the
+        // original: an optimization that knew the value would read it again after that release.  The original is
+        // released when the statement ends, which cannot be observed as its type holds no object; a value that can hold
+        // an object is given as it is (see lowerWithSourceRelease())
+        auto own_value = [&](QoreIRValue value) -> QoreIRValue {
+            const QoreTypeInfo* value_type = value.id == input_val.id ? list_type : getExprTypeInfo(map->getLeft());
+            if (!qore_ir_type_holds_only_immediates(value_type)) {
+                return value;
+            }
+            QoreIRValue rv = builder.createRefSelf(value, map->loc)->result;
+            builder.getFunction()->setValueFacts(rv, QoreIRValueFacts());
+            return rv;
+        };
         if (needs_context) {
             // the value of the body, if used, is kept when its temporaries are released
             QoreIRValue body_result = lowerWithImplicitContext(input_val, single_index, map->loc, nullptr, error,
@@ -24598,7 +24614,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             if (!body_result.isValid()) {
                 return QoreIRValue();
             }
-            return need_result ? body_result : builder.createConstNothing(map->loc)->result;
+            return need_result ? own_value(body_result) : builder.createConstNothing(map->loc)->result;
         }
         VirtualImplicitContext saved = virtual_implicit;
         virtual_implicit.arg0 = input_val;
@@ -24615,7 +24631,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             createDiscardTemps(map->loc);
             return builder.createConstNothing(map->loc)->result;
         }
-        return expr_result;
+        return expr_result.isValid() ? own_value(expr_result) : expr_result;
     }
 
     bool use_direct_index = false;
