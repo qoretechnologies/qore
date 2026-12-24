@@ -81,7 +81,12 @@ class EndHandler inherits WebSocketHandler {
         Mutex hold_lock();
     }
 
-    constructor() : WebSocketHandler(NOTHING, {"logger": new Logger("ws", LoggerLevel::getLevelInfo())}) {
+    # no heartbeat in the time of a test: a client that reads the raw frames would take the PING of an idle connection
+    # for its message, and as it answers none, the server would close the connection
+    constructor() : WebSocketHandler(NOTHING, {
+        "logger": new Logger("ws", LoggerLevel::getLevelInfo()),
+        "heartbeat": 3600,
+    }) {
     }
 
     #! holds the next end of a stream until the given Queue gets a value, or ends that with no argument
