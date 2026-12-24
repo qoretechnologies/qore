@@ -3207,6 +3207,8 @@ private:
     bool boxFloatMayAllocate(llvm::Value* float_val) const;
     //! Box a native double as a borrowed temp: a node allocated by boxFloat() is released at function exit
     llvm::Value* boxFloatTemp(llvm::Value* float_val, bool allow_branch = true);
+    //! Box a native int as a borrowed temp: a node allocated by boxIntInline() is released at function exit
+    llvm::Value* boxIntTemp(llvm::Value* int_val);
     llvm::Value* boxBool(llvm::Value* bool_val);
     //! Box a native bool, double or int (an owned value, like boxInt()); nullptr for any other type
     llvm::Value* boxNative(llvm::Value* val);

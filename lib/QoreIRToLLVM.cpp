@@ -2857,6 +2857,16 @@ llvm::Value* QoreIRToLLVM::boxFloatTemp(llvm::Value* float_val, bool allow_branc
     return boxed;
 }
 
+llvm::Value* QoreIRToLLVM::boxIntTemp(llvm::Value* int_val) {
+    llvm::Value* boxed = boxIntInline(int_val);
+    // a constant in the 48-bit range is encoded in the value itself; any other value may need a node
+    auto* ci = llvm::dyn_cast<llvm::ConstantInt>(int_val);
+    if (!ci || ci->getSExtValue() < INT48_MIN || ci->getSExtValue() > INT48_MAX) {
+        trackBoxedTempCleanup(boxed);
+    }
+    return boxed;
+}
+
 // NaN-boxing: encode a native bool (i1) into QoreValue
 llvm::Value* QoreIRToLLVM::boxBool(llvm::Value* bool_val) {
     return builder->CreateSelect(bool_val,
@@ -29815,9 +29825,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (nanboxed_values.count(inst->operands[0].id)) {
                     boxed = val;
                 } else if (val->getType() == i64_type) {
-                    boxed = boxIntInline(val);
-                } else if (val->getType() == double_type) {
                     // the assign helper takes its own reference
+                    boxed = boxIntTemp(val);
+                } else if (val->getType() == double_type) {
                     boxed = boxFloatTemp(val);
                 } else if (val->getType() == i1_type) {
                     boxed = boxBool(val);
@@ -46108,15 +46118,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!value_val) { return false; }
             // All three operands must be NaN-boxed i64 for the runtime helper.
             // Check LLVM types to use correct boxing: i1 -> boxBool,
-            // double -> boxFloat, i64 -> boxIntInline (ConstBool is i1,
-            // ConstFloat is double — boxIntInline would misinterpret them)
+            // double -> boxFloatTemp, i64 -> boxIntTemp (ConstBool is i1,
+            // ConstFloat is double — boxIntTemp would misinterpret them);
+            // the helper borrows the key and takes its own reference to the value
             if (!nanboxed_values.count(inst->operands[0].id)) {
                 if (hash_val->getType() == i1_type) {
                     hash_val = boxBool(hash_val);
                 } else if (hash_val->getType() == double_type) {
                     hash_val = boxFloatTemp(hash_val);
                 } else {
-                    hash_val = boxIntInline(hash_val);
+                    hash_val = boxIntTemp(hash_val);
                 }
             }
             if (!nanboxed_values.count(inst->operands[1].id)) {
@@ -46125,7 +46136,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 } else if (key_val->getType() == double_type) {
                     key_val = boxFloatTemp(key_val);
                 } else {
-                    key_val = boxIntInline(key_val);
+                    key_val = boxIntTemp(key_val);
                 }
             }
             if (!nanboxed_values.count(inst->operands[2].id)) {
@@ -46134,7 +46145,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 } else if (value_val->getType() == double_type) {
                     value_val = boxFloatTemp(value_val);
                 } else {
-                    value_val = boxIntInline(value_val);
+                    value_val = boxIntTemp(value_val);
                 }
             }
             auto hskv_ft = llvm::FunctionType::get(void_type,
@@ -46157,7 +46168,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (nanboxed_values.count(inst->operands[0].id)) {
                 iterable_boxed = iterable_val;
             } else if (iterable_val->getType() == i64_type) {
-                iterable_boxed = boxIntInline(iterable_val);
+                iterable_boxed = boxIntTemp(iterable_val);
             } else if (iterable_val->getType() == double_type) {
                 iterable_boxed = boxFloatTemp(iterable_val);
             } else if (iterable_val->getType() == i1_type) {
@@ -50101,7 +50112,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (nanboxed_values.count(iter_inst->iterable.id)) {
                 iterable_boxed = iterable_val;
             } else if (iterable_val->getType() == i64_type) {
-                iterable_boxed = boxIntInline(iterable_val);
+                iterable_boxed = boxIntTemp(iterable_val);
             } else if (iterable_val->getType() == double_type) {
                 iterable_boxed = boxFloatTemp(iterable_val);
             } else if (iterable_val->getType() == i1_type) {
@@ -50566,7 +50577,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (nanboxed_values.count(inst->operands[1].id)) {
                 value_boxed = value_val;
             } else if (value_val->getType() == i64_type) {
-                value_boxed = boxIntInline(value_val);
+                value_boxed = boxIntTemp(value_val);
             } else if (value_val->getType() == double_type) {
                 value_boxed = boxFloatTemp(value_val);
             } else if (value_val->getType() == llvm::Type::getInt1Ty(ctx)) {
