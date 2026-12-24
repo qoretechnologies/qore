@@ -8521,6 +8521,15 @@ void AsyncIoControllerPriv::markProgramNoFail(QoreProgram* pgm, ExceptionSink* x
     remarkProgram(pgm, xsink);
 }
 
+bool AsyncIoControllerPriv::isCancelingProgram(QoreProgram* pgm) {
+    if (forked()) {
+        // the lock can be held by a thread that does not exist in this process
+        return false;
+    }
+    AutoLocker al(m);
+    return canceling_programs.count(pgm) > 0;
+}
+
 void AsyncIoControllerPriv::cancelByProgram(QoreProgram* pgm, ExceptionSink* xsink) {
     if (forked()) {
         // nothing of the Program runs in this controller in this process (see forked())

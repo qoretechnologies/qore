@@ -1584,6 +1584,11 @@ public:
     */
     DLLLOCAL bool onOwnIoExecutionPath() const;
 
+    //! Returns true while a call of cancelByProgram() for the Program is in progress (qore#9091)
+    /** The callbacks of the Program's operations are discarded then.
+    */
+    DLLLOCAL bool isCancelingProgram(QoreProgram* pgm);
+
     //! Calls code during which the flushes of the callbacks made by one thread do not wait for the callback that the
     //! calling thread runs (qore#8182)
     /** In a callback of this controller (see inCallback()), flushCallbacks() and, for the callback's owner,

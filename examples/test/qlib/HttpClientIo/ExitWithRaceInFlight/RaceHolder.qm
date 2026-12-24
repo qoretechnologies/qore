@@ -1,0 +1,68 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file RaceHolder.qm keeps connection managers with races in flight until the module is deleted
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved */
+
+%requires qore >= 3.0
+%modern
+
+%requires HttpClientIo
+
+module RaceHolder {
+    version = "1.0";
+    desc = "keeps connection managers with races in flight until the module is deleted";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Keeps the managers
+public namespace RaceHolder {
+    public class RaceHolder {
+        private:internal {
+            static list<HttpClientConnectionManager> managers = ();
+        }
+
+        #! Starts races that no candidate wins, each in a manager of its own
+        /** @param count the number of managers
+            @param port the port of a server that accepts connections and sends nothing
+            @param sync_race if @ref True, a request whose time runs out leaves its race to the background;
+            otherwise the races are asynchronous
+            @param connect_timeout the connect timeout of the managers in milliseconds
+        */
+        static start(int count, int port, bool sync_race, int connect_timeout) {
+            string url = sprintf("https://127.0.0.1:%d/", port);
+            for (int i = 0; i < count; ++i) {
+                HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                    "connect_timeout": connect_timeout,
+                    "accept_all_certs": True,
+                });
+                managers += mgr;
+                if (sync_race) {
+                    try {
+                        mgr.request(url, "GET", "/", NOTHING, NOTHING, 20ms);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "HTTPCLIENT-TIMEOUT") {
+                            rethrow;
+                        }
+                    }
+                } else {
+                    *HttpClientConnection conn;
+                    mgr.acquireConnectionAsync(url, \conn);
+                }
+            }
+        }
+
+        #! Calls closeAll() of every manager
+        static closeAll() {
+            map $1.closeAll(), managers;
+        }
+
+        #! Deletes every manager
+        static deleteAll() {
+            while (*HttpClientConnectionManager mgr = shift managers) {
+                delete mgr;
+            }
+        }
+    }
+}

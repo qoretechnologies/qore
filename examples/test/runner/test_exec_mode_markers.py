@@ -466,6 +466,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/parser/type-name-encoding.qtest",
                                  "examples/test/qlib/HttpClientIo/ConnectionManagerTeardown.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaImportTool.qtest",
+                                 "examples/test/qlib/HttpClientIo/ExitWithRaceInFlight.qtest",
                                  "examples/test/qlib/HttpClientIo/HttpClientCreatorProofTenantFirst.qtest",
                                  "examples/test/qlib/HttpClientIo/ModuleCleanupCancel.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerControllerCallbackError.qtest",

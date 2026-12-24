@@ -1,0 +1,35 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    The child process of ExitWithRaceInFlight.qtest; arguments: the kind of the races ("async" or "background") and how
+    they end ("exit": with the process, which deletes the module that holds the managers; "close"; "delete"), and the
+    connect timeout of the managers in milliseconds
+*/
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires RaceHolder
+
+#! the number of managers: the order in which the races are canceled at the exit is not defined
+const Managers = 4;
+
+# connections are accepted by the kernel, and nothing answers them, so no candidate of a race connects or fails
+Socket s();
+s.bindINET("127.0.0.1", "0", True);
+s.listen();
+
+RaceHolder::start(Managers, s.getSocketInfo().port, ARGV[0] == "background", ARGV[2].toInt());
+int start = clock_getmicros();
+switch (ARGV[1]) {
+    case "close":
+        RaceHolder::closeAll();
+        break;
+    case "delete":
+        RaceHolder::deleteAll();
+        break;
+}
+# the start in microseconds since the epoch, which the test measures the whole teardown from
+printf("teardown from: %d\n", start);

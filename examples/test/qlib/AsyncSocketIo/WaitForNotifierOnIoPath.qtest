@@ -158,5 +158,6 @@ class WaitForNotifierOnIoPathTest inherits QUnit::Test {
         submit(getGlobalAsyncIoController(), op);
         assertEq((True, True), op.polled.get(HangGuard), "in continuePoll()");
         assertEq((False, False), op.completed.get(HangGuard), "in onComplete()");
+        assertFalse(AsyncIoController::callbacksDiscarded(), "the callbacks of a running Program are called");
     }
 }

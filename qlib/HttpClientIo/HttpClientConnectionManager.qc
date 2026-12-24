@@ -653,6 +653,12 @@ class HttpClientInFlightCalls {
         int count = 0;
         #! The number of the threads waiting for the count to fall
         int waiting = 0;
+        #! The watches of races whose step has not begun; the count of each belongs to the step (see armWatch())
+        hash<string, bool> watches;
+        #! The source of the IDs of the watches
+        int watch_id = 0;
+        #! @ref True once dropWatches() was called: the manager closes, and no watch is armed anymore
+        bool watches_closed = False;
     }
 
     #! Counts work that another thread may end with dec()
@@ -702,6 +708,37 @@ class HttpClientInFlightCalls {
         defer_thread_cancel(\disownIntern());
     }
 
+    #! Gives work counted with inc() to the step of a watch of a race (qore#9091)
+    /** The step, which the completion of the watch or its safety timer calls, takes the count over with takeWatch().
+        The async I/O controller drops the watches without completing them when this module's %Program is deleted, at
+        the exit of the process.  The teardown of a manager that runs then therefore takes back the counts of the steps
+        that have not begun with dropWatches(), and does not wait for them.
+
+        @return the ID of the watch
+
+        @throw HTTPCLIENT-SHUTDOWN the manager is closing and dropped its watches; the count stays the caller's
+    */
+    string armWatch() {
+        return defer_thread_cancel(\armWatchIntern());
+    }
+
+    #! Takes over the count of a watch; called before anything of the manager is used
+    /** @param id the ID of the watch
+
+        @return @ref True if the caller has the count now; @ref False if it was taken over or dropped before: the
+        caller has nothing to do then, and the manager may have been deleted
+    */
+    bool takeWatch(string id) {
+        return defer_thread_cancel(\takeWatchIntern(), id);
+    }
+
+    #! Ends the counts of all watches whose step has not begun; their steps do nothing, and no watch is armed anymore
+    /** @return a hash with the IDs of the watches dropped as keys, or nothing if there were none
+    */
+    *hash<string, bool> dropWatches() {
+        return defer_thread_cancel(\dropWatchesIntern());
+    }
+
     #! Returns the count
     int getCount() {
         return defer_thread_cancel(\getCountIntern());
@@ -745,6 +782,42 @@ class HttpClientInFlightCalls {
             cond.broadcast();
         }
         return --count;
+    }
+
+    #! Registers a watch; called with the cancellation of the thread deferred
+    private:internal string armWatchIntern() {
+        m.lock();
+        on_exit m.unlock();
+        if (watches_closed) {
+            throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
+        }
+        @assert(count > watches.size());
+        string id = (++watch_id).toString();
+        watches{id} = True;
+        return id;
+    }
+
+    #! Takes over the count of a watch; called with the cancellation of the thread deferred
+    private:internal bool takeWatchIntern(string id) {
+        m.lock();
+        on_exit m.unlock();
+        return remove watches{id} ?? False;
+    }
+
+    #! Ends the counts of the registered watches; called with the cancellation of the thread deferred
+    private:internal *hash<string, bool> dropWatchesIntern() {
+        m.lock();
+        on_exit m.unlock();
+        watches_closed = True;
+        if (!watches) {
+            return;
+        }
+        hash<string, bool> dropped = remove watches;
+        count -= dropped.size();
+        if (waiting) {
+            cond.broadcast();
+        }
+        return dropped;
     }
 
     #! Counts a call of the current thread; called with the cancellation of the thread deferred
@@ -4688,6 +4761,14 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # The ceiling is positive whatever the connect timeout is (a connect timeout of zero or less waits without a
         # limit), so that the drain of the destructor's deferred retry, which the time limit of a sandbox cannot end,
         # is bounded (qore#8913).
+        #
+        # When this module's Program is deleted, at the end of the process, the controller cancels the Program's
+        # operations and releases them without calling their onComplete(), and the release of one of them can delete the
+        # manager here.  The steps of the watches of the races never run then, and the drain does not wait for them
+        # (qore#9091); the races were ended above.
+        if (AsyncIoController::callbacksDiscarded()) {
+            dropRaceWatches();
+        }
         int drain_timeout_ms = (opts.connect_timeout > 0 ? opts.connect_timeout : 0) + 5000;
         callAsyncRaceStepHook("", "draining");
         if (in_flight.waitForOthers(drain_timeout_ms)) {
@@ -4742,6 +4823,24 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # the teardown is complete here: an exception of a test hook at this point is raised from a complete teardown
         # (the destructor then runs the teardown again)
         callAsyncRaceStepHook("", "closed");
+    }
+
+    #! Ends the watches of races whose step has not begun, with the races that go on in the background (qore#9091)
+    /** Called by closeAllIntern() when it has closed the candidates of the races
+    */
+    private:internal dropRaceWatches() {
+        # the watches that are dropped have no step, which would remove their races; see heEndBackgroundRace()
+        *hash<string, bool> dropped = in_flight.dropWatches();
+        if (!dropped) {
+            return;
+        }
+        Mutex al = HttpClientDeferredLog::lock(create_mutex);
+        on_exit HttpClientDeferredLog::unlock(al);
+        foreach string claim in (keys bg_races) {
+            if (bg_races{claim}.watch && dropped{bg_races{claim}.watch}) {
+                remove bg_races{claim};
+            }
+        }
     }
 
     #! Returns the description of a timeout of a request that retried a connection error before it
@@ -7475,17 +7574,29 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: watches the notifier of a background race as the manager's own code; see heWatchBackgroundRace()
     private:internal heWatchBackgroundRaceIntern(int claim, EventNotifier race_notifier, int race_deadline) {
+        # the steps use the counter first, which is not deleted with the manager
+        HttpClientInFlightCalls calls = in_flight;
         int seq;
+        string watch;
         {
             Mutex al = HttpClientDeferredLog::lock(create_mutex);
             on_exit HttpClientDeferredLog::unlock(al);
             if (!bg_races{claim}) {
                 return;
             }
+            # the count of the race is the step's from here on (qore#9091)
+            watch = calls.armWatch();
             seq = ++bg_races{claim}.watch_seq;
+            bg_races{claim}.watch = watch;
         }
+        # a watch that fails leaves the count to the caller, which ends the race
+        on_error calls.takeWatch(watch);
         int wait_ms = ceilMs(race_deadline - clock_get_monotonic_us());
-        HttpClientRaceWatchOperation op(race_notifier, sub () { heStepBackgroundRace(claim, seq, False); });
+        HttpClientRaceWatchOperation op(race_notifier, sub () {
+            if (calls.takeWatch(watch)) {
+                heStepBackgroundRace(claim, seq, False);
+            }
+        });
         controller.submit(<SocketPollOperationInfo>{
             "sock": race_notifier,
             "spop": op,
@@ -7496,7 +7607,11 @@ printf("%d connection(s) migrated\n", migrated);
         int timer_id;
         try {
             timer_id = controller.addTimerDelay(wait_ms + AsyncQueueSafetyGraceMs, sub () {
-                HttpClientRaceWatchOperation::runStep(sub () { heStepBackgroundRace(claim, seq, True); });
+                HttpClientRaceWatchOperation::runStep(sub () {
+                    if (calls.takeWatch(watch)) {
+                        heStepBackgroundRace(claim, seq, True);
+                    }
+                });
             }, owner_id);
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
@@ -7551,6 +7666,8 @@ printf("%d connection(s) migrated\n", migrated);
             race = bg_races{claim};
             # one step per watch: the completion of the watch or its safety timer, whichever comes first
             if (!race || race.watch_seq != seq || race.stepped_seq == seq) {
+                # the caller took the count of the watch over
+                in_flight.dec();
                 return;
             }
             bg_races{claim}.stepped_seq = seq;
@@ -8876,6 +8993,7 @@ printf("%d connection(s) migrated\n", migrated);
     private:internal heWatchAsyncRaceIntern(AsyncRace race) {
         int seq;
         int wait_ms;
+        string watch;
         {
             Mutex al = HttpClientDeferredLog::lock(async_race_lock);
             on_exit HttpClientDeferredLog::unlock(al);
@@ -8890,14 +9008,22 @@ printf("%d connection(s) migrated\n", migrated);
             # on a callback worker before the callback barrier of closeAll(), also for a watch submitted after
             # closeAll() cancelled the manager's operations
             in_flight.inc();
+            on_error in_flight.dec();
+            watch = in_flight.armWatch();
         }
+        # the steps use the counter first, which is not deleted with the manager
+        HttpClientInFlightCalls calls = in_flight;
         bool submitted;
         # a watch that is not submitted has no step, which would release its count
-        on_error if (!submitted) {
-            in_flight.dec();
+        on_error if (!submitted && calls.takeWatch(watch)) {
+            calls.dec();
         }
         callAsyncRaceStepHook(race.key, "watch");
-        HttpClientRaceWatchOperation op(race.race_notifier, sub () { heStepAsyncRace(race, seq, False); });
+        HttpClientRaceWatchOperation op(race.race_notifier, sub () {
+            if (calls.takeWatch(watch)) {
+                heStepAsyncRace(race, seq, False);
+            }
+        });
         controller.submit(<SocketPollOperationInfo>{
             "sock": race.race_notifier,
             "spop": op,
@@ -8909,7 +9035,11 @@ printf("%d connection(s) migrated\n", migrated);
         int timer_id;
         try {
             timer_id = controller.addTimerDelay(wait_ms + AsyncQueueSafetyGraceMs, sub () {
-                HttpClientRaceWatchOperation::runStep(sub () { heStepAsyncRace(race, seq, True); });
+                HttpClientRaceWatchOperation::runStep(sub () {
+                    if (calls.takeWatch(watch)) {
+                        heStepAsyncRace(race, seq, True);
+                    }
+                });
             }, owner_id);
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline; the
@@ -9014,6 +9144,8 @@ printf("%d connection(s) migrated\n", migrated);
         }
         int begin = defer_thread_cancel(\heBeginAsyncRaceStep(), race, seq, from_timer);
         if (begin == AsyncRaceStepStale) {
+            # the caller took the count of the watch over
+            step_call = in_flight.adopt();
             return;
         }
         # the watch's count is a call of this thread while the step runs, so that a closeAll() that the logger (or
