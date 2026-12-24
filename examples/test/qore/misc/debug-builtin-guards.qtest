@@ -459,8 +459,12 @@ class DebugBuiltinScanner {
         const ParseDefines = {"QoreDebug": True, "HAVE_LIBRARY_DEBUGGING": True};
 
         #! comments, strings and regular expression literals; group 1 is the content of a double-quoted string
+        /** As in lib/scanner.lpp, only the operators \c s and \c tr have a second part after \c =~; a match (with or
+            without \c m) and an extraction (\c x) end with their first part, so that a \c "/" in a string after them is
+            not taken as the end of a second one.
+        */
         const Lexemes = "#[^\\n]*|/\\*[\\s\\S]*?\\*/|\"((?:\\\\[\\s\\S]|[^\"\\\\])*)\"|'(?:[^'])*'"
-            "|[=!]~\\s*(?:[sxy]|tr)?/(?:\\\\.|[^/\\n\\\\])*/(?:(?:\\\\.|[^/\\n\\\\])*/)?";
+            "|[=!]~\\s*(?:(?:s|tr)/(?:\\\\.|[^/\\n\\\\])*/|[mx]?/)(?:\\\\.|[^/\\n\\\\])*/";
 
         #! the keywords that start a block that is not a method or a function
         const BlockKeywords = {"if": True, "while": True, "for": True, "foreach": True, "in": True, "switch": True,
@@ -2071,6 +2075,38 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "sub v() { testSkip(\"needs dbg_x()\"); /* dbg_y() */ }\n"
             "t(); u(); v();\n"
         }));
+
+        # only a substitution and a transliteration have a second part: a string with a "/" after another regular
+        # expression, or a quote in one, does not exchange the strings and the code of the lines after it
+        code<string(string)> unguarded = string sub (string line) {
+            return "%modern\nsub t(string p) {\n    " + line + "\n    call_function(\"dbg_x\");\n}\nt(\"x\");\n";
+        };
+        code<string(string)> guarded = string sub (string line) {
+            return "%modern\nsub t(string p) {\n    " + line + "\n"
+                "    if (!Option::HAVE_LIBRARY_DEBUGGING) { testSkip(\"needs dbg_x()\"); }\n"
+                "    call_function(\"dbg_x\");\n}\nt(\"x\");\n";
+        };
+        assertEq((
+            "re_extract.qtest:4 dbg_x name",
+            "re_m.qtest:4 dbg_x name",
+            "re_match.qtest:4 dbg_x name",
+            "re_nmatch.qtest:4 dbg_x name",
+            "re_subst.qtest:4 dbg_x name",
+            "re_trans.qtest:4 dbg_x name",
+        ), scanSample({
+            "re_match.qtest": unguarded("string v = p =~ /x/ ? \"a/b\" : \"c\";"),
+            "re_match_guarded.qtest": guarded("string v = p =~ /x/ ? \"a/b\" : \"c\";"),
+            "re_nmatch.qtest": unguarded("string v = p !~ /x/ ? \"a/b\" : \"c\";"),
+            "re_extract.qtest": unguarded("string v = p =~ x/(a)/ ? \"a/b\" : \"c\";"),
+            "re_extract_guarded.qtest": guarded("string v = p =~ x/(a)/ ? \"a/b\" : \"c\";"),
+            "re_m.qtest": unguarded("bool v = p =~ m/\"/;"),
+            "re_m_guarded.qtest": guarded("bool v = p =~ m/\"/;"),
+            # these have a second part
+            "re_subst.qtest": unguarded("p =~ s/a/\"/;"),
+            "re_subst_guarded.qtest": guarded("p =~ s/a/\"/;"),
+            "re_trans.qtest": unguarded("p =~ tr/a/\"/;"),
+            "re_trans_guarded.qtest": guarded("p =~ tr/a/\"/;"),
+        }), "the parts of regular expressions");
 
         # qualified calls (Class::dbg_x(), Namespace::dbg_x(), \Class::dbg_y(), call_function("Class::dbg_y")),
         # an unguarded constant holding a qualified name, and runtime-only guards on direct qualified calls (qore#8822)
