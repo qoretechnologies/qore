@@ -1008,6 +1008,8 @@ DLLLOCAL const QoreProgramLocation* take_runtime_call_location();
 //! as take_runtime_call_location(), with the current thread's data (get_thread_data_for_native_calls()), for code
 //! that makes several of these calls (qore#7336); the same applies to the other functions with \a thread_data_ptr
 DLLLOCAL const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr);
+//! as take_runtime_call_location(), and sets \a call_site to true if the location is that of a call expression
+DLLLOCAL const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr, bool& call_site);
 //! Returns the runtime location for the frame of code that no call expression calls, and hides the call site
 /** For a destructor, for example (see CodeEvaluationHelper): the call site, if any, is cleared, and the caller
     restores it through \a slot with \a prev when the code has run
@@ -1422,6 +1424,11 @@ struct QoreCallerCode {
     //! the functional domains that the module of \a pgm declared when the decision was taken; the only domains that the
     //! relief lifts for the code; read only with a Program (qore_relieve_module_declared_domains())
     int64 dom;
+    //! true if the code calls with a call expression of its own: the frame of the called code took the location of the
+    //! expression (QoreRcCallSiteHelper), which a call that builtin code makes, for a name given as a value for
+    //! example (call_function(), call_object_method(), create_object()), does not have; set only by a call
+    //! (CodeEvaluationHelper), any other decision leaves it false (fails closed; see qore_relieve_written_call())
+    bool written = false;
 
     //! no code: no Program and no domains
     DLLLOCAL QoreCallerCode() : pgm(nullptr), dom(0) {

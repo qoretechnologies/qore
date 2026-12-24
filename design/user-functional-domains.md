@@ -574,9 +574,11 @@ holds a Program, Expression or debugger object that other code gave it.  The bui
   run-time-resolved one against the caller's only for sandboxed callers; so a public module function that calls a
   tagged method on a Program that its caller gives would proxy the domain.  Such a function declares
   `[dom=EMBEDDED_LOGIC]` (`WebUtil::StaticTextTemplateBase::add()`, `QoreRepl::constructor()`, whose `program` option
-  is such a Program).  A call in module code that is resolved at run time (on an optional, untyped, container-element
-  or cast receiver, or with an argument of an unknown type) is checked against a sandboxed caller's restrictions less
-  the domains that the module declares, so a module that uses the domain on Programs that it creates itself declares
+  is such a Program).  A call of a builtin by its written name in module code whose variant is found at run time (on
+  an optional, untyped, container-element or cast receiver, or with an argument of an unknown type) is checked as one
+  whose variant is fixed at parse time (see "Written Calls of Module Code" below).  A call by a name given as a value,
+  through reflection or through a call reference is checked against a sandboxed caller's restrictions less the domains
+  that the module declares, so a module that makes such calls for Programs that it creates itself declares
   `EMBEDDED_LOGIC` in its `domains` key, with a comment naming those Programs (`Util`, `ConnectionProvider`,
   `WebUtil`, `DatasourceProvider`, `DataProvider`, `QUnit`, `QLS`, `QoreRepl`, `Schema`, `DebugMcpServer`).  The
   declaration authorizes the domain only for those Programs: the proxy check below is independent of it, so a
@@ -661,3 +663,26 @@ nets ~0 (`CodeEvaluationHelper` marker +2.1M, `execValue()` +0.76M, `findVariant
 Fixed: marker leak to later calls (take always clears; argument evaluation hides it), `get_call_reference()` static
 reference without creator, creator capture now uses the effective options, the per-call TLS cost.  Open decisions at the
 time of review included run-time-resolved calls of a trusted module's own declared code for a sandboxed caller (refused: sandbox restrictions are composed into module code at run time).
+
+## Written Calls of Module Code
+
+Which variant a call uses is fixed at parse time when the types of the receiver and of the arguments are known, and
+found at run time otherwise.  The fixed variant is checked against the options of the module's own Program at parse
+time, and against a sandboxed caller's restrictions only for `QORE_CALL_DECIDED_DOMAINS`.  A missing declared type must
+not change what module code may do, so a variant found at run time is checked in the same way if the module's code
+writes the call (`qore_relieve_written_call()`, `lib/Function.cpp`).  All of this must hold, and a call that does not
+prove it gets the full check:
+
+- the variant is a builtin's: the domains declared on Qore code are always checked against the caller
+- the calling code is module code that runs in its own Program (`QoreCallerCode::pgm`, decided before the call changes
+  the thread's state)
+- the frame of the called code took the location of a call expression (`QoreCallerCode::written`, set from
+  `take_runtime_call_location()`).  The AST nodes (`QoreRcCallSiteHelper`), the IR interpreter and native code set it
+  for the call that they make.  `call_function()`, `call_object_method()`, `create_object()`, the reflection module and
+  their relatives take it for their own frame, so the code that they call for a name finds none
+- the call is not one of a call reference: `rc_take_call_reference_call()` clears `written`, as the reference can be the
+  caller's
+
+`QORE_CALL_DECIDED_DOMAINS` stay restricted in a written call.  A cached decision (the JIT dispatch cache, whose key has
+the runtime parse options) is of one call site, and "written" is a property of the site; a refused call is not cached.
+`examples/test/qore/misc/module-written-calls/` has a row for each form.

@@ -191,11 +191,14 @@ public:
     parse options of the context that created the reference are returned only if the call is made with the arguments
     of the reference's call, otherwise the call is checked against its caller, the stricter check
 
+    @param written set to false if a call of a reference is pending: the call that takes it is not one that names the
+    called code (see QoreCallerCode::written)
+
     @return the effective parse options of the context that created the call reference, or nullptr if the call is not
     the reference's call
 */
 DLLLOCAL inline const QoreCallRefCreatorOptions* rc_take_call_reference_call(RuntimeConfig& rc,
-        const QoreListNode* args, bool* foreign = nullptr) {
+        const QoreListNode* args, bool* foreign = nullptr, bool* written = nullptr) {
     RuntimeConfig::Impl& i = RuntimeConfigCallRefAccess::impl(rc);
     const QoreCallRefCreatorOptions* creator = i.call_ref_creator;
     if (!creator) {
@@ -206,6 +209,9 @@ DLLLOCAL inline const QoreCallRefCreatorOptions* rc_take_call_reference_call(Run
     i.call_ref_creator = nullptr;
     i.call_ref_args = nullptr;
     i.call_ref_foreign = false;
+    if (written) {
+        *written = false;
+    }
     if (marked_args != args) {
         return nullptr;
     }
