@@ -343,10 +343,11 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
                     # the test fails on the count below
                 }
             }();
-            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            # only the request on the reused connection gets an io_timeout: the other two are answered or closed by the
+            # server, and a slow host must not turn them into timeouts
+            StaleAttemptLimitManager mgr(<HttpClientConnectionManagerOptions>{
                 "max_request_retries": 1,
                 "request_timeout": 20000,
-                "io_timeout": 250,
             });
             on_exit mgr.closeAll();
             hash<auto> resp = mgr.request(url, "GET", "/");
@@ -438,6 +439,25 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
         assertTrue(False, api + ": the request failed");
         # not reached: the assertion above raises
         throw "TEST-ERROR", api + ": no error";
+    }
+}
+
+#! a connection manager that gives an inactivity timeout to its second attempt only
+class StaleAttemptLimitManager inherits HttpClientConnectionManager {
+    private {
+        #! the number of attempts so far
+        int attempts = 0;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    private HttpClientStreamHandle acquireStreamUntil(string url, *bool non_blocking, *int deadline,
+            *reference<bool> expired_before_wait, *bool verify_tls) {
+        HttpClientStreamHandle stream = HttpClientConnectionManager::acquireStreamUntil(url, non_blocking, deadline,
+            \expired_before_wait, verify_tls);
+        stream.setIoTimeout(++attempts == 2 ? 250 : 0);
+        return stream;
     }
 }
 
