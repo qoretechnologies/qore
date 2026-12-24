@@ -4477,21 +4477,36 @@ static bool qore_ir_rewrite_value_operands(QoreIRInstruction& inst,
     return true;
 }
 
-//! Drops the releases of values that are replaced with an int, a float or a bool; returns true if \a inst only releases
-//! such a value
+//! Drops the releases of values that are replaced with an int, a float or a bool, and of such a value that takes the
+//! place of members; returns true if \a inst only releases such a value
 /** The read of a member that is replaced with the member's value gives no value of its own any more, so there is nothing
     to release: rewritten, the release would be one of the value that replaces the read, which the releasing expression
     does not own and which is read elsewhere too (ex: the element <tt>(map m.k, 1)</tt> of a literal, which the literal
     releases, where m is a <tt>hash<auto></tt>).  A chain of operators releases such a value with its iterator
-    (QoreIRIteratorNextInstruction::release_values and the values that the frame's exit releases).  A value that is not
-    known to be a number or a bool is released as before, as it can hold an object.  See also
+    (QoreIRIteratorNextInstruction::release_values and the values that the frame's exit releases).
+
+    The literal gives up its elements when it is made, as it holds references of its own to them.  Without the literal,
+    the uses of the members read the element itself, also in later statements, so it is not given up there: ex:
+    <tt>x.a</tt> after <tt>hash<auto> x = {"a": (map -$1, b)}</tt>, where the type of the element is not known when the
+    release is made.  Its slot owns such a value until it gets another one or the function returns.
+
+    A value that is not known to be a number or a bool is released as before, as it can hold an object.  See also
     qore_ir_eliminate_redundant_phis()
+
+    @param forwarded the values that the uses of the members read instead of the members
 */
 static bool qore_ir_drop_replaced_releases(const QoreIRFunction& func, QoreIRInstruction& inst,
-        const std::unordered_map<uint32_t, QoreIRValue>& replacements) {
+        const std::unordered_map<uint32_t, QoreIRValue>& replacements,
+        const std::unordered_set<uint32_t>& forwarded) {
     auto replaced = [&](const QoreIRValue& v) -> bool {
-        auto it = v.isValid() ? replacements.find(v.id) : replacements.end();
-        const QoreIRValueFacts* facts = it == replacements.end() ? nullptr : func.getValueFacts(it->second);
+        if (!v.isValid()) {
+            return false;
+        }
+        auto it = replacements.find(v.id);
+        if (it == replacements.end() && !forwarded.count(v.id)) {
+            return false;
+        }
+        const QoreIRValueFacts* facts = func.getValueFacts(it == replacements.end() ? v : it->second);
         return facts && (facts->representation == QoreIRValueRepresentation::NativeInt
             || facts->representation == QoreIRValueRepresentation::NativeFloat
             || facts->representation == QoreIRValueRepresentation::NativeBool);
@@ -7341,7 +7356,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 (void)qore_check_cancel(
                     nullptr, "IR fixed-aggregate scalar replacement");
             }
-            if (eliminated.count(it->get()) || qore_ir_drop_replaced_releases(func, **it, replacements)) {
+            if (eliminated.count(it->get())
+                    || qore_ir_drop_replaced_releases(func, **it, replacements, forwarded_values)) {
                 it = instructions.erase(it);
             } else {
                 auto pair_read = scalarized_bounded_pair_reads.find(it->get());

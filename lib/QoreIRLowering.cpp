@@ -468,7 +468,7 @@ static bool qore_ir_type_holds_only_immediates(const QoreTypeInfo* ti, unsigned 
             || ti == softFloatTypeInfo || ti == softBoolTypeInfo || ti == softStringTypeInfo
             || ti == bigIntOrNothingTypeInfo || ti == floatOrNothingTypeInfo || ti == boolOrNothingTypeInfo
             || ti == stringOrNothingTypeInfo || ti == dateOrNothingTypeInfo || ti == binaryOrNothingTypeInfo
-            || ti == numberOrNothingTypeInfo) {
+            || ti == numberOrNothingTypeInfo || ti == timeoutTypeInfo || ti == timeoutOrNothingTypeInfo) {
         return true;
     }
     if (const QoreTypeInfo* elem = QoreTypeInfo::getReturnComplexListOrNothing(ti)) {
