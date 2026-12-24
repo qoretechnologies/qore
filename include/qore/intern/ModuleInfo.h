@@ -300,9 +300,8 @@ public:
         return init_failed;
     }
 
-    DLLLOCAL void setInitFailed() {
-        init_failed = true;
-    }
+    DLLLOCAL void setInitFailed(ExceptionSink& xsink);
+    DLLLOCAL void reportInitFailure(ExceptionSink& xsink, const char* name) const;
 
     //! returns true if the module is library code: it was loaded from a directory of library code
     /** decided once, when the module was loaded (see QoreModuleManager::isTrustedModulePath()), and recorded when
@@ -515,6 +514,9 @@ protected:
     // An AOT module sets this during initialization. Application to a Program checks it without the
     // module manager mutex, as does a compiled module checking a failed dependency (qore#9248).
     std::atomic<bool> init_failed;
+    // Published with init_failed and immutable thereafter. Never retain the exception or its Program.
+    std::string init_failure_detail;
+    bool init_failure_host_origin = false;
 
     // guards po_mask, which a privileged Program can change while other threads import the module
     mutable std::mutex po_mask_lock;
@@ -845,11 +847,11 @@ public:
     /** The module stays registered, but a later load reports the failure, and code that requires it fails
         (qore#6217)
     */
-    DLLLOCAL void setModuleInitFailed(const char* name) {
+    DLLLOCAL void setModuleInitFailed(const char* name, ExceptionSink& xsink) {
         AutoLocker al(mutex);
         QoreAbstractModule* mi = findModuleUnlocked(name);
         if (mi) {
-            mi->setInitFailed();
+            mi->setInitFailed(xsink);
         }
     }
 

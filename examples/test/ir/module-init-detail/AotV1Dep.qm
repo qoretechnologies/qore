@@ -1,0 +1,8 @@
+%modern
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+module AotV1Dep {
+    version = "1.0";
+    desc = "Dependency of the aotv1fail native test module";
+    author = "Qore";
+    license = "MIT";
+}

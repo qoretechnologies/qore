@@ -1,0 +1,9 @@
+%modern
+%requires InitDetail
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+module DetailParent {
+    version = "1.0";
+    desc = "Requires a module whose init closure fails";
+    author = "Qore";
+    license = "MIT";
+}

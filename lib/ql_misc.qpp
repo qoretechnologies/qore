@@ -4591,6 +4591,12 @@ nothing strtoint() [flags=RUNTIME_NOOP] {
 //! Loads in a %Qore module at run-time
 /** If a feature with the same name already exists, then this feature's code is imported into the current Program object if necessary and no further action is taken.
 
+    If a user module's \c init closure throws an exception, the module stays unavailable in this process.
+    A later load raises \c LOAD-MODULE-ERROR with the module name as its argument. For an unrestricted load,
+    the message includes the original string error code (up to 64 characters) and description (up to 200
+    characters). These details are omitted for masked loads, for callers restricted from external information
+    on either load, and for failures originating in a sandbox.
+
     Note that modules providing objects resolved at parse time (classes, constants, functions, etc) must be loaded with the @ref requires "%requires directive" instead, unless all references to the objects provided by the module will be made in code embedded in child Program objects.
 
     @param name either a feature name (a module will be searched with this feature name) or a path to a module to load

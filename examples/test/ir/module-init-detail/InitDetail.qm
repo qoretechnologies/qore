@@ -1,0 +1,11 @@
+%modern
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+module InitDetail {
+    version = "1.0";
+    desc = "Module initialization failure fixture";
+    author = "Qore";
+    license = "MIT";
+    init = sub () {
+        throw "INIT-ROOT", "fixture failed";
+    };
+}

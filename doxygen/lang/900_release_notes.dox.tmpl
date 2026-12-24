@@ -5173,6 +5173,9 @@
     - a host name that is not valid is refused before it is looked up (see @ref Qore::getaddrinfo() "getaddrinfo()")
     - On UNIX, %Qore now accepts POSIX rules in @ref unix_time_zones "TZ" and warns before falling back to UTC for
       an unknown value (<a href="https://github.com/qoretechnologies/qore/issues/9900">issue 9900</a>)
+    - after a user module fails to initialize, @ref Qore::load_module() "load_module()" reports the original
+      error code and description on later unrestricted loads
+      (<a href="https://github.com/qoretechnologies/qore/issues/9876">issue 9876</a>)
     - deleting a @ref Qore::DebugProgram "DebugProgram" while a thread in a debugged @ref Qore::Program "Program" is
       about to enter a debugger callback (such as thread-exit detachment) no longer races with the callback and crashes
       the process (<a href="https://github.com/qoretechnologies/qore/issues/9831">issue 9831</a>)
