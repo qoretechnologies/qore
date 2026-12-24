@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ProgramTeardownAdditionsTest
+
+#! A destructor that runs while the data of its Program is released can load a module (qore#9792)
+/** The module adds its public variables, classes and namespaces to the Program while the variables, the static
+    variables of the classes and the namespaces of the Program are released one after the other.  Each value of the
+    Program must still be released once, with its destructor.
+*/
+class ProgramTeardownAdditionsTest inherits QUnit::Test {
+    private {
+        TmpDir dir("teardown-additions");
+        string script = normalize_dir(get_script_dir()) + "/ProgramTeardownAdditions.q";
+        string mod;
+    }
+
+    constructor() : QUnit::Test("Program teardown additions", "1.0", \ARGV) {
+        # enough declarations that each list of the Program has to grow
+        string src = "%modern\nmodule TeardownAdditions { version = \"1.0\"; desc = \"x\"; author = \"x\"; "
+            "url = \"x\"; license = \"MIT\"; }\n";
+        foreach int i in (xrange(100)) {
+            src += sprintf("public our int tda_v%d;\npublic class TdaC%d {}\n"
+                "public namespace TdaN%d { public our int v; public class C {} }\n", i, i, i);
+        }
+        mod = dir.path + "/TeardownAdditions.qm";
+        File f();
+        f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(src);
+        f.close();
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string m = mode;
+            addTestCase("global variables: " + m, sub () { check(m, "variables", "v"); });
+            addTestCase("variables of namespaces: " + m, sub () { check(m, "namespaces", "n"); });
+            addTestCase("static class variables: " + m, sub () { check(m, "statics", "s"); });
+        }
+        set_return_value(main());
+    }
+
+    private check(string mode, string test_case, string prefix) {
+        string out = ExecModeHarness::run_stdout(sprintf("%s --exec-mode=%s %s %s %s",
+            shell_quote(TestInterpreter::qore_interpreter()), mode, shell_quote(script), test_case, shell_quote(mod)),
+            ExecModeHarness::NativeCheck::None);
+        list<string> lines = out.split("\n");
+        assertEq("alive", pop lines, "the script ends");
+        # the order in which the namespaces are released is not defined
+        assertEq((map sprintf("%s%02d", prefix, $1), xrange(12)), sort(lines), "each destructor runs once");
+    }
+
+    private static string shell_quote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

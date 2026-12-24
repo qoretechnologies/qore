@@ -125,6 +125,7 @@ DLLLOCAL void init_alloc_tracking_functions(QoreNamespace& ns);
 #include "qore/intern/ql_file.h"
 #include "qore/intern/ql_compression.h"
 
+#include "qore/intern/QoreTeardownIteration.h"
 #ifdef DEBUG
 #include "qore/intern/ql_debug.h"
 #endif // DEBUG
@@ -2331,8 +2332,12 @@ void QoreNamespaceList::collectConstantValues(std::vector<QoreValue>& l) const {
 }
 
 void QoreNamespaceList::clearData(ExceptionSink* xsink) {
-    for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i)
-        i->second->priv->clearData(xsink);
+    // releasing a value can run a destructor, which can add namespaces to the list (ex: by loading a module), so the
+    // iteration starts again when the list has changed (qore#9792); clearing a namespace again does nothing
+    QoreTeardownIteration<nsmap_t> it(nsmap);
+    while (it.next()) {
+        it->second->priv->clearData(xsink);
+    }
 }
 
 int QoreNamespaceList::parseInitEnums() {
@@ -4986,8 +4991,9 @@ void qore_ns_private::clearData(ExceptionSink* xsink) {
     classList.clear(xsink, getProgram());
 
     nsl.clearData(xsink);
-    for (QoreNamespace* rns : retained_ns) {
-        rns->priv->clearData(xsink);
+    // by index, as a destructor can load a module, which can add a namespace to the list (qore#9792)
+    for (size_t i = 0; i < retained_ns.size(); ++i) {
+        retained_ns[i]->priv->clearData(xsink);
     }
 }
 

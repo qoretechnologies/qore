@@ -164,6 +164,7 @@
 #include "qore/intern/QoreDebugLiveCount.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/QC_HostAttestation.h"
+#include "qore/intern/ConnectionPool.h"
 
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/TargetParser/Host.h>
@@ -63857,6 +63858,21 @@ static QoreValue f_dbg_attest_set_creation_hook(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+//! Makes the next connection pool that releases its lock at a stage call code there (qore#9792)
+/** See qore_dbg_connection_pool_set_hook(); a stage of -1 or no code removes the hook
+*/
+static QoreValue f_dbg_connection_pool_set_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const int stage = static_cast<int>(get_param_value(params, 0).getAsBigInt());
+    const QoreValue c = get_param_value(params, 1);
+    if (stage < QCPS_OWN || stage > QCPS_RELEASE || c.isNothing()) {
+        qore_dbg_connection_pool_set_hook(-1, nullptr, xsink);
+        return QoreValue();
+    }
+    qore_dbg_connection_pool_set_hook(stage, c.get<const ResolvedCallReferenceNode>(), xsink);
+    return QoreValue();
+}
+
 //! Returns the state of the publication of a host attestation that is being created (qore#8257)
 /** For the creation hook (dbg_attest_set_creation_hook()): \c tagged: the lookup gives the call reference the host
     attestation's tag (qore_get_call_reference_provenance()); \c mask: the attestation mask of the current Program;
@@ -66610,6 +66626,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_attest_publication_state", f_dbg_attest_publication_state, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoHashTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "ref");
     qns.addBuiltinVariant("dbg_attest_set_creation_hook", f_dbg_attest_set_creation_hook,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage",
+        codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_connection_pool_set_hook", f_dbg_connection_pool_set_hook,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stage",
         codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "call");
     qns.addBuiltinVariant("dbg_thread_origin_facts", f_dbg_thread_origin_facts, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

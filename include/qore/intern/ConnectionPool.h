@@ -84,6 +84,9 @@ protected:
     //! Destroys a resource (calls back into Qore)
     virtual void destroyResourceImpl(QoreObject* resource, ExceptionSink* xsink) = 0;
 
+    //! Returns the resource that the thread has, with a reference for the caller, or nullptr (called under lock)
+    DLLLOCAL QoreObject* getOwnResourceIntern(int tid);
+
     //! Returns stats snapshot (must be called under lock)
     DLLLOCAL QoreHashNode* getStatsIntern(ExceptionSink* xsink) const;
 
@@ -163,5 +166,21 @@ public:
 
 //! Returns the values that a connection pool holds for a registration check; see ConnectionPool::getValuesForCheck()
 DLLLOCAL QoreListNode* qore_connection_pool_check_values(AbstractPrivateData* pd);
+
+#ifdef DEBUG
+//! The places where a connection pool has just released its lock; see qore_dbg_connection_pool_set_hook()
+enum qore_connection_pool_stage_e {
+    QCPS_OWN = 0,       //!< acquire(): the thread has a resource already
+    QCPS_FREE = 1,      //!< acquire(): a free resource
+    QCPS_NEW = 2,       //!< acquire(): a new resource
+    QCPS_RELEASE = 3,   //!< release(): before the resource is reset
+};
+
+//! Makes the next connection pool that reaches the stage call the code there, without its lock (qore#9792)
+/** What the code does to the pool stands for what another thread can do at this place.  -1 or no code removes the hook
+*/
+DLLLOCAL void qore_dbg_connection_pool_set_hook(int stage, const ResolvedCallReferenceNode* call,
+    ExceptionSink* xsink);
+#endif
 
 #endif

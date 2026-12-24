@@ -92,6 +92,7 @@ public:
         assert(vmap.empty());
     }
 
+    //! Releases the values of the variables of the list's own, also of those that destructors add meanwhile
     DLLLOCAL void clearAll(ExceptionSink *xsink);
     DLLLOCAL void deleteAll(ExceptionSink* xsink);
 

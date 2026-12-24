@@ -79,25 +79,33 @@ static int materializeHttp3ServerDataBodyNode(const QoreValue& body, ValueHolder
 // Http3ServerPollOperationPriv implementation
 // ============================================================
 
-// removes a key from a hash member of the operation; the value is returned, so that it is released by the caller after
-// stream_member_lock (which the caller holds) is unlocked, as its release can run Qore code (qore#7802)
-static QoreValue h3_take_member_key(QoreObject* self, const char* member, const char* key, ExceptionSink* xsink) {
-    ValueHolder existing(self->getReferencedMemberNoMethod(member, xsink), xsink);
-    if (*xsink || existing->getType() != NT_HASH) {
-        return QoreValue();
+// what h3_take_member_key() takes from the operation; declared before stream_member_lock is locked, so that it is
+// released after the lock is unlocked, as its release can run Qore code (qore#7802, qore#9792)
+struct H3TakenMember {
+    // the hash that the member had, which keeps the other entries as well if the member cannot be set
+    ValueHolder old;
+    // the value of the key
+    ValueHolder value;
+
+    DLLLOCAL explicit H3TakenMember(ExceptionSink* xsink) : old(xsink), value(xsink) {
     }
-    const QoreHashNode* current = existing->get<const QoreHashNode>();
+};
+
+// removes a key from a hash member of the operation; the caller holds stream_member_lock
+static void h3_take_member_key(QoreObject* self, const char* member, const char* key, H3TakenMember& taken,
+        ExceptionSink* xsink) {
+    taken.old = self->getReferencedMemberNoMethod(member, xsink);
+    if (*xsink || taken.old->getType() != NT_HASH) {
+        return;
+    }
+    const QoreHashNode* current = taken.old->get<const QoreHashNode>();
     if (!current->existsKey(key)) {
-        return QoreValue();
+        return;
     }
     // copy() ensures unique ownership (refcount == 1) before mutation
     ReferenceHolder<QoreHashNode> h(current->copy(), xsink);
-    ValueHolder rv(h->takeKeyValue(key), xsink);
+    taken.value = h->takeKeyValue(key);
     self->setMemberValue(member, QC_HTTP3SERVERPOLLOPERATION, h.release(), xsink);
-    if (*xsink) {
-        return QoreValue();
-    }
-    return rv.release();
 }
 
 // releases the registrations of a stream that nothing uses any more, after the notification that took their release
@@ -110,15 +118,15 @@ static void h3_release_stream_registrations(QoreObject* self, Http3ServerPollOpe
         ExceptionSink queue_xsink;
         ExceptionSink listener_xsink;
         {
-            ValueHolder queue_obj(&queue_xsink);
-            ValueHolder listener(&listener_xsink);
+            H3TakenMember queue_obj(&queue_xsink);
+            H3TakenMember listener(&listener_xsink);
             {
                 AutoLocker ml(priv->stream_member_lock);
                 if (queue_released) {
-                    queue_obj = h3_take_member_key(self, "stream_queue_objs", skey.c_str(), &queue_xsink);
+                    h3_take_member_key(self, "stream_queue_objs", skey.c_str(), queue_obj, &queue_xsink);
                 }
                 if (tunnel_released) {
-                    listener = h3_take_member_key(self, "stream_listeners", skey.c_str(), &listener_xsink);
+                    h3_take_member_key(self, "stream_listeners", skey.c_str(), listener, &listener_xsink);
                 }
             }
             ASYNC_IO_TRACE("Http3ServerPollOperation::onStreamData RELEASE skey='%s' queue=%d listener=%d\n",
@@ -1345,8 +1353,10 @@ static bool setResponseSendCallback(QoreObject* self, Http3ServerPollOperationPr
 // Removes and returns the callback for the transmission result of the response on a stream, if any
 static QoreValue takeResponseSendCallback(QoreObject* self, Http3ServerPollOperationPriv* priv,
         const std::string& skey, ExceptionSink* xsink) {
+    // released after the lock, as a destructor can run any code (qore#9792)
+    ValueHolder existing(xsink);
     AutoLocker ml(priv->stream_member_lock);
-    ValueHolder existing(self->getReferencedMemberNoMethod("response_send_callbacks", xsink), xsink);
+    existing = self->getReferencedMemberNoMethod("response_send_callbacks", xsink);
     if (*xsink || existing->getType() != NT_HASH) {
         return QoreValue();
     }
@@ -1368,8 +1378,10 @@ static QoreValue takeResponseSendCallback(QoreObject* self, Http3ServerPollOpera
 // Removes and returns all callbacks for the transmission results of responses
 static QoreHashNode* takeAllResponseSendCallbacks(QoreObject* self, Http3ServerPollOperationPriv* priv,
         ExceptionSink* xsink) {
+    // released after the lock, as a destructor can run any code (qore#9792)
+    ValueHolder existing(xsink);
     AutoLocker ml(priv->stream_member_lock);
-    ValueHolder existing(self->getReferencedMemberNoMethod("response_send_callbacks", xsink), xsink);
+    existing = self->getReferencedMemberNoMethod("response_send_callbacks", xsink);
     if (*xsink || existing->getType() != NT_HASH || existing->get<const QoreHashNode>()->empty()) {
         return nullptr;
     }
@@ -1887,10 +1899,10 @@ nothing Http3ServerPollOperation::registerStreamQueue(int session_id, int stream
     if (!priv->registerStreamQueue((int64_t)session_id, skey, Http3QueueRef(queue.release()), tunnel)) {
         ExceptionSink release_xsink;
         {
-            ValueHolder removed(&release_xsink);
+            H3TakenMember removed(&release_xsink);
             {
                 AutoLocker ml(priv->stream_member_lock);
-                removed = h3_take_member_key(self, "stream_queue_objs", skey.c_str(), &release_xsink);
+                h3_take_member_key(self, "stream_queue_objs", skey.c_str(), removed, &release_xsink);
             }
             // released after the lock
         }
@@ -1963,10 +1975,10 @@ nothing Http3ServerPollOperation::registerStreamListener(int session_id, int str
         priv->deregisterStreamCloseNotify(skey);
         ExceptionSink release_xsink;
         {
-            ValueHolder removed(&release_xsink);
+            H3TakenMember removed(&release_xsink);
             {
                 AutoLocker ml(priv->stream_member_lock);
-                removed = h3_take_member_key(self, "stream_listeners", skey.c_str(), &release_xsink);
+                h3_take_member_key(self, "stream_listeners", skey.c_str(), removed, &release_xsink);
             }
         }
         release_xsink.clear();
@@ -1991,9 +2003,9 @@ nothing Http3ServerPollOperation::deregisterStreamListener(int session_id, int s
     priv->deregisterStreamCloseNotify(skey);
 
     // released after the lock
-    ValueHolder removed(xsink);
+    H3TakenMember removed(xsink);
     AutoLocker ml(priv->stream_member_lock);
-    removed = h3_take_member_key(self, "stream_listeners", skey.c_str(), xsink);
+    h3_take_member_key(self, "stream_listeners", skey.c_str(), removed, xsink);
 }
 
 //! Watches the response on a stream so that the result of its transmission is reported to a callback
@@ -2267,10 +2279,10 @@ nothing Http3ServerPollOperation::registerPersistentSessionQueue(int session_id,
         // member hash would defer its release to QoreObject destruction (the
         // freed-program deref hazard abort() exists to avoid)
         // released after the lock
-        ValueHolder removed(xsink);
+        H3TakenMember removed(xsink);
         AutoLocker ml(priv->stream_member_lock);
-        removed = h3_take_member_key(self, "persistent_session_queue_objs",
-            std::to_string((int64_t)session_id).c_str(), xsink);
+        h3_take_member_key(self, "persistent_session_queue_objs",
+            std::to_string((int64_t)session_id).c_str(), removed, xsink);
     }
 }
 
@@ -2289,10 +2301,10 @@ nothing Http3ServerPollOperation::deregisterPersistentSessionQueue(int session_i
     priv->deregisterPersistentSessionQueue((int64_t)session_id);
     {
         // released after the lock
-        ValueHolder removed(xsink);
+        H3TakenMember removed(xsink);
         AutoLocker ml(priv->stream_member_lock);
-        removed = h3_take_member_key(self, "persistent_session_queue_objs",
-            std::to_string((int64_t)session_id).c_str(), xsink);
+        h3_take_member_key(self, "persistent_session_queue_objs",
+            std::to_string((int64_t)session_id).c_str(), removed, xsink);
     }
 }
 

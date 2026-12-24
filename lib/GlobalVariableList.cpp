@@ -32,6 +32,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/GlobalVariableList.h"
+#include "qore/intern/QoreTeardownIteration.h"
 
 #include <cassert>
 
@@ -157,10 +158,18 @@ Var* GlobalVariableList::import(Var* v, ExceptionSink* xsink, bool readonly, con
 
 // sets all non-imported variables to NULL (dereferences contents if any)
 void GlobalVariableList::clearAll(ExceptionSink* xsink) {
-   //printd(5, "GlobalVariableList::clear_all() this: %p (size: %d)\n", this, vmap.size());
-   for (map_var_t::iterator i = vmap.begin(), e = vmap.end(); i != e; ++i) {
-      i->second->clearLocal(xsink);
-   }
+    //printd(5, "GlobalVariableList::clear_all() this: %p (size: %d)\n", this, vmap.size());
+    // releasing a value can run a destructor, which can add variables to the list (ex: by loading a module), so no
+    // iterator is held while a value is released (qore#9792); new variables are added at the end, so those added
+    // meanwhile are cleared as well, up to a limit, as each value released can add another variable
+    size_t end = vmap.size() + QORE_MAX_TEARDOWN_ADDITIONS;
+    for (size_t i = 0; i < vmap.size() && i < end; ++i) {
+        // the variable is kept while its value is released, as it can be replaced in the list
+        Var* var = (vmap.begin() + i)->second;
+        var->ref();
+        var->clearLocal(xsink);
+        var->deref(xsink);
+    }
 }
 
 void GlobalVariableList::deleteAll(ExceptionSink* xsink) {

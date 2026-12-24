@@ -1,0 +1,346 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ConnectionPoolReleaseTest
+
+class TestResource inherits AbstractPoolableResource {
+    public {
+        #! gets a value when a resource is destroyed
+        static *Queue destroyed;
+    }
+
+    destructor() {
+        if (destroyed) {
+            destroyed.push(True);
+        }
+    }
+
+    bool isValid() { return True; }
+    close() {}
+}
+
+class TestPool inherits AbstractConnectionPool {
+    public {
+        #! called by resetResource()
+        *code on_reset;
+    }
+
+    constructor(hash<ConnectionPoolOptions> opts) : AbstractConnectionPool(opts) {
+        init();
+    }
+
+    AbstractPoolableResource createResource() { return new TestResource(); }
+
+    resetResource(AbstractPoolableResource r) {
+        if (on_reset) {
+            on_reset();
+        }
+    }
+}
+
+#! An object whose destructor uses the pool; a warning callback or its argument holds it
+class PoolUser {
+    private {
+        TestPool pool;
+        Queue result;
+    }
+
+    constructor(TestPool p, Queue q) {
+        # a weak reference, as the pool holds this object
+        pool := p;
+        result = q;
+    }
+
+    destructor() {
+        result.push(pool.getStats().pool_size);
+    }
+
+    nothing use() {}
+}
+
+#! The general connection pool releases callbacks and resources without its lock (qore#9792)
+class ConnectionPoolReleaseTest inherits QUnit::Test {
+    private {
+        const Opts = <ConnectionPoolOptions>{"min": 1, "max": 1};
+        #! only a failure waits this long
+        const MaxWait = 20s;
+    }
+
+    constructor() : QUnit::Test("ConnectionPool release", "1.0", \ARGV) {
+        addTestCase("the callback is replaced", \replaceTest());
+        addTestCase("the callback is cleared", \clearTest());
+        addTestCase("the callback is replaced while it runs", \replaceWhileRunningTest());
+        addTestCase("a callback for a pool that was shut down", \shutdownTest());
+        addTestCase("the callback shuts down or deletes the pool", \endInCallbackTest());
+        addTestCase("the callback acquires a resource", \acquireInCallbackTest());
+        addTestCase("the pool is deleted when it has just released its lock", \deleteUnlockedTest());
+        addTestCase("the pool is deleted while a resource is reset", \deleteInResetTest());
+        addTestCase("the pool is deleted while the thread's resource is released at its end", \deleteAtThreadEndTest());
+        set_return_value(main());
+    }
+
+    #! Runs code in a thread, so that a call that never returns fails the test instead of stopping it
+    private run(string what, code c) {
+        Queue q();
+        background sub () {
+            try {
+                c();
+                q.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq("ok", q.get(MaxWait), what);
+    }
+
+    private static setHeld(TestPool pool, Queue q, bool as_arg) {
+        PoolUser user(pool, q);
+        if (as_arg) {
+            pool.setWarningCallback(1, sub (hash<auto> stats, auto arg) {}, user);
+        } else {
+            pool.setWarningCallback(1, sub (hash<auto> stats, auto arg) { user.use(); });
+        }
+    }
+
+    replaceTest() {
+        foreach bool as_arg in ((False, True)) {
+            TestPool pool(Opts);
+            Queue q();
+            setHeld(pool, q, as_arg);
+            assertEq(0, q.size());
+            run("replace", sub () { pool.setWarningCallback(1, sub (hash<auto> stats, auto arg) {}); });
+            assertEq(1, q.size(), "the destructor ran");
+            assertEq(1, q.get(), "the destructor could use the pool");
+        }
+    }
+
+    clearTest() {
+        foreach bool as_arg in ((False, True)) {
+            TestPool pool(Opts);
+            Queue q();
+            setHeld(pool, q, as_arg);
+            run("clear", sub () { pool.clearWarningCallback(); });
+            assertEq(1, q.size(), "the destructor ran");
+            assertEq(1, q.get(), "the destructor could use the pool");
+            # clearing again does nothing
+            pool.clearWarningCallback();
+        }
+    }
+
+    replaceWhileRunningTest() {
+        TestPool pool(Opts);
+        Queue q();
+        Queue acquired();
+        Queue release();
+        # this thread's resource is the only one, so the other thread waits, and its waits exceed the limit
+        pool.acquire();
+        setRunning(pool, q, release);
+        background sub () {
+            try {
+                pool.acquire();
+                pool.release();
+                acquired.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                acquired.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertTrue(pool.waitForWaiters(1, MaxWait));
+        # the release of the pool's resource wakes the waiting thread, which calls the callback first if it waited for
+        # at least 1 ms, which the reset of the resource makes sure of
+        pool.on_reset = sub () { usleep(5ms); };
+        pool.release();
+        assertEq("ok", acquired.get(MaxWait));
+        assertEq("called", release.get(MaxWait), "the callback was called");
+        assertEq(1, q.get(MaxWait), "the destructor ran after the callback and could use the pool");
+    }
+
+    private static setRunning(TestPool pool, Queue q, Queue called) {
+        PoolUser user(pool, q);
+        TestPool p := pool;
+        pool.setWarningCallback(1, sub (hash<auto> stats, auto arg) {
+            user.use();
+            # the call holds the last reference to this callback from now on
+            p.clearWarningCallback();
+            called.push("called");
+        });
+    }
+
+    shutdownTest() {
+        TestPool pool(Opts);
+        Queue q();
+        pool.shutdown();
+        run("set after the shutdown", sub () { setHeld(pool, q, False); });
+        assertEq(1, q.get(MaxWait), "a callback that the pool does not call is released");
+        run("clear after the shutdown", sub () { pool.clearWarningCallback(); });
+
+        # the callback that was set before the shutdown can still be cleared
+        TestPool pool1(Opts);
+        Queue q1();
+        setHeld(pool1, q1, False);
+        pool1.shutdown();
+        assertEq(0, q1.size(), "the shutdown keeps the callback");
+        run("clear a callback after the shutdown", sub () { pool1.clearWarningCallback(); });
+        assertEq(1, q1.size(), "the callback is released");
+    }
+
+    #! Runs code as the warning callback of a thread that waits for the only resource; returns what the thread got
+    private string runInCallback(TestPool pool, code c) {
+        Queue result();
+        pool.setWarningCallback(1, sub (hash<auto> stats, auto arg) { c(); });
+        pool.acquire();
+        background sub () {
+            try {
+                AbstractPoolableResource res = pool.acquire();
+                result.push(res.isValid() ? "ok" : "invalid");
+                pool.release();
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertTrue(pool.waitForWaiters(1, MaxWait));
+        # as in replaceWhileRunningTest(): the thread has waited longer than 1 ms when it wakes
+        pool.on_reset = sub () { usleep(5ms); };
+        pool.release();
+        try {
+            return result.get(MaxWait);
+        } catch (hash<ExceptionInfo> ex) {
+            return "the thread waits: " + ex.err;
+        }
+    }
+
+    endInCallbackTest() {
+        # without a time limit nothing would wake the thread again
+        TestPool pool(Opts);
+        TestPool p := pool;
+        assertEq("CONNECTIONPOOL-ERROR: connection pool shut down while waiting",
+            runInCallback(pool, sub () { p.shutdown(); }), "shutdown");
+
+        # a deletion of a weak reference would not delete the pool
+        TestPool pool1(Opts);
+        assertEq("CONNECTIONPOOL-ERROR: connection pool shut down while waiting",
+            runInCallback(pool1, sub () { delete pool1; }), "delete");
+    }
+
+    acquireInCallbackTest() {
+        TestPool pool(Opts);
+        TestPool p := pool;
+        # the callback takes the resource that the thread was woken for; it is the thread's own then
+        assertEq("ok", runInCallback(pool, sub () { p.acquire(); }));
+        # the resource is free again
+        run("acquire", sub () { pool.acquire(); pool.release(); });
+        assertEq(0, pool.getStats().in_use);
+    }
+
+    #! Another thread can delete the pool as soon as the pool has released its lock: the hook does it there
+    deleteUnlockedTest() {
+        if (!existsFunction("dbg_connection_pool_set_hook")) {
+            testSkip("not a Debug build");
+        }
+        # the thread has a resource; a free resource; a new resource
+        foreach hash<auto> i in ({"own": 0, "free": 1, "new": 2}.pairIterator()) {
+            Queue destroyed();
+            Queue result();
+            run(i.key, sub () {
+                TestPool pool(<ConnectionPoolOptions>{"min": i.key == "new" ? 0 : 1, "max": 1});
+                if (i.key == "own") {
+                    pool.acquire();
+                }
+                TestResource::destroyed = destroyed;
+                # another reference, as the delete statement clears the variable that it is used with; with a weak
+                # reference the statement would not delete the pool
+                TestPool ref = pool;
+                call_function("dbg_connection_pool_set_hook", i.value, sub () {
+                    delete pool;
+                    result.push(destroyed.size());
+                });
+                AbstractPoolableResource res = ref.acquire();
+                try {
+                    ref.getStats();
+                    result.push("the pool exists");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+                result.push(res.isValid());
+                result.push(destroyed.size());
+            });
+            TestResource::destroyed = NOTHING;
+            assertEq(0, result.get(MaxWait), i.key + ": the caller's reference exists when the pool is deleted");
+            assertEq("OBJECT-ALREADY-DELETED", result.get(MaxWait), i.key + ": the pool is deleted");
+            assertTrue(result.get(MaxWait), i.key + ": the resource can be used");
+            assertEq(0, result.get(MaxWait), i.key + ": the resource exists");
+            assertEq(1, destroyed.size(), i.key + ": the caller's reference was the last one");
+        }
+
+        # release(), also as the cleanup of a thread that ends, when no call holds the pool's object
+        foreach bool at_end in ((False, True)) {
+            string label = at_end ? "thread end" : "release";
+            Queue destroyed();
+            Queue result();
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                useInThread(at_end, destroyed, result);
+            }();
+            assertEq(0, done.waitForZero(MaxWait), label);
+            assertEq(0, result.get(MaxWait), label + ": the resource exists when the pool is deleted");
+            assertTrue(destroyed.get(MaxWait), label + ": the resource is destroyed at the end");
+            assertEq(0, result.size(), label);
+        }
+        TestResource::destroyed = NOTHING;
+    }
+
+    private static useInThread(bool at_end, Queue destroyed, Queue result) {
+        TestPool pool(Opts);
+        TestResource::destroyed = destroyed;
+        pool.acquire();
+        # with "at_end" the hook holds the only reference to the pool when the thread ends
+        call_function("dbg_connection_pool_set_hook", 3, sub () {
+            delete pool;
+            result.push(destroyed.size());
+        });
+        if (!at_end) {
+            pool.release();
+        }
+    }
+
+    deleteInResetTest() {
+        TestPool pool(Opts);
+        # another reference, as the delete statement clears the variable that it is used with
+        TestPool ref = pool;
+        AbstractPoolableResource res = pool.acquire();
+        Queue q();
+        pool.on_reset = sub () { q.push("reset"); delete pool; };
+        run("release", sub () {
+            # the resource belongs to the thread that acquired it, so this does nothing
+            pool.release();
+        });
+        assertEq(0, q.size());
+        ref.release();
+        assertEq("reset", q.get(MaxWait));
+        assertTrue(res.isValid(), "the resource that the caller holds is usable");
+        assertThrows("OBJECT-ALREADY-DELETED", \ref.getStats());
+    }
+
+    deleteAtThreadEndTest() {
+        TestPool pool(Opts);
+        Queue q();
+        pool.on_reset = sub () { delete pool; q.push("reset"); };
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            # the resource is released when the thread ends, with an exception
+            pool.acquire();
+            q.push("acquired");
+        }();
+        assertEq(0, done.waitForZero(MaxWait));
+        assertEq("acquired", q.get(MaxWait));
+        assertEq("reset", q.get(MaxWait));
+    }
+}

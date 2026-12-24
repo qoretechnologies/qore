@@ -25,6 +25,13 @@ that use them, and where the teardown can still wait for ever.  The code is in `
    variables, then the constants, the namespaces (which release the values of the static class variables, see
    below), the code.
 
+A destructor that runs in step 5 can add declarations to the Program by loading a module, so no iterator over the
+variables or the namespaces is held while a value is released: `GlobalVariableList::clearAll()` and the namespaces kept
+with `retained_ns` are visited by index, and `QoreNamespaceList::clearData()` uses `QoreTeardownIteration`, which starts
+again when the map has changed (the classes are in a `std::map`, whose iterators stay valid).  At most
+`QORE_MAX_TEARDOWN_ADDITIONS` declarations added meanwhile are visited, so that the teardown ends (qore#9792,
+`examples/test/qore/misc/release-at-teardown/ProgramTeardownAdditions.qtest`).
+
 If a foreign thread is still in the Program, `waitForTerminationAndClear()` returns after step 1 (`leave`) and
 deletes nothing, so that the data that the thread uses stays valid: the destructors of the objects that the
 constants hold do not run then either (before qore#8590, the constants were cleared before that return).
