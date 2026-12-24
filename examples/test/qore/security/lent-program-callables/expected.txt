@@ -55,6 +55,13 @@ reflection Function::forName() of a host function by hp's code in a lent call: R
 reflection Function::forName() of a host function by call_static_method() in hp: REFLECTION-ACCESS-ERROR
 reflection Function::findAllRegex() of a host function by hp's code in a lent call: REFLECTION-ACCESS-ERROR
 reflection Function::forName() of a builtin function by hp's code in a lent call: type
+reflection Namespace::getFunction() with a host function by hp's code in a lent call: REFLECTION-ACCESS-ERROR
+reflection Namespace::getFunctions() with a host function by hp's code in a lent call: REFLECTION-ACCESS-ERROR
+reflection Namespace::getVariant() with a host function by hp's code in a lent call: REFLECTION-ACCESS-ERROR
+reflection Namespace::getVariantArgs() with a host function by hp's code in a lent call: REFLECTION-ACCESS-ERROR
+reflection Namespace::getVariants() with a host function by hp's code in a lent call: REFLECTION-ACCESS-ERROR
+reflection Namespace::getFunction() with a builtin function by hp's code in a lent call: type
+reflection Namespace::getFunctions() with a builtin function by hp's code in a lent call: type
 closure made by hp in a lent call: uid integer
 \ reference made by hp in a lent call: uid integer
 object made with new by hp in a lent call: uid integer
@@ -70,6 +77,10 @@ trusted by-name ref: uid integer
 trusted by-name ref to a method of an object: uid integer
 data left by the refused remove_thread_data(): 1
 trusted reflection Function::forName() by name in hp: uid integer
+trusted reflection Namespace::getFunction() by name in hp: uid integer
+trusted reflection Namespace::getFunctions() by name in hp: uid integer
+trusted reflection Namespace::getVariant() by name in hp: uid integer
+trusted reflection Namespace::getVariantArgs() by name in hp: uid integer
 trusted Program::getAllDefines() by call_static_method() in hp: uid integer
 trusted get_global_vars() by name in hp: uid integer
 trusted get_thread_data() by name in hp: uid integer

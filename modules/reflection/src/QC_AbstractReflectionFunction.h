@@ -34,6 +34,8 @@
 
 #include "AbstractReflectionObject.h"
 
+#include <qore/QoreSandboxManager.h>
+
 class QoreReflectionFunction : public AbstractReflectionObject {
 public:
     const QoreExternalFunction* f = nullptr;
@@ -52,6 +54,15 @@ public:
 
     DLLLOCAL QoreObject* getFunctionObject(ExceptionSink* xsink) const;
 };
+
+//! Raises REFLECTION-ACCESS-ERROR and returns -1 if a handle to a function found by name or in a list may not be made
+/** A handle to the code of a Program that is called for code restricted from external information cannot carry the
+    record of the call; the handle of a builtin function is not refused (qore#8690)
+*/
+DLLLOCAL inline int reflection_check_function_handle(const QoreProgram* pgm, const QoreExternalFunction* f,
+        ExceptionSink* xsink) {
+    return f->isBuiltin() ? 0 : qore_lent_call_check_function_by_name(pgm, f->getName(), xsink);
+}
 
 //! finds a variant; for a function (\a mtype MT_None), \a caller limits the search to the variants it can see
 DLLLOCAL QoreObject* find_function_variant(QoreProgram* pgm, const QoreExternalFunction* func, const QoreListNode* args, size_t offset, method_type_e mtype, ExceptionSink* xsink, const QoreReflectionCaller* caller = nullptr, const QoreNamespace* ns = nullptr);

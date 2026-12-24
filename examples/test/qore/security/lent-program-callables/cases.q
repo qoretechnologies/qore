@@ -94,6 +94,19 @@ sub add_timer(code f) { AsyncIoController::addTimer(now_us(), f); }
 # reflection handles to hp's functions made by name (qore#8690)
 object sub refl_func(string name) { return Function::forName(name); }
 auto sub refl_find(string re) { return Function::findAllRegex(re); }
+# the same handles made with the methods of a Namespace (qore#8690)
+auto sub refl_ns(string how, string name) {
+    Namespace ns = Namespace::forName(name =~ /::/ ? \"::Qore\" : \"::\");
+    name = replace(name, \"Qore::\", \"\");
+    switch (how) {
+        case \"getFunction\": return ns.getFunction(name);
+        case \"getFunctions\": return (select ns.getFunctions(), $1.getName() == name)[0];
+        case \"getVariant\": return ns.getVariant(name);
+        case \"getVariantArgs\": return ns.getVariantArgs(name, ());
+        case \"getVariants\": return ns.getVariants()[0];
+    }
+    throw \"UNKNOWN\", how;
+}
 # hp's own state, which the host did not hand out: closures and objects in a global variable and in the data of the
 # thread, and callbacks that the host published in the process-wide registries (qore#8690)
 our code g_closure;
@@ -371,6 +384,14 @@ hash<auto> sub run(Program hp, Program hp2, code handout, binary ser_data) {
     rv.\"reflection Function::forName() of a builtin function by hp's code in a lent call\" = try_call(auto sub () {
         return hp.callFunction(\"refl_func\", \"Qore::type\").getName();
     });
+    foreach string how in ((\"getFunction\", \"getFunctions\", \"getVariant\", \"getVariantArgs\", \"getVariants\")) {
+        rv{\"reflection Namespace::\" + how + \"() with a host function by hp's code in a lent call\"} =
+            try_call(auto sub () { return hp.callFunction(\"refl_ns\", how, \"uid_now\").className(); });
+    }
+    foreach string how in ((\"getFunction\", \"getFunctions\")) {
+        rv{\"reflection Namespace::\" + how + \"() with a builtin function by hp's code in a lent call\"} =
+            try_call(auto sub () { return hp.callFunction(\"refl_ns\", how, \"Qore::type\").getName(); });
+    }
     # hp's own hand-outs run as hp's code (by design)
     rv.\"closure made by hp in a lent call\" = try_call(hp.callFunction(\"mk_closure\"));
     rv.\"\\\\ reference made by hp in a lent call\" = try_call(hp.callFunction(\"mk_ref\"));
@@ -461,6 +482,10 @@ printf("data left by the refused remove_thread_data(): %s\n", hp.callFunction("t
 # the builtins of hp called in a call of hp of its own (no lent call) give its state: the rule is the lent call's
 hp.callFunction("setup_td");
 printf("trusted reflection Function::forName() by name in hp: %s\n", hp.callFunction("refl_func", "uid_now").call());
+foreach string how in (("getFunction", "getFunctions", "getVariant", "getVariantArgs")) {
+    printf("trusted reflection Namespace::%s() by name in hp: %s\n", how,
+        hp.callFunction("refl_ns", how, "uid_now").call());
+}
 printf("trusted Program::getAllDefines() by call_static_method() in hp: %s\n",
     hp.callFunctionArgs("call_static_method", ("Program", "getAllDefines"))."D_CODE"());
 printf("trusted get_global_vars() by name in hp: %s\n", hp.callFunction("get_global_vars").g_closure());

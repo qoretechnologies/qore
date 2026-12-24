@@ -386,8 +386,10 @@ debugger.
   options only reads the registries directly, so a lent call gives it no less.  The shared classification
   `qore_calling_code_is_restricted()` does not honour the record: the target's code stays the host's code for its
   other users, such as `defer_thread_cancel()`, which protects the host's cleanup in a lent call too.  A handle to a
-  function of the target that the reflection API makes by name (`Function::forName()`, `Function::findAllRegex()`) is
-  refused (`qore_lent_call_check_function_by_name()`, `REFLECTION-ACCESS-ERROR`): it cannot carry the record.
+  function of the target that the reflection API makes by name or in a list (`Function::forName()`,
+  `Function::findAllRegex()`, and `getFunction()`, `getFunctions()`, `getVariant()`, `getVariantArgs()` and
+  `getVariants()` of `Namespace`) is refused (`qore_lent_call_check_function_by_name()`, `REFLECTION-ACCESS-ERROR`):
+  it cannot carry the record.
 
 ## Regression coverage
 
