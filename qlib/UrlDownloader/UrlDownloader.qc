@@ -65,8 +65,8 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         #! cannot write files (the \c output and \c output_dir options, or the default output file)
         bool creator_fs_restricted;
 
-        #! the connection managers by proxy URL ("" for none)
-        hash<string, HttpClientConnectionManager> mgrs = {};
+        #! the connection managers; closed with the downloader
+        DownloadManagers mgrs();
 
         #! protects the members below
         Mutex m();
@@ -178,19 +178,19 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         }
     }
 
-    #! Closes all connections
-    destructor() {
-        foreach HttpClientConnectionManager mgr in (mgrs.iterator()) {
-            try {
-                mgr.closeAll();
-            } catch (hash<ExceptionInfo> ex) {
-                # a downloader that restricted code which does not own a connection manager deletes does not close its
-                # connections (qore#7828): the manager closes them when it is deleted
-                if (ex.err != "PERMISSION-DENIED") {
-                    rethrow;
-                }
-            }
-        }
+    #! Creates a downloader with the options of the original and connections of its own
+    /** The code that makes the copy owns it (see @ref HttpClientIo::AbstractOwnedObjects "AbstractOwnedObjects").  A
+        download that the original makes at the time is not a download of the copy; the copy of a cancelled downloader
+        is cancelled
+
+        @since UrlDownloader 1.3
+    */
+    copy() {
+        mgrs = new DownloadManagers();
+        m = new Mutex();
+        remove tid;
+        remove stream;
+        remove scope;
     }
 
     #! Downloads a URL
@@ -731,10 +731,10 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         string proxy = opts.proxy ?? (opts.env_proxy ? get_proxy_url_from_environment(url) : NOTHING) ?? "";
         # for the owner of the downloader, or the manager ends with the sandbox of the first caller (qore#9899); only
         # one thread downloads at a time
-        if (!mgrs{proxy}) {
+        if (!mgrs.mgrs{proxy}) {
             makeForOwner(proxy);
         }
-        return mgrs{proxy};
+        return mgrs.mgrs{proxy};
     }
 
     #! Makes the connection manager for a proxy; see @ref HttpClientIo::AbstractOwnedObjects
@@ -769,7 +769,7 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         if (proxy.val()) {
             mopts.proxy_url = proxy;
         }
-        mgrs{proxy} = new HttpClientConnectionManager(mopts);
+        mgrs.mgrs{proxy} = new HttpClientConnectionManager(mopts);
     }
 
     #! Returns the URL for a connection name, optionally followed by a path
@@ -949,6 +949,30 @@ class DownloadTarget {
             unlink(write_file);
         } catch () {
             # there is nothing left to do if the file cannot be removed
+        }
+    }
+}
+
+#! The connection managers of a downloader; closes them when it is destroyed
+/** An object of its own, so that a copy of the downloader whose creation fails does not close those of the original
+*/
+class DownloadManagers {
+    public {
+        #! the connection managers by proxy URL ("" for none)
+        hash<string, HttpClientConnectionManager> mgrs = {};
+    }
+
+    destructor() {
+        foreach HttpClientConnectionManager mgr in (mgrs.iterator()) {
+            try {
+                mgr.closeAll();
+            } catch (hash<ExceptionInfo> ex) {
+                # a downloader that restricted code which does not own a connection manager deletes does not close its
+                # connections (qore#7828): the manager closes them when it is deleted
+                if (ex.err != "PERMISSION-DENIED") {
+                    rethrow;
+                }
+            }
         }
     }
 }

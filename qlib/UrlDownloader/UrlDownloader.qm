@@ -133,6 +133,8 @@ try {
       and so go on after that code was stopped; code restricted from the \c NETWORK functional domain can use a
       downloader that it was lent also before its owner did; requires HttpClientIo 1.20
       (<a href="https://github.com/qoretechnologies/qore/issues/9899">issue 9899</a>)
+    - a copy of a @ref UrlDownloader::UrlDownloader "UrlDownloader" has connections of its own; deleting it does not
+      close those of the original any more
 
     @subsection urldownloader_v1_2 UrlDownloader v1.2
     - security behaviour change: a non-empty \c proxy option such as \c "0" is no longer ignored by a truth test when

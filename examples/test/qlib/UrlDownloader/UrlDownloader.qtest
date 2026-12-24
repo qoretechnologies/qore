@@ -172,6 +172,22 @@ class TruncatingServer {
     }
 }
 
+#! Copies the downloader when its download starts
+class CopyListener inherits UrlDownloadListener {
+    public {
+        UrlDownloader dl;
+        *UrlDownloader dl_copy;
+    }
+
+    constructor(UrlDownloader dl) {
+        self.dl = dl;
+    }
+
+    started(hash<UrlDownloadStartInfo> info) {
+        dl_copy = dl.copy();
+    }
+}
+
 #! records the events of a download
 class TestListener inherits UrlDownloadListener {
     public {
@@ -234,6 +250,7 @@ public class UrlDownloaderTest inherits QUnit::Test {
         addTestCase("request options and compression", \requestTest());
         addTestCase("timeouts", \timeoutTest());
         addTestCase("cancellation", \cancelTest());
+        addTestCase("copies", \copyTest());
         addTestCase("TLS verification", \tlsTest());
         addTestCase("FTP", \ftpTest());
         addTestCase("proxies", \proxyTest());
@@ -637,6 +654,27 @@ public class UrlDownloaderTest inherits QUnit::Test {
         # the total time
         dl = getDownloader("1.1", {"output": out, "max_time": 300ms});
         assertThrows("DOWNLOAD-TIMEOUT", \dl.download(), url + "/slow");
+    }
+
+    copyTest() {
+        # a copy has connections of its own: deleting it does not close those of the original (qore#9899)
+        code get = int sub (UrlDownloader dl) {
+            return dl.download(urls."1.1" + "/file", NOTHING, new StringOutputStream()).status_code;
+        };
+        UrlDownloader dl = getDownloader("1.1", {"output": "-"});
+        assertEq(200, get(dl), "original");
+        UrlDownloader dl2 = dl.copy();
+        assertEq(200, get(dl2), "copy");
+        delete dl2;
+        assertEq(200, get(dl), "original after its copy was deleted");
+        dl2 = dl.copy();
+        delete dl;
+        assertEq(200, get(dl2), "copy after the original was deleted");
+
+        # a copy made during a download has no part in that download
+        CopyListener listener(dl2);
+        assertEq(200, dl2.download(urls."1.1" + "/file", listener, new StringOutputStream()).status_code);
+        assertEq(200, get(listener.dl_copy), "copy made during a download");
     }
 
     cancelTest() {
