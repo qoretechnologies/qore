@@ -19,9 +19,14 @@ class CatalogDatasource inherits Datasource {
         string owner = "OTHER";
         bool collision = False;
         bool hidden = False;
+        bool parent_view = False;
     }
 
     constructor() : Datasource({"type": "oracle", "user": "reader", "db": "offline"}) {
+    }
+
+    string getDriverRealName() {
+        return "oracle";
     }
 
     auto getServerVersion() {
@@ -29,12 +34,28 @@ class CatalogDatasource inherits Datasource {
     }
 
     auto selectRow(string sql, ...) {
+        if (parent_view && argv[1] == "PARENT" && sql =~ /from all_(tables|views) /) {
+            return sql =~ /from all_views / ? {"view_name": "PARENT"} : NOTHING;
+        }
         if (sql =~ /from all_tables /) {
             return {"tablespace_name": "USERS"};
         }
     }
 
+    auto selectRows(string sql, ...) {
+        # No identity columns.
+        return ();
+    }
+
     auto select(string sql, ...) {
+        if (sql =~ /from all_tab_columns / && argv[0] == "OTHER" && argv[1] == "PARENT") {
+            return {"column_name": ("Y", "B"), "data_type": ("NUMBER", "NUMBER"),
+                "data_length": (22, 22), "data_precision": (10, 10), "data_scale": (0, 0), "nullable": ("N", "N")};
+        }
+        if (argv[0] == "OTHER" && argv[1] == "PARENT") {
+            # The cached parent has no further constraints.
+            return {};
+        }
         if (sql !~ /constraint_type = 'R'/) {
             return {};
         }
@@ -65,8 +86,8 @@ class CatalogDatasource inherits Datasource {
 }
 
 class CatalogTable inherits OracleTable {
-    constructor(CatalogDatasource ds, string table, bool native)
-            : OracleTable(ds, table, {"native_case": native}) {
+    constructor(CatalogDatasource ds, string table, bool native, bool base_only = False)
+            : OracleTable(ds, table, {"native_case": native, "base_tables_only": base_only}) {
     }
 
     private Columns describeImpl() {
@@ -86,7 +107,37 @@ class OracleForeignConstraintOwnersTest inherits QUnit::Test {
         addTestCase("target belongs to the connection", sub () { checkOwner("READER", False, False, "parent"); });
         addTestCase("target belongs to the source schema", sub () { checkOwner("APP", False, False, "app.parent"); });
         addTestCase("unreadable referenced key", \hiddenKey());
+        addTestCase("native case without a table cache", sub () { readParent(True, NOTHING); });
+        addTestCase("native case with an empty table cache", sub () { readParent(True, new Tables()); });
+        addTestCase("default case without a table cache", sub () { readParent(False, NOTHING); });
+        addTestCase("base table lookup excludes a view", \baseOnly());
         set_return_value(main());
+    }
+
+    # Let SqlUtil create and describe the parent itself, using the catalog rather than a prefilled cache.
+    readParent(bool native, *Tables cache) {
+%ifdef NO_ORACLE
+        testSkip("no oracle module");
+%endif
+        CatalogDatasource ds();
+        CatalogTable child(ds, "app.child", native);
+        ForeignConstraints fks = child.getForeignConstraints(cache ? {"table_cache": cache} : NOTHING);
+        AbstractForeignConstraint fk = fks{native ? "FK_PARENT" : "fk_parent"};
+        assertEq(native ? "OTHER.PARENT" : "other.parent", fk.target.table);
+        assertEq(native ? ("Y", "B") : ("y", "b"), fk.target.columns.keys());
+        if (cache) {
+            assertEq(("Y", "B"), cache{"OTHER.PARENT"}.describe().keys());
+        }
+    }
+
+    baseOnly() {
+%ifdef NO_ORACLE
+        testSkip("no oracle module");
+%endif
+        CatalogDatasource ds();
+        ds.parent_view = True;
+        CatalogTable child(ds, "app.child", False, True);
+        assertThrows("TABLE-ERROR", sub () { child.getForeignConstraints(); });
     }
 
     hiddenKey() {
