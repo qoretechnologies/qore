@@ -35,10 +35,12 @@ public namespace AbGate {
 class GateWsConnection inherits WebSocketConnection {
     private {
         Counter blocked;
+        Queue expected;
     }
 
-    constructor(WebSocketHandler handler, Counter blocked) : WebSocketConnection(handler) {
+    constructor(WebSocketHandler handler, Counter blocked, Queue expected) : WebSocketConnection(handler) {
         self.blocked = blocked;
+        self.expected = expected;
     }
 
     gotMessage(string msg) {
@@ -46,7 +48,10 @@ class GateWsConnection inherits WebSocketConnection {
             blocked.dec();
             # the notification of the next frame finds this thread in the loop and hands the cleanup's work over to it
             # at the stream's admission gate, which takes the handle in the file given
-            bool handed = call_function("dbg_module_cleanup_wait_handles", 1, 20s, GateHolder::gate_file);
+            # (the thread that starts the servers gives the number of handles, as a notification that came before that
+            # frame can have handed its work over already) (qore#9927)
+            bool handed = call_function("dbg_module_cleanup_wait_handles", expected.get(20s), 20s,
+                GateHolder::gate_file);
             printf("server frame blocked: work handed over: %y\n", handed);
         } else {
             # the frame is processed in the pass that the gate's thread runs for the work handed over to it, as that
@@ -72,14 +77,16 @@ class GateWsConnection inherits WebSocketConnection {
 class GateWsHandler inherits WebSocketHandler {
     private {
         Counter blocked;
+        Queue expected;
     }
 
-    constructor(Counter blocked) {
+    constructor(Counter blocked, Queue expected) {
         self.blocked = blocked;
+        self.expected = expected;
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
-        return new GateWsConnection(self, blocked);
+        return new GateWsConnection(self, blocked, expected);
     }
 }
 
@@ -88,7 +95,8 @@ class GateConnector {
     destructor() {
         string http_version = GateHolder::http_version;
         Counter blocked(1);
-        GateWsHandler ws_handler(blocked);
+        Queue expected();
+        GateWsHandler ws_handler(blocked, expected);
         HttpServer server(<HttpServerOptionInfo>{});
         server.setDefaultHandler("ws", ws_handler);
         hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
@@ -124,6 +132,12 @@ class GateConnector {
         Keeper::keep = (server, ws);
         printf("servers started\n");
         flush();
+        # the handler waits for one handle more than there are now: that of the notification held (qore#9927)
+        int handles = 0;
+        while (call_function("dbg_module_cleanup_wait_handles", handles + 1, 0, GateHolder::gate_file)) {
+            ++handles;
+        }
+        expected.push(handles + 1);
     }
 }
 
