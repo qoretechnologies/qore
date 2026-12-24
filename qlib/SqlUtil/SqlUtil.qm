@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.26.0";
+    version = "3.27.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -771,6 +771,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_27_0 SqlUtil v3.27.0
+    - @ref SqlUtil::get_restart_transaction_reason() recognizes temporary PostgreSQL login refusals by SQLSTATE
+      (<a href="https://github.com/qoretechnologies/qore/issues/9984">issue 9984</a>)
 
     @section sqlutilv3_26_0 SqlUtil v3.26.0
     - the target table of a foreign key is looked up with the \c native_case and \c base_tables_only options of the

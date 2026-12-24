@@ -46,6 +46,16 @@ class RestartableTransactionTest inherits QUnit::Test {
         assertEq(NOTHING, SqlUtil::get_restart_transaction_reason("pgsql",
             exception("DBI:PGSQL:ERROR", "unique violation",
                 {"alterr": "23505"})));
+        foreach string state in (("53300", "57P01", "57P02", "57P03")) {
+            assertTrue(exists SqlUtil::get_restart_transaction_reason("pgsql",
+                exception("DBI:PGSQL:ERROR", "login failed", {"alterr": state})), state);
+        }
+        foreach string state in (("28P01", "28000", "3D000", "42501", "55000")) {
+            assertNothing(SqlUtil::get_restart_transaction_reason("pgsql",
+                exception("DBI:PGSQL:ERROR", "Connection refused in a read-only transaction", {"alterr": state})), state);
+        }
+        assertTrue(exists SqlUtil::get_restart_transaction_reason("pgsql",
+            exception("DBI:PGSQL:ERROR", "Connection refused", {"alterr": ""})));
         assertTrue(exists SqlUtil::get_restart_transaction_reason("oracle",
             exception("DBI:ORACLE:ERROR",
                 "ORA-03114: not connected to ORACLE")));

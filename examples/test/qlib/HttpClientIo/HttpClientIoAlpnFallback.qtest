@@ -113,6 +113,22 @@ class AltSvcTestManager inherits HttpClientIo::HttpClientConnectionManager {
     }
 }
 
+#! Leave the failed H2 poll operation visible without ever publishing the callback's protocol decision (#9979)
+class LateAlpnManager inherits AltSvcTestManager {
+    constructor(int retries) : AltSvcTestManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+        "accept_all_certs": True,
+        "max_request_retries": retries,
+    }) {
+    }
+
+    handleConnectionResult(string key, HttpClientIo::HttpClientConnection conn,
+            hash<SocketPollResultInfo> result) {
+        if (conn.getProtocol() != "h2") {
+            AltSvcTestManager::handleConnectionResult(key, conn, result);
+        }
+    }
+}
+
 #! A raw TLS server with configurable ALPN behavior that speaks only HTTP/1.1
 /** With @c alpn set to @ref NOTHING the accepted socket never gets any ALPN
     protocol list, so OpenSSL's selection callback answers
@@ -275,6 +291,11 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
 
     constructor() : Test("HttpClientIoAlpnFallbackTest", "1.0") {
         addTestCase("alpn refusal falls back to HTTP/1.1", \alpnRefusalFallsBackToHttp1Test());
+        addTestCase("connect-only fallback before the ALPN callback", \lateAlpnConnect());
+        addTestCase("async request fallback before the ALPN callback", \lateAlpnRequestAsync());
+        addTestCase("streaming fallback before the ALPN callback", \lateAlpnStreaming());
+        addTestCase("synchronous fallback before the ALPN callback", \lateAlpnRequest());
+        addTestCase("submit-async fallback before the ALPN callback", \lateAlpnSubmitAsync());
         addTestCase("alpn refusal is cached", \alpnRefusalIsCachedTest());
         addTestCase("explicit h2 is not downgraded", \explicitHttp2IsNotDowngradedTest());
         addTestCase("explicit h1 skips the h2 probe", \explicitHttp1SkipsProbeTest());
@@ -463,6 +484,60 @@ class HttpClientIoAlpnFallbackTest inherits QUnit::Test {
             opts.protocol = protocol;
         }
         return new HttpClientIo::HttpClientConnectionManager(opts);
+    }
+
+    lateAlpnConnect() {
+        testLateAlpn("connect");
+    }
+
+    lateAlpnRequestAsync() {
+        testLateAlpn("request_async");
+    }
+
+    lateAlpnStreaming() {
+        testLateAlpn("stream");
+    }
+
+    lateAlpnRequest() {
+        testLateAlpn("request");
+    }
+
+    lateAlpnSubmitAsync() {
+        testLateAlpn("submit_async");
+    }
+
+    private testLateAlpn(string api) {
+        AlpnTestServer server(CertPem, KeyPem, "http/1.1");
+        on_exit server.stop();
+        string url = server.getUrl();
+        bool poll_op = api == "connect" || api == "request_async";
+        LateAlpnManager mgr(poll_op ? 0 : 1);
+        on_exit mgr.closeAll();
+        # A cached h2 uses a single TCP connection, as with a proxy, without racing QUIC.
+        mgr.seed(url, "h2", 0s);
+        assertEq("h2", mgr.cached(url), "premise: h2 cached before attempt");
+        if (api == "connect") {
+            HttpClientIo::HttpClientRequestPollOperation op(mgr, url, "GET", NOTHING, NOTHING,
+                <HttpClientIo::HttpClientRequestPollOptions>{"connect_only": True});
+            assertEq("h1", op.startAsync().get().protocol);
+            assertEq("h2", mgr.cached(url), "callback withheld: cache still h2");
+        } else if (api == "request_async") {
+            hash<auto> resp = mgr.requestAsync(url, "GET", "/").get();
+            assertEq(200, resp.status_code);
+            assertEq("h2", mgr.cached(url), "callback withheld: cache still h2");
+        } else if (api == "stream") {
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/");
+            assertEq("h1", stream.getConnection().getProtocol());
+            assertEq("h1", mgr.cached(url), "refusal published before retry");
+        } else if (api == "submit_async") {
+            hash<auto> resp = mgr.submitRequestAsync(url, "GET", "/").future.get();
+            assertEq(200, resp.status_code);
+            assertEq("h1", mgr.cached(url), "refusal published before retry");
+        } else {
+            assertEq(200, mgr.request(url, "GET", "/").status_code);
+            assertEq("h1", mgr.cached(url), "refusal published before retry");
+        }
+        assertEq(2, server.getConnectionCount(), "one h2 refusal and one h1 connection");
     }
 
     #! A server that ignores ALPN must still be reachable over HTTP/1.1

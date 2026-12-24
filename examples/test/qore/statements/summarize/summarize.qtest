@@ -1,0 +1,46 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the legacy script runs in AST mode and checks the refusal in compiled modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%exec-class SummarizeTest
+
+#! summarize visits each distinct key once, and subcontext iterates the group's rows (#9923).
+class SummarizeTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SummarizeTest", "1.0", \ARGV) {
+        addTestCase("groups and rows", \testGroups());
+        addTestCase("compiled modes require modern code", \testCompiled());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runGroups(string mode) {
+        return ExecModeHarness::run_command(quote(TestInterpreter::qore_interpreter()) + " -b --exec-mode="
+            + mode + " " + quote(get_script_dir() + "/groups.q"));
+    }
+
+    testGroups() {
+        hash<auto> r = runGroups("ast");
+        assertEq(0, r.rc, r.out);
+        assertEq("[3:x][1:yw][2:z]\n[1:ab][2:c][3:d]\n[4:abc]\n[7:s]\n\n"
+            "[1:w/yw][3:x/x]\n8:1w:8\n9:1w:9\nGROUP-ERROR\n[3:x][1:yw][2:z]\n51 100\n[xyw][z]\n"
+            "[ac][bd][ef]\nKEY-ERROR:where:42\nKEY-ERROR:sortBy:42\nKEY-ERROR:by:42\n", r.stdout);
+    }
+
+    testCompiled() {
+        foreach string mode in ("ir", "jit", "tiered") {
+            hash<auto> r = runGroups(mode);
+            assertNeq(0, r.rc, mode);
+            assertTrue(r.stderr =~ /EXEC-MODE-ERROR: .*must use %modern/, r.out);
+        }
+    }
+}
