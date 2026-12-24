@@ -86,8 +86,8 @@ public class RestClientCallRequestDataType inherits HashDataType {
                 $1.key: ($1.value{"display_name", "short_desc", "desc", "allowed_values"} + {
                     "type": AbstractDataProviderTypeMap{$1.value.type == "auto" ? $1.value.type : "*" + $1.value.type},
                 } + ($1.key == "max_response_body_size" ? {
-                    "desc": $1.value.desc + "; when set on a call, this value replaces the client's limit for that "
-                        "call, including when larger than the client's limit or 0 (unlimited)",
+                    "desc": $1.value.desc + "\n\nA value that is set for a call replaces the limit of the connection for "
+                        "this call, also if it is larger or `0` (no limit).",
                 } : NOTHING)),
             }, (RestConnection::ConnectionScheme.options - ("headers", "validator")).pairIterator(),
                 PerCallOptions{$1.key}
