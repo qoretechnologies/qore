@@ -4361,7 +4361,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - requests are made with an @ref httpclientiointro "HttpClientIo" connection manager (HTTP/1.1, HTTP/2 and
         HTTP/3) (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
-      - see @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
+      - fixed the child providers of the HTTP, REST and FTP client data providers in a sandboxed Program that cannot use
+        reflection (see also @ref restclientdataprovider_v2_12_1 and @ref ftpclientdataprovider_v2_2_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+      - see @ref httpclientdataprovider_v1_5_1, @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
         @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module

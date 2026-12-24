@@ -39,7 +39,7 @@
 module HttpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.6";
+    version = "1.6.1";
     desc = "user module providing a data provider API for HTTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -121,6 +121,11 @@ module HttpClientDataProvider {
     unless the \c pre_encoded_urls option is set.
 
     @section httpclientdataprovider_relnotes Release Notes
+
+    @subsection httpclientdataprovider_v1_6_1 HttpClientDataProvider v1.6.1
+    - the child providers can be used in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @subsection httpclientdataprovider_v1_6 HttpClientDataProvider v1.6
     - URI paths in URL-encoding error messages are masked with @ref Util::mask_diagnostic_url()
