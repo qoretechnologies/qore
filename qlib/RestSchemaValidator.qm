@@ -253,6 +253,17 @@ module RestSchemaValidator {
       type build of a schema as one transaction: the type builds of the schema are serialized, and a build that
       fails part of the way through leaves the schema's type caches as they were; OpenAPI 3 schemas build their
       types through it
+    - @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "getBuiltDataType()" and
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltField() "getBuiltField()" call no method that a
+      subclass of a schema object can override while they hold the type build lock, and read an object of another schema
+      with the lock of that schema; a subclass whose schema makes both variants the same type overrides
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeRequired() "getTypeRequired()"; overrides of
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "getCachedDataType()" and
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedField() "getCachedField()" are not called by them
+      anymore, and subclasses cannot declare methods with the names of the new final methods
+      @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedTypeRequired() "getCachedTypeRequired()",
+      @ref RestSchemaValidator::AbstractRestSchemaObject::readCachedDataType() "readCachedDataType()" and
+      @ref RestSchemaValidator::AbstractRestSchemaObject::readCachedField() "readCachedField()"
     - fixed schema data types and fields depending on the order in which they were first requested: the mandatory
       and optional variants of a type or field are each built from the schema instead of one being copied from the
       other, so their names, null handling, constraints and required attributes are always what the schema
@@ -383,6 +394,14 @@ module RestSchemaValidator {
 
 #! main namespace for all public RestSchemaValidator declarations
 public namespace RestSchemaValidator {
+    # the class of TypeCacheReadKey; not public, so that no code outside of this module can name it
+    class TypeCacheReader {
+    }
+
+    # given by AbstractRestSchemaValidator to the methods of AbstractRestSchemaObject that read the caches with the type
+    # build lock held; not public, as other code must take the lock first
+    const TypeCacheReadKey = new TypeCacheReader();
+
     #! a hash of information about a client-side request
     public hashdecl RestRequestClientInfo {
         #! the URI path for the request
@@ -2206,6 +2225,10 @@ public namespace RestSchemaValidator {
             builds are built as they were before; see
             @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild()
 
+            @note an override must return the same schema for every call: the types of the object are read through the
+            schema that is returned, which asks the object again, so a call that reads them for an object that returns
+            another schema each time ends with a \c STACK-LIMIT-EXCEEDED exception
+
             @since RestSchemaValidator 2.5
         */
         *AbstractRestSchemaValidator getTypeBuildSchema() {
@@ -2342,6 +2365,59 @@ public namespace RestSchemaValidator {
         */
         private bool getTypeRequired(bool required) {
             return required;
+        }
+
+        #! Returns the requiredness of the type in the cache for the given variant; see getTypeRequired()
+        /** Called by @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "AbstractRestSchemaValidator::getBuiltDataType()"
+            before it takes the type build lock
+
+            @param required @ref True for the mandatory type, @ref False for the "or nothing" type
+
+            @return @ref True if the type of the variant is the mandatory type
+
+            @since RestSchemaValidator 2.12
+        */
+        final bool getCachedTypeRequired(bool required) {
+            return getTypeRequired(required);
+        }
+
+        #! Returns a type from the cache; for the schema only, which holds its type build lock
+        /** It calls no method that a subclass can override, as another thread can wait for the lock.  Other code
+            reads the cache with getCachedDataType().
+
+            @param key the module's own key
+            @param required @ref True for the mandatory type, @ref False for the "or nothing" type
+
+            @throw SCHEMA-CACHE-ERROR the caller is not the schema
+
+            @since RestSchemaValidator 2.12
+        */
+        final *AbstractDataProviderType readCachedDataType(object key, bool required) {
+            if (key !== TypeCacheReadKey) {
+                throw "SCHEMA-CACHE-ERROR", "only the schema reads the type cache directly; use getCachedDataType()";
+            }
+            return required ? dataType : orNothingDataType;
+        }
+
+        #! Returns a field from the caches; for the schema only, which holds its type build lock
+        /** It calls no method that a subclass can override; see readCachedDataType().  Other code reads the caches
+            with getCachedField().
+
+            @param key the module's own key
+            @param use @ref True for the per-use cache (keyed by the use key), @ref False for the canonical cache
+            (keyed by the field name)
+            @param cache_key the field name or use key
+            @param rkey the requiredness key: \c "Y" or \c "N"
+
+            @throw SCHEMA-CACHE-ERROR the caller is not the schema
+
+            @since RestSchemaValidator 2.12
+        */
+        final *AbstractDataField readCachedField(object key, bool use, string cache_key, string rkey) {
+            if (key !== TypeCacheReadKey) {
+                throw "SCHEMA-CACHE-ERROR", "only the schema reads the field caches directly; use getCachedField()";
+            }
+            return use ? usemap{cache_key}{rkey} : fieldmap{cache_key}{rkey};
         }
 
         #! Restores the object; a shared object restores no type or field in its caches (qore#6843)
@@ -4298,7 +4374,11 @@ public namespace RestSchemaValidator {
 
             @return the value returned by @p build
 
-            @note @p build must not wait for another thread that builds types of this schema, which would deadlock
+            @note
+            - @p build must not wait for another thread that builds types of this schema, which would deadlock
+            - code that takes a lock of its own in a type build must not hold this lock when it calls a method that
+              builds or reads types of the schema outside of a build: two threads that take the two locks in a
+              different order wait for each other
 
             @par Example:
             @code{.py}
@@ -4774,12 +4854,22 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             In a type build of the calling thread, the cache of the build is read; otherwise it waits for a type build
             of another thread
 
+            The lock is held only while the cache is read: no code of the class of the schema object runs then.  A
+            schema object of another schema is read with the lock of its own schema (see
+            @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeBuildSchema() "getTypeBuildSchema()")
+
             @param so the schema object
             @param required @ref True for the mandatory type, @ref False for the "or nothing" type
 
             @since RestSchemaValidator 2.5
         */
         *AbstractDataProviderType getBuiltDataType(AbstractRestSchemaObject so, bool required) {
+            # the methods that a class of the caller can override are called before the lock is taken
+            *AbstractRestSchemaValidator owner = so.getTypeBuildSchema();
+            if (owner && owner !== self) {
+                return owner.getBuiltDataType(so, required);
+            }
+            bool cache_required = so.getCachedTypeRequired(required);
             # in a type build of the calling thread, which has the lock already, the cache is the build's
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
@@ -4787,7 +4877,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             on_exit if (locked) {
                 build_lock.unlock();
             }
-            return so.getCachedDataType(required);
+            *AbstractDataProviderType rv = so.readCachedDataType(TypeCacheReadKey, cache_required);
+            return rv ?? getStagedBatchValue("type",
+                get_object_unique_hash(so) + ":" + (cache_required ? "Y" : "N"));
         }
 
         #! Returns a canonical or per-use field of a schema object that a finished type build cached, or @ref nothing
@@ -4798,6 +4890,10 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             In a type build of the calling thread, the cache of the build is read; otherwise it waits for a type build
             of another thread
 
+            The lock is held only while the cache is read: no code of the class of the schema object runs then.  A
+            schema object of another schema is read with the lock of its own schema (see
+            @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeBuildSchema() "getTypeBuildSchema()")
+
             @param so the schema object
             @param use @ref True for the per-use cache (keyed by the use key), @ref False for the canonical cache
             (keyed by the field name)
@@ -4807,9 +4903,20 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @since RestSchemaValidator 2.6
         */
         *AbstractDataField getBuiltField(AbstractRestSchemaObject so, bool use, string cache_key, string key) {
-            return readTypeCaches(*AbstractDataField sub () {
-                return so.getCachedField(use, cache_key, key);
-            });
+            # the methods that a class of the caller can override are called before the lock is taken
+            *AbstractRestSchemaValidator owner = so.getTypeBuildSchema();
+            if (owner && owner !== self) {
+                return owner.getBuiltField(so, use, cache_key, key);
+            }
+            # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
+            Mutex build_lock = type_build_lock;
+            bool locked = lockTypeCaches(build_lock);
+            on_exit if (locked) {
+                build_lock.unlock();
+            }
+            *AbstractDataField rv = so.readCachedField(TypeCacheReadKey, use, cache_key, key);
+            return rv ?? getStagedBatchValue(use ? "use" : "field",
+                get_object_unique_hash(so) + ":" + cache_key + ":" + key);
         }
 
         #! Reads the caches of the schema with the type build lock held
