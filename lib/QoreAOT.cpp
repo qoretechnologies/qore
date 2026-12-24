@@ -312,6 +312,24 @@ bool qore_aot_source_parse_active() {
     return aot_source_parse_active;
 }
 
+bool qore_aot_defer_class_use(const char* path, ExceptionSink* xsink, QoreAOTClassUse use) {
+    // At parse commit a static initializer can reach a build-group class before its object is linked.
+    // Preserve a prior lookup exception and never turn a nameless, malformed instruction into a pending one.
+    if (*xsink) {
+        return true;
+    }
+    if (!path || !*path || !qore_aot_source_parse_active()) {
+        return false;
+    }
+    if (use == QoreAOTClassUse::StaticMember) {
+        xsink->raiseException("AOT-PENDING-CONSTANT",
+            "cannot evaluate deferred static class member '%s' during AOT source parse", path);
+    } else {
+        xsink->raiseException("AOT-PENDING-CLASS", "class '%s' is pending AOT source linking for instantiation", path);
+    }
+    return true;
+}
+
 //! set once, before the library is initialized, and only read afterwards
 static std::atomic<bool> aot_compiler_process{false};
 

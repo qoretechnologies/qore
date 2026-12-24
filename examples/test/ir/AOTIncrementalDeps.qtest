@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: parent - the test computes source digests and checks dependency and contract files in its own Program
 
 %modern
 %no-child-restrictions
@@ -7,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 %requires json
 
@@ -72,6 +74,10 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
             \testPreloadedBodyUnloadableAtCommit());
         addTestCase("a construction parse commit reaches before its class is linked is deferred",
             \testCommitConstructionOfLaterLinkedClass());
+        addTestCase("a construction in an IR exception handler region can wait for linking",
+            \testDeferredInvoke());
+        addTestCase("a construction in a native function can wait for linking", \testDeferredJit());
+        addTestCase("static reads in IR can wait for linking", \testDeferredStaticReads());
         addTestCase("repeated AOT compilation is byte reproducible",
             \testByteReproducibleObject());
         # enum members route through the SAME constant hook as a folded constant: they are registered as
@@ -1087,23 +1093,47 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
     # initializer is pending, exactly as it is for a scoped `new Policy(41)` or a static call; it used to fail the
     # compile instead ("CREATE-OBJECT-ERROR: cannot resolve class 'Policy' for instantiation").
     testCommitConstructionOfLaterLinkedClass() {
+        checkLaterClass("LaterPolicy p(41); return p.get();");
+        checkLaterClass("return (new LaterPolicy(41)).get();");
+    }
+
+    testDeferredInvoke() {
+        checkLaterClass("try { LaterPolicy p(41); return p.get(); } catch (hash<ExceptionInfo> ex) { rethrow; }");
+    }
+
+    testDeferredJit() {
+        checkLaterClass("LaterPolicy p(41); return p.get();", True);
+    }
+
+    testDeferredStaticReads() {
+        checkLaterClass("return LaterPolicy::value;");
+        checkLaterClass("return LaterPolicy::N;");
+    }
+
+    private checkLaterClass(string body, bool jit = False) {
         TmpDir tmp = initDirs();
+        # Set the tier in the compiler children, independently of the test runner. For JIT the first
+        # call compiles the function without constructing anything, the next executes the native code.
+        string compiler_env = env + " QORE_IR_THRESHOLD=1 "
+            + (jit ? "QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1" : "QORE_JIT_THRESHOLD=1000000000");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
         string manifest = tmp_dir + "/symbols.manifest";
         write(manifest, sprintf("format=1\nclass\tLaterPolicy\t%s/later_policy.qc\n"
             + "class\tLaterEngine\t%s/later_engine.qc\nclass\tLaterRegistry\t%s/later_registry.qc\n",
             tmp_dir, tmp_dir, tmp_dir));
         hash<string, string> sources = {
             "later_policy": "public class LaterPolicy {\n"
-                + "    public { int base; }\n"
+                + "    public { int base; static int value = 41; const N = 41; }\n"
                 + "    constructor(int b) { base = b; }\n"
                 + "    int get() { return base; }\n"
                 + "}\n",
             "later_engine": "public class LaterEngine {\n"
                 + "    public { const Marker = 1; }\n"
-                + "    public static int kinds() { LaterPolicy p(41); return p.get(); }\n"
+                + "    public static int kinds(bool make) { if (!make) return 0; " + body + " }\n"
                 + "}\n",
             "later_registry": "public class LaterRegistry {\n"
-                + "    public { const M = LaterEngine::Marker; static int k = LaterEngine::kinds(); }\n"
+                + "    public { const M = LaterEngine::Marker; static int k = "
+                + (jit ? "LaterEngine::kinds(False) + " : "") + "LaterEngine::kinds(True); }\n"
                 + "}\n"
                 + "int sub main() { printf(\"%d\\n\", LaterRegistry::k); return 0; }\n",
         };
@@ -1112,8 +1142,8 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         }
         foreach string name in (("later_policy", "later_engine", "later_registry")) {
             hash<auto> result = runStatus(sprintf("%s %s -c -L %s --parse-option=PO_MODERN "
-                "--source-symbol-manifest=%s -o %s/%s.qo %s/%s.qc", env, TestInterpreter::require_qcc_compiler(), lib_dir, manifest, lib_dir, name,
-                tmp_dir, name));
+                "--source-symbol-manifest=%s -o %s/%s.qo %s/%s.qc", compiler_env, qcc_bin, lib_dir, manifest,
+                lib_dir, name, tmp_dir, name));
             assertEq(0, result.rc, "compiled " + name + " with its providers preloaded: " + result.out);
         }
 
@@ -1123,7 +1153,8 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         string copy = run(sprintf("cp %s/later_registry.qo %s/", lib_dir, partial_dir));
         assertTrue(is_file(partial_dir + "/later_registry.qo"), "copied the registry: " + copy);
         hash<auto> result = runStatus(sprintf("%s %s -c -L %s --parse-option=PO_MODERN --source-symbol-manifest=%s "
-            "-o %s/later_engine.qo %s/later_engine.qc", env, TestInterpreter::require_qcc_compiler(), partial_dir, manifest, partial_dir, tmp_dir));
+            "-o %s/later_engine.qo %s/later_engine.qc", compiler_env, qcc_bin, partial_dir, manifest,
+            partial_dir, tmp_dir));
         assertEq(-1, result.out.find("CREATE-OBJECT-ERROR"),
             "a class linked later is not reported as missing: " + result.out);
         assertEq(0, result.rc, "the registry's initializer is deferred until the class is linked: " + result.out);
@@ -1131,9 +1162,25 @@ class AOTIncrementalDepsTest inherits QUnit::Test {
         # and linked with the class, the program computes the value the deferred initializer did not
         string app = tmp_dir + "/later-app";
         string link = run(sprintf("%s %s -o %s %s/later_policy.qo %s/later_engine.qo %s/later_registry.qo",
-            env, TestInterpreter::require_qcc_compiler(), app, lib_dir, partial_dir, lib_dir));
+            compiler_env, qcc_bin, app, lib_dir, partial_dir, lib_dir));
         assertTrue(is_file(app), "linked the program: " + link);
-        assertEq("41", trim(run(sprintf("%s %s", env, app))), "the deferred initializer runs in the linked program");
+        hash<ExecModeHarness::ModeRunResult> execution = ExecModeHarness::run_command(app, NOTHING, env);
+        assertEq(0, execution.rc, execution.stderr);
+        assertEq("", execution.stderr, execution.stderr);
+        assertEq("41\n", execution.stdout, "the deferred initializer runs in the linked program");
+
+        if (jit) {
+            # Without the policy the linked executable still has to report the original runtime error.
+            string missing = tmp_dir + "/missing-policy";
+            hash<auto> linked = runStatus(sprintf("%s %s -o %s %s/later_engine.qo %s/later_registry.qo",
+                compiler_env, qcc_bin, missing, partial_dir, lib_dir));
+            assertEq(0, linked.rc, linked.out);
+            execution = ExecModeHarness::run_command(missing, NOTHING, env);
+            assertNeq(0, execution.rc, execution.out);
+            assertTrue(execution.out.find("AOT-ERROR: cannot resolve class 'LaterPolicy' for AOT new object call") >= 0,
+                execution.out);
+            assertEq(-1, execution.out.find("AOT-PENDING-CLASS"), execution.out);
+        }
     }
 
     #! Compiles \a names in order against \a preload_dir with \a manifest, into \a out_dir.

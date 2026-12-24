@@ -6139,6 +6139,10 @@ static uint64_t qore_rt_load_static_var_by_path_impl(QoreProgram* pgm, const cha
 
     const QoreClass* qc = qore_aot_resolve_class_ref(pgm, resolved_class_path, false);
     if (!qc) {
+        // A deferred scoped read can name either a static variable or a class constant.
+        if (qore_aot_defer_class_use(full_path.c_str(), xsink, QoreAOTClassUse::StaticMember)) {
+            return toBits(QoreValue());
+        }
         xsink->raiseException("STATIC-VAR-ERROR", "cannot resolve class '%s' for static variable '%s'",
             class_path, var_name);
         return toBits(QoreValue());
@@ -28310,9 +28314,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb(QoreAOTContext* ctx,
     const QoreClass* qc = class_path && *class_path
         ? qore_aot_resolve_class_ref(ctx && ctx->pgm ? ctx->pgm : pgm, class_path, false) : nullptr;
     if (!qc) {
-        xsink->raiseException("AOT-ERROR",
-            "cannot resolve class '%s' for AOT new object call",
-            class_path && *class_path ? class_path : "<missing>");
+        if (!qore_aot_defer_class_use(class_path, xsink)) {
+            xsink->raiseException("AOT-ERROR",
+                "cannot resolve class '%s' for AOT new object call",
+                class_path && *class_path ? class_path : "<missing>");
+        }
         return toBits(QoreValue());
     }
     // the class was not bound at parse time, so neither were the sandboxing and abstract-class checks
@@ -28359,9 +28365,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb_consume_args(QoreAOT
     const QoreClass* qc = class_path && *class_path
         ? qore_aot_resolve_class_ref(ctx && ctx->pgm ? ctx->pgm : pgm, class_path, false) : nullptr;
     if (!qc) {
-        xsink->raiseException("AOT-ERROR",
-            "cannot resolve class '%s' for AOT new object call",
-            class_path && *class_path ? class_path : "<missing>");
+        if (!qore_aot_defer_class_use(class_path, xsink)) {
+            xsink->raiseException("AOT-ERROR",
+                "cannot resolve class '%s' for AOT new object call",
+                class_path && *class_path ? class_path : "<missing>");
+        }
         clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
         return toBits(QoreValue());
     }
@@ -28389,9 +28397,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_aot(QoreAOTContext* ctx,
         by_name = true;
     }
     if (!qc) {
-        xsink->raiseException("AOT-ERROR",
-            "cannot resolve class '%s' for AOT new object call target slot %d",
-            target.class_path && *target.class_path ? target.class_path : "<missing>", slot);
+        if (!qore_aot_defer_class_use(target.class_path, xsink)) {
+            xsink->raiseException("AOT-ERROR",
+                "cannot resolve class '%s' for AOT new object call target slot %d",
+                target.class_path && *target.class_path ? target.class_path : "<missing>", slot);
+        }
         return toBits(QoreValue());
     }
     // a class resolved by name here (a build-group class deferred at parse time) was not checked when parsed
@@ -28415,9 +28425,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_aot_consume_args(
         by_name = true;
     }
     if (!qc) {
-        xsink->raiseException("AOT-ERROR",
-            "cannot resolve class '%s' for AOT new object call target slot %d",
-            target.class_path && *target.class_path ? target.class_path : "<missing>", slot);
+        if (!qore_aot_defer_class_use(target.class_path, xsink)) {
+            xsink->raiseException("AOT-ERROR",
+                "cannot resolve class '%s' for AOT new object call target slot %d",
+                target.class_path && *target.class_path ? target.class_path : "<missing>", slot);
+        }
         clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
         return toBits(QoreValue());
     }
