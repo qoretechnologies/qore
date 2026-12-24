@@ -469,15 +469,15 @@ check-third-party-sources:
     - cmake -DQORE_THIRD_PARTY_MIRROR="${QORE_THIRD_PARTY_MIRROR}" -P cmake/QoreCheckThirdPartySources.cmake
 
 # Early fail-fast stage (qore#9395): runs the whole-tree check list in examples/test/docker_test/whole-tree-checks.txt
-# on the Debug build from build-ubuntu-amd64 (once, default mode), plus the data-provider i18n catalog check and the language
+# on the Release build from build-perf (once, default mode), plus the data-provider i18n catalog check and the language
 # release-notes check.  Linux amd64 test jobs wait for it. ARM64 tests wait for their own builds.
 # Both macOS shards build their own tree.
 early-checks:
   extends: .not-nightly
   stage: early-checks
-  # the checks need 16 minutes on a fast runner and more than 20 on a loaded one
+  # Allow for artifact downloads and cleanup outside the shared deadline for the suites.
   timeout: 35 minutes
-  needs: [resolve-qore-test-base-images, build-ubuntu-amd64, {job: tree-already-tested, optional: true}]
+  needs: [resolve-qore-test-base-images, build-perf, {job: tree-already-tested, optional: true}]
   image: $QORE_TEST_BASE_UBUNTU_AMD64_IMAGE
   tags:
     - k8s
@@ -489,6 +489,9 @@ early-checks:
     QORE_DB_CONNSTR_MYSQL: ""
     QORE_EARLY_CHECKS_TEST_OPTS: '-penable-debug'
     QORE_EXCLUDE_PERF_TESTS: ""
+    KUBERNETES_CPU_REQUEST: "4"
+    KUBERNETES_CPU_LIMIT: "8"
+    QORE_CI_MAX_TEST_JOBS: "8"
     # Concurrent whole-tree scans can exceed ten minutes on a busy worker.
     TEST_TIMEOUT: "900"
   before_script: []

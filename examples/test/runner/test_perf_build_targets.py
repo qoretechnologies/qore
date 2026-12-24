@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build-perf.sh builds only what the performance tests need: perf-build-targets.py gives qore and the targets of the
+"""build-perf.sh builds what early checks and performance tests need: perf-build-targets.py gives qore and the targets of the
 modules that the tests require, also through the test modules they require by path and the files they include.
 
 These tests check the modules found for the real performance tests and for fixture tests with each form of
@@ -144,9 +144,10 @@ class PerfBuildTargetsTest(unittest.TestCase):
         self.assertEqual(0, out.returncode, out.stderr)
         self.assertEqual(sorted(perf_tests()), sorted(str(ROOT / line) for line in out.stdout.split()))
         for flag, name in (("", "PERF_TARGETS"), ("--optional ", "PERF_OPTIONAL_TARGETS")):
-            self.assertIn(name + "=$(python3 -I test/docker_test/perf-build-targets.py " + flag + "${PERF_TESTS})", build)
+            self.assertIn(name + "=$(python3 -I test/docker_test/perf-build-targets.py " + flag
+                          + "${PERF_TESTS} ${EARLY_CHECK_QTESTS} bin/qore-data-provider-i18n)", build)
             self.assertIn('"-DQORE_' + name + '=${' + name + '}"', build)
-        self.assertNotIn("whole-tree-checks.txt", build)
+        self.assertIn("examples/test/docker_test/whole-tree-checks.txt", build)
         self.assertRegex(build, r"make -j\$\{MAKE_JOBS\} qore-perf\n")
         self.assertRegex(test, r"qore_ci_suite \"[^\"]*\" \./run_tests\.sh -P\n")
         # the partial build is not installed

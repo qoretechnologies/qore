@@ -96,9 +96,9 @@ if ! command -v tree-sitter > /dev/null 2>&1; then
     cargo install tree-sitter-cli@0.26.5
 fi
 
-# build Qore with Release optimization: only qore and the modules that the performance tests require (their qmods
+# build Qore with Release optimization: only qore and the modules for early checks and performance tests (their qmods
 # and the binary modules), not the whole tree with the qmods of every user module (see perf-build-targets.py)
-echo && echo "-- building Qore (Release) for the performance tests --"
+echo && echo "-- building Qore (Release) for early checks and performance tests --"
 cd ${QORE_SRC_DIR}
 # the tests that test-perf runs: its job sets QORE_PERF_TESTS_ONLY=1 and clears QORE_EXCLUDE_PERF_TESTS, which the
 # other jobs (this one too) get from the global variables of .gitlab-ci.yml
@@ -107,8 +107,11 @@ if [ -z "${PERF_TESTS}" ]; then
     echo "no performance tests found"
     exit 1
 fi
-PERF_TARGETS=$(python3 -I test/docker_test/perf-build-targets.py ${PERF_TESTS})
-PERF_OPTIONAL_TARGETS=$(python3 -I test/docker_test/perf-build-targets.py --optional ${PERF_TESTS})
+# also build the modules needed by the early fail-fast whole-tree checks (qore#9395) and the i18n check
+EARLY_CHECK_QTESTS=$(sed 's/\r$//; s/#.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' \
+    examples/test/docker_test/whole-tree-checks.txt | grep '\.qtest$' || true)
+PERF_TARGETS=$(python3 -I test/docker_test/perf-build-targets.py ${PERF_TESTS} ${EARLY_CHECK_QTESTS} bin/qore-data-provider-i18n)
+PERF_OPTIONAL_TARGETS=$(python3 -I test/docker_test/perf-build-targets.py --optional ${PERF_TESTS} ${EARLY_CHECK_QTESTS} bin/qore-data-provider-i18n)
 mkdir -p build
 cd build
 # Remove intermediate object files on every exit (including failed builds) so artifacts:when:always stays
