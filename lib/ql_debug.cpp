@@ -85,6 +85,7 @@
 #include <openssl/rand.h>
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/WeakListReferenceNode.h"
+#include "qore/intern/QoreScopedThreadValue.h"
 
 #include <bit>
 #include <clocale>
@@ -67450,6 +67451,20 @@ static QoreValue f_dbg_load_module_fault(const QoreListNode* params, RuntimeConf
     return rv.release();
 }
 
+#ifdef DEBUG
+//! Debug-only: sets the current thread's scoped-value sequence counter for testing 28-bit wrap behavior
+static QoreValue f_dbg_set_scoped_thread_value_seq(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    qore_scoped_val_dbg_set_seq(HARD_QORE_VALUE_INT(params, 0));
+    return QoreValue();
+}
+
+//! Debug-only: returns the process-wide count of suppressed retired scoped-value destructor exceptions
+static QoreValue f_dbg_get_scoped_thread_value_retired_dtor_exceptions(const QoreListNode*, RuntimeConfig&,
+        ExceptionSink*) {
+    return static_cast<int64>(qore_scoped_val_get_retired_dtor_exceptions());
+}
+#endif
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_namespace_merge_fault", f_dbg_namespace_merge_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "source", QC_PROGRAM->getTypeInfo(),
@@ -69920,6 +69935,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "path_pgm");
     qns.addBuiltinVariant("dbg_debug_call_gap", f_dbg_debug_call_gap, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         anyTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "op", timeoutTypeInfo, QoreValue(10000), "timeout_ms");
+    qns.addBuiltinVariant("dbg_set_scoped_thread_value_seq", f_dbg_set_scoped_thread_value_seq, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "seq");
+    qns.addBuiltinVariant("dbg_get_scoped_thread_value_retired_dtor_exceptions",
+        f_dbg_get_scoped_thread_value_retired_dtor_exceptions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
 #endif
 }
 

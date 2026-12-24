@@ -67,6 +67,12 @@ module DataProvider {
     url = "http://qore.org";
     license = "MIT";
     init = sub () {
+        # register internal per-thread scoped value slots at runtime (also for AOT .qmod / qcc)
+        Priv::DataCtxSlot = SandboxManager::registerScopedThreadValueSlot("data_ctx");
+        Priv::ProvCtxSlot = SandboxManager::registerScopedThreadValueSlot("prov_ctx");
+        Priv::StaticMetaSlot = SandboxManager::registerScopedThreadValueSlot("static_meta");
+        Priv::FlexibleTypeSlot = SandboxManager::registerScopedThreadValueSlot("flexible_type");
+
         # register module-conditional expression implementations
         hash<auto> extra;
         extra += YamlExpressionImplementations;
@@ -2369,6 +2375,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_51 DataProvider v3.51
+    - bound @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper",
+      @ref DataProvider::DataProviderContextHelper "DataProviderContextHelper",
+      @ref DataProvider::DataProviderStaticMetadataHelper "DataProviderStaticMetadataHelper", and
+      @ref DataProvider::FlexibleTypeHandlingHelper "FlexibleTypeHandlingHelper" to a per-thread scoped value stack
+      so that out-of-order destruction, variable reassignment, cross-thread destruction, pooled task exits, and
+      returning from a sandboxed call never leave stale values behind or overwrite another thread's context
     - fixed @ref DataProvider::AbstractDataProcessor "AbstractDataProcessor" thread-local data cleanup so that
       clearing or replacing \c thread_local_data during processing cannot skip restoring the calling thread's
       previous thread-local data

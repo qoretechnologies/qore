@@ -42,6 +42,7 @@
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreScopedThreadValue.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -6051,6 +6052,39 @@ static list<hash<SandboxConfigInfo>> SandboxManager::getGoverningPolicies() [dom
         }
     }
     return rv.release();
+}
+
+//! Registers an internal per-thread scoped value slot owned by the calling trusted library module
+/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+*/
+static int SandboxManager::registerScopedThreadValueSlot(string name) {
+    TempEncodingHelper str(name, QCS_DEFAULT, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return qore_scoped_val_register_slot(str->c_str(), str->size(), xsink);
+}
+
+//! Enters an internal per-thread scoped value bound to the active sandboxed-call barrier depth
+/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+*/
+static int SandboxManager::enterScopedThreadValue(object helper, int slot_id, auto value) {
+    return qore_scoped_val_enter(helper, slot_id, value, xsink);
+}
+
+//! Leaves an internal per-thread scoped value identified by token
+/** @internal Same-thread and cross-thread safe. Restricted and non-library callers are refused with
+    SANDBOX-ACCESS-ERROR.
+*/
+static nothing SandboxManager::leaveScopedThreadValue(object helper, int slot_id, int token) {
+    qore_scoped_val_leave(helper, slot_id, token, xsink);
+}
+
+//! Returns the active internal per-thread scoped value for the given module-owned slot
+/** @internal Restricted and non-library callers are refused with SANDBOX-ACCESS-ERROR.
+*/
+static auto SandboxManager::getScopedThreadValue(int slot_id) {
+    return qore_scoped_val_get(slot_id, xsink);
 }
 
 //! A network fixture lease of a sandbox manager

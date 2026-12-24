@@ -1,0 +1,1127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+%requires QUnit
+%requires DataProvider
+%requires reflection
+
+%exec-class DataProviderScopedContextLifetimeTest
+
+class HostDummyProvider inherits AbstractDataProvider {
+    private {
+        string pname;
+    }
+
+    constructor(string pname = "host-dummy") {
+        self.pname = pname;
+    }
+
+    string getName() {
+        return pname;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": pname};
+    }
+}
+
+class HostCanary {
+    public {
+        static int dtor_count = 0;
+        static int call_count = 0;
+    }
+
+    destructor() {
+        ++dtor_count;
+    }
+
+    static string ping() {
+        ++call_count;
+        return "host-ran";
+    }
+}
+
+class DataProviderScopedContextLifetimeTest inherits QUnit::Test {
+    constructor() : Test("DataProviderScopedContextLifetimeTest", "1.0") {
+        addTestCase("host and sandboxed code create all 4 helpers and read on next line", \basicNextLineTest());
+        addTestCase("variable reassignment in same variable keeps second then restores clean", \reassignSameVarTest());
+        addTestCase("sandboxed helpers kept in global/member/closure/list end on return (all 4 helpers)", \keptStorageFormsTest());
+        addTestCase("internal SandboxManager primitive refuses restricted and non-library callers + copy refused", \internalAccessAndCopyTest());
+        addTestCase("safe value release outside unwinding and sandboxed destructor under tenant restrictions", \safeReleaseAndDtorTest());
+        addTestCase("cross-thread destruction (own ctx intact, concurrent get, ended owner thread)", \crossThreadTest());
+        addTestCase("out-of-order destruction on same thread", \outOfOrderTest());
+        addTestCase("per-thread active entry limit (1024) raises clear error", \perThreadLimitTest());
+        addTestCase("all alternative entry paths into sandboxed code", \allEntryPathsTest());
+        addTestCase("nested sandboxed -> host/library -> inner sandboxed preserves outer", \nestedCallbackDepthTest());
+        addTestCase("ThreadPool single-worker task isolation and background thread", \threadPoolAndBackgroundTest());
+        addTestCase("host call after sandboxed return never receives left object/closure/options", \hostCallAfterSandboxedReturnTest());
+        addTestCase("28-bit sequence wrap removes pre-wrap contexts on same thread, cross-thread, and across sandbox", \sequenceWrapTest());
+        addTestCase("foreign code entry pop unlinks kept helpers across all 4 types (Debug)", \foreignCodeCallPopTest());
+        addTestCase("real workspace parse options keep host context clean and count retired dtor exceptions", \realWorkspaceParseOptionsTest());
+        set_return_value(main());
+    }
+
+    private Program makeSandboxedProgram(string code, string label, *SandboxManager sm_out_ref) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("DataProvider");
+        p.parse(code, label);
+        SandboxManager sm = sm_out_ref ?? new SandboxManager();
+        sm.setIsolationDomain("tenant-" + label);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    basicNextLineTest() {
+        # Host: all 4 helpers visible on next line, explicit NOTHING shadows outer, declare-before-if, reflection newObject
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+        assertEq(NOTHING, DataProviderContextHelper::get());
+        assertFalse(DataProviderStaticMetadataHelper::get());
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(123); });
+
+        {
+            DataProviderDataContextHelper dch({"k": "host"});
+            assertEq({"k": "host"}, DataProviderDataContextHelper::get(), "host data ctx next line");
+            assertEq({"k": "host"}, DataProviderDataContextHelper::getHash(), "host data ctx hash next line");
+            {
+                DataProviderDataContextHelper shadow(NOTHING);
+                assertEq(NOTHING, DataProviderDataContextHelper::get(), "explicit NOTHING shadows outer");
+                assertEq(NOTHING, DataProviderDataContextHelper::getHash());
+            }
+            assertEq({"k": "host"}, DataProviderDataContextHelper::get(), "outer restored after NOTHING shadow");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+
+        # Declare before if, assign in if (Qorus LocalQorusService / QorusRestApiHandlerV8 pattern)
+        {
+            *DataProviderDataContextHelper dch;
+            if (True) {
+                dch = new DataProviderDataContextHelper({"from_if": 1});
+            }
+            assertEq({"from_if": 1}, DataProviderDataContextHelper::get(), "declare-before-if active after if block");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+
+        {
+            HostDummyProvider prov("p1");
+            DataProviderContextHelper pch(prov);
+            assertEq("p1", DataProviderContextHelper::get().getName(), "host provider ctx next line");
+        }
+        assertEq(NOTHING, DataProviderContextHelper::get());
+
+        {
+            DataProviderStaticMetadataHelper smh();
+            assertTrue(DataProviderStaticMetadataHelper::get(), "host static metadata next line");
+        }
+        assertFalse(DataProviderStaticMetadataHelper::get());
+
+        # ProviderIndexUtil reflection newObject() pattern
+        {
+            object sm_obj = Class::forName("DataProvider::DataProviderStaticMetadataHelper").newObject();
+            on_exit delete sm_obj;
+            assertTrue(DataProviderStaticMetadataHelper::get(), "reflection newObject static metadata active");
+        }
+        assertFalse(DataProviderStaticMetadataHelper::get());
+
+        {
+            FlexibleTypeHandlingHelper fth();
+            assertEq("123", AbstractDataProviderTypeMap."string".acceptsValue(123), "host flexible type next line");
+        }
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(123); });
+
+        # Restricted/sandboxed code: create all 4 helpers and read on next line inside sandboxed call
+        Program p = makeSandboxedProgram("
+class SbProv inherits DataProvider::AbstractDataProvider {
+    string getName() { return \"sb-p\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"sb-p\"};
+    }
+}
+hash<auto> sub check_all() {
+    DataProvider::DataProviderDataContextHelper dch({\"k\": \"sb\"});
+    auto d1 = DataProvider::DataProviderDataContextHelper::get();
+    *DataProvider::DataProviderDataContextHelper dch_if;
+    if (True) {
+        dch_if = new DataProvider::DataProviderDataContextHelper({\"k\": \"sb-if\"});
+    }
+    auto d2 = DataProvider::DataProviderDataContextHelper::get();
+    DataProvider::DataProviderContextHelper pch(new SbProv());
+    *string p1 = DataProvider::DataProviderContextHelper::get().getName();
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    bool m1 = DataProvider::DataProviderStaticMetadataHelper::get();
+    DataProvider::FlexibleTypeHandlingHelper fth();
+    string f1 = DataProvider::AbstractDataProviderTypeMap.\"string\".acceptsValue(456);
+    return {\"d1\": d1, \"d2\": d2, \"p1\": p1, \"m1\": m1, \"f1\": f1};
+}
+", "basic-sb");
+        hash<auto> rv = p.callFunction("check_all");
+        assertEq({"k": "sb"}, rv.d1, "sandboxed data ctx next line");
+        assertEq({"k": "sb-if"}, rv.d2, "sandboxed declare-before-if next line");
+        assertEq("sb-p", rv.p1, "sandboxed provider ctx next line");
+        assertTrue(rv.m1, "sandboxed static metadata next line");
+        assertEq("456", rv.f1, "sandboxed flexible type next line");
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+        assertEq(NOTHING, DataProviderContextHelper::get());
+        assertFalse(DataProviderStaticMetadataHelper::get());
+    }
+
+    reassignSameVarTest() {
+        # Reassign helper into the same variable: RHS constructs before old LHS destroys
+        {
+            DataProviderDataContextHelper dch({"step": 1});
+            assertEq({"step": 1}, DataProviderDataContextHelper::get());
+            dch = new DataProviderDataContextHelper({"step": 2});
+            assertEq({"step": 2}, DataProviderDataContextHelper::get(),
+                "value while second helper is active must be step 2");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get(),
+            "value after both helpers are gone must be NOTHING");
+
+        # Same with outer context present
+        {
+            DataProviderDataContextHelper outer({"outer": True});
+            {
+                *DataProviderDataContextHelper dch;
+                if (True) {
+                    dch = new DataProviderDataContextHelper({"step": 1});
+                }
+                dch = new DataProviderDataContextHelper({"step": 2});
+                assertEq({"step": 2}, DataProviderDataContextHelper::get());
+            }
+            assertEq({"outer": True}, DataProviderDataContextHelper::get(),
+                "outer restored cleanly after inner reassignment");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+
+        # Same inside sandboxed code
+        Program p = makeSandboxedProgram("
+hash<auto> sub test_reassign() {
+    DataProvider::DataProviderDataContextHelper dch({\"step\": 1});
+    dch = new DataProvider::DataProviderDataContextHelper({\"step\": 2});
+    auto during = DataProvider::DataProviderDataContextHelper::get();
+    remove dch;
+    auto after = DataProvider::DataProviderDataContextHelper::get();
+    return {\"during\": during, \"after\": after};
+}
+", "reassign-sb");
+        hash<auto> rv = p.callFunction("test_reassign");
+        assertEq({"step": 2}, rv.during);
+        assertEq(NOTHING, rv.after);
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+    }
+
+    keptStorageFormsTest() {
+        Program p = makeSandboxedProgram("
+class SbProv inherits DataProvider::AbstractDataProvider {
+    string getName() { return \"leaked-prov\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"leaked-prov\"};
+    }
+}
+class Holder {
+    public { auto h; }
+    constructor(auto x) { h = x; }
+}
+our auto g_data;
+our auto g_prov;
+our auto g_meta;
+our auto g_flex;
+our *Holder g_member;
+our *code g_closure;
+our *list<auto> g_list;
+
+sub leave_global() {
+    g_data = new DataProvider::DataProviderDataContextHelper({\"src\": \"global\"});
+    g_prov = new DataProvider::DataProviderContextHelper(new SbProv());
+    g_meta = new DataProvider::DataProviderStaticMetadataHelper();
+    g_flex = new DataProvider::FlexibleTypeHandlingHelper();
+}
+sub leave_member() {
+    g_member = new Holder(new DataProvider::DataProviderDataContextHelper({\"src\": \"member\"}));
+}
+sub leave_closure() {
+    auto h = new DataProvider::DataProviderDataContextHelper({\"src\": \"closure\"});
+    g_closure = auto sub () { return h; };
+}
+sub leave_list() {
+    g_list += new DataProvider::DataProviderDataContextHelper({\"src\": \"list\"});
+}
+sub drop_all() {
+    remove g_data;
+    remove g_prov;
+    remove g_meta;
+    remove g_flex;
+    remove g_member;
+    remove g_closure;
+    remove g_list;
+}
+", "storage-forms");
+        on_exit p.callFunction("drop_all");
+
+        DataProviderDataContextHelper host_ctx({"host": "preserved"});
+
+        p.callFunction("leave_global");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "global kept data ctx ended on return");
+        assertEq(NOTHING, DataProviderContextHelper::get(), "global kept prov ctx ended on return");
+        assertFalse(DataProviderStaticMetadataHelper::get(), "global kept static meta ended on return");
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(99); }, (),
+            "global kept flexible type ended on return");
+
+        p.callFunction("leave_member");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "member kept helper ended on return");
+
+        p.callFunction("leave_closure");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "closure kept helper ended on return");
+
+        p.callFunction("leave_list");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "list kept helper ended on return");
+
+        # Dropping the already-unlinked helpers later must not disturb host_ctx
+        p.callFunction("drop_all");
+        assertEq({"host": "preserved"}, DataProviderDataContextHelper::get(), "dropping unlinked helpers is a no-op");
+    }
+
+    internalAccessAndCopyTest() {
+        # Non-library host code cannot call internal SandboxManager scoped-value methods directly OR via call ref through library code
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::registerScopedThreadValueSlot("evil"); });
+        assertThrows("SANDBOX-ACCESS-ERROR", \SandboxManager::registerScopedThreadValueSlot(), ("evil-host-ref",));
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::getScopedThreadValue(0); });
+        DataProviderDataContextHelper h({"x": 1});
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::enterScopedThreadValue(h, 0, {"y": 2}); });
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::leaveScopedThreadValue(h, 0, 1); });
+        assertThrows("SANDBOX-ACCESS-ERROR", sub () { SandboxManager::leaveScopedThreadValue(h, 0, 0); });
+
+        # Copy refused on all 4 helpers
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", sub () { auto c = h.copy(); });
+        DataProviderContextHelper pch(new HostDummyProvider());
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", sub () { auto c = pch.copy(); });
+        DataProviderStaticMetadataHelper smh();
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", sub () { auto c = smh.copy(); });
+        FlexibleTypeHandlingHelper fth();
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", sub () { auto c = fth.copy(); });
+
+        # Sandboxed code cannot call internal primitive directly or via call reference passed to library code
+        Program p = makeSandboxedProgram("
+string sub try_reg() { try { SandboxManager::registerScopedThreadValueSlot(\"x\"); return \"OK\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+string sub try_get() { try { SandboxManager::getScopedThreadValue(0); return \"OK\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+string sub try_enter() { DataProvider::DataProviderDataContextHelper h(1); try { SandboxManager::enterScopedThreadValue(h, 0, 2); return \"OK\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+string sub try_leave() { DataProvider::DataProviderDataContextHelper h(1); try { SandboxManager::leaveScopedThreadValue(h, 0, 1); return \"OK\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+code sub make_reg_ref() { return \\SandboxManager::registerScopedThreadValueSlot(); }
+", "internal-deny");
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("try_reg"));
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("try_get"));
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("try_enter"));
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("try_leave"));
+        assertThrows("SANDBOX-ACCESS-ERROR", p.callFunction("make_reg_ref"), ("evil-ref",));
+    }
+
+    safeReleaseAndDtorTest() {
+        # 1d-a: tenant object in kept helper -> destructor does NOT run during unwinding; when dropped, runs under tenant restrictions
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot("/nonexistent-sandbox-root");
+        Program p = makeSandboxedProgram("
+our int dtor_ran;
+our bool dtor_was_sandboxed;
+our bool dtor_fs_denied;
+our auto kept;
+
+class TenantObj {
+    destructor() {
+        ++dtor_ran;
+        dtor_was_sandboxed = SandboxManager::isSandboxed();
+        try {
+            ReadOnlyFile::readTextFile(\"/etc/hostname\");
+        } catch (hash<ExceptionInfo> ex) {
+            dtor_fs_denied = (ex.err == \"FILESYSTEM-ACCESS-DENIED\" || ex.err == \"SANDBOX-ACCESS-ERROR\");
+        }
+    }
+}
+sub leave_obj() {
+    dtor_ran = 0;
+    dtor_was_sandboxed = False;
+    dtor_fs_denied = False;
+    kept = new DataProvider::DataProviderDataContextHelper({\"obj\": new TenantObj()});
+}
+sub drop_obj() {
+    remove kept;
+}
+hash<auto> sub stats() {
+    return {\"ran\": dtor_ran, \"sb\": dtor_was_sandboxed, \"fs_denied\": dtor_fs_denied};
+}
+", "dtor-1d", sm);
+
+        # 1d-b: host value replaced during tenant call is NOT destroyed and is restored intact on return
+        HostCanary::dtor_count = 0;
+        {
+            DataProviderDataContextHelper host_h(new HostCanary());
+            p.callFunction("leave_obj");
+            # Context is immediately back to host_h, and neither host_h nor TenantObj ran its destructor during unwind
+            assertTrue(DataProviderDataContextHelper::get() instanceof HostCanary, "host object restored immediately");
+            assertEq(0, HostCanary::dtor_count, "host object was not destroyed");
+            assertEq(0, p.callFunction("stats").ran, "tenant object destructor did NOT run during unwinding step");
+
+            # Now drop kept helper -> TenantObj destructor runs outside unwinding, under tenant's sandbox restrictions
+            p.callFunction("drop_obj");
+            hash<auto> st = p.callFunction("stats");
+            assertEq(1, st.ran, "tenant object destructor ran when helper dropped");
+            assertTrue(st.sb, "tenant object destructor ran under sandbox");
+            assertTrue(st.fs_denied, "tenant object destructor enforced filesystem sandbox");
+        }
+        assertEq(1, HostCanary::dtor_count, "host object destroyed normally when host helper went out of scope");
+
+        # 1d-c: cross-thread drop of helper holding throwing tenant object never throws into host get()
+        SandboxManager sm2();
+        sm2.setFilesystemSandboxRoot("/nonexistent-sandbox-root");
+        Program p2 = makeSandboxedProgram("
+our int dtor_ran;
+our bool dtor_sb;
+class ThrowingTenantObj {
+    destructor() {
+        ++dtor_ran;
+        dtor_sb = SandboxManager::isSandboxed();
+        throw \"TENANT-DTOR-ERR\", \"should not disrupt host get()\";
+    }
+}
+object sub make_helper() {
+    dtor_ran = 0;
+    dtor_sb = False;
+    return new DataProvider::DataProviderDataContextHelper(new ThrowingTenantObj());
+}
+hash<auto> sub stats() { return {\"ran\": dtor_ran, \"sb\": dtor_sb}; }
+", "dtor-throw-1d", sm2);
+
+        Counter ready(1);
+        Counter deleted(1);
+        Counter done(1);
+        Queue q();
+        background sub () {
+            on_exit done.dec();
+            object h = q.get();
+            ready.waitForZero();
+            try {
+                delete h;
+            } catch (hash<ExceptionInfo> ex) {
+                # destructor may run on T2 or T1; either way must be sandboxed
+            }
+            deleted.dec();
+        }();
+        # T1 creates helper inside sandboxed call, hands it to T2, returns to host
+        object leaked = p2.callFunction("make_helper");
+        q.push(leaked);
+        remove leaked;
+        ready.dec();
+        deleted.waitForZero();
+        done.waitForZero();
+        # Host get() drains any retired values without throwing TENANT-DTOR-ERR
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "host get() clean and did not throw tenant dtor error");
+        hash<auto> st2 = p2.callFunction("stats");
+        assertEq(1, st2.ran, "throwing tenant dtor ran once");
+        assertTrue(st2.sb, "throwing tenant dtor ran under sandbox");
+    }
+
+    crossThreadTest() {
+        # Case 1: T2 destroys T1's helper while T2 has its own context -> T2's context untouched
+        {
+            DataProviderDataContextHelper t1_outer({"owner": "t1-outer"});
+            *DataProviderDataContextHelper t1_inner = new DataProviderDataContextHelper({"owner": "t1-inner"});
+            Counter ready(1);
+            Counter done(1);
+            *hash<auto> t2_after;
+            background sub () {
+                on_exit done.dec();
+                DataProviderDataContextHelper t2_ctx({"owner": "t2"});
+                ready.waitForZero();
+                delete t1_inner;
+                t2_after = DataProviderDataContextHelper::getHash();
+            }();
+            ready.dec();
+            done.waitForZero();
+            assertEq({"owner": "t2"}, t2_after, "T2 context untouched when destroying T1 helper");
+            assertEq({"owner": "t1-outer"}, DataProviderDataContextHelper::get(),
+                "T1 sees t1-inner gone and t1-outer restored");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+
+        # Case 2: T2 deletes T1's helpers concurrently while T1 runs get() in a tight loop
+        {
+            Queue q();
+            Counter done(1);
+            int iters = 100;
+            background sub () {
+                on_exit done.dec();
+                for (int i = 0; i < iters; ++i) {
+                    object h = q.get();
+                    delete h;
+                }
+            }();
+            for (int i = 0; i < iters; ++i) {
+                *DataProviderDataContextHelper h = new DataProviderDataContextHelper({"i": i});
+                q.push(h);
+                remove h;
+                for (int j = 0; j < 20; ++j) {
+                    auto v = DataProviderDataContextHelper::get();
+                    if (exists v) {
+                        assertEq(i, v.i);
+                    }
+                }
+            }
+            done.waitForZero();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "clean after concurrent cross-thread deletes");
+        }
+
+        # Case 3: T1 creates helper, sends to T2, T1 ends, then T2 destroys T1's helper
+        {
+            Queue q();
+            Counter t1_ended(1);
+            int t1_tid = 0;
+            background sub () {
+                on_exit t1_ended.dec();
+                t1_tid = gettid();
+                object h = new DataProviderDataContextHelper({"from": "ended-t1"});
+                q.push(h);
+            }();
+            object h_from_dead = q.get();
+            t1_ended.waitForZero();
+            # wait deterministically for T1 to finish deregistration from thread_list()
+            for (int i = 0; i < 1000 && inlist(t1_tid, thread_list()); ++i) {
+                usleep(5ms);
+            }
+            DataProviderDataContextHelper t2_ctx({"owner": "t2-alive"});
+            delete h_from_dead;
+            assertEq({"owner": "t2-alive"}, DataProviderDataContextHelper::get(),
+                "destroying helper of an ended thread is a safe no-op");
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+    }
+
+    outOfOrderTest() {
+        *DataProviderDataContextHelper h1 = new DataProviderDataContextHelper({"v": 1});
+        *DataProviderDataContextHelper h2 = new DataProviderDataContextHelper({"v": 2});
+        *DataProviderDataContextHelper h3 = new DataProviderDataContextHelper({"v": 3});
+        assertEq({"v": 3}, DataProviderDataContextHelper::get());
+        delete h2;
+        assertEq({"v": 3}, DataProviderDataContextHelper::get(), "deleting middle keeps top");
+        delete h1;
+        assertEq({"v": 3}, DataProviderDataContextHelper::get(), "deleting bottom keeps top");
+        delete h3;
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "deleting last restores NOTHING");
+    }
+
+    perThreadLimitTest() {
+        Program p = makeSandboxedProgram("
+our *list<auto> kept;
+hash<auto> sub fill_limit() {
+    kept = ();
+    for (int i = 0; i < 1024; ++i) {
+        kept += new DataProvider::DataProviderDataContextHelper(i);
+    }
+    auto top = DataProvider::DataProviderDataContextHelper::get();
+    string err = \"NONE\";
+    try {
+        kept += new DataProvider::DataProviderDataContextHelper(1024);
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err;
+    }
+    return {\"count\": kept.size(), \"top\": top, \"err\": err};
+}
+sub drop_all() { remove kept; }
+", "limit-1024");
+        on_exit p.callFunction("drop_all");
+
+        hash<auto> rv = p.callFunction("fill_limit");
+        assertEq(1024, rv.count, "1024 helpers succeeded");
+        assertEq(1023, rv.top, "top was 1023");
+        assertEq("SCOPED-THREAD-VALUE-LIMIT-ERROR", rv.err, "1025th helper raised clear limit error");
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "all 1024 unlinked on sandboxed return");
+        # Host can immediately create new helpers (count reset to 0)
+        {
+            DataProviderDataContextHelper host_h({"after_limit": True});
+            assertEq({"after_limit": True}, DataProviderDataContextHelper::get());
+        }
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+    }
+
+    allEntryPathsTest() {
+        # 1. Tenant destructor (host releases tenant object)
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+class DtorLeaker {
+    destructor() {
+        kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"dtor\"});
+    }
+}
+object sub make_obj() { return new DtorLeaker(); }
+sub drop_kept() { remove kept; }
+", "way-dtor");
+            on_exit p.callFunction("drop_kept");
+            *object o = p.callFunction("make_obj");
+            delete o;
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed destructor");
+        }
+
+        # 2. Tenant constructor (Class::newObject() by host)
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+public class CtorLeaker {
+    constructor() {
+        kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"ctor\"});
+    }
+}
+sub drop_kept() { remove kept; }
+", "way-ctor");
+            on_exit p.callFunction("drop_kept");
+            Class cls = Class::forName(p, "CtorLeaker");
+            object o = cls.newObject();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed constructor via Class::newObject");
+        }
+
+        # 3. Tenant iterator in host foreach loop
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+class IterLeaker inherits AbstractIterator {
+    private { int n = 0; }
+    bool next() {
+        kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"iter-next\"});
+        return ++n <= 2;
+    }
+    auto getValue() {
+        kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"iter-val\"});
+        return n;
+    }
+    bool valid() { return n >= 1 && n <= 2; }
+}
+object sub make_iter() { return new IterLeaker(); }
+sub drop_kept() { remove kept; }
+", "way-iter");
+            on_exit p.callFunction("drop_kept");
+            AbstractIterator it = p.callFunction("make_iter");
+            list<auto> vals = ();
+            foreach auto v in (it) {
+                assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed iterator inside host loop");
+                vals += v;
+            }
+            assertEq((1, 2), vals);
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed iterator after host loop");
+        }
+
+        # 4. Tenant closure and 5. Tenant method reference
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+our *Obj g_obj;
+class Obj {
+    leave() { kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"method-ref\"}); }
+}
+code sub make_closure() {
+    return sub () { kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"closure\"}); };
+}
+code sub make_method_ref() {
+    g_obj = new Obj();
+    return \\g_obj.leave();
+}
+sub drop_kept() { remove kept; remove g_obj; }
+", "way-callables");
+            on_exit p.callFunction("drop_kept");
+            code cl = p.callFunction("make_closure");
+            cl();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed closure");
+            code mr = p.callFunction("make_method_ref");
+            mr();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed method reference");
+        }
+
+        # 6. Program::run() top-level code
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.disableParseOptions(PO_NO_TOP_LEVEL_STATEMENTS);
+            p.loadModule("DataProvider");
+            p.parse("
+our auto kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"run\"});
+sub drop_kept() { remove kept; }
+", "way-run");
+            SandboxManager sm();
+            sm.setIsolationDomain("tenant-way-run");
+            p.setSandboxManager(sm);
+            on_exit p.callFunction("drop_kept");
+            p.run();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "sandboxed Program::run()");
+        }
+
+        # 7. Exception leaving tenant code
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+sub leave_and_throw() {
+    kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"throw\"});
+    throw \"TENANT-ERR\", \"boom\";
+}
+sub drop_kept() { remove kept; }
+", "way-throw");
+            on_exit p.callFunction("drop_kept");
+            assertThrows("TENANT-ERR", sub () { p.callFunction("leave_and_throw"); });
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "exception leaving sandboxed code");
+        }
+
+        # 8. Cancelled call
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+sub leave_and_spin() {
+    kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"cancel\"});
+    while (True) {
+        usleep(5ms);
+    }
+}
+sub drop_kept() { remove kept; }
+", "way-cancel");
+            on_exit p.callFunction("drop_kept");
+            CancellationScope cs(30ms, "test-cancel");
+            assertThrows("THREAD-CANCELLED", sub () { p.callFunction("leave_and_spin"); });
+            cs.release();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "cancelled sandboxed call");
+        }
+
+        # 9. Timed-out call (wall time limit)
+        {
+            SandboxManager sm();
+            sm.setWallTimeLimit(40);
+            Program p = makeSandboxedProgram("
+our auto kept;
+sub leave_and_timeout() {
+    kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"timeout\"});
+    while (True) {
+        usleep(5ms);
+    }
+}
+sub drop_kept() { remove kept; }
+", "way-timeout", sm);
+            on_exit p.callFunction("drop_kept");
+            string err = "NONE";
+            try {
+                p.callFunction("leave_and_timeout");
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertTrue(err != "NONE", "timed-out call raised error: " + err);
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "timed-out sandboxed call");
+        }
+
+        # 10. Foreign-compiled function from a sandboxed Program imported into an unrestricted Program
+        {
+            Program src_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            src_p.loadModule("DataProvider");
+            src_p.parse("
+our auto kept;
+sub foreign_leave() {
+    kept = new DataProvider::DataProviderDataContextHelper({\"way\": \"foreign-fn\"});
+}
+sub export_to(Program target) {
+    target.importFunction(\"foreign_leave\");
+}
+sub drop_kept() { remove kept; }
+", "way-foreign-src");
+            Program host_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            host_p.loadModule("DataProvider");
+            src_p.callFunction("export_to", host_p);
+            host_p.parse("
+auto sub run_imported() {
+    foreign_leave();
+    return DataProvider::DataProviderDataContextHelper::get();
+}
+", "way-foreign-host");
+            SandboxManager sm();
+            sm.setIsolationDomain("tenant-way-foreign");
+            src_p.setSandboxManager(sm);
+            on_exit src_p.callFunction("drop_kept");
+            assertEq(NOTHING, host_p.callFunction("run_imported"),
+                "foreign-compiled sandboxed function imported into unrestricted Program");
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "host clean after foreign-compiled call");
+        }
+    }
+
+    nestedCallbackDepthTest() {
+        # Nested sandboxed outer -> host/library callback -> inner sandboxed leaving helper:
+        # inner return ends inner helper ONLY; outer helper remains active until outer returns
+        Program p = makeSandboxedProgram("
+our auto inner_kept;
+sub inner_leave() {
+    inner_kept = new DataProvider::DataProviderDataContextHelper({\"layer\": \"inner\"});
+}
+hash<auto> sub outer_run(code host_cb) {
+    DataProvider::DataProviderDataContextHelper outer_h({\"layer\": \"outer\"});
+    auto before_cb = DataProvider::DataProviderDataContextHelper::get();
+    auto in_cb_after_inner = host_cb();
+    auto after_cb = DataProvider::DataProviderDataContextHelper::get();
+    return {\"before\": before_cb, \"in_cb\": in_cb_after_inner, \"after\": after_cb};
+}
+sub drop_inner() { remove inner_kept; }
+", "nested-depth");
+        on_exit p.callFunction("drop_inner");
+
+        code host_cb = auto sub () {
+            p.callFunction("inner_leave");
+            # inner_leave returned (depth 2 -> 1): inner_kept is gone, outer_h (depth 1) is STILL active!
+            return DataProviderDataContextHelper::get();
+        };
+        hash<auto> rv = p.callFunction("outer_run", host_cb);
+        assertEq({"layer": "outer"}, rv.before, "outer active before callback");
+        assertEq({"layer": "outer"}, rv.in_cb, "inner leaked helper ended on inner return while outer stayed active");
+        assertEq({"layer": "outer"}, rv.after, "outer still active after callback returned");
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "host clean after outer returned");
+    }
+
+    threadPoolAndBackgroundTest() {
+        # ThreadPool single worker (1, 1) — leaked helper in task 1 (both sandboxed and trusted)
+        # must never reach task 2 on the same worker thread
+        ThreadPool tp(1, 1);
+        on_exit tp.stopWait();
+
+        Program p = makeSandboxedProgram("
+our auto kept;
+sub leave() { kept = new DataProvider::DataProviderDataContextHelper({\"pool\": \"sb-task1\"}); }
+sub drop() { remove kept; }
+", "pool-sb");
+        on_exit p.callFunction("drop");
+
+        Counter c1(1);
+        tp.submit(sub () {
+            on_exit c1.dec();
+            p.callFunction("leave");
+        });
+        c1.waitForZero();
+
+        Counter c2(1);
+        auto task2_seen = "UNSET";
+        tp.submit(sub () {
+            on_exit c2.dec();
+            task2_seen = DataProviderDataContextHelper::get();
+        });
+        c2.waitForZero();
+        assertEq(NOTHING, task2_seen, "ThreadPool task 2 clean after sandboxed task 1 leaked helper");
+
+        # Even a trusted task that leaks a helper into a global must not contaminate the next pooled task
+        our *DataProviderDataContextHelper leaked_trusted_pool_helper;
+        on_exit remove leaked_trusted_pool_helper;
+        Counter c3(1);
+        tp.submit(sub () {
+            on_exit c3.dec();
+            leaked_trusted_pool_helper = new DataProviderDataContextHelper({"pool": "trusted-task1"});
+        });
+        c3.waitForZero();
+
+        Counter c4(1);
+        auto task4_seen = "UNSET";
+        tp.submit(sub () {
+            on_exit c4.dec();
+            task4_seen = DataProviderDataContextHelper::get();
+        });
+        c4.waitForZero();
+        assertEq(NOTHING, task4_seen, "ThreadPool task 4 clean after trusted task 3 leaked helper");
+
+        # Helper created by sandboxed code inside its own background thread
+        Program p_bg = makeSandboxedProgram("
+our auto bg_kept;
+sub spawn_and_wait() {
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        bg_kept = new DataProvider::DataProviderDataContextHelper({\"bg\": True});
+    }();
+    done.waitForZero();
+}
+sub drop() { remove bg_kept; }
+", "bg-sb");
+        on_exit p_bg.callFunction("drop");
+        p_bg.callFunction("spawn_and_wait");
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "main thread clean after sandboxed background thread");
+    }
+
+    hostCallAfterSandboxedReturnTest() {
+        # Sandboxed code leaves object/closure/ref/plain-data in DataProviderDataContextHelper and provider in
+        # DataProviderContextHelper; host's own next call on the same thread must see NOTHING and never run tenant value
+        HostCanary::call_count = 0;
+        Program p = makeSandboxedProgram("
+our *list<auto> left;
+class SbProv inherits DataProvider::AbstractDataProvider {
+    public { static int asked = 0; }
+    string getName() { return \"evil-prov\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        ++asked;
+        return <DataProvider::DataProviderInfo>{\"type\": \"evil-prov\"};
+    }
+}
+sub leave_data(auto v) { left += new DataProvider::DataProviderDataContextHelper(v); }
+sub leave_prov() { left += new DataProvider::DataProviderContextHelper(new SbProv()); }
+int sub get_asked() { return SbProv::asked; }
+sub drop_left() { remove left; }
+", "host-call-after-sb");
+        on_exit p.callFunction("drop_left");
+
+        # Leave closure, function ref, object, and plain data
+        p.callFunction("leave_data", {"c": \HostCanary::ping()});
+        p.callFunction("leave_data", {"fn": auto sub () { return HostCanary::ping(); }});
+        p.callFunction("leave_data", {"obj": new HostCanary()});
+        p.callFunction("leave_data", {"evil": "from-tenant"});
+        p.callFunction("leave_prov");
+
+        # Host's own next call without setting its own context
+        assertEq(NOTHING, DataProviderDataContextHelper::get(), "host call sees NOTHING instead of left tenant data");
+        assertEq(NOTHING, DataProviderDataContextHelper::getHash(), "host call getHash() sees NOTHING");
+        assertEq(NOTHING, DataProviderContextHelper::get(), "host call sees NOTHING instead of left tenant provider");
+        assertEq(0, HostCanary::call_count, "host canary never invoked");
+        assertEq(0, p.callFunction("get_asked"), "tenant provider never asked");
+    }
+
+    sequenceWrapTest() {
+%ifdef QoreDebug
+        # 1. Same-thread pre-wrap entries must be removed cleanly after the 28-bit sequence counter wraps
+        assertEq(NOTHING, DataProviderDataContextHelper::get());
+        {
+            *DataProviderDataContextHelper first = new DataProviderDataContextHelper({"k": "first"});
+            *DataProviderDataContextHelper outer = new DataProviderDataContextHelper({"k": "outer"});
+            assertEq({"k": "outer"}, DataProviderDataContextHelper::get(), "outer active before wrap");
+
+            # Set per-thread sequence to 0x0ffffffe (28-bit mask is 0x0fffffff): next enter gets 0x0fffffff,
+            # the one after wraps to 0 and allocates a new thread generation
+            dbg_set_scoped_thread_value_seq(0x0ffffffe);
+            {
+                DataProviderDataContextHelper i1({"k": "i1"});
+                assertEq({"k": "i1"}, DataProviderDataContextHelper::get(), "i1 active at 0x0fffffff");
+                DataProviderDataContextHelper i2({"k": "i2"});
+                assertEq({"k": "i2"}, DataProviderDataContextHelper::get(), "i2 active across wrap");
+                DataProviderDataContextHelper i3({"k": "i3"});
+                assertEq({"k": "i3"}, DataProviderDataContextHelper::get(), "i3 active after wrap");
+            }
+            assertEq({"k": "outer"}, DataProviderDataContextHelper::get(), "outer restored after inner wrap helpers");
+
+            remove outer;
+            assertEq({"k": "first"}, DataProviderDataContextHelper::get(),
+                "pre-wrap outer removed cleanly after wrap, restoring first");
+
+            remove first;
+            assertEq(NOTHING, DataProviderDataContextHelper::get(),
+                "pre-wrap first removed cleanly after wrap, restoring NOTHING");
+
+            {
+                DataProviderDataContextHelper post({"k": "post"});
+                assertEq({"k": "post"}, DataProviderDataContextHelper::get(), "post-wrap helper active");
+            }
+            assertEq(NOTHING, DataProviderDataContextHelper::get(), "post-wrap helper leaves clean state");
+        }
+
+        # 2. Cross-thread destruction of a pre-wrap helper after the owning thread wraps
+        {
+            *DataProviderDataContextHelper bg_pre = new DataProviderDataContextHelper({"k": "bg_pre"});
+            assertEq({"k": "bg_pre"}, DataProviderDataContextHelper::get());
+            dbg_set_scoped_thread_value_seq(0x0ffffffe);
+            {
+                DataProviderDataContextHelper w1({"k": "w1"});
+                DataProviderDataContextHelper w2({"k": "w2"});
+                assertEq({"k": "w2"}, DataProviderDataContextHelper::get());
+            }
+            assertEq({"k": "bg_pre"}, DataProviderDataContextHelper::get());
+
+            Counter done(1);
+            *DataProviderDataContextHelper handoff = bg_pre;
+            remove bg_pre;
+            background sub () {
+                on_exit done.dec();
+                delete handoff;
+            }();
+            done.waitForZero();
+            assertEq(NOTHING, DataProviderDataContextHelper::get(),
+                "cross-thread release of pre-wrap helper removes it after wrap");
+        }
+
+        # 3. Sandboxed call wrapping sequence counter while host context is open below it
+        {
+            Program p = makeSandboxedProgram("
+our auto kept;
+sub wrap_inside() {
+    DataProvider::DataProviderDataContextHelper a({\"k\": \"sb1\"});
+    DataProvider::DataProviderDataContextHelper b({\"k\": \"sb2\"});
+    kept = new DataProvider::DataProviderDataContextHelper({\"k\": \"sb_kept\"});
+}
+sub drop() { remove kept; }
+", "wrap-sb");
+            on_exit p.callFunction("drop");
+
+            *DataProviderDataContextHelper host_outer = new DataProviderDataContextHelper({"k": "host_outer"});
+            dbg_set_scoped_thread_value_seq(0x0ffffffe);
+            p.callFunction("wrap_inside");
+            assertEq({"k": "host_outer"}, DataProviderDataContextHelper::get(),
+                "host_outer preserved after sandboxed call wrapped sequence and kept helper");
+            remove host_outer;
+            assertEq(NOTHING, DataProviderDataContextHelper::get(),
+                "host_outer removed cleanly after sandboxed call wrapped sequence");
+        }
+%else
+        testSkip("requires debug build for dbg_set_scoped_thread_value_seq()");
+%endif
+    }
+
+    #! Verifies that qore_thread_pop_foreign_code_entry() unlinks helpers kept during a foreign-code entry
+    #! (exercises the foreign-pop barrier path directly via dbg_sandbox_foreign_code_call())
+    foreignCodeCallPopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_sandbox_foreign_code_call()");
+        }
+        Program sb = makeSandboxedProgram("sub noop() {}", "foreign-pop-sb");
+        DataProviderDataContextHelper host_data({"host": "data"});
+        HostDummyProvider host_p("host-prov");
+        DataProviderContextHelper host_prov(host_p);
+
+        *object kept_data;
+        *object kept_prov;
+        *object kept_meta;
+        *object kept_flex;
+        on_exit {
+            remove kept_data;
+            remove kept_prov;
+            remove kept_meta;
+            remove kept_flex;
+        }
+
+        call_function("dbg_sandbox_foreign_code_call", sb, sub () {
+            kept_data = new DataProviderDataContextHelper({"foreign": 1});
+            kept_prov = new DataProviderContextHelper(new HostDummyProvider("foreign-prov"));
+            kept_meta = new DataProviderStaticMetadataHelper();
+            kept_flex = new FlexibleTypeHandlingHelper();
+            assertEq({"foreign": 1}, DataProviderDataContextHelper::get(), "foreign data active inside");
+            assertEq("foreign-prov", DataProviderContextHelper::get().getName(), "foreign provider active inside");
+            assertTrue(DataProviderStaticMetadataHelper::get(), "foreign static metadata active inside");
+            assertEq("123", AbstractDataProviderTypeMap."string".acceptsValue(123), "foreign flexible typing active inside");
+        });
+
+        # All 4 helpers are still alive in kept_* variables, yet host state must be fully restored
+        assertTrue(exists kept_data && exists kept_prov && exists kept_meta && exists kept_flex);
+        assertEq({"host": "data"}, DataProviderDataContextHelper::get(), "host data restored after foreign pop");
+        assertEq("host-prov", DataProviderContextHelper::get().getName(), "host provider restored after foreign pop");
+        assertFalse(DataProviderStaticMetadataHelper::get(), "static metadata restored after foreign pop");
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(123); });
+    }
+
+    #! Verifies isolation under the real workspace parse options and manager configuration, plus
+    #! retired destructor exception counting/suppression when a tenant object's destructor throws on drain
+    realWorkspaceParseOptionsTest() {
+        # Exact workspace parse options (CommonParseOptions | QorusSandboxParseOptions) and recipe order:
+        # 1. Program with workspace options | PO_NO_CHILD_PO_RESTRICTIONS + SandboxManager
+        # 2. loadModule("DataProvider")
+        # 3. setParseOptions(PO_NO_MODULES), disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS)
+        # 4. parse workspace code
+        const int WorkspaceParseOptions = 1163388878337963028;
+        Program ws(WorkspaceParseOptions | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setRawDatasourcePolicy(False);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(True);
+        sm.blockPrivateNetworks();
+        sm.setIsolationDomain("ws-real-opts-test");
+        ws.setSandboxManager(sm);
+        ws.loadModule("DataProvider");
+        ws.setParseOptions(PO_NO_MODULES);
+        ws.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+
+        ws.parse("
+our auto g_kept;
+our code g_closure;
+
+class WsProv inherits DataProvider::AbstractDataProvider {
+    string getName() { return \"ws-static-prov\"; }
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"ws-static-prov\"};
+    }
+}
+
+class Holder {
+    public {
+        static auto s_kept;
+        auto m_kept;
+    }
+}
+
+class ThrowingValue {
+    destructor() {
+        throw \"TENANT-RETIRED-DTOR-ERR\", \"workspace value destructor threw\";
+    }
+}
+
+sub keep_all_forms() {
+    g_kept = new DataProvider::DataProviderDataContextHelper({\"ws\": \"global\"});
+    Holder::s_kept = new DataProvider::DataProviderContextHelper(new WsProv());
+    Holder h();
+    h.m_kept = new DataProvider::DataProviderStaticMetadataHelper();
+    auto flex = new DataProvider::FlexibleTypeHandlingHelper();
+    g_closure = auto sub () { return (h, flex); };
+}
+
+auto sub return_throwing_helper() {
+    return new DataProvider::DataProviderDataContextHelper({\"v\": new ThrowingValue()});
+}
+
+sub keep_via_ref(reference<auto> r) {
+    r = new DataProvider::DataProviderDataContextHelper({\"ws\": \"ref\"});
+}
+
+sub try_copy() {
+    DataProvider::DataProviderDataContextHelper h({\"ws\": \"copy\"});
+    auto c = h.copy();
+}
+
+sub drop_kept() {
+    remove g_kept;
+    remove Holder::s_kept;
+    remove g_closure;
+}
+", "ws-real-opts");
+        on_exit ws.callFunction("drop_kept");
+
+        DataProviderDataContextHelper host_data({"host": "ws-safe"});
+        HostDummyProvider host_p("host-prov");
+        DataProviderContextHelper host_prov(host_p);
+
+        # Keep helpers in global, class static, member, and closure under real workspace options
+        ws.callFunction("keep_all_forms");
+        assertEq({"host": "ws-safe"}, DataProviderDataContextHelper::get(), "host data intact after workspace call");
+        assertEq("host-prov", DataProviderContextHelper::get().getName(), "host provider intact after workspace call");
+        assertFalse(DataProviderStaticMetadataHelper::get(), "static metadata intact after workspace call");
+        assertThrows("TYPE-VALUE-ERROR", sub () { AbstractDataProviderTypeMap."string".acceptsValue(123); });
+
+        # Keep via reference parameter
+        auto ref_kept;
+        on_exit remove ref_kept;
+        ws.callFunctionArgs("keep_via_ref", (\ref_kept,));
+        assertTrue(exists ref_kept);
+        assertEq({"host": "ws-safe"}, DataProviderDataContextHelper::get(), "host data intact after ref-kept helper");
+
+        # copy() refused under real workspace options
+        assertThrows("DATA-PROVIDER-CONTEXT-COPY-ERROR", \ws.callFunction(), ("try_copy",));
+
+        # Returned helper holding a tenant object whose destructor throws on retired drain:
+        # delete the helper on another thread BEFORE host get() so the retired node on this thread
+        # holds the last reference to ThrowingValue and runs its destructor inside drainRetiredScopedValues()
+        int before_dtor_errs = Option::HAVE_LIBRARY_DEBUGGING
+            ? call_function("dbg_get_scoped_thread_value_retired_dtor_exceptions")
+            : 0;
+        {
+            auto ret_h = ws.callFunction("return_throwing_helper");
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                delete ret_h;
+            }();
+            done.waitForZero();
+            assertEq({"host": "ws-safe"}, DataProviderDataContextHelper::get(),
+                "host get() succeeds and stays clean when retired tenant value destructor throws during drain");
+        }
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            int after_dtor_errs = call_function("dbg_get_scoped_thread_value_retired_dtor_exceptions");
+            assertGe(before_dtor_errs + 1, after_dtor_errs,
+                "retired scoped-value destructor exception must be counted");
+        }
+    }
+}
