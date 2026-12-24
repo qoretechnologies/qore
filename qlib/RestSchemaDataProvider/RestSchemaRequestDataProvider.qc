@@ -24,6 +24,9 @@
 
 #! contains all public definitions in the RestSchemaRequestDataProvider module
 public namespace RestSchemaDataProvider {
+# Preserves raw string parameter values across AbstractDataProvider::doRequest() type coercion (qore#9982)
+thread_local *list<*hash<string, auto>> rs_raw_req_stack;
+
 #! The REST schema request data provider class
 public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     public {
@@ -177,9 +180,43 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
     */
     auto doRequest(auto req, *hash<auto> request_options) {
         if (!disable_request_type_check) {
+            push rs_raw_req_stack, extractRawParamStrings(req);
+            on_exit pop rs_raw_req_stack;
             return AbstractDataProvider::doRequest(req, request_options);
         }
         return doRequestImpl(req, validateRequestOptions(request_options));
+    }
+
+    private static *hash<string, auto> extractRawParamStrings(auto req) {
+        if (req.typeCode() != NT_HASH) {
+            return;
+        }
+        *hash<string, auto> rv;
+        if (req.query.typeCode() == NT_HASH) {
+            foreach hash<auto> i in (req.query.pairIterator()) {
+                if (i.value.typeCode() == NT_STRING || (i.value.typeCode() == NT_LIST && i.value)) {
+                    rv.query{i.key} = i.value;
+                }
+            }
+        }
+        return rv;
+    }
+
+    private static auto preserveRawParamValue(auto v, auto raw_v) {
+        if (!exists raw_v) {
+            return v;
+        }
+        if (raw_v.typeCode() == NT_STRING) {
+            return raw_v;
+        }
+        if (raw_v.typeCode() == NT_LIST && v.typeCode() == NT_LIST && raw_v.size() == v.size()) {
+            list<auto> rv = ();
+            for (int idx = 0; idx < v.size(); ++idx) {
+                push rv, raw_v[idx].typeCode() == NT_STRING ? raw_v[idx] : v[idx];
+            }
+            return rv;
+        }
+        return v;
     }
 
     # process-wide registry getter (qore#8245)
@@ -464,6 +501,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             : getRestClient();
         # make URI path with any query args
         string uri_path = getUriPath();
+        *hash<string, auto> raw_req = rs_raw_req_stack ? rs_raw_req_stack.last() : NOTHING;
         # a path variable is one path segment, so every reserved character in it has to be escaped: a
         # branch called "release/1.0" or a file called "a b.txt" would otherwise change the path it
         # addresses, or produce a request line the server cannot parse at all
@@ -472,7 +510,7 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         if (req.query) {
             uri_path += "?" +
                 (foldl $1 + "&" + $2,
-                    (map getUriQueryArg($1.key, $1.value),
+                    (map getUriQueryArg($1.key, $1.value, raw_req.query{$1.key}),
                         req.query.pairIterator()));
         }
 
@@ -550,7 +588,79 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         }
     }
 
+    #! Returns the declared wire format for an OpenAPI 3 schema object
+    private *string getSchemaFormat(*OpenApi3::SchemaObject s) {
+        if (!s) {
+            return NOTHING;
+        }
+        if (s.format.val()) {
+            return s.format;
+        }
+        list<OpenApi3::SchemaObject> branches = s.oneOf + s.anyOf;
+        if (branches) {
+            *string rv;
+            foreach OpenApi3::SchemaObject branch in (branches) {
+                if (branch.nullType) {
+                    continue;
+                }
+                *string bf = getSchemaFormat(branch);
+                if (!bf.val()) {
+                    return NOTHING;
+                }
+                if (exists rv && rv != bf) {
+                    return NOTHING;
+                }
+                rv = bf;
+            }
+            return rv;
+        }
+        return NOTHING;
+    }
+
+    #! Returns the declared wire format for a parameter (or its array items)
+    private *string getParamFormat(*AbstractParameterObject parameter, bool array_item = False) {
+        if (parameter instanceof OpenApi3::ParameterBase) {
+            *OpenApi3::SchemaObject s = cast<OpenApi3::ParameterBase>(parameter).schema;
+            if (array_item) {
+                s = s.items;
+            }
+            return getSchemaFormat(s);
+        }
+        if (parameter instanceof Swagger::TypedParameter) {
+            Swagger::TypedParameter p = cast<Swagger::TypedParameter>(parameter);
+            return array_item ? p.items.format : p.format;
+        }
+        return NOTHING;
+    }
+
+    #! Formats a path parameter value declared with format \c "date" or \c "date-time" as one escaped URI segment
+    /** A date given as a string is sent unchanged regardless of the process time zone and \c utc_dates.
+        For a real date value the value's own zone decides the day; with \c utc_dates it is converted to UTC first.
+        \c query_date_format never applies to path parameters.
+    */
+    private string formatPathDateValue(auto v, string fmt) {
+        if (v.typeCode() == NT_LIST) {
+            return (map formatPathDateValue($1, fmt), v).join(",");
+        }
+        if (v.typeCode() == NT_STRING) {
+            return encode_url(v, True);
+        }
+        if (v.typeCode() == NT_DATE) {
+            if (schema.getUtcDates()) {
+                TimeZone utc(0);
+                v = utc.date(v);
+            }
+            return encode_url(v.format(fmt == "date" ? "YYYY-MM-DD" : "IF"), True);
+        }
+        return encode_url(v.toString(), True);
+    }
+
     #! Serializes a path parameter as one URI segment
+    /** Parameters declared with \c format: \c "date" serialize Qore date values as \c "YYYY-MM-DD" and parameters
+        with \c format: \c "date-time" serialize Qore date values as ISO 8601, both in one escaped segment without
+        applying \c query_date_format. For a real date value the value's own zone decides the day; with \c utc_dates it
+        is converted to UTC first. Parameters without those formats use \c toString() as before.
+    */
     private string getUriPathArg(string name, auto value) {
         *AbstractParameterObject parameter = op.getParameters(){name} ?? pio.getParameters(){name};
         if (parameter instanceof OpenApi3::ParameterBase) {
@@ -559,11 +669,15 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
                 return encode_url(p.serializeContent(value), True);
             }
         }
+        *string fmt = getParamFormat(parameter, value.typeCode() == NT_LIST);
+        if (fmt == "date" || fmt == "date-time") {
+            return formatPathDateValue(value, fmt);
+        }
         return encode_url(value.toString(), True);
     }
 
     #! Serializes a query parameter using the content or array format declared by its schema
-    private string getUriQueryArg(string name, auto value) {
+    private string getUriQueryArg(string name, auto value, auto raw_value) {
         string encoded_name = encode_url(name, True);
         *AbstractParameterObject parameter = op.getParameters(){name} ?? pio.getParameters(){name};
         if (parameter instanceof OpenApi3::ParameterBase) {
@@ -573,7 +687,9 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             }
         }
         if (value.typeCode() != NT_LIST) {
-            return encoded_name + "=" + getUriArgValue(value);
+            *string fmt = getParamFormat(parameter);
+            auto ser_val = (fmt == "date" || fmt == "date-time") ? preserveRawParamValue(value, raw_value) : value;
+            return encoded_name + "=" + getUriArgValue(ser_val, fmt);
         }
         bool repeated = False;
         string delimiter = ",";
@@ -592,7 +708,10 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
                 return "";
             }
         }
-        list<string> parts = map getUriArgValue($1), value;
+        *string item_format = getParamFormat(parameter, True);
+        auto ser_list = (item_format == "date" || item_format == "date-time")
+            ? preserveRawParamValue(value, raw_value) : value;
+        list<string> parts = map getUriArgValue($1, item_format), ser_list;
         if (repeated) {
             return join("&", map encoded_name + "=" + $1, parts);
         }
@@ -610,29 +729,39 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
         any element; each element is encoded on its own.
 
         @param v the value
+        @param format optional schema format for date serialization
 
         @return the value, percent-encoded and ready to place after the \c "="
     */
-    private string getUriArgValue(auto v) {
+    private string getUriArgValue(auto v, *string format) {
         if (v.typeCode() == NT_LIST) {
-            return foldl $1 + "," + $2, (map getUriArgValue($1), v);
+            return join(",", (map getUriArgValue($1, format), v));
         }
-        return encode_url(getUriValue(v), True);
+        return encode_url(getUriValue(v, format), True);
     }
 
     #! Returns the value for the given query argument
-    /** @note The value is returned as it travels, <b>not</b> URI-encoded; see @ref getUriArgValue().
+    /** @param v the value to format
+        @param format optional schema format (for example, \c "date" formats Qore dates as \c "YYYY-MM-DD" without a
+        time component, ignoring \c query_date_format). For a real date value the value's own zone decides the day;
+        with \c utc_dates it is converted to UTC first. A date given as a string is sent unchanged regardless of the
+        process time zone and \c utc_dates.
+
+        @note The value is returned as it travels, <b>not</b> URI-encoded; see @ref getUriArgValue().
     */
-    string getUriValue(auto v) {
+    string getUriValue(auto v, *string format) {
         switch (v.typeCode()) {
             case NT_BOOLEAN:
                 return v ? "true" : "false";
             case NT_LIST:
-                return foldl $1 + "," + $2, (map getUriValue($1), v);
+                return join(",", (map getUriValue($1, format), v));
             case NT_DATE: {
                 if (schema.getUtcDates()) {
                     TimeZone utc(0);
                     v = utc.date(v);
+                }
+                if (format == "date") {
+                    return v.format("YYYY-MM-DD");
                 }
                 if (exists (*string fmt = schema.getQueryDateFormat())) {
                     return v.format(fmt);

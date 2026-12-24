@@ -1090,8 +1090,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
               references, must take a string argument (the resource name) and return a string (the resource data)
             - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
-            - \c utc_dates: (type *bool) send date/time values in queries in UTC format
-            - \c query_date_format: (type *string) the format string for date/time values in queries
+            - \c utc_dates: (type *bool) convert Qore date/date-time values in query and path parameters to UTC before formatting
+            - \c query_date_format: (type *string) the format string for date-time values in query parameters (does not apply to \c format: \c date or path parameters)
         */
         const SwaggerOptions = (
             "compact_serialization": True,
