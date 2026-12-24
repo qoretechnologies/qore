@@ -30178,8 +30178,27 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // A native local holds a value of its own type.  A NaN-boxed operand that is not known to be accepted
             // unchanged is checked and converted like an assignment to a boxed local, so an unsuitable value raises
             // an error instead of being converted silently; returns the converted NaN-boxed value, or nullptr if
-            // the operand needs no check
+            // the operand needs no check.
+            // A native operand of another kind than the local (a float or a bool for an int, a bool for a float, an
+            // int or a float for a bool) is boxed for the same check, as the type of the local can refuse it: only an
+            // int for a float is always accepted, and converted natively (qore#9894)
+            bool native_operand_checked = false;
+            if ((is_native_int || is_native_float || is_native_bool) && !nanboxed_values.count(inst->operands[0].id)) {
+                llvm::Type* operand_type = val->getType();
+                bool same_kind = is_native_int ? operand_type == i64_type
+                    : is_native_float ? operand_type == double_type || operand_type == i64_type
+                    : operand_type == i1_type;
+                if (!same_kind && (operand_type == i64_type || operand_type == double_type || operand_type == i1_type)
+                        && linst->local
+                        && QoreTypeInfo::hasType(specializeType(linst->local->getTypeInfoForLValue()))) {
+                    val = boxValue(val, inst->operands[0].id);
+                    native_operand_checked = true;
+                }
+            }
             auto native_local_value_needs_check = [&]() -> bool {
+                if (native_operand_checked) {
+                    return true;
+                }
                 const QoreTypeInfo* local_type = linst->local
                     ? specializeType(linst->local->getTypeInfoForLValue()) : nullptr;
                 return QoreTypeInfo::hasType(local_type) && nanboxed_values.count(inst->operands[0].id)
